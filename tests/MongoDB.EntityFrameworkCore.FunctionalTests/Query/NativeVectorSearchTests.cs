@@ -487,7 +487,6 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     // Elsewhere a null check of an array uses $type (#302), or $expr on the driver path. The filter of a vector search takes neither.
     [AtlasTheory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Pre_filter_with_a_null_check_of_an_array(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode);

@@ -71,9 +71,8 @@ internal sealed class LocalCollectionFilterFoldingVisitor(QueryCompilationContex
             return false;
         }
 
-        // The clock is the server's (MongoExpressionTranslator.Clock.cs), so the server filters the list. Driver LINQ only has the client's.
-        if (RuntimeClock.ContainsClock(whereCall)
-            && ((MongoQueryCompilationContext)queryCompilationContext).QueryProvider != MongoQueryProvider.DriverLinq)
+        // The clock is the server's (MongoExpressionTranslator.Clock.cs), so the server filters the list.
+        if (RuntimeClock.ContainsClock(whereCall))
         {
             return false;
         }

@@ -36,17 +36,15 @@ dotnet test  MongoDB.EFCoreProvider.sln -c "Debug EF10" --no-build
 dotnet test  MongoDB.EFCoreProvider.sln -c "Debug EF10" --no-build --filter "FullyQualifiedName~ClassName"
 ```
 
-For all four EF versions in both query providers, run `./test-all.sh` (or `test-all.cmd`), or invoke the `/test-all` skill,
+For all four EF versions, run `./test-all.sh` (or `test-all.cmd`), or invoke the `/test-all` skill,
 which just runs it. Parallelism is chosen from the memory Docker reports, counted in Atlas containers (`--parallel N`
 overrides); it pulls the latest Atlas Local image first (`--no-pull` skips).
 Every EF version needs the .NET 11 SDK and runtime to build and run the tests.
-The suites run under one query provider: `NativeOnly` (the native translator with no driver-LINQ fallback). It is what the test helpers
-resolve to when `MONGODB_EF_QUERY_PROVIDER` is unset, it is the only run the script does, and CI runs it (GitHub Actions
-`native-only` job for EF10 and EF11; GitHub Actions does not run EF8 or EF9, and Evergreen runs EF8, EF9 and EF10 with the variable unset, so
-it resolves to `NativeOnly` too). Driver LINQ is no longer a tested mode; `MONGODB_EF_QUERY_PROVIDER=DriverLinq` or `Native` still
-selects it for a diagnostic run, and a test that pins `DriverLinq` explicitly still runs. A test whose expected outcome differs by mode
-branches on `TestQueryProvider.IsNativeOnly` (functional tests only: the specification tests have no such branches, #183). The spec MQL baselines are the native translator's pipelines and are asserted by default;
-only a diagnostic `DriverLinq` run skips them (`TestQueryProvider.SkipMqlAssertionsFor`). `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all and `=0` asserts all; any other non-empty value throws.
+There is one way to translate a query, the provider's own translator, so the suites have no query provider to choose. The environment variables
+`MONGODB_EF_QUERY_PROVIDER` and `MONGODB_EF_NATIVE_ONLY` no longer change what runs (the script and CI still set the first to `NativeOnly`, which is also
+what the test helpers resolve to if it is unset; an unknown value still throws). Don't add a test that branches on `TestQueryProvider.IsNativeOnly`.
+GitHub Actions runs EF10 and EF11 (the `native-only` job), and Evergreen EF8, EF9 and EF10.
+The spec MQL baselines are asserted by default. `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all and `=0` asserts all; any other non-empty value throws.
 
 **EF11 SpecificationTests run through their own executable, not `dotnet test`.** They use xUnit v3 4.x (EF11's
 Specification.Tests package requires it), which only supports Microsoft.Testing.Platform, and `dotnet test` on SDK 10+ rejects that
@@ -87,8 +85,7 @@ registers BSON serializers at load.
 | Driver-version override | `DRIVER_VERSION` |
 
 See `tests/MongoDB.EntityFrameworkCore.SpecificationTests/AGENTS.md` for baseline regeneration,
-`MONGODB_EF_QUERY_PROVIDER` (query provider for all test suites; `MONGODB_EF_NATIVE_ONLY=1` is an alias for `NativeOnly`)
-and fixture patterns.
+the test environment variables and fixture patterns.
 
 ## Versioning & breaking changes
 
@@ -121,10 +118,8 @@ surface, even though users are warned not to implement these); default-value cha
 - The exception type thrown for an **unsupported** feature (a not-yet-implemented operator, an unsupported
   mapping, a guard rejecting something the provider doesn't support). Only the exception type of a *supported*
   operation is contract.
-- **Which internal path a supported LINQ query takes** (native MQL translator vs. driver-LINQ) and **the exact
-  MQL emitted**. The **default** is `MongoQueryProvider.Native` (the native translator, with the driver-LINQ
-  fallback for a query it cannot represent), as of #179 on `future`. Released upstream versions run the driver-LINQ path, so against
-  them this is a **major** change to a significant default; `UseQueryProvider(MongoQueryProvider.DriverLinq)` opts back in.
+- **The exact MQL emitted** for a supported LINQ query. Released upstream versions translate queries with the driver's LINQ provider, so against them
+  the provider's own translator is a **major** change, and a query that it can't translate throws (see `BREAKING-CHANGES.md`).
 
 ## Several checkouts at once
 

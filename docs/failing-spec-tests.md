@@ -44,11 +44,9 @@ individually); expect them to split once someone looks at the individual failure
 
 ---
 
-**Query provider.** All suites run with the driver fallback disabled (`MONGODB_EF_QUERY_PROVIDER` unset resolves to `NativeOnly`; the `native-only` CI job), so a query that
-the native translator cannot represent is refused with `NativeTranslationNotSupportedException`, and that is what its override asserts
-(`SpecFails.TranslationFailed`). The suites ported in #35 were first baselined with the fallback, so older rows describe how the driver failed (#183).
-**This is not what users get by default:** until #183 is finished, the default (`Native`) passes such a query to the driver's LINQ provider. A query that is "not translated" here may
-therefore work, fail with another exception, or return wrong results in the default mode. Rows say so where it is known.
+**Query provider.** The provider translates every query itself. One that it can't represent is refused with `NativeTranslationNotSupportedException`, and that is
+what its override asserts (`SpecFails.TranslationFailed`). The suites ported in #35 were first baselined with a fallback to the driver's LINQ provider, which is gone
+(#183), so older rows describe how the driver failed.
 
 **Test pollution warning.** The databases of the ported fixtures are shared by every test in a class and there is no transaction to roll back, unlike a
 relational provider. A test whose `SaveChanges` succeeds where the relational provider throws (no foreign keys, no unique constraint) leaves rows behind and
@@ -63,10 +61,10 @@ failure, tagged `// Fails: REGRESSION vs main: ...`, so any change is noticed. W
 | Ticket | Test(s) | What changed | EF versions |
 | --- | --- | --- | --- |
 | EF-X703 | **Fixed.** `CompositeKeyEndToEnd.Can_use_two_non_generated_integers_as_composite_key_end_to_end` could not query back a saved row. The discriminator is part of the composite key, so it is stored in `_id._t`, but the discriminator filter of a derived-type query targeted a top-level `_t` (`MongoDiscriminatorPredicate`). The test now calls `base`; regression test `CompositeKeyDiscriminatorTests` |
-| EF-X702 | **Fixed.** `DateTimeOffsetTranslations.TimeOfDay` lost the sub-millisecond ticks (and rounded a pre-1970 value up). The native leaf now computes the time of day from the stored `Ticks` (`MongoDatePart.TimeOfDayTicks`) and reads it back as ticks; regression test `DateTimeOffsetTimeOfDayTests`. The explicit `DriverLinq` bridge still truncates to milliseconds |
+| EF-X702 | **Fixed.** `DateTimeOffsetTranslations.TimeOfDay` lost the sub-millisecond ticks (and rounded a pre-1970 value up). The native leaf now computes the time of day from the stored `Ticks` (`MongoDatePart.TimeOfDayTicks`) and reads it back as ticks; regression test `DateTimeOffsetTimeOfDayTests` |
 | EF-X701 | **Fixed.** `AdHocQueryFilters.Query_filter_with_context_accessor_with_constant` threw `NullReferenceException` while building the pipeline for an unset list member of the context (`Foo == 1 ? Baz.Contains(e.Bar) : ...`), even though the list's branch was not taken. `MongoPipelineFactory` now serializes an unset list parameter as an empty list, as EF Core treats a null collection (`Contains` matches nothing). This also fixes EF-X503 (`PrimitiveCollections.Parameter_collection_null_Contains`) and EF-X524 (`QueryFilterFuncletization.DbContext_list_is_parameterized`), which asserted the same `NullReferenceException`; regression test `QueryFilterContextMemberTests` |
 | EF-X704 | **Deliberate, not a bug.** `GuidTranslations.NewGuid`: `Guid.NewGuid()` in a query is refused ("cannot be evaluated once per row on the server"), as for the other non-deterministic calls (EF-255). The test asserts the refusal without a `// Fails:` tag. No `$rand`-based translation is planned |
-| EF-X705 | `GearsOfWar`: `Group_by_with_aggregate_max_on_entity_type`, `Nav_rewrite_Distinct_with_convert`, `_anonymous` | **Not a regression.** Only the exception type of an unsupported query changed: `FormatException` / `ArgumentException` in the default mode, `NativeTranslationNotSupportedException` under `NativeOnly`, instead of `InvalidOperationException`. `AGENTS.md` does not count this as a break. The tests pin the `NativeOnly` refusal | 8, 9, 10 |
+| EF-X705 | `GearsOfWar`: `Group_by_with_aggregate_max_on_entity_type`, `Nav_rewrite_Distinct_with_convert`, `_anonymous` | **Not a regression.** Only the exception type of an unsupported query changed: `NativeTranslationNotSupportedException` instead of `InvalidOperationException`. `AGENTS.md` does not count this as a break. The tests pin the refusal | 8, 9, 10 |
 | EF-X917 | **Fixed** ([#228](https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/228)). `NorthwindQueryFilters.Include_query` was refused with "could not be translated" after #212, because the query filter of the included collection reads a navigation. The filter is now applied, and the test calls `base`; regression tests `CollectionIncludeNavigationFilterTests` |
 
 Changes that are *not* regressions: baseline-only MQL differences where the results are still correct (`$count` field name), and tests that failed on `main` and now fail differently
@@ -84,7 +82,7 @@ or pass. About 700 version-cases moved from "asserts a failure" to passing, incl
 | [EF-216](https://jira.mongodb.org/browse/EF-216) | `Cross-document navigation access issue EF-216` / `Navigations issue EF-216` | Navigations that cross collection boundaries cannot be translated; surfaces as `Unsupported cross-DbSet query between ...`. Documented at the helper `AssertNoMultiCollectionQuerySupport`. |
 | [EF-217](https://jira.mongodb.org/browse/EF-217) | `Call ToString on DateTimeOffset EF-217` | `DateTimeOffset.ToString()` cannot be translated. |
 | [EF-220](https://jira.mongodb.org/browse/EF-220) | `Multiple query roots issue EF-220` | Queries that reference more than one `DbSet<>` (Cartesian product / cross-join) are not translatable. Includes `SelectMany` across DbSets and tautology-predicate cross-joins. |
-| [EF-221](https://jira.mongodb.org/browse/EF-221) | _(no remaining `// Fails:` tags)_ | `Equals` calls with genuinely mismatched, non-convertible simple types (e.g. `int?.Equals((ulong)x)`) are now folded to the correct constant result in `MongoEFToLinqTranslatingExpressionVisitor` instead of reaching the driver's `Equals` translator, which threw `InvalidCastException`. The four tests formerly tagged here now pass. |
+| [EF-221](https://jira.mongodb.org/browse/EF-221) | _(no remaining `// Fails:` tags)_ | `Equals` calls with genuinely mismatched, non-convertible simple types (e.g. `int?.Equals((ulong)x)`) are now folded to the correct constant result. The four tests formerly tagged here now pass. |
 | [EF-222](https://jira.mongodb.org/browse/EF-222) | `translation of Like issue EF-222` | `EF.Functions.Like(...)` is not translated. |
 | [EF-227](https://jira.mongodb.org/browse/EF-227) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Min` / `Max` over an empty nullable sequence does not produce the EF-expected `null`. |
 | [EF-228](https://jira.mongodb.org/browse/EF-228) | `Truncation data loss issue EF-228` | `Sum`/`Average` over `float` columns suffers precision/truncation loss when accumulated server-side. |
@@ -92,29 +90,29 @@ or pass. About 700 version-cases moved from "asserts a failure" to passing, incl
 | [EF-234](https://jira.mongodb.org/browse/EF-234) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `EF.Functions.Random()` is not translated. |
 | [EF-235](https://jira.mongodb.org/browse/EF-235) | `Translate Convert methods issue EF-235` | `Convert.ToBoolean/Byte/Int*/Decimal/Double/String/...` calls are not translated. |
 | [EF-237](https://jira.mongodb.org/browse/EF-237) | `MathF mapping issue EF-237` / `MathF methods are not translated EF-237` | `MathF.*` overloads (the `float` Math API) are not translated. |
-| [EF-238](https://jira.mongodb.org/browse/EF-238) | `Math.Min and Math.Max are not translated EF-238` | `Math.Min` / `Math.Max` are not translated by the driver's LINQ provider. Handled by the native translator only, so the tests assert the failure under the `DriverLinq` query provider. |
-| [EF-239](https://jira.mongodb.org/browse/EF-239) | `Math.Sign is not translated EF-239` | `Math.Sign` is not translated by the driver's LINQ provider. Handled by the native translator only, so the tests assert the failure under the `DriverLinq` query provider. |
-| [EF-240](https://jira.mongodb.org/browse/EF-240) | `Double.RadiansToDegrees and Double.DegreesToRadians are not translated EF-240` | `Double.RadiansToDegrees` / `Double.DegreesToRadians` are not translated by the driver's LINQ provider. Handled by the native translator only, so the tests assert the failure under the `DriverLinq` query provider. |
-| [EF-241](https://jira.mongodb.org/browse/EF-241) | `String.Trim overloads are not translated EF-241` | `String.Trim` / `TrimStart` / `TrimEnd` overloads (a `char` argument, no argument) are not translated by the driver's LINQ provider. Handled by the native translator only, so the tests assert the failure under the `DriverLinq` query provider. |
+| [EF-238](https://jira.mongodb.org/browse/EF-238) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Math.Min` / `Math.Max` are not translated. |
+| [EF-239](https://jira.mongodb.org/browse/EF-239) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Math.Sign` is not translated. |
+| [EF-240](https://jira.mongodb.org/browse/EF-240) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Double.RadiansToDegrees` / `Double.DegreesToRadians` are not translated. |
+| [EF-241](https://jira.mongodb.org/browse/EF-241) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `String.Trim` / `TrimStart` / `TrimEnd` overloads (a `char` argument, no argument) are not translated. |
 | [EF-242](https://jira.mongodb.org/browse/EF-242) | `DateOnly support issue EF-242` | `DateOnly.FromDateTime(...)` (and related `DateOnly` conversions) are not translated. |
 | [EF-243](https://jira.mongodb.org/browse/EF-243) | `StartsWith/Contains/EndsWith Ordinal/OrdinalIgnoreCase issue EF-243` / `StringComparison values are not translated EF-243` | `string.StartsWith/Contains/EndsWith` with `StringComparison.Ordinal` or `OrdinalIgnoreCase` is not translated. |
 | [EF-245](https://jira.mongodb.org/browse/EF-245) | `String.Join issue EF-245` / `String.Join is not translated EF-245` | `String.Join(separator, source.Select(...))` and `String.Join` over a literal array are not translated. |
 | [EF-246](https://jira.mongodb.org/browse/EF-246) | `DateTime subtraction issue EF-246` | `(dateA - dateB).TotalDays / TotalHours / TotalSeconds / TotalMilliseconds` is not translated. |
 | [EF-247](https://jira.mongodb.org/browse/EF-247) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Regex.IsMatch` with a non-constant pattern is not translated. |
-| [EF-248](https://jira.mongodb.org/browse/EF-248) | `String.FirstOrDefault and String.LastOrDefault are not translated EF-248` | `String.FirstOrDefault()` / `LastOrDefault()` (LINQ-on-string) is not translated by the driver's LINQ provider. Handled by the native translator only, so the tests assert the failure under the `DriverLinq` query provider. |
+| [EF-248](https://jira.mongodb.org/browse/EF-248) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `String.FirstOrDefault()` / `LastOrDefault()` (LINQ-on-string) is not translated. |
 | [EF-249](https://jira.mongodb.org/browse/EF-249) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `checked { ... }` arithmetic is not honored — the `Checked_context_with_arithmetic_does_not_fail` test sees a different exception than EF expects. |
 | [EF-252](https://jira.mongodb.org/browse/EF-252) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Throws_on_concurrent_query_first/list` — the concurrency detector does not fire as the EF base test expects. |
 | [EF-253](https://jira.mongodb.org/browse/EF-253) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `OrderBy(x).ThenBy(x)` on the same column with different directions does not emit the expected MQL. |
 | [EF-254](https://jira.mongodb.org/browse/EF-254) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `.Skip(0).Take(0)` with a parameter does not produce the expected empty result. |
 | [EF-371](https://jira.mongodb.org/browse/EF-371) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: A self-referencing two-hop reference navigation (`e.Manager.Manager`) collapses to a single join and hop 2 degrades to an inner `$unwind`, so the query returns 0 rows instead of 6. Baselined green on EF10 by asserting the wrong-data failure; the EF8/EF9 arm is a translation failure tagged EF-X020. |
-| [EF-501](https://jira.mongodb.org/browse/EF-501) | `Math.Log2 (double) is not translated EF-501` | `Math.Log2` over a `double` is not translated by the driver's LINQ provider. Handled by the native translator only, so the test asserts the failure under the `DriverLinq` query provider. |
-| [EF-502](https://jira.mongodb.org/browse/EF-502) | `Regex.IsMatch with a constant input is not translated EF-502` | `Regex.IsMatch` with a constant input and a document field as the pattern is not translated by the driver's LINQ provider. EF-247 (closed) covered the same shape for the native translator. |
+| [EF-501](https://jira.mongodb.org/browse/EF-501) | _(no remaining `// Fails:` tags)_ | **Resolved** — no `// Fails:` tags remain and the tests pass. Formerly: `Math.Log2` over a `double` is not translated. |
+| [EF-502](https://jira.mongodb.org/browse/EF-502) | _(no remaining `// Fails:` tags)_ | `Regex.IsMatch` with a constant input and a document field as the pattern. EF-247 (closed) covered the same shape for the native translator. |
 
 ## MongoDB C# Driver tickets — `CSHARP-NNNN`
 
 | Ticket | Comment subject | Description |
 | --- | --- | --- |
-| [CSHARP-5836](https://jira.mongodb.org/browse/CSHARP-5836) | `Reverse not supported CSHARP-5836` | Driver-level: `Queryable.Reverse()` is not implemented in the driver's LINQ provider. |
+| [CSHARP-5836](https://jira.mongodb.org/browse/CSHARP-5836) | `Reverse not supported CSHARP-5836` | `Queryable.Reverse()` is not translated in these tests (after paging, in a subquery, in a `SelectMany`). The ticket is the driver's, whose LINQ provider doesn't implement it. |
 
 ## Upstream EF Core tickets — `dotnet/efcore#NNNNN`
 
@@ -192,7 +190,7 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X320 | NetTopologySuite spatial types are not supported: the provider would own them. `SpatialQueryMongoFixture` stores them as well-known binary through a value converter so the data seeds and loads, but every spatial operation (area, distance, union, ...) is then rejected as not translatable |
 | EF-X321 | `DateOnly`/`TimeOnly`/`TimeSpan`/`DateTimeOffset` members and methods are not translated |
 | EF-X322 | `byte[]` is not supported as an array in LINQ |
-| EF-X323 | `byte[]` `Contains` with a column and `SequenceEqual` not translated. In the default mode the server rejects the driver's pipeline |
+| EF-X323 | `byte[]` `Contains` with a column and `SequenceEqual` not translated. |
 | EF-X324 | **Resolved** (#297). Formerly: `byte[].Length` not translated. In the default mode a filter on it returned wrong results (no rows matched) |
 | EF-X200 | `Find`/derived-type `Set<T>` over a type hierarchy does not filter by discriminator (a base-type document is materialized as the derived type) (no test is tagged) |
 | EF-X201 | Single-property primary key set by explicit `HasKey`/constructor binding is not mapped to element `_id` (model validation fails); ported fixtures work around it with a test convention (no test is tagged) |
@@ -235,9 +233,9 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X506 | **Resolved** (#215). Formerly: Server error: input to $map must be an array (enum collection cast) |
 | EF-X507 | EF8 only: inline empty-collection Count query returns no rows |
 | EF-X508 | Microsecond DateTime values are truncated to milliseconds so distinct elements collapse/duplicate |
-| EF-X509 | A query over a primitive collection with a custom converter is refused under `NativeOnly`, as the base test expects; only the exception type differs (tagged **EF-X705**). In the default mode it still returns no rows instead of failing |
+| EF-X509 | A query over a primitive collection with a custom converter is refused, as the base test expects; only the exception type differs (tagged **EF-X705**). |
 | EF-X510 | byte[] element access / element collection not translated |
-| EF-X511 | EF8 only: a model with an array of arrays is accepted, where the base test expects model validation to reject it. Under `NativeOnly` the query is refused (tagged **EF-X705**). In the default mode nothing throws |
+| EF-X511 | EF8 only: a model with an array of arrays is accepted, where the base test expects model validation to reject it. The query is refused (tagged **EF-X705**) |
 | EF-X512 | Materializing an owned collection from a BsonDocument throws ArgumentNullException (derivedType) |
 | EF-X513 | Owned-collection operators (SelectMany/GroupBy/equality/...) not translated |
 | EF-X514 | Owned indexer properties / owned-collection element expressions not translated |
@@ -323,8 +321,8 @@ These entries appear in `// Fails:` comments without an `EF-` or `CSHARP-` refer
 | EF-X866 | Owned associate comparison with inline/parameter value does not throw as expected |
 | EF-X867 | **Wrong results, not yet run in isolation (see the test pollution warning).** Associate/collection equality or Distinct returns the wrong number of rows (`NavigationsStructuralEquality.Two_nested_associates` 7 instead of 1, `Two_nested_collections` 1 instead of 2, `OwnedNavigationsCollection.Distinct_over_projected_filtered_nested_collection` 3 instead of 5) |
 | EF-X900 | Ad hoc JSON data for MongoDB not ported: the abstract `Seed*` methods write raw relational JSON column values and are no-ops here (EF10 AdHocJson, and the AdHocJson tests merged into `JsonQueryTestBase<>` on EF11), so those tests find no or incomplete data |
-| EF-X901 | **Regression vs `future` @ `1299dcd6`.** An alternate-key Include chain (`GraphUpdatesMongoTest`, `ProxyGraphUpdatesMongoTest`) has more joins than join-replacing lookups, so the bridge's join-strip guard (from upstream, sync to `a7be50f7`) refuses it with EF's "could not be translated"; the join used to be dropped silently |
-| EF-X908 | `Can_query_using_any_nullable_data_type_as_literal`: refused under `NativeOnly` (tagged **EF-X303**). In the default mode the driver's LINQ translator (3.14.1) still casts a `ValueConverterSerializer` to `INullableSerializer` (`InvalidCastException`). Suspected driver 3.14.1 behavior, not reproduced against the driver alone |
+| EF-X901 | **Regression vs `future` @ `1299dcd6`.** An alternate-key Include chain (`GraphUpdatesMongoTest`, `ProxyGraphUpdatesMongoTest`) is refused with "could not be translated"; before the sync to `a7be50f7` a join was dropped silently |
+| EF-X908 | `Can_query_using_any_nullable_data_type_as_literal`: refused (tagged **EF-X303**) |
 | EF-X917 | **Resolved** ([#228](https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/228)): `NorthwindQueryFilters.Include_query`, a collection Include whose included type has a query filter that reads a navigation, was refused |
 
 ### Shared root causes across the ported suites
@@ -365,11 +363,11 @@ Affected: ~140 tests across `NorthwindAggregateOperators`, `NorthwindMiscellaneo
 
 ### EF-X002 — Provider throws a different exception than the EF translation-failure message
 Comment patterns: `// Fails: Not throwing expected translation failed exception from EF, but still throws EF-X002`, `// Fails: Not throwing expected translation failed exception from EF. EF-X002`, `// Fails: Does not throw expected unable to translate exception EF-X002`, `// Fails: Does not use translation failed message EF-X002`, `// Fails: Throws different exception, but still throws EF-X002`.
-Affected: ~48 tests. EF's base tests expect `InvalidOperationException` with EF's "could not be translated" message; the provider throws `NativeTranslationNotSupportedException` under `NativeOnly`, and `ExpressionNotSupportedException` / `MongoCommandException` / `NotSupportedException` in the default mode. Aligning the messages would let EF-level diagnostics work without provider-specific overrides. Two of these are bulk-update shapes in `NorthwindBulkUpdatesMongoTest` — `Update_Concat_set_constant` / `Update_Union_set_constant`, asserted with `Assert.ThrowsAnyAsync<Exception>`. These are a **test-harness/transaction artifact rather than a bulk-path defect**: the conformance asserter's before/after snapshot query mirrors the `Concat`/`Union` source as `$unionWith`, which the server forbids inside the rollback transaction the fixture enlists (`MongoCommandException: Stage not supported inside of a multi-document transaction: $unionWith`) — so it fails before the provider's own clean bulk rejection. (The two GroupBy bulk shapes that previously sat here — `Delete_Where_predicate_with_GroupBy_aggregate`, `Delete_GroupBy_Where_Select_2` — now reject with the canonical translation-failure message via the bulk translation guard and are tracked under EF-X016.) Three further bulk shapes sit here for the same reason — `Update_with_join_set_constant` (EF9/EF10) and the EF10-only `Update_with_LeftJoin` / `Update_with_LeftJoin_via_flattened_GroupJoin`, asserted with `Assert.ThrowsAnyAsync<Exception>`: these `Join`/`LeftJoin`/`GroupJoin` sources became EF-translatable with the cross-collection-join work (EF-117), so the asserter's before/after snapshot reads the join (whose inner is a filtered subquery, not a bare collection) and the driver's LINQ provider throws `ExpressionNotSupportedException` before the bulk path's own rejection runs.
+Affected: ~48 tests. EF's base tests expect `InvalidOperationException` with EF's "could not be translated" message; the provider throws `NativeTranslationNotSupportedException`, which is derived from it. Aligning the messages would let EF-level diagnostics work without provider-specific overrides. Two of these are bulk-update shapes in `NorthwindBulkUpdatesMongoTest` — `Update_Concat_set_constant` / `Update_Union_set_constant`, asserted with `Assert.ThrowsAnyAsync<Exception>`. These are a **test-harness/transaction artifact rather than a bulk-path defect**: the conformance asserter's before/after snapshot query mirrors the `Concat`/`Union` source as `$unionWith`, which the server forbids inside the rollback transaction the fixture enlists (`MongoCommandException: Stage not supported inside of a multi-document transaction: $unionWith`) — so it fails before the provider's own clean bulk rejection. (The two GroupBy bulk shapes that previously sat here — `Delete_Where_predicate_with_GroupBy_aggregate`, `Delete_GroupBy_Where_Select_2` — now reject with the canonical translation-failure message via the bulk translation guard and are tracked under EF-X016.) Three further bulk shapes sit here for the same reason — `Update_with_join_set_constant` (EF9/EF10) and the EF10-only `Update_with_LeftJoin` / `Update_with_LeftJoin_via_flattened_GroupJoin`, asserted with `Assert.ThrowsAnyAsync<Exception>`: these `Join`/`LeftJoin`/`GroupJoin` sources became EF-translatable with the cross-collection-join work (EF-117), so the asserter's before/after snapshot reads the join (whose inner is a filtered subquery, not a bare collection) and that query fails before the bulk path's own rejection runs.
 
 ### EF-X003 — Driver-level feature gaps surfaced as test failures
 Comment patterns: `// Fails: Unsupported by driver EF-X003`, `// Fails: Reverse not supported by driver EF-X003`, `// Fails: Limited support on client evaluation EF-X003`.
-Affected: ~9 tests. The queries are refused by the native translator. In the default mode they reach the MongoDB C# Driver, which does not implement the LINQ-to-MQL translation either. Many likely fold into existing `CSHARP-*` tickets; a single umbrella issue would let the provider track its dependency on driver work.
+Affected: ~9 tests. The queries are refused. The comments name the driver because its LINQ provider, which used to run them, did not translate them either.
 
 ### EF-X004 — Float `Sum`/`Average` truncation (likely duplicate of EF-228) — **resolved**
 Status: no `// Fails:` tags remain in the spec tests and the formerly-failing tests pass; the text below is historical.
@@ -401,7 +399,7 @@ Affected: 1 test. Author was unsure of root cause when adding the override.
 Pattern: `Include_collection_with_client_filter` across all four Include variants asserts the refusal with
 `SpecFails.ThrowsAsync<ThrowsException>`. The base test expects exactly `InvalidOperationException` for a client-evaluated
 member on an `Include`-d query, and the provider throws another type (`NativeTranslationNotSupportedException`,
-which is derived from it, under `NativeOnly`; the driver's `ExpressionNotSupportedException` in the default mode), so the base method itself fails with
+which is derived from it), so the base method itself fails with
 a `ThrowsException` that names the actual type. The mechanism is the same as `EF-X002`.
 Affected: 4 tests (`NorthwindEFPropertyIncludeQueryMongoTest.cs`, `NorthwindIncludeNoTrackingQueryMongoTest.cs`, `NorthwindIncludeQueryMongoTest.cs`, `NorthwindStringIncludeQueryMongoTest.cs`).
 
@@ -428,7 +426,7 @@ Affected: 2 tests in `NorthwindAggregateOperatorsQueryMongoTest.cs` (`OfType_Sel
 
 ### EF-X014 — Server-side projection conflict with cast-to-nullable
 Comment pattern: `// Fails: Server-side projection conflict with cast-to-nullable EF-X014`.
-Affected: 1 test (`NorthwindSelectQueryMongoTest.Select_bool_closure_with_order_by_property_with_cast_to_nullable`). The query is refused under `NativeOnly`. In the default mode the server rejects the driver's `$project` stage with `"Cannot do exclusion on field _key1 in inclusion projection"`.
+Affected: 1 test (`NorthwindSelectQueryMongoTest.Select_bool_closure_with_order_by_property_with_cast_to_nullable`). The query is refused.
 
 ### EF-X015 — Sub-second `DateTime` component translation (nanosecond/microsecond)
 Comment pattern: `// Fails: Sub-second DateTime component translation EF-X015`.
@@ -482,8 +480,7 @@ Comment pattern: `// Fails: Join/GroupJoin inner sub-query (filtered/ordered) no
 The provider lowers a single-key `Join`/`GroupJoin` to `$lookup`. The native translator carries a filter of the **inner** source in the
 `$lookup`'s own pipeline, and ignores its ordering, as the relational providers do. An inner with paging (`Orders.OrderBy(...).Take(5)`), a
 `Distinct` or a grouping is refused: inside the `$lookup` it would page or group the documents that match one outer row, instead of the
-whole source. The driver's LINQ provider once translated it like that and returned wrong rows (`CSHARP-6017`); it now rejects every inner
-with an operator.
+whole source.
 
 Affected:
 
@@ -492,7 +489,6 @@ Affected:
   `GroupJoin_Subquery_with_Take_Then_SelectMany_Where`, `GroupJoin_customers_employees_subquery_shadow_take`.
 - `NorthwindMiscellaneousQueryMongoTest`: `Join_take_count_works`.
 - `NorthwindGroupByQueryMongoTest`: `Join_complex_GroupBy_Aggregate`, `GroupJoin_complex_GroupBy_Aggregate`.
-- Only in a diagnostic `DriverLinq` run: the tests with a filtered inner, such as `GroupJoin_SelectMany_subquery_with_filter`.
 
 ### EF-371 — self-referencing two-hop reference navigation collapses to one join — **resolved**
 
@@ -564,8 +560,7 @@ this ticket tracks. Functional coverage:
 `CrossCollectionIncludeTests.Query_filter_on_collection_include_target_is_not_silently_dropped`.
 
 ### EF-X024 — fixed (was: a flattened multi-join chain onto the same navigation, or without a navigation, is not translated)
-The native translator answers these since #217, so `NorthwindJoinQueryMongoTest.Join_GroupJoin_DefaultIfEmpty_Where` and `Join_same_collection_multiple` call `base`. The driver LINQ path
-still cannot tell two independent joins on one foreign key apart, and `GuardAgainstUnstrippableMultiJoin` (`MongoEFToLinqTranslatingExpressionVisitor`) refuses them.
+The native translator answers these since #217, so `NorthwindJoinQueryMongoTest.Join_GroupJoin_DefaultIfEmpty_Where` and `Join_same_collection_multiple` call `base`.
 
 ### EF-X400 — fixed (was: `DbUpdateConcurrencyException` thrown without invoking `ThrowingConcurrencyException`)
 `MongoDatabaseWrapper` used to throw `DbUpdateConcurrencyException` directly, so `ISaveChangesInterceptor.ThrowingConcurrencyException[Async]` never ran and an interceptor could not observe or suppress the conflict. It now logs `CoreEventId.OptimisticConcurrencyException` and
@@ -623,7 +618,7 @@ data rows (or depends on the machine time zone) the override uses `SpecFails.*So
   see an empty collection.
 
 - **EF-X301/X302/X303**: queries over a property with a value converter (parameter/literal comparison, `Where` on a shadow/enum-converted property, collection `Contains`)
-  are refused under `NativeOnly`. In the default mode they fail in the driver binding of `ValueConverterSerializer` (`InvalidCastException`, `NotSupportedException` for `IHasRepresentationSerializer`, `ArgumentException`).
+  are refused.
 
 - **EF-X304**: the provider only generates `ObjectId`/`Guid`/string keys, while the spec models use integer keys. `MongoSpecModelHelpers.MapSingleKeysToId` (test infrastructure)
   maps every root single-property key to `_id` and registers a test-only sequential generator for `int`/`long`/`short` keys so these models can be seeded. No test is tagged.
@@ -643,7 +638,7 @@ data rows (or depends on the machine time zone) the override uses `SpecFails.*So
 
 - **EF-X312**: `[Column(TypeName = ...)]` is raised as an error (`ColumnAttributeWithTypeUsed`) unless the warning is ignored; `DataAnnotation` models use it.
 
-- **EF-X314**: the LINQ expression is refused; in the default mode the driver rejects it too (`b.get_Item("IndexerVisible")`, anonymous-type projection with converted key, subquery over `Aggregate`).
+- **EF-X314**: the LINQ expression is refused (`b.get_Item("IndexerVisible")`, anonymous-type projection with converted key, subquery over `Aggregate`).
 
 - **EF-X316**: JSON-type models contain properties the provider cannot map (`List<int?>`/`IList<Guid>`/arrays of arrays of exotic elements, `Point`/`Polygon` geometry,
   `decimal[]`); the model fails to build. 121 methods across `JsonTypes` and `BadDataJsonDeserialization`.
@@ -790,7 +785,7 @@ Assertion failures (`Assert.Equal`/`Assert.True`) in `StoreGenerated` (computed/
 `Cannot save instance of 'JoinOneToTwo' because it is an owned entity without any reference to its owner` and `Cannot create a DbSet for 'JoinOneToTwo' because it is configured as an owned entity type` (4 `ManyToManyTracking` tests).
 
 ### EF-X113 — Indexer property access not translated
-`Expression not supported: p.get_Item("Id")` / `j.get_Item("OneId")`: queries over shared-type (property-bag) entity types use the indexer, which is not translated. The message above is the driver's, from the default mode (2 `ManyToManyTracking` tests).
+Queries over shared-type (property-bag) entity types use the indexer (`p.get_Item("Id")`, `j.get_Item("OneId")`), which is not translated (2 `ManyToManyTracking` tests).
 
 ### EF-X114 — Partial update reports a concurrency conflict
 `DbUpdateConcurrencyException: Conflicts were detected when performing updates to '...Products'` in `Updates.Save_partial_update` (1 test); possibly a real bug in how a partial update of a tracked entity is matched, not just a missing feature.

@@ -2,29 +2,29 @@
 area: Query / LINQ translation
 scope: ["src/MongoDB.EntityFrameworkCore/Query/**"]
 reviewer-agent: query-reviewer
-adjacent-areas: [Storage, Metadata, Serializers, "C# driver LINQ v3"]
+adjacent-areas: [Storage, Metadata, Serializers]
 ---
 
 # Query — AGENTS.md
 
-Translates `IQueryable<T>` into aggregation pipelines via two paths, chosen at compile time by `MongoQueryProvider`:
+Translates `IQueryable<T>` into aggregation pipelines with the provider's own translator, which builds the `BsonDocument[]` pipeline from the
+provider's own query tree. A query that can't be represented is refused with an exception when it is compiled. There is no fallback, for queries or
+for bulk operations: the driver's LINQ provider is not used.
 
-- **Driver-LINQ (opt-in):** the query goes to the driver's LINQ v3 provider (`MongoQueryProvider.DriverLinq`), as in earlier releases.
-- **Native (default):** `MongoQueryProvider.Native` builds the `BsonDocument[]` pipeline from the provider's own query
-  tree; anything not representable natively falls back to the driver's LINQ v3 provider.
-  `MongoQueryProvider.NativeOnly` throws at compile time instead of falling back.
+`MongoQueryProvider`, `UseQueryProvider` and `WithQueryProvider` are still there, but every value does the same.
 
-Which path a query takes, the exact MQL, and the exception type for an unsupported shape are not contract.
+The exact MQL and the exception type for an unsupported shape are not contract.
 
 ## Pipeline
 
 The QMTEV populates the native IR (`MongoSelectDefinition`) via `Native*Binder`s and always also captures the raw chain
-(`CapturedExpression`) for the fallback. `MongoShapedQueryCompilingExpressionVisitor` is the gate
-(`ClassifyNativeDisposition`): native goes `MongoSelectLowerer` (BSON-free) -> `MongoPipelineFactory` (template +
-placeholders); fallback rewrites `CapturedExpression` via `MongoEFToLinqTranslatingExpressionVisitor`.
+(`CapturedExpression`), which the bulk operations, the vector search check and the wording of a refusal read.
+`MongoShapedQueryCompilingExpressionVisitor` is the gate (`ClassifyNativeDisposition`): a `Native` query goes `MongoSelectLowerer` (BSON-free) ->
+`MongoPipelineFactory` (template + placeholders), in `BuildNativeFactory`. `Refused` and `HardDecline` throw (`Refusal`); the message of a
+`HardDecline` names a cause of its own.
 
 The template is built once at compile time; only `factory.Build(parameterValues)` runs per execution. `Select.Route` is
-the authoritative is-native signal. `MongoExpression.VisitChildren` is a no-op. A question about a
+the authoritative is-native signal; `NativeRoute.Fallback` means that there is no translation. `MongoExpression.VisitChildren` is a no-op. A question about a
 whole tree walks `MongoExpression.Children` (`AnyNode`, or a `switch` with arms for the nodes that need a rule and `Children.All/Any` for the rest), and a
 check that keeps a query safe answers "unsafe" for a node it doesn't know. A renderer or rewriter is still a hand-written `switch`.
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
@@ -34,7 +34,7 @@ it after; re-check if you reorder the preprocessor.
 
 Breaking these usually yields **silently wrong rows**, not a failure.
 
-Gate and fallback:
+Gate and refusals:
 
 - **The gate must call the fix's predicate, not restate it.** A gate admitting more than the fix handles yields wrong rows.
 - **A recognizer must not mutate then decline.** Stage into locals, commit only after every gate passes.
@@ -48,15 +48,14 @@ Gate and fallback:
   lambda over them must rewrite it, or it reads the root and gives nulls (`NativeJoinScopeGate.IsDistinctOverInnerEntity`; `TryRewriteDistinctJoinedEntity`
   for a slot operator or an aggregate, `CreateInnerAccess` for a `Select` or a `GroupBy`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
-  self-referencing types defeat them). `DriverLinq` is no escape hatch for a misclassification.
-- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` instead of emitting a
+  self-referencing types defeat them).
+- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` and the query is refused, instead of emitting a
   pipeline that drops the operator. The reason goes into the message of the refusal (`QueryRefusal`, the one place that writes
   it), so it names operators and members and never holds a constant or a parameter's value: print an expression with
   `ExpressionShapePrinter`. `NativeTranslationNotSupportedException` is an `InvalidOperationException`, so a `catch` for that
   type around the lowerer or a renderer would swallow a refusal.
-- **Bulk `ExecuteUpdate`/`ExecuteDelete` (EF9+) are rendered natively under `Native`/`NativeOnly`, and by the driver-LINQ bridge
-  (`MongoEFToLinqTranslatingExpressionVisitor`) under `DriverLinq` only. Under `Native` a bulk operation does NOT fall back: what the
-  translator declines is refused, because the driver answers differently and a bulk write would lose data (#374).**
+- **Bulk `ExecuteUpdate`/`ExecuteDelete` (EF9+) are rendered by the native translator, and what it declines is refused: a bulk operation must never
+  touch other documents than the same query returns (#374).**
   `NativeBulkTranslation` lowers the source query (the same native IR a read uses) once at compile time: the single-command filter is the AND of
   the `$match` stages (ordering, whole-entity `Distinct` and lookups are dropped: they change no document's membership; a predicate that reads a
   dropped lookup's field, `!c.Orders.Any()`, declines (`MongoPipelineFactory.MayReadField`), or it would match every document), the two-phase phase-1 query is the whole pipeline plus a last `{ $project: { _id: 1 } }`
@@ -66,24 +65,23 @@ Gate and fallback:
   (`TryTranslateInStoredForm`); only an integer or enum stored as another type of number takes a computed value
   (`StoredOrdering.StoresClrValue`). A computed number must fit the property (`TryKeepInRange`, #357): the server's arithmetic widens, so an
   `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A computed value that
-  `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing
-  (`MongoBulkPlan.IsNative`): any declined part fails the translation; `DriverLinq` never tries. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
-  driver update or LINQ type. The refusals below still run before a native render (a deliberately conservative net).
+  `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing:
+  any declined part fails the translation. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
+  driver update or LINQ type. The refusals below still run before a native render (`ThrowIfBulkRefused`, a deliberately conservative net).
   A checked narrowing cast is refused, because .NET throws for a value that doesn't fit.
-  A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298), in the native render too:
+  A bulk operation refuses text the server forms differently from .NET (`BulkTextFormRefusal`, #298):
   `ToString()`/concatenation over a stored `char`, an enum with flags and dates, in each value that a `?:` or `??` can choose (#535).
   `EF.Property<object>(x, "When")` is given the property's own type before translation (`NamedPropertyTextRewriter`), for queries too: the text goes by the type of
   the C# expression, never by that of the translated field, which has lost a cast such as `(int)x.Level`.
-  The rest of this bullet is a guard from when the driver rendered these operations. Over a
-  complex collection's elements (EF10) a bulk operation is still guarded by a POSITIVE list, not the query net's deny-list: every element read must be an
-  atom the driver answers like the native null-element rule (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member
+  Over a complex collection's elements (EF10) a bulk operation is guarded by a POSITIVE list: every element read must be an
+  atom known to follow the null-element rule of queries (`member ==/!= v` with `v` non-null and not a `false` bool; a bare non-nullable, default-serialized bool member
   and `!`; a list that can't hold null `.Contains(member)`; `&&`/`||`/`!` over those) under `Any`/`All`/`Count`/`LongCount`/
-  `Where`/`Skip`/`Take` over a REQUIRED collection whose CLR type a `List<T>` fits (`IsNormalizableToEmptyList`, the bridge's own
-  coalesce condition: `T[]`/`ObservableCollection<T>` are refused, as are unknown extension nodes); anything else (relational, null tests, `Select`, aggregates, an optional
-  collection's operators or null check: the driver's `{p: null}` also matches `[null]`, an element lambda the keying can't
-  bind) is refused before any write (`ComplexElementNullGuardRefusal.ThrowIfBulkMisreadsNullElements`, called in every bulk
-  plan delegate with this execution's parameter values; explicit `DriverLinq` opts out). A wrong bulk filter deletes data,
-  so bulk takes the refusal cost where queries take the net's documented limits. Setters: a complex leaf through REQUIRED single
+  `Where`/`Skip`/`Take` over a REQUIRED collection whose CLR type a `List<T>` fits (`IsNormalizableToEmptyList`:
+  `T[]`/`ObservableCollection<T>` are refused, as are unknown extension nodes); anything else (relational, null tests, `Select`, aggregates, an optional
+  collection's operators or null check: `{p: null}` also matches `[null]`, an element lambda the keying can't
+  bind) is refused before any write (`ComplexElementNullGuardRefusal.ThrowIfBulkMisreadsNullElements`, called with this execution's
+  parameter values). A wrong bulk filter deletes data,
+  so a shape is refused here also where a query translates it. Setters: a complex leaf through REQUIRED single
   complex hops (dotted stored path, `StructuralPath`), a whole complex property/collection from a captured value (serialized by
   `ComplexValueWriter`, as SaveChanges writes it; a required one can't be null); refused: a leaf under an optional complex
   hop (the server's `$set` of a dotted path under a null parent errors mid-operation), a leaf whose element name is empty (not stored),
@@ -124,8 +122,8 @@ Scope, joins, grouping:
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
-- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): `_outer` or `_inner` when the driver joins
-  (`UsesDriverJoinFields`), else the root or `_lookup_<Nav>`. When the join matched nothing, `$lookup` creates the owner's document to
+- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): the root or `_lookup_<Nav>`. (`_outer` and
+  `_inner`, which the code still writes under `UsesDriverJoinFields`, are in no pipeline that the lowerer makes.) When the join matched nothing, `$lookup` creates the owner's document to
   hold the (empty) array: the shaper reads a joined document with no key as no entity, and its arrays as empty (`GetJoinedBsonArray`).
   A scalar of it, or of what it owns, is null if the type in the query can be null (`CreateGetScalarExpression`): reading it by the property's own type
   first makes it `0`. If the type can't be null, the placeholder throws. Which joined entity a scalar belongs to is resolved where the leaf is registered
@@ -139,9 +137,7 @@ Scope, joins, grouping:
   which can use the foreign key's index, unless the key can also be null in a joined document that is there (`join k on c.Region equals k.Region`). That still
   matches null, so the guard then tests whether the joined document has an `_id`. There is no guard where the foreign field is never null, as from the dependent side.
   The references inside an included collection (`NativeIncludeScopes`) prefix the key themselves: `ExcludesNullLocalKey` covers a missing one there.
-- **A reference of a collection's element is read from the element's document under its own alias**, never `_inner` (`GetCrossCollectionFieldName`), also when the driver joins.
-- **On the bridge a bare `Select(ti => ti.Inner)` over several joins leaves only `_v`.** `RepresentBareInnerJoinLeaf` moves it back to the field the shaper reads. Owned
-  auto-includes are looked through; an Include of another document refuses the query, since the `$project` has dropped that document and the shaper would read every row as null.
+- **A reference of a collection's element is read from the element's document under its own alias**, never `_inner` (`GetCrossCollectionFieldName`).
 - **Includes over joins are recognized in one place, by position** (`TryGetJoinedIncludes`, `TryConfirmJoinedIncludes`). nav-expansion adds one join for
   every reference `Include`, and the include reads that join (`ti.Outer.Inner`), so the join is `Joins[k-1]` of the scope it names. Never look for it by
   navigation or by type: two references can have one target, and one navigation can be reached through several parents. The joins no include reads are the
@@ -159,7 +155,7 @@ Scope, joins, grouping:
   the parts (`PrefixLocalField`); setting `LocalField` alone would leave the others reading the root.
 - **One of several joined entities** (`Select(ti => ti.Inner ?? ti.Outer)`, `ti.Inner != null ? ti.Inner : ti.Outer`): `TryTranslateJoinedEntityChoice` projects
   every entity and the shaper chooses. The rows still hold all of them, so an operator that compares or reads the chosen entity on the server
-  can't follow: `Distinct` and the set operations are refused in every mode (`RefusesChosenEntity`), because the driver would compare the joined
+  can't follow: `Distinct` and the set operations are refused (`RefusesChosenEntity`), because they would compare the joined
   documents too. That includes a choice inside a construction (`new { E = ti.Inner ?? ti.Outer }`).
 - **A sort ahead of a join that can drop or multiply rows is never flipped** for `Last` or `Reverse` (`IsSortAheadOfRowChangingJoins`): that turns the
   documents round, but not the matches of each one. `Last` takes the last joined row instead; `Reverse` declines.
@@ -168,8 +164,8 @@ Scope, joins, grouping:
   (`IsTransparentIdentifierMemberAccessSelector`): `Include(o => o.Address.Region)` arrives as `ti.Outer` under owned includes only (#231).
   Nav-expansion mixes them with the user's Includes in any order, on the root and inside an included collection's own `Select(k => Include(k, ...))` (#212):
   - **A filter is a `LookupFilterStage` of `LookupExpression.PipelineStages`, not BSON (#228).** `MongoPipelineFactory` renders it through the
-    placeholder table, so a parameter is read per execution. Whatever else reads the stages must check `HasNativeOnlyStages` and refuse (the
-    driver-LINQ bridge's constructor does, and `ToLookupStageDocument` throws without a renderer).
+    placeholder table, so a parameter is read per execution. Whatever else reads the stages must check `HasNativeOnlyStages`
+    (`ToLookupStageDocument` throws without a renderer).
   - **A filter has the root's null handling (#183)**: `NativeIncludeScopes.TranslateFilter` gives the predicate to `MongoExpressionTranslator`,
     with a joined scope for each reference it reads. So `!x.Name.StartsWith(..)` matches a null `Name`, unlike EF's in-memory provider. Don't
     add a null rule that applies only here: a query filter must keep the same entities at the root and in an `Include`.
@@ -211,14 +207,13 @@ Scope, joins, grouping:
     join scope passes `allowNoSelector`.
   - The `$lookup` creates the document of a joined entity that isn't there (see "A projected collection's `$lookup`" above), so a scalar beside it is null
     only because the shaper tests the document's key (`MongoMixedProjectionBindingRemovingExpressionVisitor.TryBindNativeFieldLeafAsDocumentPath`).
-- **A computed value beside an entity, an owned object or an array (#248)** is a leaf of the `$project` like any other, read by its alias. The driver returns whole
-  documents for such a projection, which don't have the value, so the binders accept it only if the native pipeline runs the query as far as is known (`MongoQueryExpression.AllowsComputedLeafBesideDocument`:
-  not `DriverLinq`, no unsupported operator yet, no operator that reads the rows of the `Select`) and set `MongoSelectDefinition.HasComputedLeafBesideDocument`. If it can't
-  run natively after all, it is refused (`ThrowIfComputedLeafNeedsNativePipeline`): the shaper would read null.
+- **A computed value beside an entity, an owned object or an array (#248)** is a leaf of the `$project` like any other, read by its alias. The binders accept it only
+  if the query can be translated as far as is known (`MongoQueryExpression.AllowsComputedLeafBesideDocument`: no unsupported operator yet, no operator that reads
+  the rows of the `Select`) and set `MongoSelectDefinition.HasComputedLeafBesideDocument`, which also gives a refusal its reason (`QueryLimitations`).
   - A null check of a joined entity tests the document's KEY in an aggregation expression (`MongoLookupNullCheckExpression`), because the `$lookup` of a collection
     below it creates the document.
-  - Under `DriverLinq` the mixed reader computes what it can on the client, and throws for the `Length` of a string or a part of a date of a joined entity
-    (`ThrowIfComputedMember`). It returned null.
+  - The mixed reader, which reads whole documents, throws for the `Length` of a string or a part of a date of a joined entity
+    (`ThrowIfComputedMember`): no document has such an element, and it would read null.
 - **What follows a `SelectMany` runs over the unwound rows (#284)**: `MongoSelectDefinition.UnwindOps` holds each unwind (`MongoUnwindOp`) and the
   operators after it, in the order written, and `ActiveOps` records there while `IsUnwindTerminalOnly`. The rows are resolved like a joined row
   (`NativeJoinScopeTranslator.TryGetRowScope`, `TryRewriteJoined`): the owner, then one scope for each source.
@@ -239,9 +234,7 @@ Scope, joins, grouping:
     `MongoArrayElementInfo.MayBeNull` says so to the operators after it, through a `Distinct` or set operator: without it the null is less than any value.
   - A join from the rows (`join p in products on i.ProductId equals p.Id`, or a navigation of a referenced element) is one more source
     (`MongoUnwindSource.Join`, `TryTranslateJoinFromUnwoundRows`), not a `JoinInfo`: its `$lookup` reads its key from inside the unwound element, so the
-    lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them. The fallback must not see that `$lookup`: the
-    driver runs the join itself, so the compile step gives the bridge the joined collection as a join source instead. `DriverLinq` still takes
-    `TranslateJoinCore`.
+    lowerer emits it in its place among `UnwindOps` and leaves it out of the `$lookup`s before them.
   - The whole element can be any source, not only the last (`join p in products .. select i`): ask `WholeElementSource`, not `UnwindSource`.
   - Whole-element `Distinct` over a referenced collection is a no-op, because each row is a document of its own; not after a join, which can repeat one. Over an
     owned collection it compares contents (`OwnedDistinctRewriter`, below).
@@ -252,7 +245,7 @@ Scope, joins, grouping:
   - In the final `Select` the shaper evaluates a method or an operator that the server can't (`i.Grade.ToString()`), over the values that it reads, each
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
-    (`Truncate`) is left to the driver, and a change of case is null for a null, as in any other `Select`.
+    (`Truncate`) is never evaluated by the client, and a change of case is null for a null, as in any other `Select`.
   - As an operand of a set operation it needs a projection of values, or a `Distinct` or `GroupBy` of its own. `AppendUnwindStages` runs in the operand's
     pipeline, ahead of its `$group` and `$project`, on either side. After the combine the rows are no longer the unwound ones: ask `IsUnwindTerminalOnly`
     or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.
@@ -262,7 +255,7 @@ Scope, joins, grouping:
 - **A construction or conditional over a join that can't be read back whole is built by the shaper**
   (`NativeJoinScopeProjectionBinder.TryStageClientMember`): one whose class map names a member differently (`Id` is `_id`), or any over a
   chain. Each value it reads, and a conditional's test, is projected as `_cr<N>`; `MongoSelectDefinition.AddJoinedClientMember` keeps the
-  rest for `JoinedClientMemberBinder`, which also turns a query parameter into a read of the query context. Fallback pipelines have no
+  rest for `JoinedClientMemberBinder`, which also turns a query parameter into a read of the query context. Whole documents have no
   `_cr<N>`, so the mixed shaper throws for one instead of reading null.
 - **Bare join-scope leaves.** A bare scalar leaf over a chain re-roots onto the ONE scope its hop chain names
   (`TryTranslateSingleScope`), never by CLR type; paging is left to the join gate. A bare INNER entity leaf (`HasBareJoinInnerEntityLeaf`), of a chain too,
@@ -293,8 +286,8 @@ Scope, joins, grouping:
   values is read into a `List<T>` of entities (`TryStreamEntityCollection`, `MongoEntityListSerializer`); a tracked query's elements are remapped to the
   instances the state manager tracks (`CanonicalList`). An element that includes a collection reads it from the `_lookup_<Nav>` array inside the element
   (`BuildRootEntityReader(readIncludedCollections: true)`), like a ThenInclude collection.
-- **A navigation `$lookup` shrinks only when nothing reads its elements** (`LookupExpression.RendersAsCount`/`RendersAsPresence`, native renderer only; the
-  driver-LINQ bridge always sees the plain array). A bare `Count` reads `[{n}]` from a `$count` sub-pipeline, a bare `Any` reads `$size >= 1` over a
+- **A navigation `$lookup` shrinks only when nothing reads its elements** (`LookupExpression.RendersAsCount`/`RendersAsPresence`).
+  A bare `Count` reads `[{n}]` from a `$count` sub-pipeline, a bare `Any` reads `$size >= 1` over a
   `$limit 1` + `_id` sub-pipeline, and a lookup both read is count-shaped. Every reader of the array that needs elements (Include, `Sum`/`Min`/`Max`/`Average`, `MinBy`/`MaxBy`,
   `Any(pred)`, a projected list) must record `ReferencedUse.Array` or register through `AddLookup` (which sets `IsReadAsArray` and points a dropped duplicate at
   the survivor via `MergedInto`); a reader that forgets reads `[{n}]` as its elements. Uses are recorded in `PendingProjectionStaging.LookupUses` and applied at
@@ -333,12 +326,9 @@ Scope, joins, grouping:
   lookup. An inner's ordering without paging is ignored, as in the relational providers. It renders in `MongoPipelineFactory.RenderLookup` through the placeholder table so parameters and clocks are
   read per execution; never bake it into `PipelineStages`. The predicate is relative to the joined document: nothing is
   re-rooted (a translated predicate cannot be rebased).
-  - **No non-native consumer may see such a lookup.** The driver-LINQ bridge drops a join's inner source and with it the
-    filter; `MongoEFToLinqTranslatingExpressionVisitor`'s constructor refuses any pending lookup with `IsJoinWithNativeOnlyInnerFilter`
-    (or `HasElementStagesWithoutLeaf`). Call those predicates; don't restate them.
   - **A TPH-derived entity set is narrowed in the preprocessor** (`DerivedEntityRootNarrower`:
-    `Set<Dog>()` -> `Set<Animal>().OfType<Dog>()` before nav-expansion), so one discriminator predicate applies in every
-    mode, on any join side or subquery. Not applied with a vector search.
+    `Set<Dog>()` -> `Set<Animal>().OfType<Dog>()` before nav-expansion), so one discriminator predicate applies
+    on any join side or subquery. Not applied with a vector search.
     After nav-expansion, `DerivedNavigationSubqueryRootRestorer` puts `Set<Dog>()` back under a `Where` whose correlation is
     that of a collection navigation to `Dog` (#359): the binders know that form, and its `$lookup` narrows by discriminator
     itself. Restore no other shape, because a navigation-less join's lookup (`SelectMany`) has no narrowing.
@@ -360,15 +350,15 @@ Scope, joins, grouping:
   dialect only). Empty group: `$sum` is 0; `$min/$max/$avg` are null, read strictly for a non-nullable result (throws
   like LINQ). The read side binds the whole call only once the native binder accepted the projection
   (`Route == Projection`). Owned collections keep their existing behavior (no `Sum/Min/Max/Average`, no value-position
-  `Any/All`). Element leaves and the driver-LINQ bridge are below.
+  `Any/All`). Element leaves are below.
   - **`Min`/`Max` of a property that isn't a number** (a date, text, an enum) returns one of the stored values, so `MongoArrayReduceExpression.Element`
     names the property: a value beside it is serialized like the property (`TryTranslateArrayItemComparison`), and a Local-kind date is read back with its kind
     and refused in a date part. Only default storage, in an order that the server has, and not a `DateTimeOffset` (#324).
   - **A part of a computed date in a key** (`g.Key.Y.Year` of `x.Date.Date`) has no property to ask, so `ReadKey` marks the key (`IsComputedUtcDate`) if `IsUtcKeyPart` follows it to
     stored dates alone: not a Local one, a captured value or the clock, and not after a set operation, where only the first operand would be followed. `IsFromStoredDates` lists
     what is known, so a new kind of expression is refused until it is added there. A member of a whole key (`x.Key.Y`) resolves by the same rule.
-  - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out, where
-    driver LINQ keeps it. For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
+  - **`Min`/`Max`/`Average` of an empty group is null also where the CLR type is not nullable** (`MayBeNull`), so `<` leaves the row out.
+    For the same reason `Math.Max`, `Math.Min` and `Math.Sign` over one decline without a `??`.
   - `c.Orders.Select(o => o.Total).Sum()` is `c.Orders.Sum(o => o.Total)` (`TryMatchElementAggregateMethod`).
   - **A computed selector** (`Sum(o => o.Paid ? o.Total : 0)`) is `MongoMappedArrayReduceExpression`: the reduction of a per-element `$map`
     (`TranslateReferencedComputedAggregate`), where `MongoArrayReduceExpression` reduces the path through the array to one property.
@@ -376,9 +366,7 @@ Scope, joins, grouping:
     or an enum. The reduction skips a null element, as SQL does and as LINQ to objects doesn't, and a `Max` of nothing else is null, which is read strictly.
     A selector that could take a null for something else on the way (`Math.Max(o.Rating.Value, 1)`) declines (`ClassifyNonNullableValueRead`).
     Any property of the element counts as one that can be missing there, so `Math.Max(o.Quantity, 1)` declines too.
-    A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does; the
-    driver-LINQ bridge cannot answer that one (the driver turns `int / int` into a fractional `$divide` and fails on truncation), so it
-    fails loudly there.
+    A cast is only left out where it keeps the number (`UnwrapValuePreservingCasts`): `Sum(o => (int)o.Total)` is computed. Integer division follows the result type, so it truncates per element as C# does.
   - **A correlation with no collection navigation** (`o => c.Key != null && c.Key == o.Fk`) is a keyed array lookup
     (`IsCorrelatedArraySource`, `NativeCorrelationMatcher.TryMatchRawKeyCorrelation`; exactly one such `Where`, the rest
     are element filters). `$lookup` matches a null/missing local key to null/missing foreign values (C# `==` for an
@@ -398,10 +386,8 @@ Scope, joins, grouping:
       (`LookupExpression.OuterConditions`): `RenderLookup` adds a `let` of the outer field (`$ifNull`-normalized) and a `$match $expr`, so the
       group is empty for an outer row that fails it, a parameter read per execution. At least one outer/inner key pair must remain, and
       only equalities are admitted: `r.Price > 100` is still never dropped. EF's GroupJoin rewrite writes the parts as
-      `object.Equals((object)x, (object)y)` and guards a constant (`!(1 == null)`, ignored); both are normalized by the matcher. The
-      driver-LINQ bridge applies element conditions as `Enumerable.Where` over its plain array and leaves an outer gate UNRESOLVED (it
-      fails at translation, never empty): a gated lookup is `IsNativeOnlyArray`/`IsBridgeIgnorable`, and an element leaf's gated lookup is
-      rendered natively like any other (`RenderElementLeafLookup`). Each distinct gate gets its own `_fN` alias.
+      `object.Equals((object)x, (object)y)` and guards a constant (`!(1 == null)`, ignored); both are normalized by the matcher. Each
+      distinct gate gets its own `_fN` alias.
     EF10's GroupJoin rewrite guards every outer part, so the group is EMPTY for an outer row with a null part. EF8/EF9 keep the key whole
     (`Equals(new { s.A, s.B }, new { r.A, r.B })` behind a guard on a constructed object that is never false): member-wise, null equals
     null; `TryExpandAnonymousKeys` expands it to unguarded pairs. Each version's own rewrite is answered, so the two differ for a null
@@ -452,7 +438,7 @@ Scope, joins, grouping:
         nothing and `StartTrackingOrDefer` starts nothing), so the selector reads the stored values and tracks nothing, as a relational provider reads the columns it
         fetched. Both shapers do this (the streamed one in `MongoEntityListSerializer`, the DOM one by wrapping the list in `MongoQueryContext.RunUntracked`), so the
         result does not depend on which one the query takes. The DOM shaper is taken for a hierarchy element type, for a projection with a member the streaming
-        planner cannot stream, past 32 slots, and on the fallback routes; the fusion above is streaming only, so there the whole element is built (untracked) and the
+        planner cannot stream, and past 32 slots; the fusion above is streaming only, so there the whole element is built (untracked) and the
         selector runs over it.
       - `Other` (the element itself, a user method, a nested member, an owned member; a navigation to another collection is refused, see below): applied to the materialized, and under `TrackAll`
         tracked, entity, so it sees the tracked instance and its unsaved change. That is EF Core's identity resolution (a tracking query never overwrites a
@@ -467,10 +453,10 @@ Scope, joins, grouping:
     - **`let c = <single-result subquery>` plus `c.Member` reads** is rewritten before nav-expansion (`LetSingleResultMemberRewriter`, EF11) to one
       member-selecting single-result subquery per read, all sharing one keyed lookup. Only a `let` whose every use is a member read; an `OrDefault`
       terminal needs a nullable member (a missing element's value-type member would read `default`, where EF reads null).
-    - **A declined element leaf names why (R7).** Element leaves have no driver-LINQ fallback, so once `TryMatch` recognized a leaf every
+    - **A declined element leaf names why (R7).** Once `TryMatch` recognized a leaf, every
       decline in `TryTranslateReferencedElementLeaf` (and in `TryStageKeyedArrayLookup`, through `onDecline`) records a reason from
       `ElementLeafDeclineReasons` on `MongoQueryExpression.ElementLeafDeclines`. The binding visitor fails inside that leaf as before, but
-      with `CoreStrings.TranslationFailedWithDetails(<leaf>, <reason>)` instead of the bare `DbSet<T>()`, in every mode. The channel is
+      with `CoreStrings.TranslationFailedWithDetails(<leaf>, <reason>)` instead of the bare `DbSet<T>()`. The channel is
       diagnostic only: it stages nothing and never changes which queries translate. It is the one sanctioned exception to "a recognizer
       must not mutate then decline": it writes only `ElementLeafDeclines`, never staging state, so don't copy the pattern for staging. A
       reason names only a cause the binder established (`SelectorNotSelfContained` is the neutral fallback). The two sides see different trees (the read side has
@@ -556,26 +542,7 @@ Scope, joins, grouping:
       The array gets its own `_fN` alias (never the shared navigation lookup, which holds no nested arrays); `SameNestedLookups` is part of what makes two
       arrays the same. Only a plain correlation resolves in the element scope (no extra filter, no condition on a side), the key
       and member lambdas may not read the enclosing entity (single-scope translation resolves a member by name), and the key must be CLR-ordered
-      (`SortKeyPreservesClrOrdering`). A lookup with nested lookups has `HasElementStages`, so the driver-LINQ bridge refuses it, as for other element stages.
-  - **The driver-LINQ bridge answers the aggregate, quantifier and count leaves itself**
-    (`MongoEFToLinqTranslatingExpressionVisitor.ReferencedCollection.cs`): the terminal operator and the `Where`/`Select`/`OrderBy`
-    chain under it become the `Enumerable` operators over `Mql.Field(outerDoc, <array alias>, serializer)`. It reads only PLAIN arrays
-    (`IsBridgeReadableArray`) and stages its own for the query root's correlations (`StageBridgeOwnedLookups`), applying the filter as
-    `Enumerable.Where`, because the binder folds the filter into the lookup it stages; that filtered array is `IsBridgeIgnorable`.
-    - The correlation `Where` may sit anywhere in the chain (`TryFindCorrelationBase`); any other `Where` is an element filter and two
-      outer-reading predicates are ambiguous. A query parameter is not the outer entity.
-    - Never resolve a subquery correlated with a non-root document (an aggregate inside another aggregate's lambda reads the wrong
-      rows) nor a set operation's other operands (`$unionWith` cannot see an array staged after the root). A set operation with any
-      referenced terminal fails at translation (`MultiBranchNavigationCountFinder`), not at the server.
-    - A relational comparison of a nullable rewritten aggregate is null-guarded (`VisitBinary`): the aggregation dialect orders null
-      below every number, so `Max(..) < 650` would match the empty group.
-    - **Element leaves are answered by the native lookup, not by driver LINQ.** The emit side stages their keyed lookups in every mode and
-      the shaper reads them from the member's alias in a whole document, so the bridge renders each one as the native pipeline would
-      (`RenderElementLeafLookup`: a one-stage `MongoPipelineFactory`, built with this execution's parameters, so a filter parameter is
-      read per execution) and copies its array to every alias in `ElementLeafAliases` with `$set`. The bridge's constructor refuses a
-      lookup that has element stages but no leaf, a join-inner predicate, and an alias that is a stored field of the root or dotted
-      (the `$set` would overwrite what another leaf reads). A computed sibling leaf (`N = c.Orders.Count`) beside an element leaf cannot
-      be read from whole documents and fails at compile time under `DriverLinq`; the native modes answer it.
+      (`SortKeyPreservesClrOrdering`).
 - **Navigation-less joins** are native iff `RebindInnerShaperToOuterQuery`'s raw-key branch resolved both keys
   (`JoinInfo.Lookup != null`); a non-simple key declines. Composite-PK components live at `_id.<Name>`
   (`LookupExpression.GetFieldPath`). "Simple" includes an anonymous key of scalar properties (same anonymous type both
@@ -583,9 +550,8 @@ Scope, joins, grouping:
 - **A join key is resolved by its whole path, on both sides** (`TryResolveJoinKeyField`: off the key parameter or an `Outer`/`Inner` chain, directly or
   through owned and complex objects), never by its last name: `x => x.Ship.City` shares the root `City`'s simple name, and `a => a.Ref.Id` the
   PK's. A navigation's `$lookup` implements only an inner key that is a direct read (`IsDirectKeyRead`). A key inside an object must be stored alike
-  on both sides, or the join declines. Selector-addressed fields elsewhere (bridge left-join keys, filtered-Include sort keys) resolve the whole chain
-  (`StructuralPath.TryResolveSelectorLeaf`). On the bridge, join-result complex hops read through the complex
-  serializer, and the mixed reader's `_outer` redirect applies to every hop's source (`ResolveWholeDocumentSource`).
+  on both sides, or the join declines. Selector-addressed fields elsewhere (filtered-Include sort keys) resolve the whole chain
+  (`StructuralPath.TryResolveSelectorLeaf`).
 - **Paging vs. joins.** EF hoists `Skip`/`Take`/`Where`/`OrderBy` ahead of a join's result selector; recorded ops are
   deferred until after the join unless the join is a left-outer reference navigation. A reducer over a join that can change the row count, one of the
   query's own or that of a required reference Include, has its `$limit` after the joins (`NativeCardinalityBinder`, `AppendLimitAfterJoins`), so
@@ -619,9 +585,8 @@ Scope, joins, grouping:
   own documents (no join, set operation, unwind or earlier stage): that is what lets a `Distinct` over them be left out. An `Include` of another
   collection on the elements declines; owned types are included by the element shaper.
 - **Operators directly on a group** (`Where`/`OrderBy`/`Skip`/`Take` over `IGrouping`) wait in `PendingGroupOps` until the `Select` or terminal
-  finalizes the grouping (`TryResolveGroupOps`). If one can't be resolved, the query is marked non-native but the `Select` is still bound: the
-  fallback reads its rows with that shaper, and without one the placeholder `GroupByShaperExpression` crashes the compiler. Not for a client
-  conditional, whose reads the fallback's rows don't have.
+  finalizes the grouping (`TryResolveGroupOps`). If one can't be resolved, the query is marked non-native but the `Select` is still bound: without
+  it the placeholder `GroupByShaperExpression` reaches the compiler. Not for a client conditional.
 - **Operators after a grouped `Select` resolve by its output alias** (`MongoProjectedAliasScope`), never key-part name or entity property, and are
   recorded in `PostGroupOps` after the flatten `$project`, also over a join.
 - **A grouping, or the rows of a projected set op, can be grouped once more** (`PriorStage`); a third level declines.
@@ -648,10 +613,7 @@ Scope, joins, grouping:
   - A projection, projected `Distinct` or grouping of the combined entities can be a projected operand (`a.Concat(b).Select(..).Union(..)`):
     `MakeCombinedEntitiesTheSource` moves the set operation of entities to a query of its own, in `FirstOperand`, and what is left is lowered like any other
     projected operand, on either side. It runs only after every check has passed.
-  - The driver-LINQ bridge sees only the lookups of the outermost query, so operands with joins have no fallback (`HasUnreadableSetOperands`; `HasNoFallback`
-    in the `catch` filters).
-  - Under explicit `DriverLinq` there is no new query (`CombinesEntities` is false): the set operation is only noted on source1, and the joins after it stay
-    unconfirmed, because the driver makes the pipeline from the query as written.
+  - An operand with joins sets `HasUnreadableSetOperands`, so that a refusal of the query is a `HardDecline` that names it (`HasNoFallback`, `IsFallbackWrongData`).
 - **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
   and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
@@ -664,13 +626,11 @@ Scope, joins, grouping:
     division needs a divisor that can't be zero (`DivisionGuard`). It goes ahead of a filter by a reference, because a list can't be looked up after that.
     Then no filter that moves with it may fail either. A quotient that is a `decimal` or `float` is left out: the server computes other digits.
     Compare expressions with `AreSame`, because EF's comparer takes two parameters with one name for the same one.
-  - Where the driver could translate the query before (a constructor's member, a division), the default mode compiles the rewritten query as `NativeOnly` first,
-    and the original one if that is refused (`MongoQueryCompilationContext.TryNativeFirst`), also without `ConstructedRowMembers`. Remove that with the fallback.
-  - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either, and the driver LINQ
-    fallback would answer it wrongly. Once one is translated, it can be allowed there.
+  - `Min`, `Max`, `First` and `Single` of a list's `DateTimeOffset` are left out (`IsStoredDate`): a condition on them isn't translated either.
+    Once one is translated, it can be allowed there.
 - **`OfType` is a filter on the rows as they are at that point**: after paging that was deferred past a join it goes behind that paging
-  (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused, under
-  `Native` too: what follows would read the row's own document, natively and through the driver.
+  (`AddPredicateAfterDeferredPaging`), and a join after it is placed after both (`MoveDeferredPagingAheadOfNextJoin`). On a joined entity it is refused:
+  what follows would read the row's own document.
   - After a join that returns its outer row (`Join(.., (a, c) => a)`), also with a filter or a sort in between, `OfTypeBeforeJoinRewriter` moves it ahead of the join
     before navigation expansion, so what follows is translated as for `Set<Dog>().Join(..)`. Not past paging, which it would change, and not from
     `Select(x => x.a)` over the pair of a join (`join .. where .. select a`): that is still closed by the `Select`. It also stays where it is if the source of
@@ -678,7 +638,7 @@ Scope, joins, grouping:
     translated after an `OfType` between two joins; and if a filter in between casts the row to a type outside `T`'s line.
 - **A join from an entity that was selected out of an earlier join** (`Join(..).Take(3).OfType<Dog>().Select(d => d.Kennel.Name)`, `HasJoinAfterSelectedEntity`): the
   row shows only the later joins, and the scope has a level for every one. A `Select` is rewritten to a row of all joins (`OverRowOfAllJoins`); other
-  operators decline. The driver-LINQ bridge loses every row if an `OfType` is between two joins that it can't strip (`GuardAgainstOfTypeBetweenJoins`).
+  operators decline.
 - **A joined entity that no arm of `Select` could bind declines the query** (`HasUnboundJoinInnerEntityLeaf`). Left alone, a later `Select` confirms the joins and
   reads the root in its place.
 - **A projected set-op operand runs whole in its own pipeline, on either side**: its joins and what reads them (`MongoSetOperation.OperandQuery`,
@@ -724,8 +684,8 @@ Scope, joins, grouping:
 - **A whole owned object or complex value as a key, or in one** (`GroupBy(o => o.Address)`) is grouped by its contents (`TryTranslateObject`): one key part, rendered by
   `TryRenderOwnedContents` as for a `Distinct`, null if there is no object. `g.Key.City` is the element of that member in it (`TryGetKeyObject`), and `g.Key == null` whether there is one.
   A value that can't be null, of an object that may be missing, throws, and nothing can be computed from it, unless a null check guards it (`PresentObjects`). Refused:
-  the whole object in the result, and an owned type with a key of its own, also inside the object. Once bound it never falls back (`HasDistinctOfOwnedValues`): the driver
-  would compare what is stored.
+  the whole object in the result, and an owned type with a key of its own, also inside the object. Once it is bound, a refusal of the query is a
+  `HardDecline` (`HasDistinctOfOwnedValues`).
 - **A `GroupBy` after a set op** groups the combined rows (`GroupsSetOperation`). `MoveRowsToPriorStage` moves source1's projection, and its own
   `$group` if it has one, to `PriorStage`, which the lowerer emits ahead of the combine. The key and aggregates read the rows of every operand
   (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
@@ -752,19 +712,19 @@ Rendering (null/missing/dialect semantics):
   that may be *missing* (unmatched left-join side) get no guard; conditions over them decline.
 - **A count comparison is inverted only against a value that can't be null** (`IsInvertibleSizeComparison`), and `$not`-wrapped otherwise
   (#365). In an element predicate, one with no query-dialect form makes the quantifier a `MongoQuantifierExpression` instead of `$elemMatch`
-  (`ComparesCountOutsideQueryDialect`): a decline there leaves it to driver LINQ, where `Count > null` matches everything (#371).
+  (`ComparesCountOutsideQueryDialect`, #371).
 - **An owned quantifier uses `$elemMatch` only if that can express it** (`TryCreateElemMatch`). Two fields of the element, a computed
   value, a cast, or an `All` whose predicate has no exact complement make it a `MongoQuantifierExpression` instead (#282), which no
   index serves. A root `All` negates an `$expr`-only condition with `$not` (`MongoExpressionNegator.TryNegateInMatch`).
 - **`$expr` inside `$elemMatch` is a hard server error**; reject at `IsQueryDialectRenderable`. `$size` on a missing/null
   array also errors: `$ifNull` around `$size`/`$filter` is mandatory.
 - **Relational comparisons, sort keys and aggregates run on the stored form**: over a converted or non-default-represented
-  property they decline natively and the driver-LINQ bridge throws (EF-337). Shared predicates:
+  property they decline (EF-337). Shared predicates:
   `StoredOrdering.PreservesClrOrdering` and `PreservesClrOrderingForAggregateAndSort`; equality is never gated. Native
-  aggregates stay on `HasDefaultKeySerialization`. The bridge walks the whole key/operand; an unclassifiable construct is
-  refused if the query reads such a property.
-  A numeric property stored as a string is the exception (`StoredValueConversion`, #292): the server converts it. The bridge does so for root properties only.
-  Native reads it as `MongoConvertExpression` over the field (`TranslateOperand`), and `AllFieldsDefaultSerialized` accepts exactly that form.
+  aggregates stay on `HasDefaultKeySerialization`. `StoredFormRefusals` walks the whole key/operand only to word a refusal that has
+  already been decided (`StoredFormRefusals.Find`, called by `QueryLimitations.Explain`), so a decline must be in the translator.
+  A numeric property stored as a string is the exception (`StoredValueConversion`, #292): the server converts it.
+  It is read as `MongoConvertExpression` over the field (`TranslateOperand`), and `AllFieldsDefaultSerialized` accepts exactly that form.
   - An `int`, `long`, `double` or `decimal` stored exactly as another type of number (`StoredOrdering.IsStoredAsOtherNumber`, #280) is read the same way
     where the server computes with it or adds it up: `9.0 / 2` is `4.5`, and a sum has the stored type. By itself the field stays as it is stored in a filter, a sort
     key, a group key and `Min`/`Max` (read back through the property), so that an index can serve it: `TryTranslateValue` declines it, and each caller takes
@@ -780,19 +740,15 @@ Rendering (null/missing/dialect semantics):
   - Don't store such a value: `ExecuteUpdate` declines a computed value for a property that isn't stored as its CLR value (`NativeBulkTranslation`).
   - **Opt-in (EF-472)**: `HasOrderPreservingStorage()` / `HaveOrderPreservingStorage()` (annotation `Mongo:OrderPreservingStorage`) and EF's
     `DateTimeToTicks`/`TimeSpanToTicks`/`BoolToZeroOne` converters count as order-preserving (`StoredOrdering.IsDeclaredOrderPreserving`,
-    folded into `PreservesClrOrdering`). It is an ordering claim only: `Sum`/`Average` (bridge use `SumOrAverage`), functions
-    (`PreservesClrValueForComputation`), the numeric reductions and every `HasDefaultKeySerialization` gate ignore it. The bridge honors it only
-    for a bare read: the walker counts enclosing computations (`_computed`: arithmetic, `??`, `?:`, a method, a type-changing convert) and a
-    relational comparison passes `allowDeclared` only against a value-only operand (`IsValueOnly`, no lambda parameter); anything else falls
-    back to `...ByConstruction`. Native member-vs-value comparisons and bare-field sort/Min/Max follow the shared predicate. A new gate that
+    folded into `PreservesClrOrdering`). It is an ordering claim only: `Sum`/`Average`, functions
+    (`PreservesClrValueForComputation`), the numeric reductions and every `HasDefaultKeySerialization` gate ignore it.
+    Member-vs-value comparisons and bare-field sort/Min/Max follow the shared predicate. A new gate that
     reads a stored value must say whether a declaration is enough; default to no.
   - **A function computed from such a property is refused too** (EF-465): a string method, `Length`/date part, arithmetic
     or `Math` over it, in a filter, projection or group key. Predicate: `StoredOrdering.PreservesClrValueForComputation`
-    (default storage, or a number the server holds exactly). The bridge runs it per node
-    (`ThrowIfComputedFromStoredValue`, the walker with `StoredOrderingUse.Computation`); native computed leaves already
+    (default storage, or a number the server holds exactly). Computed leaves
     require `AllFieldsDefaultSerialized`, and `IsRegexSearchableString` (Contains/StartsWith/EndsWith/Like/case-folded
-    equality) declines any converter. Reading the property and equality stay exact. Not covered: properties of EF complex types
-    (`FindMappedProperties` only sees entity types; the ordering checks share the gap).
+    equality) declines any converter. Reading the property and equality stay exact.
     Two exceptions, where the stored form is the text or sorts as it does (#280):
     - `x.Level.ToString().Contains("Med")`, also `StartsWith` and `EndsWith`, where EF's own converter stores the enum as text (`IsEnumStoredAsToString`).
       The term isn't serialized as the enum. A cast below `ToString()` (`((int)x.Level).ToString()`) gives other text, so it must not be stripped.
@@ -800,16 +756,12 @@ Rendering (null/missing/dialect semantics):
       another such property. The filter has a query-operator form, which paging by key needs for the index.
   - **The text of a value** (`ToString()`, concatenation) is .NET's, not the stored form (#298): `TextOf` makes a `MongoValueTextExpression` (a `$switch` over the
     names) for a `bool` or an enum, and has .NET write a constant or a captured value. It declines a stored `char`, an enum with flags and one over an unsigned
-    type: a final `Select` computes those on the client, and the bridge refuses them (`ThrowIfServerTextDiffers`). The format of numbers and dates is the server's.
+    type: a final `Select` computes those on the client, and anywhere else they are refused. The format of numbers and dates is the server's.
   - **A conditional test that yields the stored value of a converted bool is refused** (EF-466), such as `(x.NFlag ?? false) ? a : b`
-    (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below). The bridge refuses a
-    conditional whose test reads a non-preserving property.
-  - **Equality or `Contains` between two stored operands must be stored alike** (EF-467, `ThrowIfStoredDifferently`): a property
-    and a stored primitive collection (or its element) with different converter/representation compare stored forms, unless both
-    store the CLR value (`PreservesClrValueForComputation`). A constant, parameter or captured list goes through the property's
-    own serializer and is exact.
-    Best-effort: operands reached through `Where`/`Distinct` receivers, anonymous projections, `g.Key` or dictionary values are not
-    resolved for this check.
+    (`RenderBoolean`, `CanRender`): `$cond` tests by truthiness. A bare converted bool is compared instead (see "Non-default-serialized bools" below).
+  - **Equality or `Contains` between two stored operands must be stored alike** (EF-467, `StoredSerialization.StoredAlike`): a property
+    and a stored primitive collection (or its element) with different converter/representation compare stored forms.
+    A constant, parameter or captured list goes through the property's own serializer and is exact.
 - **Non-default-serialized bools are truthiness-tested wrongly** (`HasConversion<string>()` stores `"True"`/`"False"`, both
   truthy). Whatever the server tests by truthiness (`$and`/`$or` operands, a `$filter`, a quantifier's `$map`, a `$cond` test) is rendered by `RenderBoolean`, which
   compares a bare converted bool with its stored `true` (`MongoExpressionTranslator.AsBoolean`); `RenderUnary` does the same for `$not`.
@@ -838,19 +790,13 @@ Rendering (null/missing/dialect semantics):
     results of a `GroupBy` are the server's.
   - `Any` and `All` over the parts of a null text answer as over an empty array, as for a stored array: `!x.Text.Split(..).Any()` matches a null text.
   - The array itself isn't projected for an operator that reads the rows: .NET compares two arrays by reference.
-- **`$toLower`/`$toUpper` are never emitted natively** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
+- **`$toLower`/`$toUpper` are never emitted** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
-  (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline. A GroupBy query that would run on driver-LINQ
-  with a case mapping anywhere in its chain throws (`ThrowIfDriverLinqCaseMapsGroupedResult`); ungrouped driver-LINQ
-  queries still emit `$toUpper`/`$toLower`.
-- **A retained pushed-down Select (`Select(..).Distinct()` / set op beside an owned reference) returns projected documents keyed by member
-  name** (EF-469): the mixed reader reads an owned reference through the member that selects its navigation
-  (`ResolveProjectedOwnedReferenceAlias`) and a bare root scalar through its alias (`CreateGetPropertyValueAtPath`); a server-evaluated
-  case mapping there fails loudly (the server answers `""` for null). Not covered: a retained Select over a Join.
+  (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
   whole-document class-map reads with kind-sensitive members, and set ops whose operands differ in kind decline. Don't fold
   this into `HasDefaultKeySerialization`.
-  The server would extract a date part of a Local-kind property in UTC (EF-459), so both paths refuse it wherever the server needs it: filters, sorts,
+  The server would extract a date part of a Local-kind property in UTC (EF-459), so it is refused wherever the server needs it: filters, sorts,
   groups, aggregates, set operations and bulk operations. In a final `Select` the client evaluates it, in the time zone of the computer.
   - A part of a date in the rows of a `GroupBy`, `Distinct` or set operation (`x.Last.Year`): the row doesn't tell the property, so ask what the value was made from
     (`IsStoredAsUtc`), also through an earlier grouping. Refused: a value made from the clock or a captured date, whose kind decides what it shows, and one of an
@@ -877,14 +823,11 @@ Rendering (null/missing/dialect semantics):
     the `Max` of one, and in an array (`MongoArrayElementInfo.ComputedTime`, with `ClockTimeSerializer`). Unlike a constructed date it can be used wherever another date can.
     - A value is changed to what it shows only inside the one comparison with a clock time that needs it, and only if everything on both sides is known (`MongoClockTimes.AsClockTime`,
       `CompareAsClockTimes`). Otherwise the comparison stays as it was. Never change a value where it is selected, grouped by, put into a tuple or a list, or set: there it is compared with
-      one that wasn't changed, and a bulk delete takes the wrong documents, only off UTC. Refusing isn't safe either: driver LINQ answers some refused queries over groups with zeros.
+      one that wasn't changed, and a bulk delete takes the wrong documents, only off UTC.
     - A conditional with a clock time and a value is therefore not a clock time in a later stage: `GroupBy(x => x.Paid ? x.At.DateTime : time)` still has an instant for the value.
     - Beside a stored `DateTime` (`x.When ?? x.At.DateTime`, `Union`) it is a `ClockTimeOrStoredDate`: compared as a clock time, because a stored date shows UTC, and read back as `Utc`.
   - A test of any of this needs another time zone: `LocalTimeZone` in the functional tests, whose tests run alone.
   - The renderer refuses whatever else an expression does with it (`MongoConstructedDateExpression.IsMisreadBy`): beside another date it would be read back with the wrong kind.
-  - The driver compares such a key in local time. A query that returns one bare value for each group (`Select(g => g.Key)`) and can't be translated is refused in the default mode too
-    (`MongoSelectDefinition.BareConstructedDateGroupRows`, `ThrowIfDriverLinqMisreads`): it threw before these keys were translated. One that returns objects, or an aggregate over
-    the groups, was always answered by the driver, and still is.
 - **The current date and time (`DateTime.Now/UtcNow/Today`, `DateTimeOffset.Now/UtcNow`) is the server's, `$$NOW`, never the client's** (#281,
   `MongoExpressionTranslator.Clock.cs`). `TryEvaluateClosedSubtree` declines any clock; what the server can't compute from it is refused, not evaluated by the client.
   - `$$NOW` exists only in the aggregation dialect: in the query dialect it is an ordinary string that matches nothing, without an error. So `MongoClockExpression` is not an
@@ -919,7 +862,7 @@ Rendering (null/missing/dialect semantics):
   parent may be missing (`ValueScopeField`) and the cast isn't to a nullable type: a missing value sorts below every number.
 - **EF8 and EF9 include an entity's owned navigations also where only a complex property is read** (`Include(b, b.Owned).Complex.Year`).
   `MongoQueryTranslationPreprocessor.ComplexMemberIncludeRemover` removes such an include; EF10 and EF11 don't add it. Without this, every projection of a complex member
-  or value of an entity with an owned navigation is refused natively.
+  or value of an entity with an owned navigation is refused.
 - **A projected converted value is read through its property, also under a cast that changes no value** (`(decimal?)o.Customer.Fee`, `(object)o.Fee`), or the reader returns
   what is stored, without an error (#618). `TryResolveFieldAccess` doesn't find the property of a joined document, so its reads ask the projection
   (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` for it (`MongoGroupingKeyPart.StoredProperty`: the key of an optional reference's value isn't the field itself). Test with a converter that changes the number: reading by
@@ -935,20 +878,20 @@ Rendering (null/missing/dialect semantics):
   An array operator is asked for its parts: a position, an item to look for or a list in the query is of the row, a predicate is a filter.
 - **Local-collection folding never evaluates the filter at compile time** (`LocalCollectionFilterFoldingVisitor`). Every
   source, constant included, becomes a runtime parameter filtered per execution. A non-deterministic call is not folded
-  at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor for every mode, so a compile-time fold would bake a clock reading, or the answer
+  at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor, so a compile-time fold would bake a clock reading, or the answer
   of user code over mutable state (`e => Policy.IsAllowed(e)`, which passes the closed-predicate check), into the cached plan.
 - **A non-deterministic call must stay in the tree for `NonDeterministicCalls` to refuse it.** EF's default filter only keeps
   `Random.Next` and `Guid.NewGuid`; `MongoEvaluatableExpressionFilter` keeps every call `IsNonDeterministic` recognizes
   (`NextDouble`, `NextSingle`, `NextInt64`, `Guid.CreateVersion7`), or EF parameterizes it and every row shares one value (EF-464).
 - **Stored data that contradicts the model is not recovered from.** A string in an `int` property throws from the driver's batch
-  deserialization (it deserializes the whole batch before yielding row 1, as under driver-LINQ), as EF Core does when a column breaks
+  deserialization (it deserializes the whole batch before yielding row 1), as EF Core does when a column breaks
   its declared shape. The native serializers hold no per-row reader bookmark, `try`/`catch` or deferred row failure; don't add one back
   (it cost ~130 B/row on every streamed query). Tracking is still deferred to the enumerator (`BeginDeferral`).
 - **`StartTracking` never returns null.** EF Core 11.0.2+ generates `instance = entry.Entity` after it. While tracking is deferred or switched off there
   is no entry, so `DeferrableTrackingExpressionVisitor` rewrites every injected materializer to call `StartTrackingOrDefer` and to keep its instance
   when that returns null; `StartTracking` itself throws then. The entry variable must stay null: `MongoIncludeFixups` tests it (EF-522).
-- **Read modes: how a non-nullable value read back treats null and MISSING.** Driver-LINQ is the oracle: a malformed
-  document must answer what it answered there, never a silent `0`. Emit side decides once per value leaf
+- **Read modes: how a non-nullable value read back treats null and MISSING.** A malformed
+  document must answer what it answered in the released versions, which ran the driver's LINQ provider, never a silent `0`. Emit side decides once per value leaf
   (`MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead`; projected Distinct over a bare field uses
   `ClassifyMalformedFieldRead`):
   - `Plain`: a bare field leaf, read through its property (D-F10). Non-nullable fields are never flagged on the emit side
@@ -959,10 +902,10 @@ Rendering (null/missing/dialect semantics):
   - `ThrowOnMalformedNull`: computed leaf over a non-nullable field (`x.Rank + 1`), null only when a document omits the
     field: strict on the `Projection` route; read side only (emit-side callers treat it as `Plain`).
   - `DefaultOnMalformedMissing`: the leaf selects the field itself through `$cond`/`$ifNull` (`x.Rank > 1 ? -1 : x.Rank`):
-    MISSING reads `default`, null throws, only where native answers MISSING exactly as the driver (`MayAnswerMissing`); a
-    widening the translator dropped (the driver's `$toLong` answers null) makes it strict (`ReclassifyMalformedReadAs`).
-- **D-F10: on the `Projection` route a MISSING bare stored scalar reads `default(T)`, as driver-LINQ's `$project` push-down
-  did; an explicit BSON null throws** (a `bool` reads false). Covers root leaves
+    MISSING reads `default`, null throws, only where the released versions answered MISSING too (`MayAnswerMissing`); a
+    widening the translator dropped (their `$toLong` answered null) makes it strict (`ReclassifyMalformedReadAs`).
+- **D-F10: on the `Projection` route a MISSING bare stored scalar reads `default(T)`, as in the released versions;
+  an explicit BSON null throws** (a `bool` reads false). Covers root leaves
   (`BsonBinding.GetScalarProjectionValueAtElement`) and join-scope leaves (`ReadsJoinScopeBareScalarThroughProperty`).
   Whole-entity reads stay strict. The exception TYPE for malformed stored data is not contract; value-vs-throw is.
 - **A non-nullable value of an optional reference that isn't there throws; it is not D-F10's MISSING element (#244).** Both are MISSING after the
@@ -972,8 +915,7 @@ Rendering (null/missing/dialect semantics):
   resolves it; only what renders the value uses `MongoProjection.ServerExpression` (`$project`, a projected `Distinct`'s key). A new consumer that
   renders a projection must too, or the null never arrives. A terminal `Min`/`Max` over such a leaf skips the null, as SQL does, and throws if nothing
   else is left (`NativeAggregateReadBack.SkipsUnmatched`). So does `Min(o => o.Customer.Rank)` itself (`MongoCardinality.SkipsUnmatched`).
-  The driver-LINQ push-down still answers `default`, so a shape that falls back (a converter) does too. Binding another one natively must go through
-  `CreateValueProjection`, or skip the null.
+  Binding another shape must go through `CreateValueProjection`, or skip the null.
 - **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
   `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
   `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
@@ -981,18 +923,18 @@ Rendering (null/missing/dialect semantics):
   `HasValue`, which is `!= null` (#561). Only a missing reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a
   `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
-  `x.Rank == p` with `int? p = null` matches null/missing rows, as driver-LINQ did.
+  `x.Rank == p` with `int? p = null` matches null/missing rows.
 - **`StructuralPath` is the single walker of mixed owned/complex hop chains for the native translator's member-chain and
   field-path resolution, and for join/sort keys** (`TryResolve`; `TryResolveCollection` for a chain ending in an owned or
   complex collection; `TryResolveSelectorLeaf` for selector-addressed keys; `IsComplexElementScope` for "is this a complex
   element scope"). Don't add another walker there or resolve a hop by simple name; a failed resolve's partial segments are
   not usable. Collection hops without a quantifier decline. Other trees have their own hop walkers, kept in step with it by
-  hand: the bridge's `FindComplexHopTypes`/`FindComplexCollectionElementTypes` (`StoredFormRefusals.cs`,
-  also used by the empty-list coalesce), `MongoProjectionBindingExpressionVisitor.ResolveHopType`/`ResolveComplexHopType`,
+  hand: `FindComplexHopTypes`/`FindComplexCollectionElementTypes` (`StoredFormRefusals.cs`, for the wording of a refusal),
+  `MongoProjectionBindingExpressionVisitor.ResolveHopType`/`ResolveComplexHopType`,
   and `MongoProjectionBindingRemovingExpressionVisitor.TryResolveComplexPropertyDocument` (read side).
 - **A binder that can't bind a selector node fails the translation, never `default(T)`**:
   `MongoProjectionBindingExpressionVisitor.TranslationFailed` (set where `MatchTypes` receives a null binding and substitutes
-  a default stand-in; reset per `Translate`) makes `TranslateSelect` decline (NativeOnly throws, Native falls back). Silent null rows were the
+  a default stand-in; reset per `Translate`) makes `TranslateSelect` decline. Silent null rows were the
   bug class it closes.
 - **A new `MongoExpression` node must list every node it holds in `Children` and be handled in every consumer switch** (both renderers, `IsQueryDialectRenderable`,
   `CanRender`, the negator, `MongoFieldPrefixRewriter`, projection-binder gates); `MongoExpressionNodeCoverageTests` fails
@@ -1001,10 +943,10 @@ Rendering (null/missing/dialect semantics):
   outside that matrix: every shaper visitor that walks a shaper (DOM, one-pass, mixed reader) must lower or reject them.
 - **Complex-property leaves are stored scalars at a dotted path** (`StructuralPath`). The read side resolves the same
   hops (`MongoProjectionBindingRemovingExpressionVisitor.TryResolveComplexPropertyDocument`), so a leaf reads through its
-  `IProperty` (D-F10, serializer); the EF-337 bridge refusal walks them too (`FindComplexLeafProperties`). A bare dotted
+  `IProperty` (D-F10, serializer); the wording of an EF-337 refusal walks them too (`FindComplexLeafProperties`). A bare dotted
   field (owned, complex or composite-key hop) takes the Synthetic `_v` tier (`TryDeriveSyntheticAlias` gate 1f; this
   replaced the EF-362 owned-hop decline). The EF-362 bug (a dotted alias read back as a literal key but rendered
-  nested) can't recur: `_v` is never dotted and is what the driver's un-stripped fallback writes. Converted dotted
+  nested) can't recur: `_v` is never dotted. Converted dotted
   fields stay declined (gate 1f checks `HasDefaultKeySerialization`).
   A field under an optional complex parent is MISSING whenever the parent is null/absent: ordinary data, so a projected
   `Distinct` key over a required reference-typed scalar (`string`, `byte[]`, primitive collection) is marked (`NativeGroupByBinder.IsRequiredReferenceTypedFieldKey`).
@@ -1015,29 +957,27 @@ Rendering (null/missing/dialect semantics):
   whole off the reader into a `BsonValue` local, reset per pass). A projected whole complex value (`c.Address`,
   `c.Address.Location`, a complex collection) is a `MongoElementRefExpression { ComplexValue }` leaf on the emit side
   (`TryTranslateComplexValue`; a dotted one takes `_v`, gate 1g) and a `ComplexValueProjectionExpression` on the read side
-  (`ResolveComplexValueProperty`), which keeps it off the driver's typed push-down (`ComplexTypeSerializer` can't
-  deserialize). Read rules are strict, like a whole entity, not D-F10: a REQUIRED complex property missing or BSON null
+  (`ResolveComplexValueProperty`), because `ComplexTypeSerializer` can't
+  deserialize. Read rules are strict, like a whole entity, not D-F10: a REQUIRED complex property missing or BSON null
   throws ("... is missing/null for required complex property ..."), never a null instance or default struct; an OPTIONAL
   one (EF10) reads null; `{}` is an instance; leaves use the entity-member read (`BsonBinding.CreateGetValueExpression`);
   a required collection missing/null reads empty; a wrong BSON type throws `FormatException`. The projected document is
-  the STORED form and the driver can't read a complex value back, so EVERY value-reading operator over a projection that
-  reads a whole complex value anywhere throws `NotSupportedException` ("... cannot be the operand of '<Op>' ...") in every
-  mode (`ThrowIfComplexValueOperand` in `VisitMethodCall`): Distinct (incl. `Distinct().Count()`), Union,
+  the STORED form and no serializer reads a complex value back, so EVERY value-reading operator over a projection that
+  reads a whole complex value anywhere throws `NotSupportedException` ("... cannot be the operand of '<Op>' ...")
+  (`ThrowIfComplexValueOperand` in `VisitMethodCall`): Distinct (incl. `Distinct().Count()`), Union,
   Concat, Intersect, Except, Contains, Cast, Select/Where/OrderBy written after a paging operator, Min/Max/Sum/Average
   without a selector, Join, DefaultIfEmpty, etc. Only `IsProjectedValueFreeOperator`
   passes: Take, Skip, predicate-less First/Single/Last(OrDefault), Count, LongCount, Any, and so ElementAt(OrDefault), which the
   preprocessor rewrites to `Skip(index).First(OrDefault)` (`RewriteElementAt`, before navigation expansion). DefaultIfEmpty reads no
-  value but stays refused: it has no native translation even for a scalar projection, and the
-  fallback cannot read a complex value (EF8/EF9 reject it first with EF's own message;
+  value but stays refused: it has no translation even for a scalar projection (EF8/EF9 reject it first with EF's own message;
   `ComplexValueElementOperatorTests`). EF folds Where/OrderBy/All/Min/Max(selector) written directly after
   the Select onto the source, so those never see the projection (native, correct). The flag
   (`HasComplexValueShaperLeaf`) is set by ONE predicate (`RecordComplexValueShaperLeaf`) on the result of every
   `TranslateSelect` arm (shaper holds a `ComplexValueProjectionExpression`, or the native projection staged a complex
   value). A positional-ctor/container projection never stages a complex argument (`IsScalarPositionalConstruction`: its
-  index shaper would read it through a class map); it declines. On the fallback (mixed reader, whole documents) a
-  construction whose arguments are all whole complex values is served, and one mixing a complex value with a scalar is
-  refused by the member-less construction refusal (`AliasedConstructionMembers`). A one-argument record/constructor of a
-  whole complex value (`new Holder(x.Home)`, renamed members too) and member-init DTOs are served in every mode
+  index shaper would read it through a class map); it declines, and the shaper constructs the object of a final `Select` over whole documents.
+  So a construction whose arguments are whole complex values, also beside scalars, a one-argument record/constructor of a
+  whole complex value (`new Holder(x.Home)`, renamed members too) and member-init DTOs are served
   (`ComplexValueConstructorProjectionTests`, `ComplexValueSameTypeArgumentTests`). **A whole-document read of a complex
   value resolves from the node's own `ComplexValueProjectionExpression.Source`, never from the registration under its
   projection member**: a member-less construction's or method call's arguments share one member whose registration is
@@ -1061,9 +1001,8 @@ Rendering (null/missing/dialect semantics):
   A bare-nav SelectMany's ITEM shaper
   (`BuildBareNavWrappedShaper`) is bound to the same empty member, so `IsRootProjectionShaper` is true for it too; this
   is harmless today because the arm is never reached for a served row (an item type in the root's EF hierarchy needs a
-  reference unwind, which has no driver-LINQ fallback; the native path binds by scope depth and reads by alias; an owned
-  element type is never in the root's hierarchy). Pinned per mode in `ComplexTypeDerivedSelectManyItemTests`; if a
-  reference-unwind fallback is ever added, distinguish the item shaper first.
+  reference unwind, which is bound by scope depth and read by alias; an owned
+  element type is never in the root's hierarchy). Pinned in `ComplexTypeDerivedSelectManyItemTests`.
 - **A whole complex value in `==`/`!=`/`.Equals` is owned by `MongoExpressionTranslator.ComplexEquality.cs`** (its decline is
   final): member-wise, never by example. Null/missing of a value is `MongoElementNullCheckExpression` (`{p: null}`, `$ifNull`
   in `$expr`; flips exactly); each comparison is built with its complement (`EqualityPair`), so negation never wraps; stored
@@ -1097,42 +1036,21 @@ Rendering (null/missing/dialect semantics):
   default-serialized bool leaf compared as a value reads `$ifNull: [f, false]` (`ScopeValue`), so `== false`/`!= true`/
   `== p` agree with `!a.Verified` (true for a null element; two-valued; no owned pin exists); a `bool?` keeps null semantics;
   owned element scopes keep the RenderBinary no-`$ifNull` rule (a missing owned leaf is malformed data, a null complex element
-  is EF-written). Driver-LINQ answers such rows differently (pinned per mode). A query the native path
-  DECLINES whose complex-element predicate holds a null-guard-requiring shape (relational, `==`/`!=` null, local-list
-  `Contains` of a member, a `Contains` over a primitive-collection member of the element that the native path declined (a non-constant, non-parameter item, or an
-  unsupported array; the driver's `$in` over a null element's missing array fails the whole query, #40), non-nullable bool equality) is refused at the compile-time gate under `Native` instead of falling
-  back to those wrong rows (`ComplexElementNullGuardRefusal`, called where the gate commits to the fallback; structural,
-  so it refuses even over data with no null element; explicit `DriverLinq` runs the driver; owned scopes untouched).
-  It is a BEST-EFFORT net for structurally keyable shapes, not a guarantee. The scanner RESTATES the node kinds
-  that need the null-element guards (`ScopeField`/`MayBeNull`/`ScopeValue`) rather than calling those predicates (design debt): a
-  new null-guard-requiring node kind must be added to both, and to the bulk allow-list's refusal side. Known limits (the fallback
-  returns wrong rows, and `NativeOnly` refuses or answers natively): element predicates
-  reached through a navigation/join root (`s.Store.Tags.Any(t => t.Rank < 1)`: lambda roots are keyed by
-  `FindEntityTypes(param.Type)`, never a `TransparentIdentifier`); element-leaf `Select` chains
-  (`Select(s => s.Verified).Contains(false)`; `Select` is opaque to the keying); null tests not spelled against a null
-  CONSTANT (`Zip.HasValue`, `Zip == nullParameter`, `string.IsNullOrEmpty(Note)`, `Note == r.NullableRootMember`); an element
-  read inside a nested lambda whose result feeds a relational (`Select(s2 => s.Floor).First() < 1`: the operand check stops
-  at lambdas so `Count(s2 => s2.City == s.City) >= 1` isn't refused). Indexed overloads and `SelectMany` over a complex
-  collection are refused by EF in every mode. In those limits the default mode serves the driver's rows. The structural
-  cost: a keyed shape is refused even over clean data and even where the driver's rows would have been right
-  (`s.Tags.Count(...) >= 0`). The same net refuses a complex COLLECTION itself compared with null
-  (`r.Detours == null`, `!=`, in a predicate, projection, ternary or sort key; keyed through the scanner's structural
-  resolver, owned collections untouched): native declines it, and the driver's `{Detours: null}` also matches `[null]` (and,
-  for a required collection, a missing/null array that reads empty). Remedies the message names: `!c.X.Any()`/`c.X.Count == 0`
-  (native), or explicit `DriverLinq`.
+  is EF-written). A new null-guard-requiring node kind (`ScopeField`/`MayBeNull`/`ScopeValue`) must also be refused by the bulk allow-list
+  (`ComplexElementNullGuardRefusal`), which restates those kinds rather than calling the predicates (design debt).
+  Indexed overloads and `SelectMany` over a complex collection are refused by EF. A complex COLLECTION itself compared with null
+  (`r.Detours == null`, `!=`, in a predicate or sort key) is declined, because `{Detours: null}` also matches `[null]` (and,
+  for a required collection, a missing/null array that reads empty); a final `Select` evaluates it on the client. Use `!c.X.Any()`/`c.X.Count == 0`.
   `c.Lines.Contains(x)` / `Any(l => l == x)` is member-wise equality with the element as the value
-  (`MongoCurrentElementNullCheckExpression`, `$$e`), `!Contains` its exact `All` complement. The bridge coalesces a REQUIRED
-  complex collection used as an operator source to `[]` (`TryRewriteRequiredComplexCollectionSource`; it reads empty, and
-  the driver's `$size`/`$map` over null is a server error; it also serves bulk ExecuteUpdate/Delete); an optional one, or a
-  `T[]`-typed one (no `List<T>` fits), is not coalesced and stays a loud server error on the fallback. EF-337's walker resolves an
-  element parameter of a complex collection to its complex type (`ComplexCollectionElementExpression`), so a relational
-  comparison over a converted element leaf is refused on the bridge.
+  (`MongoCurrentElementNullCheckExpression`, `$$e`), `!Contains` its exact `All` complement. `StoredFormRefusals` resolves an
+  element parameter of a complex collection to its complex type (`ComplexCollectionElementExpression`), so the refusal of a relational
+  comparison over a converted element leaf names the property.
 - **`TranslateOperand` may return an enum-typed `MongoFieldExpression` for `(int)x.E`** over a default-serialized
   enum field (`IsEnumUnderlyingRelabel`: the stored value is already the integer), so an operand's `Type` may be the
   enum, not the cast target. Callers comparing or reading by type must allow for it.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`),
   never through the property's non-nullable serializer, so `x.Rank == p` with `int? p = null` matches the null/missing
-  rows, as driver-LINQ did.
+  rows.
 
 Shapers and projections:
 
@@ -1140,15 +1058,15 @@ Shapers and projections:
   selector over them (`MongoSelectDefinition.EvaluatesProjectionOnClient`, set in `TranslateSelectCore` under `CanEvaluateProjectionOnClient` or
   `CanEvaluateJoinedProjectionOnClient`). Any later operator that reads the rows is refused. Each value has a member of its own (`_cd<N>`): under one shared
   member, two branches of a conditional read the last value bound. The reader is strict (`refusesUnresolvedLeaves`), so a value it can't find in a document
-  goes to the driver (`Native`) or is refused (`NativeOnly`). A count of a list inside a bare computed value is computed by the server, so only if the query
-  runs natively (`allowSizes`).
+  is refused. A count of a list inside a bare computed value is computed by the server, only if the query
+  can be translated as far as is known (`allowSizes`).
   By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
   navigation expansion, and it is then translated as an anonymous type is, also inside another object (`new { R = new Row(o.Name) }`). `Tuple.Create` and a tuple's
   constructor are the same. Only for a type that a set operation takes, of which an operator reads a member, or that is inside another object,
   and whose every constructor in the query matches. Rows that are taken whole (`OrderBy(r => r)`, `r == other`, `GroupBy(x => x.R)`, `g.Max()`) aren't marked, because the type decides how they
-  compare, nor for a last `Select` over a `Distinct`, which the shaper evaluates. After a set operation the driver can translate some queries only without the members
-  (`Select(r => r.Year).Max()`, a `Where` that the native translator refuses), so a query with a `Select` or a join there is compiled as `NativeOnly` first, and as it was written if
-  that is refused (`MongoQueryCompilationContext.TryRewrittenFirst`). Without the fallback, the second time only gives a better refusal.
+  compare, nor for a last `Select` over a `Distinct`, which the shaper evaluates. A query with a `Select` or a join after a set operation is compiled with the members
+  first, and as it was written if that is refused (`MongoQueryCompilationContext.TryRewrittenFirst`, `CompilesAsWritten`). The second time only gives a clearer
+  refusal: it names what was written.
   A member of any other row that a constructor makes (`Select(o => new Row(o.Name)).Distinct()`) isn't known to be the argument, whatever its name, so an operator
   that reads one is refused (`MongoGrouping.HasConstructedRows`, #400), as it is over a join. In a last `Select` the shaper constructs the object and reads the member.
   No document has such a member, nor one of an object that a method or a conditional gives: never look for an element with its name (`IsMemberOfDocument`),
@@ -1192,7 +1110,7 @@ Shapers and projections:
   `x as Derived`) is translated as the entity, and the cast is applied to each row (`TranslateSelectCore`, `IsCastEntityShaper`), but only when
   nothing except an operator that does not read the rows (`IsProjectedValueFreeOperator`: paging, `First`, `Count`) follows it. EF adds no Include when another operator (`Distinct`, a set operation) does, so the
   entities would lack their owned data and saving one would erase it. This is decided before the `Select` is translated
-  (`_selectorsReadByAnOperator`): declining at the later operator leaves the fallback with a shaper that cannot read its rows.
+  (`_selectorsReadByAnOperator`).
 - **Positional containers of scalars** (`new[] { x.A, x.B }`) are `_ctorArg<N>` leaves read by index
   (`HasPositionalCtorProjectionShaper`); both sides peel the boxing `Convert` with
   `NativeProjectionBinder.UnwrapContainerElementBoxing`. A whole-entity element never takes this path
@@ -1202,17 +1120,16 @@ Shapers and projections:
 - **An element `Select` over a root-declared owned collection** (`e.Kids.Select(k => k.W).ToList()`) is staged as the
   collection's whole array (`TryMatchOwnedArraySelectLeaf`, the one predicate both sides call), as a wrapped member, as a bare body
   (`Select(r => r.Kids.Select(k => k.W).ToList())`: staged under the array's document path, read back through the bare alias override, like a
-  bare `r => r.Kids`) and beside the whole root (`new { r, Ws = ... }`: the array leaf's sibling-readability check admits a `$$ROOT` leaf; a late
-  fallback that strips the projection then reads the whole documents with the mixed reader (`ReadsWholeRootLeafFromStrippedDocuments`), which reads
-  that leaf as the document itself; one predicate, `MongoElementRefExpression.IsWholeRootDocument`). The lambda must be self-contained
-  (`IsSelfContainedLambda`); a captured value is admitted and read per execution, as in an element leaf's selector. A lambda reading the outer entity crashes shaper build in every mode (pre-existing). What the shaper does
+  bare `r => r.Kids`) and beside the whole root (`new { r, Ws = ... }`: the array leaf's sibling-readability check admits a `$$ROOT` leaf,
+  `MongoElementRefExpression.IsWholeRootDocument`). The lambda must be self-contained
+  (`IsSelfContainedLambda`); a captured value is admitted and read per execution, as in an element leaf's selector. A lambda reading the outer entity crashes shaper build (pre-existing). What the shaper does
   with the elements depends on the selector, classified by the same `NativeReferencedElementMatcher.ClassifySelector` as an element
   leaf's (#32; owned and navigation members of the element are `Other`, and so is a read of an OWNED element's primary-key or
   ownership-FK property, which is synthesized, not stored: `IsOwnedTypeKey` gives it element name ""):
-  - **`ScalarMembersOnly` reads the stored values and builds no owned entity (#121)**, in every query mode and for every tracking
+  - **`ScalarMembersOnly` reads the stored values and builds no owned entity (#121)**, for every tracking
     behavior. The binding visitor (`TryBindOwnedElementStoredSelect`) binds an `OwnedElementStoredSelectExpression`, which holds the
     array (the leaf's projection binding on the native projection route; the navigation's `ObjectArrayProjectionExpression` on every other
-    route whose shaper the provider builds: the mixed fallback shaper, a client-wrapped whole entity) and the selector, and NO owned
+    route: the mixed shaper, a client-wrapped whole entity) and the selector, and NO owned
     entity shaper. That is load-bearing: EF's materializer injector (`InjectStructuralTypeMaterializers`) throws "owned entity without a
     corresponding owner" for a tracking query that projects an owned shaper without its owner, before any provider code runs. The DOM and
     mixed shapers lower the node to `ToList(Select(Cast<BsonDocument>(<array> ?? new BsonArray()), e => <body>))`, each `k.P` read from
@@ -1220,8 +1137,7 @@ Shapers and projections:
     tracker: `new { r.Name, Ws = ... }` is no longer refused under `TrackAll`, and beside its owner (`new { r, Ws = ... }`) the owner and its
     owned graph are tracked as usual while `Ws` is the stored values, not the tracked owner's unsaved change. A property getter or
     constructor of the element type is not run, and a stored element missing a member the selector does not read is not an error (one it
-    reads and requires still throws). `ProjectionAnalyzer` keeps the node off the driver's push-down (`ExecuteProjectedQuery`), as it did
-    the collection shaper it replaces, so no route returns a driver-built value for it.
+    reads and requires still throws).
   - **`Other`** (the element itself, a method taking it, a nested owned member) is re-applied over the materialized owned entities, under
     `TrackAll` the owner's tracked instances with their unsaved changes (EF Core's identity resolution); without the owner a tracking query
     is still refused by EF.
@@ -1246,7 +1162,7 @@ Shapers and projections:
     says that the reference is missing.
   - No operator after a projected `Distinct` resolves a member against the entity: `r.Address.City` is that of the row's `Address`, whatever the query put there.
 - **Mixed-projection alias agreement.** An array/owned-nav projection leaf's alias must equal the navigation's document
-  path, or a fallback silently returns an empty collection. A member NAMED differently, or an element renamed with
+  path, where the shaper reads it, or the collection is silently empty. A member NAMED differently, or an element renamed with
   `HasElementName`, takes the path as alias plus a `DocumentPath` alias override. The same rule applies to a dotted scalar
   beside an array or owned-reference leaf; a path that equals/prefixes/extends another alias declines (`ProjectionPathsCollide`).
   - **An owned reference is a leaf bare, nested, repeated and as a sole constructor argument (#218)** (`TryGetOwnedReferenceNavigationLeaf`). Its alias is always its
@@ -1271,7 +1187,7 @@ Shapers and projections:
   - A converted member of an array item is a leaf only in a `new object[] { .. }`, which is what `GetDatabaseValues` projects, and is read through its
     property. `Distinct` and set operations decline it (`MongoArrayItemExpression.IsReadThroughProperty`), because their output loses the property.
     Those over an item of a group (`g.OrderBy(..).First().Code`) keep it (`NativeGroupByBinder.ValuePropertyOf`, `StoredField`), as do the other operators.
-  - Anything else, such as an element without its position, is still refused (`UnstoredOwnedKeyRefusal`). The key of a type that is owned in several places
+  - Anything else, such as an element without its position, is still refused (`QueryLimitations.UnstoredOwnedKey`). The key of a type that is owned in several places
     has another name for each owner, so the refusal looks only at the mappings that have a property with the name that is read.
 - **A constant or captured value beside no property** (a branch of `?:` or `??`) is sent as its type is stored by default
   (`MongoValueRenderer.SerializeByType`), so a converted property beside it must decline (`AllFieldsDefaultSerialized`). A `char` is a number there, but the
@@ -1279,7 +1195,7 @@ Shapers and projections:
   sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
-  non-shadow property (driver-LINQ's rewrite), not a sub-document match; `ElementParam` (not `SelfParam`, which enables
+  non-shadow property, not a sub-document match; `ElementParam` (not `SelfParam`, which enables
   root-entity arms wrong inside `$elemMatch`) marks the element operand. Parameter comparands over all-nullable
   properties, owned == owned, TPH-owned and outer-scoped operands decline.
 
@@ -1297,15 +1213,13 @@ Shapers and projections:
 - **One discriminator test for `OfType<T>`, `x is T` and `x.GetType() ==/!= typeof(T)`**
   (`MongoDiscriminatorPredicate.TryBuild`): values go through the discriminator property's serializer, and an abstract type
   contributes no value (its `null` in `$in` would match a document with no discriminator). A `GetType()` test against a
-  type outside the hierarchy folds to false (EF-202: driver-LINQ answers every row). It tests the root row or either side of a
+  type outside the hierarchy folds to false (EF-202). It tests the root row or either side of a
   join (`pathPrefix`), never an array element.
 - **A cast entity compared with a value** (`(a as Dog) == dog`, `!=`, `Equals`, `dogs.Contains(a as Dog)`, #320) compares the type as well as the key:
-  `DowncastEqualityRewriter` writes it as `a is Dog && a == dog || !(a is Dog) && dog == null` before parameters are extracted, so in every mode, and again
+  `DowncastEqualityRewriter` writes it as `a is Dog && a == dog || !(a is Dog) && dog == null` before parameters are extracted, and again
   after navigation expansion, for query filters and casts from an earlier `Select`, where whether the value is null is a parameter of its own. It leaves alone
   `(a as Dog) == null` (a type test, `TryTranslateDowncastNullCheck`), a comparison of two rows, and `(Dog)a == dog`, for which .NET throws.
   A value of a wider type is read as the cast type first (`animal as Dog`, null for a cat), and the items of a list too, so the value's own type counts.
-  In the driver fallback `v.Animal is Dog` reads the model's discriminators (`VisitTypeBinary`): the driver asks its own registry for a joined row's, which depends on what
-  ran before in the process. So run a test of a reference alone, in a new process.
   - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
     `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
     (`(Dog)a == dog`) is refused, unless the predicate also reads a reference. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
@@ -1323,9 +1237,6 @@ Shapers and projections:
     reads `{ $cond: [<is type>, "$Element", null] }`; navigations and owned data keyed on such an element decline. An `Include` is
     safe, because its fix-up skips rows of other types. Code that resolves a selector to a bare path must check
     `MemberOwnerType.ReadsSiblingElementThroughCast`.
-- **The bridge refuses to strip a join whose inner side is filtered** (`GuardAgainstDiscardedInnerFilter`): the `$lookup` that replaces the join
-  has no place for the filter. A filter carried natively is refused earlier, by `LookupExpression.IsJoinWithNativeOnlyInnerFilter`; this guard
-  covers a filter that could not be carried, such as one on a narrowed reference.
 - **TPH `$lookup` to a derived type must narrow by discriminator** (in `LookupExpression`'s constructor). The kind
   `LookupPipelineKind.DiscriminatorNarrowed` is write-once; native for a reference (`LookupExpression.IsNarrowedReference`, when the type
   test is the join inner's only filter) and for a collection. A collection lookup with only that stage holds the whole navigation, so
@@ -1373,18 +1284,16 @@ Shapers and projections:
     `$not`, then `$slice`), so they need an order. `DefaultIfEmpty` holds its item as `Second`; an array of documents has no default to put there.
   - **A `HasBsonRepresentation` on a collection has no effect on its items**, so `StoredSerialization.HasDefaultKeySerialization` ignores it. A `byte[]` is binary
     data, not an array: its items can't be read, and the refusal says so (`QueryLimitations.ByteArrayItems`). Its `Length` is `$binarySize` (`MongoStringLengthExpression`, #297); `ByteArrayLengthRewriter` makes `Count()`, `LongCount()` and `Any()` a `Length`, also the `Any()` that EF Core makes of `Length > 0`, but not in the pre-filter of a vector search, which is taken out before.
-    The bridge refuses the length in every query that falls back (`QueryLimitations.ByteArrayLength`): the driver's `$size` matches no binary value. A `byte[]` that is stored
-    as a binary vector declines (`ReadsBinaryVector`), because its bytes have a header.
+    A `byte[]` that is stored as a binary vector declines (`ReadsBinaryVector`), because its bytes have a header.
   - **`{ Tags: null }` also matches an array that has a null item** (#302), so a null check of an array whose items can be null gets `$type: "array"` beside it
     (`ArrayEqualityOperators`), for a parameter in each execution (`TryMakeArrayEquality`). Don't use `$expr` for it: no index, no dictionary entries, and
-    `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. The bridge compares a computed
-    value, but only for a stored member (`WholeArrayIsNull`): `Mql.IsMissing` takes nothing else. `list.Contains(x.Tags)` with a null in the
+    `$elemMatch` can't have it. The filter of a vector search has neither `$type` nor `$expr`, so it keeps the plain form. `list.Contains(x.Tags)` with a null in the
     list has the same problem inside `$in` (#510): `ArrayMembershipOperators` keeps the `$in`, for the index, and takes out the arrays that aren't among the other
     values. For a parameter that is decided in each execution (`TryMakeArrayMembership`); `new[] { a, b }` with parameters is an `$or` of equalities.
   - **`{ Nested: [] }` also matches `[[]]`** (#586): where the items can be arrays (`HasArrayItems`), any value can be that of an item, so every comparison
     gets `$not: { $elemMatch: { $eq: value } }` beside it, which is exact because no array holds itself. In a list one value can be an item of another, but not of one
     that is nested as deeply, so `Contains` is an `$or` or `$nor` with a filter for each depth, built in each execution (`TryMakeNestedArrayMembership`). All of this goes by the type
-    that is stored (`StoredTypeOf`), which a converter can make an array. The bridge doesn't do it.
+    that is stored (`StoredTypeOf`), which a converter can make an array.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
@@ -1406,7 +1315,7 @@ Shapers and projections:
       the rows by name in the entity below it, and answers with other values. Joins and `SelectMany` are refused.
     - `GroupBy` groups the documents by the key composed with `s`, and `GroupReader` composes the lambdas that read elements of `g` (`g.Max(r => r.City)`) in the operators over
       the groups. An element selector of `s` in its place gives wrong rows: navigation expansion applies those, so `TranslateGroupBy` ignores one that is still there.
-      What it can't compose is refused in every mode. After a `Concat` of `Select`s, what it composes but the binder declines can still fall back.
+      What it can't compose is refused.
     - `A.Select(s).Concat(B.Select(s))` with the same `s` is `A.Concat(B).Select(s)`, and `Union` has a `DistinctBy(s)` in between. Other selectors, `Intersect`
       and `Except` stay as they are written, and decline: `HoldsAnEntity`, `HasArrayProjectionLeaf`.
     - The elements of two `SelectMany`s over the same owned list are combined while the rows are still unwound documents, all of one form: a `MongoConcatOp` among
@@ -1419,7 +1328,7 @@ Shapers and projections:
       of a joined entity, and paging deferred past the joins.
     - Composing with `s` leaves operators over lists that would be loaded, with their includes. `ReadSimplifier` turns one whose result is a value (`Lines.Count`,
       `Lines.First().Sku`) into one over the stored list. One that gives an item, or something that holds one, keeps its includes, which load what the item owns.
-    - The fallback would return null for the objects, so such a query never falls back, nor does one with a `MongoConcatOp` (`HasDistinctOfOwnedValues`).
+    - A refusal of such a query, or of one with a `MongoConcatOp`, is a `HardDecline` (`HasDistinctOfOwnedValues`).
   - **`Distinct` and the set operators have no order**, so nothing positional composes after them (`MongoArrayExpression.IsOrdered`); a sort restores one.
   - **A set operator compares stored forms**, an embedded object by its mapped members, so both arrays must be stored alike (`AreStoredAlike`). A list from the query is
     serialized with the stored array's item serializer, so translate the stored side first.
@@ -1441,8 +1350,7 @@ Shapers and projections:
   - **An array of an optional reference that isn't there is empty** (`o.Customer.Nums.Count(..)` is 0, `Any` is false), as a collection subquery is
     in relational providers, so `CreateValueProjection` (#244) leaves these nodes alone. An item of it is null, and a non-nullable read of that throws.
   - **A property with an empty element name is not stored** (`IsStored`): the translator declines the synthesized key of an owned element instead of reading
-    a field `""`. The driver-LINQ fallback would do just that, so the fallback gate refuses it
-    (`UnstoredOwnedKeyRefusal`, called by `ThrowIfDriverLinqMisreads`). A `Select` inside a projection reads materialized elements and is left alone.
+    a field `""`. A `Select` inside a projection reads materialized elements and is left alone.
   - **The projection side binds such a leaf whole** (`NativeProjectionBinder.ReadsArrayValue` and the matching arm of
     `MongoProjectionBindingExpressionVisitor.Visit`): the element lambda has no client form over the projected value.
   - The vectorSearch pre-filter language has neither `$elemMatch` nor `$expr`, so `NativeVectorSearchBinder` declines a filter that reads an array value,
@@ -1465,7 +1373,7 @@ Shapers and projections:
     (`MongoExpressionTranslator.Bitwise.cs`). An enum stored by its default serializer is its number, so the casts C# puts around the operands
     are dropped (`IsBitwiseShape`, shared with the projection binder); `HasFlag` is `(value & flag) == flag`, with `flag ?? false` for a
     flag that can be null (a nullable column read through `.Value` too): `null == null` would match, and a separate null check cannot be negated. `uint`/`ulong` and enums of them decline (the server's results are signed), as does `~` of a byte or short enum, whose int result does not fit the enum. A
-    converted enum declines (`AllFieldsDefaultSerialized`), and the bridge then throws an error that names the property.
+    converted enum declines (`AllFieldsDefaultSerialized`), and the refusal names the property.
   - `(field & mask) ==/!= (mask | 0 | part of mask)` renders as `$bitsAllSet`/`$bitsAllClear` (`TryRenderBitTest`), which every supported server
     has, so flag tests must keep that form. `!=` is `$not` of it, never `$bitsAnySet`: null and missing must match (C#'s lifted `!=`). A parameter
     mask is a placeholder for the whole operator document, because a negative mask is written as bit positions and a null one has no form.
@@ -1473,8 +1381,8 @@ Shapers and projections:
 
 ## Testing
 
-- **MQL shape cannot prove a query went native**; use `MongoQueryProvider.NativeOnly` (`MONGODB_EF_QUERY_PROVIDER=NativeOnly`
-  flips every spec and functional context; `MONGODB_EF_NATIVE_ONLY=1` is an alias).
+- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode: no value of `MongoQueryProvider` and none of the environment
+  variables (`MONGODB_EF_QUERY_PROVIDER`, `MONGODB_EF_NATIVE_ONLY`) changes what runs.
 - For result-affecting native shapes, write a `[Theory]` comparing native results to an in-memory LINQ oracle over
   ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`).
 - MQL baselines are regenerated (see SpecificationTests `AGENTS.md`). Tests: `tests/…UnitTests/Query/` (native in

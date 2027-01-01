@@ -36,7 +36,6 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
     // Each query runs with null, with a value, and with null again, so that the cached plan is used for both.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Filters(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, "nullVariableItems");
@@ -151,7 +150,6 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
 #if !EF8
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void ExecuteDelete_deletes_nothing(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, "nullVariableBulk" + mode);
@@ -170,7 +168,6 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_constant(MongoQueryProvider mode)
     {
         using var db = CreateContext(mode, "nullVariableItems");

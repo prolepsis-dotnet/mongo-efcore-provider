@@ -123,40 +123,6 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void DriverLinq_mode_never_uses_native_pipeline()
-    {
-        var (collection, logs) = SeedCustomers(nameof(DriverLinq_mode_never_uses_native_pipeline));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.DriverLinq);
-
-        var results = db.Entities.Where(c => c.Score > 15).OrderBy(c => c.Score).ToList();
-
-        Assert.Equal(["Bob", "Carol", "Dave"], results.Select(c => c.Name).ToArray());
-
-        var mql = Mql(logs);
-        Assert.Contains("aggregate", mql);
-    }
-
-    [Fact]
-    public void Native_mode_falls_back_for_unrepresentable_query()
-    {
-        var (collection, logs) = SeedCustomers(nameof(Native_mode_falls_back_for_unrepresentable_query));
-
-        // A Split(...)[0] with TrimEntries in a filter has no native translation (driver-LINQ has one). There is no fallback log event, so prove the
-        // fallback is real by asserting NativeOnly rejects the same query; otherwise, once the native translator
-        // learns the shape, this test would silently stop exercising the fallback.
-        using (var nativeOnly = CreateContext(collection, [], MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => nativeOnly.Entities
-                .Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.TrimEntries)[0] == "Ca").Select(c => c.Name).ToList());
-        }
-
-        using var db = CreateContext(collection, logs, MongoQueryProvider.Native);
-        var names = db.Entities.Where(c => c.Score > 15 && c.Name.Split('r', StringSplitOptions.TrimEntries)[0] == "Ca").Select(c => c.Name).ToList();
-
-        Assert.Equal(["Carol"], names);
-    }
-
-    [Fact]
     public void NativeOnly_mode_allows_arithmetic_computed_projection()
     {
         var (collection, logs) = SeedCustomers(nameof(NativeOnly_mode_allows_arithmetic_computed_projection));

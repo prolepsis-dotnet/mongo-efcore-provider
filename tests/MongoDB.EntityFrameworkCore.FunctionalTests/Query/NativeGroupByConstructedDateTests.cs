@@ -287,13 +287,13 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Falls_back_for_an_aggregate_or_objects()
+    public void Refuses_to_compare_the_key_with_the_clock()
     {
-        using var db = CreateContext(MongoQueryProvider.Native, nameof(Falls_back_for_an_aggregate_or_objects));
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Refuses_to_compare_the_key_with_the_clock));
         var groups = db.Entities.GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1)).Where(g => g.Key < DateTime.UtcNow);
 
-        Assert.Equal(5, groups.Select(g => g.Key).Count());
-        Assert.Equal(5, groups.Select(g => new { g.Key, N = g.Count() }).ToList().Count);
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => g.Key).Count());
+        Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, N = g.Count() }).ToList());
     }
 
     public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesWithAVariable
@@ -363,18 +363,14 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     public void Does_not_translate_a_date_with_a_variable_and_no_part_of_a_row()
     {
         var (year, month) = (2024, 2);
-        AssertFallsBack("clock", q => q.GroupBy(o => new DateTime(DateTime.UtcNow.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }));
-        AssertFallsBack("clock in a composite key", q => q.GroupBy(o => new { P = new DateTime(DateTime.UtcNow.Year, month, 1), o.Rank }).Select(g => new { g.Key.P, N = g.Count() }));
-        AssertFallsBack("projected variable", q => q.Select(o => new { o.Rank, Year = year }).GroupBy(r => new DateTime(r.Year, 1, 1)).Select(g => new { g.Key, N = g.Count() }));
+        AssertRefused("clock", q => q.GroupBy(o => new DateTime(DateTime.UtcNow.Year, month, 1)).Select(g => new { g.Key, N = g.Count() }));
+        AssertRefused("clock in a composite key", q => q.GroupBy(o => new { P = new DateTime(DateTime.UtcNow.Year, month, 1), o.Rank }).Select(g => new { g.Key.P, N = g.Count() }));
+        AssertRefused("projected variable", q => q.Select(o => new { o.Rank, Year = year }).GroupBy(r => new DateTime(r.Year, 1, 1)).Select(g => new { g.Key, N = g.Count() }));
 
-        void AssertFallsBack(string name, Func<IQueryable<Order>, IEnumerable> query)
+        void AssertRefused(string name, Func<IQueryable<Order>, IEnumerable> query)
         {
-            using (var db = CreateContext(MongoQueryProvider.NativeOnly, name))
-                Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
-
-            using (var db = CreateContext(MongoQueryProvider.Native, name))
-                // Not the keys: the driver takes the date for a local time.
-                Assert.Equal(Rows(query(Orders.AsQueryable())).Count, Rows(query(db.Entities)).Count);
+            using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+            Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
         }
     }
 

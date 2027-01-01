@@ -428,7 +428,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
     };
 
     // The driver can translate these only if the rows have no members, so they are compiled again as they were written.
-    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> TranslatedByDriver = new()
+    private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> RefusedWithMembers = new()
     {
         ["Max"] = q => Places(q).Select(r => r.Year).Max(),
         ["Min"] = q => Places(q).Select(r => r.Year).Min(),
@@ -449,19 +449,14 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["member, Join"] = q => Places(q).Select(r => r.Year).Join(q, y => y, o => o.Id, (y, o) => new { y, o.City }).ToList()
     };
 
-    public static TheoryData<string> TranslatedByDriverNames => new(TranslatedByDriver.Keys);
+    public static TheoryData<string> RefusedWithMembersNames => new(RefusedWithMembers.Keys);
 
     [Theory]
-    [MemberData(nameof(TranslatedByDriverNames))]
-    public void What_the_driver_translates_only_without_the_members_works_by_default(string name)
+    [MemberData(nameof(RefusedWithMembersNames))]
+    public void Refuses_what_is_not_translated_after_a_set_operation(string name)
     {
-        using (var native = fixture.CreateContext())
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => TranslatedByDriver[name](native.Orders.AsNoTracking()));
-        }
-
-        using var db = fixture.CreateContext(MongoQueryProvider.Native);
-        Assert.Equal(Text(TranslatedByDriver[name](Fixture.Orders().AsQueryable())), Text(TranslatedByDriver[name](db.Orders.AsNoTracking())));
+        using var db = fixture.CreateContext();
+        Assert.Throws<NativeTranslationNotSupportedException>(() => RefusedWithMembers[name](db.Orders.AsNoTracking()));
     }
 
     public static TheoryData<string> TranslatedNames => new(Translated.Keys);

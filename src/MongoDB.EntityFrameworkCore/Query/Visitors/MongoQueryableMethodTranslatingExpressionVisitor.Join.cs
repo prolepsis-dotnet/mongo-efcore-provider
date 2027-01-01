@@ -76,8 +76,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var query = (MongoQueryExpression)outer.QueryExpression;
         var innerQuery = (MongoQueryExpression)inner.QueryExpression;
         var select = query.Select;
-        if (((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider == Infrastructure.MongoQueryProvider.DriverLinq
-            || select is not { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null }
+        if (select is not { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null }
             || query.Joins.Count > 0
             || inner.ShaperExpression is not StructuralTypeShaperExpression { StructuralType: IEntityType innerType }
             || innerQuery.Select is { IsBareCollectionScan: false, IsOrderOnlyCollectionScan: false, IsFilterOnlyCollectionScan: false }

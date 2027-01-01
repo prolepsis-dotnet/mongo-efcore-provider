@@ -16,7 +16,6 @@
 using System;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query;
@@ -42,15 +41,8 @@ internal static class QueryRefusal
         => $"The row count of '{operatorName}' can't be translated.";
 
     /// <summary>The exception for <paramref name="query"/>, which has no native translation and so no result.</summary>
-    public static NativeTranslationNotSupportedException Create(
-        Expression? query, string reason, MongoQueryProvider mode, Exception? innerException = null)
-        => Explicit(
-            query,
-            $"{reason} The query is not natively representable"
-            + (mode == MongoQueryProvider.NativeOnly
-                ? " and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback."
-                : "."),
-            innerException);
+    public static NativeTranslationNotSupportedException Create(Expression? query, string reason, Exception? innerException = null)
+        => Explicit(query, reason, innerException);
 
     /// <summary>The same, for a refusal whose <paramref name="details"/> say everything by themselves.</summary>
     public static NativeTranslationNotSupportedException Explicit(Expression? query, string details, Exception? innerException = null)

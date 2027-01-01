@@ -439,9 +439,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         await using var db = CreateContext(SeedOrders(), MongoQueryProvider.NativeOnly, nameof(Row_Contains_that_cannot_run_natively_is_refused));
 
-        var exception = Assert.ThrowsAny<NotSupportedException>(
+        Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Select(o => new { o.Country }).Distinct().OrderBy(x => x.Country).Take(9).Distinct().Contains(new { Country = "US" }));
-        Assert.Contains("'Contains' can't be translated", exception.Message);
     }
 
     [Fact]

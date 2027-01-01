@@ -391,7 +391,6 @@ public class OwnedEntityKeyTests(TemporaryDatabaseFixture database)
     // An entity takes the value from its owner. A query that reads only the property has no owner at hand.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Can_project_a_foreign_key_property_of_an_owned_entity(MongoQueryProvider queryProvider)
     {
         var collection = database.NewCollection<Order>(values: queryProvider);
@@ -423,7 +422,6 @@ public class OwnedEntityKeyTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Distinct_foreign_key_property_is_null_for_an_owner_without_the_owned_entity(MongoQueryProvider queryProvider)
     {
         var collection = database.NewCollection<Trip>(values: queryProvider);
