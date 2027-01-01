@@ -1169,6 +1169,7 @@ db.SaveChanges(); // also stored ShippingAddress: null and Lines: []
 - The included entity type has an owned type, the `Include` is followed by a `ThenInclude`, or the included type has an auto-included reference. A `Where`, `OrderBy`, `Skip` or `Take` in the `Include` was ignored, and so was a `HasQueryFilter` on the included type.
 - On EF Core 8 and 9, a `Where` in the `Include`, or a `HasQueryFilter`, uses a captured variable or a member of the context, for example `HasQueryFilter(o => o.Year == CurrentYear)`. The filter was ignored.
 - A `Where` in the `Include`, or a `HasQueryFilter` on the included type, reads a navigation, for example `HasQueryFilter(o => o.Customer.IsActive)`. The filter was ignored.
+- A `Where` in the `Include` reads the entity that has the collection, for example `Include(c => c.Orders.Where(o => o.Total > c.Limit))`. The whole `Where` was ignored, also its other conditions. It throws now, as it does in EF Core with SQLite.
 - `Skip` or `Take` uses a captured variable. The paging was ignored.
 - The target of a reference `ThenInclude` has a `HasQueryFilter`. That filter was ignored.
 

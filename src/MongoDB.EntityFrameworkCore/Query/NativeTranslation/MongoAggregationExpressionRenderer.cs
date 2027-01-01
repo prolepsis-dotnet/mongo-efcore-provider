@@ -1422,7 +1422,12 @@ internal static partial class MongoAggregationExpressionRenderer
     private static bool RemovesMissing(MongoExpression node)
         => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };
 
-    private static bool IsUnderParent(MongoExpression node, IReadOnlyList<string> presentDocuments)
+    /// <summary>
+    /// Whether <paramref name="node"/> is a member of a document that a row can be without: a referenced or an owned one. Such a member is MISSING in ordinary
+    /// data. <paramref name="presentDocuments"/> are the paths of the documents that every row has. Not for a conditional or <c>??</c> that hands one on:
+    /// read as a non-nullable type, a missing value there is the default and a null throws, and the node doesn't tell the type.
+    /// </summary>
+    internal static bool IsUnderParent(MongoExpression node, IReadOnlyList<string> presentDocuments)
         => node is MongoFieldExpression { ElementName: var name, Property: var property }
            && name.LastIndexOf('.') is >= 0 and var end
            // A document of another type doesn't have the property of a derived one.
