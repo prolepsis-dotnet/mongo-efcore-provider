@@ -22,7 +22,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
-using static MongoDB.Whippet.Linq.DateTimeExtensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -924,13 +923,16 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Refuses_a_method_of_the_driver()
+    public void Refuses_a_method_that_only_the_server_could_run()
     {
         using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Whippet.Linq.DateTimeUnit.Month)).ToList());
+            () => db.Owners.SelectMany(o => o.Items).Select(i => OnlyOnTheServer(i.When)).ToList());
     }
+
+    private static DateTime OnlyOnTheServer(DateTime value)
+        => throw new InvalidOperationException("Called on the client.");
 
     [Fact]
     public void Refuses_a_group_that_would_read_a_missing_document()

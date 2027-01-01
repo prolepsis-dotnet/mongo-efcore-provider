@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Whippet;
-using MongoDB.Whippet.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -381,16 +380,17 @@ public class CompiledQueryParameterMemberTests(TemporaryDatabaseFixture database
     [Fact]
     public void Method_that_only_the_server_can_run_is_not_called()
     {
-        // EF.Functions and the driver's own methods throw when they are called. These two have no native translation, and must be refused for
-        // that reason.
+        // EF.Functions and OnlyOnTheServer throw when they are called. These two have no native translation, and must be refused for that reason.
         using var db = Seed();
         var like = EF.CompileQuery((ShopContext c, Filter f) => c.Customers.Where(x => EF.Functions.Like(f.Name!, "a%")));
         Assert.Throws<NativeTranslationNotSupportedException>(() => like(db, new Filter { Name = "ann" }).ToList());
 
-        var truncated = EF.CompileQuery(
-            (ShopContext c, DateTime d) => c.Customers.Where(x => x.Address.Since > d.Truncate(DateTimeUnit.Year)));
-        Assert.Throws<NativeTranslationNotSupportedException>(() => truncated(db, Day).ToList());
+        var onlyOnTheServer = EF.CompileQuery((ShopContext c, DateTime d) => c.Customers.Where(x => x.Address.Since > OnlyOnTheServer(d)));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => onlyOnTheServer(db, Day).ToList());
     }
+
+    private static DateTime OnlyOnTheServer(DateTime value)
+        => throw new InvalidOperationException("Called on the client.");
 
     [Fact]
     public void Converted_member()

@@ -41,7 +41,6 @@ public class DerivedDbSetScopingTests(TemporaryDatabaseFixture database)
             action();
         }
         catch (Exception e) when (e is InvalidOperationException or ArgumentException or NotSupportedException
-                                      or MongoDB.Whippet.Linq.ExpressionNotSupportedException
                                       or MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException)
         {
         }
