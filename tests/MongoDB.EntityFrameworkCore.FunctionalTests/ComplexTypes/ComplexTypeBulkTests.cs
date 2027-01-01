@@ -119,7 +119,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<BCustomer> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<BCustomer> Context(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
             => SingleEntityDbContext.Create(Collection, Configure, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
@@ -325,7 +325,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         raw.InsertOne(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } });
         using (var db = SingleEntityDbContext.Create(collection,
                    mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null),
-                   optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.Native)))
+                   optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly)))
         {
             var exception = Assert.ThrowsAny<InvalidOperationException>(
                 () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
@@ -603,13 +603,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal(["a"], query.Entities.AsNoTracking().Where(c => c.Billing == other).Select(c => c.Name).ToList());
 
         // The bulk operation selects the same row.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var native = Seed();
-            using var db = native.Context(mode);
-            Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
-            Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
-        }
+        var native = Seed();
+        using var db = native.Context(MongoQueryProvider.NativeOnly);
+        Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
+        Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
     }
 
     [Fact]
@@ -743,7 +740,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<OHolder> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<OHolder> Context(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
             => SingleEntityDbContext.Create(collection, mb => mb.Entity<OHolder>().ComplexProperty(h => h.Opt), null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));

@@ -74,8 +74,6 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
         public string Breed { get; set; } = "";
     }
 
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     [Fact]
     public void Select_leaf_beside_the_whole_array_reads_through_the_owned_serializer()
         => NativeModeAssert.NativeAndExpected(
@@ -213,40 +211,34 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Tracked_owner_beside_scalar_select_reads_stored_values()
     {
         var collection = Seed();
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateWithUnsavedChange(collection, mode);
-            var tracked = db.Entities.Local.Single(e => e.Id == 1);
+        using var db = CreateWithUnsavedChange(collection, MongoQueryProvider.NativeOnly);
+        var tracked = db.Entities.Local.Single(e => e.Id == 1);
 
-            var row = db.Entities.Where(e => e.Id == 1)
-                .Select(e => new { r = e, Ws = e.Kids.Select(k => k.W).ToList() }).Single();
+        var row = db.Entities.Where(e => e.Id == 1)
+            .Select(e => new { r = e, Ws = e.Kids.Select(k => k.W).ToList() }).Single();
 
-            Assert.Equal([1, 2], row.Ws);
-            Assert.Same(tracked, row.r);
-            Assert.Equal(99, row.r.Kids[1].W);
+        Assert.Equal([1, 2], row.Ws);
+        Assert.Same(tracked, row.r);
+        Assert.Equal(99, row.r.Kids[1].W);
 
-            // R6: an owned entity is tracked only with its tracked owner, which holds it.
-            var owners = db.ChangeTracker.Entries<Owner>().Select(o => o.Entity).ToList();
-            var kids = db.ChangeTracker.Entries<Kid>().ToList();
-            Assert.Equal(2, kids.Count);
-            Assert.All(kids, kid => Assert.Contains(owners, owner => owner.Kids.Contains(kid.Entity)));
-        }
+        // R6: an owned entity is tracked only with its tracked owner, which holds it.
+        var owners = db.ChangeTracker.Entries<Owner>().Select(o => o.Entity).ToList();
+        var kids = db.ChangeTracker.Entries<Kid>().ToList();
+        Assert.Equal(2, kids.Count);
+        Assert.All(kids, kid => Assert.Contains(owners, owner => owner.Kids.Contains(kid.Entity)));
     }
 
     [Fact]
     public void Owner_after_scalar_select_reads_stored_values()
     {
         var collection = Seed();
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateWithUnsavedChange(collection, mode);
+        using var db = CreateWithUnsavedChange(collection, MongoQueryProvider.NativeOnly);
 
-            var row = db.Entities.Where(e => e.Id == 1)
-                .Select(e => new { Ws = e.Kids.Select(k => k.W).ToList(), r = e }).Single();
+        var row = db.Entities.Where(e => e.Id == 1)
+            .Select(e => new { Ws = e.Kids.Select(k => k.W).ToList(), r = e }).Single();
 
-            Assert.Equal([1, 2], row.Ws);
-            Assert.Equal(99, row.r.Kids[1].W);
-        }
+        Assert.Equal([1, 2], row.Ws);
+        Assert.Equal(99, row.r.Kids[1].W);
     }
 
     [Fact]
@@ -270,16 +262,13 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
         var collection = Seed();
         // Not native: EF drops the identity Select, leaving `ToList(AsQueryable(EF.Property(e, "Kids")))`, which no projection leaf arm
         // matches (neither the bare owned collection nor the element Select), so the provider's mixed shaper serves it.
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateWithUnsavedChange(collection, mode);
+        using var db = CreateWithUnsavedChange(collection, MongoQueryProvider.NativeOnly);
 
-            var row = db.Entities.Where(e => e.Id == 1)
-                .Select(e => new { r = e, Ks = e.Kids.Select(k => k).ToList() }).Single();
+        var row = db.Entities.Where(e => e.Id == 1)
+            .Select(e => new { r = e, Ks = e.Kids.Select(k => k).ToList() }).Single();
 
-            Assert.Equal(99, row.Ks[1].W);
-            Assert.Same(row.r.Kids[1], row.Ks[1]);
-        }
+        Assert.Equal(99, row.Ks[1].W);
+        Assert.Same(row.r.Kids[1], row.Ks[1]);
     }
 
     public static TheoryData<QueryTrackingBehavior> TrackingBehaviors
@@ -381,14 +370,11 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Missing_read_scalar_throws()
     {
         var collection = SeedWithElementMissingW();
-        foreach (var mode in AllModes)
-        {
-            using var db = Create(collection, mode);
-            var exception = Assert.ThrowsAny<Exception>(
-                () => db.Entities.Where(e => e.Id == 3)
-                    .Select(e => new { e.Name, Ws = e.Kids.Select(k => k.W).ToList() }).Single());
-            Assert.Contains("'W'", exception.Message);
-        }
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        var exception = Assert.ThrowsAny<Exception>(
+            () => db.Entities.Where(e => e.Id == 3)
+                .Select(e => new { e.Name, Ws = e.Kids.Select(k => k.W).ToList() }).Single());
+        Assert.Contains("'W'", exception.Message);
     }
 
     [Fact]
@@ -424,36 +410,30 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public async Task Async_reads_stored_values()
     {
         var collection = Seed();
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateWithUnsavedChange(collection, mode);
-            var before = db.ChangeTracker.Entries().Count();
+        using var db = CreateWithUnsavedChange(collection, MongoQueryProvider.NativeOnly);
+        var before = db.ChangeTracker.Entries().Count();
 
-            var row = await db.Entities.Where(e => e.Id == 1)
-                .Select(e => new { e.Name, Ws = e.Kids.Select(k => k.W).ToList() }).SingleAsync(TestContext.Current.CancellationToken);
+        var row = await db.Entities.Where(e => e.Id == 1)
+            .Select(e => new { e.Name, Ws = e.Kids.Select(k => k.W).ToList() }).SingleAsync(TestContext.Current.CancellationToken);
 
-            Assert.Equal([1, 2], row.Ws);
-            Assert.Equal(before, db.ChangeTracker.Entries().Count());
-        }
+        Assert.Equal([1, 2], row.Ws);
+        Assert.Equal(before, db.ChangeTracker.Entries().Count());
     }
 
     [Fact]
     public void Hierarchy_owner_reads_stored_values()
     {
         var collection = SeedAnimals();
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateAnimals(collection, mode);
-            var dog = db.Entities.Single(a => a.Id == 1);
-            dog.Kids[1].W = 99;
-            var before = db.ChangeTracker.Entries().Count();
+        using var db = CreateAnimals(collection, MongoQueryProvider.NativeOnly);
+        var dog = db.Entities.Single(a => a.Id == 1);
+        dog.Kids[1].W = 99;
+        var before = db.ChangeTracker.Entries().Count();
 
-            var row = db.Entities.Where(a => a.Id == 1)
-                .Select(a => new { a.Name, Ws = a.Kids.Select(k => k.W).ToList() }).Single();
+        var row = db.Entities.Where(a => a.Id == 1)
+            .Select(a => new { a.Name, Ws = a.Kids.Select(k => k.W).ToList() }).Single();
 
-            Assert.Equal([1, 2], row.Ws);
-            Assert.Equal(before, db.ChangeTracker.Entries().Count());
-        }
+        Assert.Equal([1, 2], row.Ws);
+        Assert.Equal(before, db.ChangeTracker.Entries().Count());
     }
 
     /// <summary>
@@ -465,13 +445,12 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     /// owned entities (untracked: EF refuses an owned entity without its owner under tracking).
     /// </summary>
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking)]
-    [InlineData(MongoQueryProvider.Native, QueryTrackingBehavior.TrackAll)]
-    public void Captured_variable_in_selector_reads_per_execution(MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    public void Captured_variable_in_selector_reads_per_execution(QueryTrackingBehavior tracking)
     {
         var collection = Seed();
-        using var db = CreateWithUnsavedChange(collection, mode);
+        using var db = CreateWithUnsavedChange(collection, MongoQueryProvider.NativeOnly);
         var query = db.Entities.AsTracking(tracking).Where(e => e.Id == 1);
 
         List<int> Fused(int offset)

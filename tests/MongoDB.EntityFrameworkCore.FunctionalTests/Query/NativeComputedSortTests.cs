@@ -344,7 +344,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Field_sort_emits_no_set()
     {
         var collection = Seed(nameof(Field_sort_emits_no_set));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.Native, out var spy);
+        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy);
 
         _ = db.Entities.AsNoTracking().OrderBy(x => x.A).ToList();
 
@@ -368,9 +368,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var collection = Seed(nameof(Parameterized_where_leg));
 
         // A captured local in StartsWith is natively representable (placeholder sentinel resolved at Build
-        // time), so this goes fully native under default Native mode.
+        // time), so this goes fully native.
         var prefix = "p";
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix))
@@ -444,7 +444,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
         // Seeded via SaveChanges: the owned collection's shadow owner-key element is written by the provider's
         // serializer, which a raw driver InsertMany bypasses.
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.Native, PostOwnerModel))
+        using (var seedDb = CreateContext(collection, MongoQueryProvider.NativeOnly, PostOwnerModel))
         {
             seedDb.Entities.AddRange(
                 new PostOwner { Label = "pB", Posts = [new PostItem { PostId = 1 }, new PostItem { PostId = 2 }] },
@@ -469,7 +469,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Parameterized_where_leg_for_computed_sort_then_projection));
         var prefix = "p";
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var result = db.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix))
@@ -551,7 +551,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         //
         // Seeded via SaveChanges (like case 17) so the provider's serializer writes the owner key and string
         // representation.
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.Native, CodeOwnerModel))
+        using (var seedDb = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel))
         {
             seedDb.Entities.AddRange(
                 new CodeOwner
@@ -577,15 +577,12 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             .SelectMany(d => d["Posts"].AsBsonArray.Select(p => p["Code"])).ToList();
         Assert.All(storedCodes, c => Assert.Equal(BsonType.String, c.BsonType));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, CodeOwnerModel);
-            Assert.Equal(["cB", "cC", "cA"], db.Entities.AsNoTracking()
-                .OrderBy(x => x.Posts.Count(p => p.Code > 5))
-                .Select(x => x.Label).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel);
+        Assert.Equal(["cB", "cC", "cA"], db.Entities.AsNoTracking()
+            .OrderBy(x => x.Posts.Count(p => p.Code > 5))
+            .Select(x => x.Label).ToList());
 
-        using (var oracleDb = CreateContext(collection, MongoQueryProvider.Native, CodeOwnerModel))
+        using (var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel))
         {
             var inMemory = oracleDb.Entities.AsNoTracking().ToList()
                 .OrderBy(x => x.Posts.Count(p => p.Code > 5))
@@ -699,7 +696,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         }
 
         // The C# answer, which an order over the stored form would contradict.
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native, ConvertedFlagModel);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagModel);
         Assert.Equal(
             ["p2", "p3", "p1", "p4"],
             oracleDb.Entities.AsNoTracking().ToList().OrderBy(x => !x.Flag).ThenBy(x => x.Label).Select(x => x.Label));

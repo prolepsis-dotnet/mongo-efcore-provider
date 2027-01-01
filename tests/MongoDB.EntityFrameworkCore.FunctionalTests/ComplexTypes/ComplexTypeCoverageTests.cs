@@ -31,8 +31,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     private static SingleEntityDbContext<TEntity> Context<TEntity>(
         TestCollection<TEntity> collection,
         MongoQueryProvider mode,
@@ -92,11 +90,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal("Oslo", stored["Address"]["City"].AsString);
         Assert.Equal(2, stored["Address"]["Floor"].AsInt32);
 
-        foreach (var mode in AllModes)
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, mode, ConfigureFieldHolder, tracking);
+                using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureFieldHolder, tracking);
                 var entity = db.Entities.Single();
                 Assert.Equal("Oslo", entity.Address.City);
                 Assert.Equal(
@@ -165,11 +162,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         Assert.Empty(raw["fido"]["Toys"].AsBsonArray);
         Assert.False(raw["tom"].Contains("Toys"));
 
-        foreach (var mode in AllModes)
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, mode, ConfigurePets, tracking);
+                using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePets, tracking);
                 var all = db.Entities.OrderBy(p => p.Name).ToList();
                 Assert.Equal(["fido", "rex", "tom"], all.Select(p => p.Name));
                 var rex = Assert.IsType<Dog>(all[1]);
@@ -316,9 +312,8 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(1.5, Pin()["Lat"].AsDouble);
         Assert.Equal(2.5, Pin()["Lon"].AsDouble);
 
-        foreach (var mode in AllModes)
         {
-            using var db = Context(collection, mode, ConfigurePinHolder, QueryTrackingBehavior.NoTracking);
+            using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder, QueryTrackingBehavior.NoTracking);
             Assert.Equal("1.5,2.5", Format(db.Entities.Single().Pin));
             Assert.Equal(["1.5,2.5"], db.Entities.Select(h => h.Pin).ToList().Select(Format).ToList());
             Assert.Equal([1.5], db.Entities.Select(h => h.Pin!.Value.Lat).ToList());
@@ -332,9 +327,8 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
 
         Assert.True(Pin().IsBsonNull);
 
-        foreach (var mode in AllModes)
         {
-            using var db = Context(collection, mode, ConfigurePinHolder, QueryTrackingBehavior.NoTracking);
+            using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigurePinHolder, QueryTrackingBehavior.NoTracking);
             Assert.Null(db.Entities.Single().Pin);
             Assert.Equal(["<null>"], db.Entities.Select(h => h.Pin).ToList().Select(Format).ToList());
             Assert.Equal(["p"], db.Entities.Where(h => h.Pin == null).Select(h => h.Name).ToList());
@@ -392,14 +386,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
         }
 
         // #40: translated natively ($in over the array coalesced to empty).
-        foreach (var mode in AllModes)
-        {
-            Assert.Equal(["has"], Run(mode));
-        }
+        Assert.Equal(["has"], Run(MongoQueryProvider.NativeOnly));
 
         // A null element reads its members as missing; a missing array reads as empty.
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "nullelem" }, { "Many", new BsonArray { BsonNull.Value } } });
-        Assert.Equal(["has"], Run(MongoQueryProvider.Native));
         Assert.Equal(["has"], Run(MongoQueryProvider.NativeOnly));
     }
 
@@ -446,17 +436,14 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
 
         Raw(collection).InsertMany([Doc("shown-big", "Oslo", 1, 5), Doc("shown-small", "Oslo", 1), Doc("hidden-big", "Hidden", 9)]);
 
-        foreach (var mode in AllModes)
-        {
-            using var db = Context(collection, mode, ConfigureFilteredOrder, QueryTrackingBehavior.NoTracking);
-            Assert.Equal(["shown-big", "shown-small"], db.Entities.OrderBy(o => o.Name).Select(o => o.Name).ToList());
-            Assert.Equal(["shown-big"], db.Entities.Where(o => o.Lines.Any(l => l.Qty > 2)).Select(o => o.Name).ToList());
+        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureFilteredOrder, QueryTrackingBehavior.NoTracking);
+        Assert.Equal(["shown-big", "shown-small"], db.Entities.OrderBy(o => o.Name).Select(o => o.Name).ToList());
+        Assert.Equal(["shown-big"], db.Entities.Where(o => o.Lines.Any(l => l.Qty > 2)).Select(o => o.Name).ToList());
 
-            using var unfiltered = Context(collection, mode, ConfigureFilteredOrder, QueryTrackingBehavior.NoTracking);
-            Assert.Equal(
-                ["hidden-big", "shown-big"],
-                unfiltered.Entities.IgnoreQueryFilters().Where(o => o.Lines.Any(l => l.Qty > 2)).OrderBy(o => o.Name).Select(o => o.Name).ToList());
-        }
+        using var unfiltered = Context(collection, MongoQueryProvider.NativeOnly, ConfigureFilteredOrder, QueryTrackingBehavior.NoTracking);
+        Assert.Equal(
+            ["hidden-big", "shown-big"],
+            unfiltered.Entities.IgnoreQueryFilters().Where(o => o.Lines.Any(l => l.Qty > 2)).OrderBy(o => o.Name).Select(o => o.Name).ToList());
     }
 #endif
 }

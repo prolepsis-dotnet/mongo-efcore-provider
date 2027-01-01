@@ -41,16 +41,15 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
         ["no Distinct"] = (o, _) => o.Where(x => x.Customer.Name == "a"),
     };
 
-    public static TheoryData<string, bool, MongoQueryProvider> Cases
+    public static TheoryData<string, bool> Cases
     {
         get
         {
-            var cases = new TheoryData<string, bool, MongoQueryProvider>();
+            var cases = new TheoryData<string, bool>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, false, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, true, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, false, MongoQueryProvider.Native);
+                cases.Add(shape, false);
+                cases.Add(shape, true);
             }
 
             return cases;
@@ -58,7 +57,7 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void The_rows_are_those_of_the_query_over_objects(string shape, bool tracked, MongoQueryProvider provider)
+    public void The_rows_are_those_of_the_query_over_objects(string shape, bool tracked)
     {
         var name = Guid.NewGuid().ToString("N");
         Region region = new() { Id = 1, Name = "r" };
@@ -69,13 +68,13 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
             new() { Id = 1, Total = 1, Customer = a, CustomerId = 1, Store = store }, new() { Id = 2, Total = 2, Customer = a, CustomerId = 1, Store = store },
             new() { Id = 3, Total = 3, Customer = b, CustomerId = 2, Store = store }, new() { Id = 4, Total = 1, Customer = a, CustomerId = 1, Store = store }
         ];
-        using (var seed = new Db(database, name, provider))
+        using (var seed = new Db(database, name, MongoQueryProvider.NativeOnly))
         {
             seed.AddRange(orders);
             seed.SaveChanges();
         }
 
-        using var db = new Db(database, name, provider);
+        using var db = new Db(database, name, MongoQueryProvider.NativeOnly);
         db.ChangeTracker.QueryTrackingBehavior = tracked ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
         var actual = Shapes[shape](db.Orders, db.Customers).ToList();

@@ -141,9 +141,8 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         // Over the ragged rows a non-nullable target can't hold null, so the query must throw rather than
         // silently return 0: the read goes through the `Score` property's binding and a narrowing Convert (.NET's
         // "Nullable object must have a value").
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
             var ex = Assert.Throws<InvalidOperationException>(() =>
                 db.Entities.AsNoTracking().OrderBy(x => x.Title)
                     .Select(x => new {x.Title, V = x.Score!.Value}).ToList());
@@ -325,15 +324,12 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         // `(int?)x.Score.Value` is a Convert that TranslateOperand unwraps to a bare MongoFieldExpression, which
         // NativeProjectionBinder's cast gate admits when the original leaf was a Convert. It's the same field
         // access as the un-cast leaf, and Score has default serialization, so there's no read-side hazard.
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(
-                ["r1_ten=10", "r2_null=<null>", "r3_missing=<null>", "r4_three=3"],
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, V = (int?)x.Score!.Value})
-                    .ToList().Select(a => $"{a.Title}={(a.V.HasValue ? a.V.Value.ToString() : "<null>")}").ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(
+            ["r1_ten=10", "r2_null=<null>", "r3_missing=<null>", "r4_three=3"],
+            db.Entities.AsNoTracking().OrderBy(x => x.Title)
+                .Select(x => new {x.Title, V = (int?)x.Score!.Value})
+                .ToList().Select(a => $"{a.Title}={(a.V.HasValue ? a.V.Value.ToString() : "<null>")}").ToList());
     }
 
     [Fact]
@@ -343,13 +339,10 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         // HasValue is only handled in predicate position (TranslateNode), so as a projection leaf the client evaluates it.
         // A missing element answers False, as in C#.
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(["r1_ten=True", "r2_null=False", "r3_missing=False", "r4_three=True"],
-                db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new {x.Title, H = x.Score.HasValue})
-                    .ToList().Select(a => $"{a.Title}={a.H}"));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(["r1_ten=True", "r2_null=False", "r3_missing=False", "r4_three=True"],
+            db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new {x.Title, H = x.Score.HasValue})
+                .ToList().Select(a => $"{a.Title}={a.H}"));
     }
 
     /// <summary>
@@ -391,12 +384,9 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_null_or_missing_operand_throws) + shape);
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape));
+        NullableValueMessage.AssertIs(ex.Message);
 
         static List<int> Run(SingleEntityDbContext<Item> db, string shape)
         {
@@ -417,14 +407,11 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_inside_a_construction_over_null_operand_throws));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, V = x.Score!.Value + 1}).ToList());
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Entities.AsNoTracking().OrderBy(x => x.Title)
+                .Select(x => new {x.Title, V = x.Score!.Value + 1}).ToList());
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     [Fact]
@@ -432,13 +419,10 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_a_proven_or_coalesced_operand_is_unchanged));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
-            var q = db.Entities.AsNoTracking().OrderBy(x => x.Title);
-            Assert.Equal([11, 1, 1, 4], q.Select(x => (x.Score ?? 0) + 1).ToList());
-            Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var q = db.Entities.AsNoTracking().OrderBy(x => x.Title);
+        Assert.Equal([11, 1, 1, 4], q.Select(x => (x.Score ?? 0) + 1).ToList());
+        Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
 
         // The test proves Score non-null in the true branch, so the leaf stays a plain read.
         NativeModeAssert.NativeAndExpected(
@@ -467,13 +451,10 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
                     .Select(x => x.Score!.Value + 1).Distinct().AsEnumerable().Order().ToList();
             }));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Entities.AsNoTracking().Select(x => x.Score!.Value + 1).Distinct().ToList());
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Entities.AsNoTracking().Select(x => x.Score!.Value + 1).Distinct().ToList());
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     // A bare `.Value` leaf is read through the property's binding, which handles the null itself; it is not flagged, so

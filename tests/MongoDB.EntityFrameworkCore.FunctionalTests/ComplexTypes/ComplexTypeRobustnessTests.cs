@@ -33,8 +33,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     private TestCollection<T> Collection<T>([CallerMemberName] string name = "")
         => database.NewCollection<T>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
 
@@ -447,16 +445,13 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
     // Each read is run so that NativeOnly ToList takes the one-pass streaming materializer (the entity is streaming
     // eligible) and First takes the native DOM shaper.
-    private static IEnumerable<(string Read, MongoQueryProvider Mode, Func<TestCollection<MRoot>, List<string>> Run)> MalformedReads()
+    private static IEnumerable<(string Read, Func<TestCollection<MRoot>, List<string>> Run)> MalformedReads()
     {
-        foreach (var mode in AllModes)
-        {
-            yield return ("ToList", mode, c => Query(c, ConfigureMalformed, mode, q => q.OrderBy(r => r.Name).ToList().Select(FmtM)));
-            yield return ("Tracked", mode, c => Query(c, ConfigureMalformed, mode, q => q.OrderBy(r => r.Name).ToList().Select(FmtM), QueryTrackingBehavior.TrackAll));
-            yield return ("First", mode, c => Query(c, ConfigureMalformed, mode, q => new[] { FmtM(q.OrderBy(r => r.Name).First()) }));
-            yield return ("Value", mode, c => Query(c, ConfigureMalformed, mode, q => q.OrderBy(r => r.Name).Select(r => r.Value).ToList()
-                .Select(v => $"{v.City}|{v.Note ?? "-"}|{v.Floor}|{v.Geo.Lat}|{v.Geo.Alt?.ToString() ?? "-"}")));
-        }
+        yield return ("ToList", c => Query(c, ConfigureMalformed, MongoQueryProvider.NativeOnly, q => q.OrderBy(r => r.Name).ToList().Select(FmtM)));
+        yield return ("Tracked", c => Query(c, ConfigureMalformed, MongoQueryProvider.NativeOnly, q => q.OrderBy(r => r.Name).ToList().Select(FmtM), QueryTrackingBehavior.TrackAll));
+        yield return ("First", c => Query(c, ConfigureMalformed, MongoQueryProvider.NativeOnly, q => new[] { FmtM(q.OrderBy(r => r.Name).First()) }));
+        yield return ("Value", c => Query(c, ConfigureMalformed, MongoQueryProvider.NativeOnly, q => q.OrderBy(r => r.Name).Select(r => r.Value).ToList()
+            .Select(v => $"{v.City}|{v.Note ?? "-"}|{v.Floor}|{v.Geo.Lat}|{v.Geo.Alt?.ToString() ?? "-"}")));
     }
 
     private TestCollection<MRoot> SeedRaw(string name, params BsonDocument[] documents)
@@ -482,10 +477,10 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
                 { "extraRoot", 1 }, { "Name", "a" }, { "_id", ObjectId.GenerateNewId() }
             });
 
-        foreach (var (read, mode, run) in MalformedReads())
+        foreach (var (read, run) in MalformedReads())
         {
             var expected = read == "Value" ? "Oslo|-|4|1.25|9.5" : "a|Oslo|-|4|1.25|9.5";
-            Assert.True(run(collection).SequenceEqual([expected]), $"{read} [{mode}]");
+            Assert.True(run(collection).SequenceEqual([expected]), $"{read}");
         }
 
         NativeModeAssert.NativeAndExpected(
@@ -507,9 +502,9 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
         // Every materializer (one-pass, native DOM, whole-value projection) refuses the document (the BsonDocument reader
         // rejects the duplicate), never reading the first or last one silently.
-        var outcomes = MalformedReads().Select(r => $"{r.Read}[{r.Mode}]={Outcome(() => r.Run(collection))}").ToList();
+        var outcomes = MalformedReads().Select(r => $"{r.Read}={Outcome(() => r.Run(collection))}").ToList();
         Assert.Equal(
-            string.Join("\n", MalformedReads().Select(r => $"{r.Read}[{r.Mode}]=InvalidOperationException: Duplicate element name 'City'.")),
+            string.Join("\n", MalformedReads().Select(r => $"{r.Read}=InvalidOperationException: Duplicate element name 'City'.")),
             string.Join("\n", outcomes));
 
         // Contrast (pre-existing, not complex-specific; characterization only): a duplicate ROOT scalar is read
@@ -523,14 +518,13 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         Raw(scalars).InsertOne(root);
         Assert.Equal(
         [
-            "ToList[NativeOnly]=2", "First[NativeOnly]=2", "Proj[NativeOnly]=1",
-            "ToList[Native]=2", "First[Native]=2", "Proj[Native]=1"
-        ], AllModes.SelectMany(mode => new[]
+            "ToList=2", "First=2", "Proj=1"
+        ], new[]
         {
-            $"ToList[{mode}]=" + Outcome(() => Query(scalars, _ => { }, mode, q => q.ToList().Select(s => s.Floor.ToString()))),
-            $"First[{mode}]=" + Outcome(() => Query(scalars, _ => { }, mode, q => new[] { q.First().Floor.ToString() })),
-            $"Proj[{mode}]=" + Outcome(() => Query(scalars, _ => { }, mode, q => q.Select(s => s.Floor).ToList().Select(f => f.ToString())))
-        }).ToList());
+            "ToList=" + Outcome(() => Query(scalars, _ => { }, MongoQueryProvider.NativeOnly, q => q.ToList().Select(s => s.Floor.ToString()))),
+            "First=" + Outcome(() => Query(scalars, _ => { }, MongoQueryProvider.NativeOnly, q => new[] { q.First().Floor.ToString() })),
+            "Proj=" + Outcome(() => Query(scalars, _ => { }, MongoQueryProvider.NativeOnly, q => q.Select(s => s.Floor).ToList().Select(f => f.ToString())))
+        });
     }
 
     private static string Outcome(Func<List<string>> run)
@@ -581,11 +575,11 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             _ => "Cannot deserialize complex property 'MRoot.Value#MValue.Geo' from BsonType 'String'"
         };
 
-        foreach (var (read, mode, run) in MalformedReads())
+        foreach (var (read, run) in MalformedReads())
         {
             var ex = Assert.ThrowsAny<Exception>(() => run(collection));
-            Assert.True(ex is FormatException, $"{read} [{mode}]: {ex.GetType().Name}: {ex.Message}");
-            Assert.True(ex.Message.Contains(expected), $"{read} [{mode}]: '{ex.Message}' does not contain '{expected}'");
+            Assert.True(ex is FormatException, $"{read}: {ex.GetType().Name}: {ex.Message}");
+            Assert.True(ex.Message.Contains(expected), $"{read}: '{ex.Message}' does not contain '{expected}'");
         }
     }
 
@@ -635,18 +629,18 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var collection = SeedRaw(nameof(Missing_leaves_follow_the_required_and_nullable_rules_in_every_materializer) + missing.Replace(".", ""),
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Value", value } });
 
-        foreach (var (read, mode, run) in MalformedReads())
+        foreach (var (read, run) in MalformedReads())
         {
             if (message == null)
             {
                 var expected = missing == "Note" ? "c|-|1|1|2" : "c|n|1|1|-";
-                Assert.True(run(collection).SequenceEqual([read == "Value" ? expected : "a|" + expected]), $"{read} [{mode}]");
+                Assert.True(run(collection).SequenceEqual([read == "Value" ? expected : "a|" + expected]), $"{read}");
             }
             else
             {
                 var ex = Assert.ThrowsAny<Exception>(() => run(collection));
-                Assert.True(ex is InvalidOperationException, $"{read} [{mode}]: {ex.GetType().Name}: {ex.Message}");
-                Assert.True(ex.Message.Contains(message), $"{read} [{mode}]: '{ex.Message}' does not contain '{message}'");
+                Assert.True(ex is InvalidOperationException, $"{read}: {ex.GetType().Name}: {ex.Message}");
+                Assert.True(ex.Message.Contains(message), $"{read}: '{ex.Message}' does not contain '{message}'");
             }
         }
     }
@@ -972,18 +966,15 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
                 { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "cv", new BsonDocument { { "City", "c" }, { "Code", 1 } } }, { "av", value }
             });
 
-            foreach (var mode in AllModes)
+            foreach (var (read, run) in new (string, Func<List<string>>)[]
+                     {
+                         ("ToList", () => Query(collection, ConfigureAttributed, MongoQueryProvider.NativeOnly, q => q.ToList().Select(h => h.Value.Required!))),
+                         ("First", () => Query(collection, ConfigureAttributed, MongoQueryProvider.NativeOnly, q => new[] { q.First().Value.Required! })),
+                         ("Value", () => Query(collection, ConfigureAttributed, MongoQueryProvider.NativeOnly, q => q.Select(h => h.Value).ToList().Select(v => v.Required!)))
+                     })
             {
-                foreach (var (read, run) in new (string, Func<List<string>>)[]
-                         {
-                             ("ToList", () => Query(collection, ConfigureAttributed, mode, q => q.ToList().Select(h => h.Value.Required!))),
-                             ("First", () => Query(collection, ConfigureAttributed, mode, q => new[] { q.First().Value.Required! })),
-                             ("Value", () => Query(collection, ConfigureAttributed, mode, q => q.Select(h => h.Value).ToList().Select(v => v.Required!)))
-                         })
-                {
-                    var ex = Assert.ThrowsAny<Exception>(run);
-                    Assert.True(ex is InvalidOperationException && ex.Message.Contains(expected), $"{state} {read} [{mode}]: {ex.GetType().Name}: {ex.Message}");
-                }
+                var ex = Assert.ThrowsAny<Exception>(run);
+                Assert.True(ex is InvalidOperationException && ex.Message.Contains(expected), $"{state} {read}: {ex.GetType().Name}: {ex.Message}");
             }
         }
     }
@@ -1325,12 +1316,9 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         var collection = SeedTyped(nameof(Every_leaf_type_filters_against_the_hand_written_answer_like_the_same_root_scalar) + name.Replace("-", ""));
         var (predicate, expected) = LeafPredicates[name];
         var refused = RefusedLeafPredicates.Contains(name);
-        MongoQueryProvider[] modes = refused ? [MongoQueryProvider.NativeOnly]
-            : NativeLeafPredicates.Contains(name) ? [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native]
-            : [.. AllModes];
 
-        var complexOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(collection, ConfigureTyped, m,
-            q => q.Where(predicate).OrderBy(r => r.Name).Select(r => r.Name)))}").ToList();
+        var complexOutcome = Outcome(() => Query(collection, ConfigureTyped, MongoQueryProvider.NativeOnly,
+            q => q.Where(predicate).OrderBy(r => r.Name).Select(r => r.Name)));
 
         // The same predicate over ROOT scalars (and root collection-typed properties) of the same types and values.
         var roots = Collection<TypedFlatRoot>(nameof(Every_leaf_type_filters_against_the_hand_written_answer_like_the_same_root_scalar) + "root" + name.Replace("-", ""));
@@ -1341,28 +1329,24 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         }
 
         var flatPredicate = (System.Linq.Expressions.Expression<Func<TypedFlatRoot, bool>>)new FlattenToRoot().Visit(predicate);
-        var rootOutcomes = modes.Select(m => $"{m}={Outcome(() => Query(roots, ConfigureTypedFlat, m,
-            q => q.Where(flatPredicate).OrderBy(r => r.Name).Select(r => r.Name)))}").ToList();
+        var rootOutcome = Outcome(() => Query(roots, ConfigureTypedFlat, MongoQueryProvider.NativeOnly,
+            q => q.Where(flatPredicate).OrderBy(r => r.Name).Select(r => r.Name)));
 
         // Messages name the member chain; normalise the complex chain to the root spelling before comparing.
-        complexOutcomes = complexOutcomes.Select(o => o.Replace("t.Leaves.Scalars.", "t.").Replace("t.Leaves.", "t.")).ToList();
-        Assert.True(rootOutcomes.SequenceEqual(complexOutcomes),
-            $"complex: {string.Join(" / ", complexOutcomes)}\nroot:    {string.Join(" / ", rootOutcomes)}");
-        var outcome = refused
+        complexOutcome = complexOutcome.Replace("t.Leaves.Scalars.", "t.").Replace("t.Leaves.", "t.");
+        Assert.Equal(rootOutcome, complexOutcome);
+        Assert.Equal(refused
             ? nameof(MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException)
-            : string.Join(";", expected);
-        Assert.Equal(modes.Select(m => $"{m}={outcome}").ToArray(), complexOutcomes.ToArray());
+            : string.Join(";", expected), complexOutcome);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_relational_comparison_of_a_TimeSpan_leaf_stored_as_text_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void A_relational_comparison_of_a_TimeSpan_leaf_stored_as_text_is_refused()
     {
         var collection = SeedTyped();
 
         var exception = Assert.ThrowsAny<Exception>(
-            () => Query(collection, ConfigureTyped, mode,
+            () => Query(collection, ConfigureTyped, MongoQueryProvider.NativeOnly,
                 q => q.Where(r => r.Leaves.Scalars.Span > TimeSpan.Zero).Select(r => r.Name)));
 
         Assert.Contains("a TimeSpan is stored as text", exception.Message);
@@ -1415,9 +1399,6 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
 
     // Refused, identically for the same root scalar.
     private static readonly string[] RefusedLeafPredicates = ["dictionary-count"];
-
-    // The driver takes a byte[] for an array, so an explicit DriverLinq refuses its length (#297).
-    private static readonly string[] NativeLeafPredicates = ["bytes-length"];
 
     [Fact]
     public void Every_scalar_leaf_type_takes_part_in_member_wise_equality()

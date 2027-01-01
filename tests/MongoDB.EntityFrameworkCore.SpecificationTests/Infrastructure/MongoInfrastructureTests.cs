@@ -48,7 +48,7 @@ public class LoggingMongoTest : LoggingTestBase
 public class ModelBuilding101MongoTest : ModelBuilding101TestBase
 {
     protected override DbContextOptionsBuilder ConfigureContext(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native));
+        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly));
 
     // Fails: Join-class foreign key discovery is ambiguous EF-X401
     public override void ManyToManyWithNavsToJoinClassTest()
@@ -84,7 +84,7 @@ public class SeedingMongoTest : SeedingTestBase
     private class SeedingMongoContext(string testId, TestServer testServer) : SeedingContext(testId)
     {
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId), o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native));
+            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId), o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly));
     }
 }
 

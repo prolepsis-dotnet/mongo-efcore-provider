@@ -50,12 +50,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 {
     // Tier 1 (FK-property name): PRoot and PMid both declare "LeafId".
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
+    [Fact]
+    public void Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root()
     {
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root), mode);
+            nameof(Colliding_fk_name_transitive_hop_reads_the_intermediate_not_the_root), MongoQueryProvider.NativeOnly);
 
         var results = db.PRoots
             .Include(r => r.Mid)
@@ -77,7 +76,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Colliding_fk_name_transitive_hop_prefixes_the_second_localField()
     {
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.Native,
+            nameof(Colliding_fk_name_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.NativeOnly,
             out var spyLogger);
 
         var results = db.PRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
@@ -107,12 +106,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // Tier 2 (target type only): no name collision (the root's FK is "SideLeafId"), but the root has a
     // navigation to the leaf type.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root(MongoQueryProvider mode)
+    [Fact]
+    public void Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root), mode);
+            nameof(Renamed_fk_transitive_hop_reads_the_intermediate_not_the_root), MongoQueryProvider.NativeOnly);
 
         var results = db.RRoots
             .Include(r => r.Mid)
@@ -132,7 +130,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Renamed_fk_transitive_hop_prefixes_the_second_localField()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.Native,
+            nameof(Renamed_fk_transitive_hop_prefixes_the_second_localField), MongoQueryProvider.NativeOnly,
             out var spyLogger);
 
         var results = db.RRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
@@ -164,12 +162,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // and the driver resolves the join correctly, as long as the root tiers are still skipped. The only test
     // here that catches a gate tightened to "skip the root tiers only when a transitive candidate exists".
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers(MongoQueryProvider mode)
+    [Fact]
+    public void No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers()
     {
         using var db = CreateNoNavContext(
-            nameof(No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers), mode);
+            nameof(No_intermediate_navigation_transitive_hop_still_skips_the_root_tiers), MongoQueryProvider.NativeOnly);
 
         var rows = (from r in db.NRoots
                     join m in db.NMids on r.MidId equals m.Id
@@ -190,11 +187,10 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // The second hop's receiver "s.Outer" is a root hop at the same depth as a transitive "j.Outer.Inner", so
     // depth can't be the discriminator. Must keep unprefixed localFields.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Sibling_root_reference_Includes_stay_root_scoped(MongoQueryProvider mode)
+    [Fact]
+    public void Sibling_root_reference_Includes_stay_root_scoped()
     {
-        using var db = CreateSiblingContext(nameof(Sibling_root_reference_Includes_stay_root_scoped), mode);
+        using var db = CreateSiblingContext(nameof(Sibling_root_reference_Includes_stay_root_scoped), MongoQueryProvider.NativeOnly);
 
         var results = db.SRoots
             .Include(r => r.Alpha)
@@ -211,7 +207,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     public void Sibling_root_reference_Includes_emit_unprefixed_localFields()
     {
         using var db = CreateSiblingContext(
-            nameof(Sibling_root_reference_Includes_emit_unprefixed_localFields), MongoQueryProvider.Native,
+            nameof(Sibling_root_reference_Includes_emit_unprefixed_localFields), MongoQueryProvider.NativeOnly,
             out var spyLogger);
 
         var results = db.SRoots.Include(r => r.Alpha).Include(r => r.Beta).ToList();
@@ -228,11 +224,10 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // Self-referencing two-hop chain: hop 2's receiver "f.Inner" has the root's CLR type, which is why the
     // classification keys on the member-name chain, not the receiver type. Classified transitive.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Self_referencing_two_hop_chain_now_returns_the_correct_chain(MongoQueryProvider mode)
+    [Fact]
+    public void Self_referencing_two_hop_chain_now_returns_the_correct_chain()
     {
-        using var db = CreateSelfRefContext(nameof(Self_referencing_two_hop_chain_now_returns_the_correct_chain), mode);
+        using var db = CreateSelfRefContext(nameof(Self_referencing_two_hop_chain_now_returns_the_correct_chain), MongoQueryProvider.NativeOnly);
 
         var nodes = db.FNodes
             .Include(n => n.Parent)
@@ -268,13 +263,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     // "transitive hop with no navigation declines" rule would hard-fail this user-authored join under DriverLinq.
     // The native modes record the join as a source of the unwound rows instead.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Owned_SelectMany_then_join_off_the_unwound_element_still_works(MongoQueryProvider mode)
+    [Fact]
+    public void Owned_SelectMany_then_join_off_the_unwound_element_still_works()
     {
         using var db = CreateOwnedJoinContext(
-            nameof(Owned_SelectMany_then_join_off_the_unwound_element_still_works), mode);
+            nameof(Owned_SelectMany_then_join_off_the_unwound_element_still_works), MongoQueryProvider.NativeOnly);
 
         var rows = (from o in db.JOrders
                     from t in o.Tags
@@ -293,7 +286,7 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     {
         // Control: a shallow self-reference must keep working.
         using var db = CreateSelfRefContext(nameof(Self_referencing_single_hop_still_works),
-            MongoQueryProvider.Native, out var spyLogger);
+            MongoQueryProvider.NativeOnly, out var spyLogger);
 
         var results = db.FNodes.Include(n => n.Parent).OrderBy(n => n.Label).ToList();
 

@@ -83,15 +83,12 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
         string name, Func<IQueryable<Plain>, IEnumerable<TResult>> query, params TResult[] expected)
     {
         var collection = Seed(name);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode);
-            var rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
+        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        var rows = query(db.Entities.OrderBy(p => p.Name)).ToList();
 
-            Assert.True(
-                expected.SequenceEqual(rows),
-                $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-        }
+        Assert.True(
+            expected.SequenceEqual(rows),
+            $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
     }
 
     [Fact]

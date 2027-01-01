@@ -115,7 +115,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = Db(MongoQueryProvider.Native, suffix);
+        using var seed = Db(MongoQueryProvider.NativeOnly, suffix);
         seed.Customers.AddRange(
             new Customer { Id = 1, Name = "ann" },
             new Customer { Id = 2, Name = "bob" },

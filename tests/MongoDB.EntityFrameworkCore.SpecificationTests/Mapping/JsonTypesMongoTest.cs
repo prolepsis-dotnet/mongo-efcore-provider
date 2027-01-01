@@ -29,7 +29,7 @@ public class JsonTypesMongoTest
     : JsonTypesTestBase
 {
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "JsonTypes", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native));
+        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "JsonTypes", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly));
 #elif EF9
     : JsonTypesTestBase
 {

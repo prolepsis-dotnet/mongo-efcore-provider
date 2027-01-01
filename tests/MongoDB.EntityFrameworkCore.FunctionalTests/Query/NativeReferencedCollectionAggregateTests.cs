@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// slice 1. Hand-computed over raw seeds, including a customer with no orders (the empty group) and orders whose
 /// customer is dangling or null (never counted).
 /// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly.
+/// <see cref="MongoQueryProvider.NativeOnly"/> must answer exactly.
 /// </para>
 /// </summary>
 public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -86,12 +86,9 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     private void Assert3<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
-            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
+        Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
 
     [Fact]
@@ -184,24 +181,18 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     {
         // LINQ's Min over an empty sequence of a non-nullable type throws; the whole query fails because C0 has no orders.
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.ThrowsAny<InvalidOperationException>(
-                () => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => o.Total) }).AsEnumerable().ToList());
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => o.Total) }).AsEnumerable().ToList());
     }
 
     [Fact]
     public void Sum_of_a_computed_selector_with_a_captured_factor_is_read_per_execution()
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            NativeModeAssert.TwiceWithDifferentValues(
-                v => SumTimes(db, (int)v!), 2, ["A1:1260", "A2:1400", "B1:60", "C0:0"], 3, ["A1:1890", "A2:2100", "B1:90", "C0:0"]);
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        NativeModeAssert.TwiceWithDifferentValues(
+            v => SumTimes(db, (int)v!), 2, ["A1:1260", "A2:1400", "B1:60", "C0:0"], 3, ["A1:1890", "A2:2100", "B1:90", "C0:0"]);
     }
 
     private static List<string> SumTimes(Ctx db, int factor)
@@ -217,16 +208,14 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
         => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Count(o => o.Total > cutoff) })
             .AsEnumerable().Select(z => z.Id + ":" + z.V).OrderBy(s => s).ToList();
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Parameterized_predicate_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Parameterized_predicate_is_read_per_execution()
     {
         var names = Seed();
 
         // One context and one lambda shape: the second run hits the compiled-query cache, so a baked value would repeat
         // the first run's rows.
-        using var db = Create(names, mode);
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
         NativeModeAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }

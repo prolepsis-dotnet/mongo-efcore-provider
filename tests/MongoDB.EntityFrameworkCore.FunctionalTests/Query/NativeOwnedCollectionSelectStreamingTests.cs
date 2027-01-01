@@ -85,7 +85,7 @@ public class NativeOwnedCollectionSelectStreamingTests(TemporaryDatabaseFixture 
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Db(MongoQueryProvider.Native, suffix))
+        using (var seed = Db(MongoQueryProvider.NativeOnly, suffix))
         {
             seed.Orders.AddRange(
                 new Order

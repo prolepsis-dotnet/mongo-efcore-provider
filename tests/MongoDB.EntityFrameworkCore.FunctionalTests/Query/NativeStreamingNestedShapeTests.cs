@@ -178,7 +178,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = Db(MongoQueryProvider.Native, suffix);
+        using var seed = Db(MongoQueryProvider.NativeOnly, suffix);
 
         seed.Products.AddRange(new Product { Id = 1, Title = "widget" }, new Product { Id = 2, Title = "gadget" });
         seed.People.AddRange(

@@ -47,15 +47,14 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
         ["empty"] = Rows((o, _) => o.Where(x => x.Total > 100).OrderBy(x => x.Id).Select(x => x.Name)),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -63,9 +62,9 @@ public class NativeElementAtTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public async Task The_row_is_that_of_the_query_over_objects(string shape, MongoQueryProvider provider)
+    public async Task The_row_is_that_of_the_query_over_objects(string shape)
     {
-        using var db = Seed(provider, out var orders, out var customers);
+        using var db = Seed(MongoQueryProvider.NativeOnly, out var orders, out var customers);
         await Shapes[shape].CompareAsync(db, orders, customers);
     }
 

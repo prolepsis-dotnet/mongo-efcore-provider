@@ -208,10 +208,7 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
     private void AssertIds(Func<IQueryable<Customer>, IQueryable<Customer>> query)
     {
         var expected = query(Data().AsQueryable()).Select(c => c.Id).ToList();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(expected, Ids(mode, query));
-        }
+        Assert.Equal(expected, Ids(MongoQueryProvider.NativeOnly, query));
     }
 
     private List<int> Ids(MongoQueryProvider mode, Func<IQueryable<Customer>, IQueryable<Customer>> query)

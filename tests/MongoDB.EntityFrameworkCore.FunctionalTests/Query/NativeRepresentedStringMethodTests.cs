@@ -83,11 +83,8 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
     private void AssertNativeAndExpected(Expression<Func<Doc, bool>> predicate, string[] expected)
     {
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(collection, mode);
-            Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
-        }
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
     }
 
     [Fact] public void StartsWith_declines() => AssertDeclined(d => d.Id.StartsWith("507f"));

@@ -98,7 +98,6 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         }
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -137,24 +136,21 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         ]);
         var collection = database.OpenCollection<Person>(name);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        string? city = null;
+        var zip = 2;
+        var x = new Addr { City = null, Zip = 2 };
+        var q = db.Entities.AsNoTracking();
+        q = shape switch
         {
-            using var db = Create(collection, mode);
-            string? city = null;
-            var zip = 2;
-            var x = new Addr { City = null, Zip = 2 };
-            var q = db.Entities.AsNoTracking();
-            q = shape switch
-            {
-                "eq" => q.Where(p => p.Home == x),
-                "ne" => q.Where(p => p.Home != x),
-                "eq_constructed" => q.Where(p => p.Home == new Addr { City = city, Zip = zip }),
-                "contains" => q.Where(p => p.Visits.Contains(x)),
-                "any" => q.Where(p => p.Visits.Any(v => v == x)),
-                _ => q.Where(p => p.Visits.Any(v => v == new Addr { City = city, Zip = zip }))
-            };
-            Assert.Equal(expected, q.Select(p => p.Id).ToList().Order());
-        }
+            "eq" => q.Where(p => p.Home == x),
+            "ne" => q.Where(p => p.Home != x),
+            "eq_constructed" => q.Where(p => p.Home == new Addr { City = city, Zip = zip }),
+            "contains" => q.Where(p => p.Visits.Contains(x)),
+            "any" => q.Where(p => p.Visits.Any(v => v == x)),
+            _ => q.Where(p => p.Visits.Any(v => v == new Addr { City = city, Zip = zip }))
+        };
+        Assert.Equal(expected, q.Select(p => p.Id).ToList().Order());
     }
 
     private static SingleEntityDbContext<Person> Create(TestCollection<Person> collection, MongoQueryProvider mode)

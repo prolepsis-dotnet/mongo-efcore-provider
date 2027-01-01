@@ -113,8 +113,6 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
     private TestCollection<T> Create<T>(string name)
         => database.NewCollection<T>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..6]);
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     // Kills ComplexTypeMaterializationBuilder.BuildCollection (wrong BSON type for the collection) and CreateCollection (wrong
     // BSON type for an element): a complex collection whose stored value is not an array of documents/nulls must throw the same
     // FormatException a wrong-typed single complex property does, never read as null or as a list with a default element.
@@ -134,18 +132,15 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             var collection = Create<KCart>(nameof(Complex_collection_stored_with_the_wrong_BSON_type_throws_FormatException) + tag);
             Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "a" }, { "Lines", lines } });
 
-            foreach (var mode in Modes)
+            foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
+                var ex = Assert.ThrowsAny<Exception>(() =>
                 {
-                    var ex = Assert.ThrowsAny<Exception>(() =>
-                    {
-                        using var db = Context(collection, mode, ConfigureCart, tracking);
-                        return db.Entities.ToList();
-                    });
-                    Assert.True(ex is FormatException, $"{tag} [{mode}/{tracking}]: expected FormatException, got {ex.GetType().Name}: {ex.Message}");
-                    Assert.Contains($"Lines' from BsonType '{bsonType}'", ex.Message);
-                }
+                    using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCart, tracking);
+                    return db.Entities.ToList();
+                });
+                Assert.True(ex is FormatException, $"{tag} [{tracking}]: expected FormatException, got {ex.GetType().Name}: {ex.Message}");
+                Assert.Contains($"Lines' from BsonType '{bsonType}'", ex.Message);
             }
         }
     }
@@ -176,11 +171,10 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(KOrder))!), "the one-pass shaper must be the one under test");
         }
 
-        foreach (var mode in Modes)
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, mode, ConfigureOrder, tracking);
+                using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureOrder, tracking);
                 var lines = db.Entities.ToList().SelectMany(o => o.Lines).Select(l => $"{l.Sku}:{l.Origin?.Label ?? "<null>"}").ToList();
                 Assert.Equal(["a:o1", "b:<null>", "c:<null>", "d:o4"], lines);
             }

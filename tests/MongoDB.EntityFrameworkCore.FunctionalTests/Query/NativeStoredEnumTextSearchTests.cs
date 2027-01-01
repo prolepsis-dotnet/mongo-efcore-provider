@@ -137,10 +137,8 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
     }
 
     // The text of the number, or of another enum, isn't what is stored.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_cast_is_not_ignored(MongoQueryProvider provider)
+    [Fact]
+    public void A_cast_is_not_ignored()
     {
         var collection = Seed();
 
@@ -152,7 +150,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
 
         void AssertRefused(Expression<Func<Row, bool>> predicate)
         {
-            using var db = Create(collection, provider);
+            using var db = Create(collection, MongoQueryProvider.NativeOnly);
             Assert.ThrowsAny<Exception>(() => db.Entities.Where(predicate).Select(r => r.Id).ToList());
         }
     }

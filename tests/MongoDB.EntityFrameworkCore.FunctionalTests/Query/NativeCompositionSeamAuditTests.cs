@@ -81,62 +81,46 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Union_then_SelectMany_hard_fails_cleanly_in_every_mode()
+    public void Union_then_SelectMany_hard_fails_cleanly()
     {
         // Must hard-fail in every mode, never silently return whole outer rows.
         var seed = SeedOwners();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Union_then_SelectMany_hard_fails_cleanly_in_every_mode) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Union_then_SelectMany_hard_fails_cleanly));
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Entities.Where(o => o.Name == "Alice")
-                    .Union(db.Entities.Where(o => o.Name == "Carol"))
-                    .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                    .ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Entities.Where(o => o.Name == "Alice")
+                .Union(db.Entities.Where(o => o.Name == "Carol"))
+                .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
+                .ToList());
     }
 
     [Fact]
-    public void Concat_then_SelectMany_hard_fails_cleanly_in_every_mode()
+    public void Concat_then_SelectMany_hard_fails_cleanly()
     {
         var seed = SeedOwners();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(seed, mode, nameof(Concat_then_SelectMany_hard_fails_cleanly_in_every_mode) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Concat_then_SelectMany_hard_fails_cleanly));
 
-            Assert.ThrowsAny<Exception>(() =>
-                db.Entities.Where(o => o.Name == "Alice")
-                    .Concat(db.Entities.Where(o => o.Name == "Carol"))
-                    .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
-                    .ToList());
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Entities.Where(o => o.Name == "Alice")
+                .Concat(db.Entities.Where(o => o.Name == "Carol"))
+                .SelectMany(o => o.Items.Select(i => new { o.Name, i.Price }))
+                .ToList());
     }
 
     [Fact]
-    public void Union_then_SelectMany_projecting_only_outer_member_does_not_silently_return_wrong_rows()
+    public void Union_then_SelectMany_projecting_only_outer_member_is_refused()
     {
         // Projecting only an outer member doesn't crash, so this is the pure wrong-data case (2 owner rows instead
-        // of 3 item rows). Must throw, or if it ever succeeds, return the correct count.
+        // of 3 item rows).
         var seed = SeedOwners();
-        using var db = CreateContext(seed, MongoQueryProvider.Native,
-            nameof(Union_then_SelectMany_projecting_only_outer_member_does_not_silently_return_wrong_rows));
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Union_then_SelectMany_projecting_only_outer_member_is_refused));
 
         var query = db.Entities.Where(o => o.Name == "Alice")
             .Union(db.Entities.Where(o => o.Name == "Carol"))
             .SelectMany(o => o.Items.Select(i => new { o.Name }));
 
-        List<string>? rows = null;
-        try
-        {
-            rows = query.AsEnumerable().Select(r => r.Name).OrderBy(n => n).ToList();
-        }
-        catch
-        {
-            return;
-        }
-
-        Assert.Equal(3, rows.Count);
+        Assert.ThrowsAny<InvalidOperationException>(() => query.ToList());
     }
 
     [Fact]
@@ -222,7 +206,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Include_collection_then_owned_SelectMany_returns_correct_results_under_Native()
+    public void Include_collection_then_owned_SelectMany_returns_correct_results()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var blogsName = TemporaryDatabaseFixtureBase.CreateCollectionName("SeamBlogs") + suffix;
@@ -235,7 +219,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
         };
         var bob = new Blog { Id = ObjectId.GenerateNewId(), Title = "Bob", Tags = [new Tag { Label = "z" }] };
 
-        using (var seed = new BlogDbContext(database, blogsName, postsName, MongoQueryProvider.Native))
+        using (var seed = new BlogDbContext(database, blogsName, postsName, MongoQueryProvider.NativeOnly))
         {
             seed.Blogs.AddRange(alice, bob);
             seed.Posts.AddRange(
@@ -244,7 +228,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
             seed.SaveChanges();
         }
 
-        using var db = new BlogDbContext(database, blogsName, postsName, MongoQueryProvider.Native);
+        using var db = new BlogDbContext(database, blogsName, postsName, MongoQueryProvider.NativeOnly);
 
         List<(string, string)> Run() =>
             db.Blogs.Include(b => b.Posts)

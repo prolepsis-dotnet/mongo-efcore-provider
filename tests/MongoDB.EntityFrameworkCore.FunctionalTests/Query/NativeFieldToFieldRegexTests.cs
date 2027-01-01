@@ -311,7 +311,7 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
     {
         var collection = Seed(rows);
 
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().AsQueryable().Where(predicate).Select(r => r.Id).ToList();
 
         using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
@@ -467,7 +467,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         db.Entities.Add(new Row { UL = (ulong)long.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -481,7 +481,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         db.Entities.Add(new Row { U = (uint)int.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -533,7 +533,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(rows);
         db.SaveChanges();
         return collection;

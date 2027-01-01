@@ -65,7 +65,7 @@ public class MongoBulkPlanBuilderTests
 
     private static MongoBulkPlan Plan(
         BulkDbContext db, bool update, MongoNonQueryExpression.BulkStrategy strategy,
-        MongoQueryProvider mode = MongoQueryProvider.Native)
+        MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
     {
         var entityType = db.Model.FindEntityType(typeof(Product))!;
         var source = new MongoQueryExpression(entityType);
@@ -81,11 +81,9 @@ public class MongoBulkPlanBuilderTests
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.Native, false, true, true)]
-    [InlineData(MongoQueryProvider.Native, false, false, true)]
     [InlineData(MongoQueryProvider.NativeOnly, false, true, true)]
     [InlineData(MongoQueryProvider.NativeOnly, false, false, true)]
-    [InlineData(MongoQueryProvider.Native, true, true, true)]
+    [InlineData(MongoQueryProvider.NativeOnly, true, true, true)]
     [InlineData(MongoQueryProvider.NativeOnly, true, false, true)]
     [InlineData(MongoQueryProvider.DriverLinq, false, true, false)]
     [InlineData(MongoQueryProvider.DriverLinq, false, false, false)]
@@ -103,10 +101,8 @@ public class MongoBulkPlanBuilderTests
         Assert.Equal(native, plan.IsNative);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void A_source_the_translator_declines_is_refused_rather_than_handed_to_the_driver(MongoQueryProvider mode)
+    [Fact]
+    public void A_source_the_translator_declines_is_refused_rather_than_handed_to_the_driver()
     {
         using var db = new BulkDbContext();
         var entityType = db.Model.FindEntityType(typeof(Product))!;
@@ -123,7 +119,7 @@ public class MongoBulkPlanBuilderTests
         Assert.NotNull(driver.BuildFilter);
 
         var refused = Assert.Throws<InvalidOperationException>(
-            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), mode));
+            () => MongoBulkPlanBuilder.Create(entityType, new BsonSerializerFactory(), Declined(), MongoQueryProvider.NativeOnly));
         // EF11 carries the details as the inner exception rather than in the message.
         var all = refused.Message + " " + refused.InnerException?.Message;
         Assert.Contains("could not be translated", all);

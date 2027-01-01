@@ -267,7 +267,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Present_owned_reference_materializes_stored_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
         var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
         Assert.Equal(
@@ -356,12 +356,9 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         coll.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Title", "NoAddr" } });
         var collection = database.OpenCollection<BlogRequiredAddress>(coll.CollectionNamespace.CollectionName);
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogRequiredAddressModel);
-            var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().ToList());
-            Assert.Contains("Field 'Address' required but not present", ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogRequiredAddressModel);
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().ToList());
+        Assert.Contains("Field 'Address' required but not present", ex.Message);
     }
 
     private class BlogNested
@@ -464,7 +461,7 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Tracked_owned_reference_query_tracks_entities_and_round_trips_mutation));
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var results = db.Entities.OrderBy(b => b.Title).ToList();
 
@@ -600,19 +597,6 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
             Assert.Equal("NYC", nativeOnlyRow.Address.City);
             Assert.Equal("10001", nativeOnlyRow.Address.Zip);
         }
-
-        using (var native = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        {
-            var results = native.Entities.AsNoTracking()
-                .Where(b => b.Title.StartsWith(titlePrefix))
-                .Select(b => new { b.Address, b.Title })
-                .ToList();
-
-            var row = Assert.Single(results);
-            Assert.Equal("Alpha", row.Title);
-            Assert.Equal("NYC", row.Address.City);
-            Assert.Equal("10001", row.Address.Zip);
-        }
     }
 
     // A renamed member ("Addr") stages the owned element under its own name with a DocumentPath alias override
@@ -623,16 +607,13 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Renamed_owned_reference_entity_leaf_goes_native_and_reads_correct_values));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var results = db.Entities.AsNoTracking().Select(b => new { Addr = b.Address, b.Title })
-                .OrderBy(r => r.Title).ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var results = db.Entities.AsNoTracking().Select(b => new { Addr = b.Address, b.Title })
+            .OrderBy(r => r.Title).ToList();
 
-            Assert.Equal(2, results.Count);
-            Assert.Equal("NYC", results[0].Addr.City);
-            Assert.Equal("LA", results[1].Addr.City);
-        }
+        Assert.Equal(2, results.Count);
+        Assert.Equal("NYC", results[0].Addr.City);
+        Assert.Equal("LA", results[1].Addr.City);
     }
 
     // `Address` (a scalar member) shares its name with the element the renamed leaf is staged under: the duplicate alias
@@ -642,15 +623,12 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
     {
         var collection = SeedBlogs(nameof(Renamed_owned_reference_entity_leaf_colliding_with_another_alias));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { Address = b.Title, Addr = b.Address }).ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var results = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { Address = b.Title, Addr = b.Address }).ToList();
 
-            Assert.Equal(2, results.Count);
-            Assert.Equal("NYC", results[0].Addr.City);
-            Assert.Equal("LA", results[1].Addr.City);
-        }
+        Assert.Equal(2, results.Count);
+        Assert.Equal("NYC", results[0].Addr.City);
+        Assert.Equal("LA", results[1].Addr.City);
     }
 
     // A nav-entity leaf mixed with a computed leaf (no document path) declines the whole projection. Expected, not a gap.
@@ -675,15 +653,13 @@ public class NativeOwnedReferenceWholeEntityTests(TemporaryDatabaseFixture datab
         return database.OpenCollection<BlogWithRank>(coll.CollectionNamespace.CollectionName);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owned_reference_entity_leaf_beside_computed_leaf(MongoQueryProvider mode)
+    [Fact]
+    public void Owned_reference_entity_leaf_beside_computed_leaf()
     {
         var collection = SeedBlogsWithRank(
-            nameof(Owned_reference_entity_leaf_beside_computed_leaf) + mode);
+            nameof(Owned_reference_entity_leaf_beside_computed_leaf));
 
-        using var db = CreateContext(collection, mode, BlogWithRankModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogWithRankModel);
         var result = Assert.Single(
             db.Entities.AsNoTracking().Select(b => new { b.Address, Total = b.Rank * b.Rank }).ToList());
         Assert.Equal("NYC", result.Address.City);

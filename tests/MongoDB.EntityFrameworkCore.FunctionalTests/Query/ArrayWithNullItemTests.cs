@@ -35,7 +35,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
 {
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Queries(MongoQueryProvider mode)
     {
@@ -125,7 +124,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     // An array is equal to one with the same items on the server, and not in LINQ to objects.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void The_same_query_with_an_array_and_with_null(MongoQueryProvider mode)
     {
@@ -149,7 +147,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     // Compared with the items one by one: an array is equal to one with the same items on the server, and not in LINQ to objects.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_list_that_has_null_contains_the_array(MongoQueryProvider mode)
     {
@@ -256,7 +253,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
     // LINQ to objects throws for a call on null.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Equals_called_on_the_array(MongoQueryProvider mode)
     {
@@ -270,7 +266,6 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_member_of_a_derived_type(MongoQueryProvider mode)
     {

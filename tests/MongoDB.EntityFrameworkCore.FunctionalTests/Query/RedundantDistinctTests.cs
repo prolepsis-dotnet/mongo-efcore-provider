@@ -204,11 +204,8 @@ public class RedundantDistinctTests(TemporaryDatabaseFixture database) : IClassF
         var expected = Text(Translated[name](ItemsWithOwners().AsQueryable()));
         var suffix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode, suffix);
-            Assert.Equal(expected, Text(Translated[name](db.Items.AsNoTracking())));
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, suffix);
+        Assert.Equal(expected, Text(Translated[name](db.Items.AsNoTracking())));
     }
 
     [Theory]

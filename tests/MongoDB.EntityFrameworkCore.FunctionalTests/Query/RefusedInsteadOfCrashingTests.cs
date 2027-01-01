@@ -98,10 +98,10 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
                 .Options);
     }
 
-    [Theory, InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.Native)]
-    public void Entity_of_a_join_with_a_join(MongoQueryProvider mode)
+    [Fact]
+    public void Entity_of_a_join_with_a_join()
         => AssertRefused(
-            mode,
+            MongoQueryProvider.NativeOnly,
             orders => orders.Join(
                 orders.Join(orders, o => o.Id, p => p.Address.Number, (o, p) => p), o => o.Id, p => p.Id, (o, p) => new { o.Id, p }),
             "'Order' read from a joined query");
@@ -134,10 +134,10 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
             },
             ["S1", "S2", "S9"]);
 
-    [Theory, InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.Native)]
-    public void Collection_nested_in_a_projected_collection(MongoQueryProvider mode)
+    [Fact]
+    public void Collection_nested_in_a_projected_collection()
         => AssertRefused(
-            mode,
+            MongoQueryProvider.NativeOnly,
             orders => orders.OrderBy(o => o.Id).Select(o => o.Lines.Select(l => l.Parts.Select(p => new { p.Name }).ToList())),
             "nested in the elements of another collection");
 

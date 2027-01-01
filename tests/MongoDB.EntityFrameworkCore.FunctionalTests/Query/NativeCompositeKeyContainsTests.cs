@@ -92,26 +92,23 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     public void One_compiled_plan_serves_lists_of_different_lengths()
     {
         var collection = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            // ONE context: both runs must hit the same compiled query for the clause array to be built per execution.
-            using var db = Create(collection, mode);
-            var wanted = new List<Doc> { One, Two2, Two3 };
+        // ONE context: both runs must hit the same compiled query for the clause array to be built per execution.
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        var wanted = new List<Doc> { One, Two2, Two3 };
 
-            List<string> Run() => db.Entities.AsNoTracking().Where(e => wanted.Contains(e)).OrderBy(e => e.Label)
-                .Select(e => e.Label).ToList();
+        List<string> Run() => db.Entities.AsNoTracking().Where(e => wanted.Contains(e)).OrderBy(e => e.Label)
+            .Select(e => e.Label).ToList();
 
-            NativeModeAssert.TwiceWithDifferentValues(
-                _ => Run(),
-                null, ["one", "two2", "two3"],
-                null, ["one", "two2", "two3"]);
+        NativeModeAssert.TwiceWithDifferentValues(
+            _ => Run(),
+            null, ["one", "two2", "two3"],
+            null, ["one", "two2", "two3"]);
 
-            wanted = new List<Doc> { Two2 };
-            Assert.Equal(["two2"], Run());
+        wanted = new List<Doc> { Two2 };
+        Assert.Equal(["two2"], Run());
 
-            wanted = [];
-            Assert.Empty(Run());
-        }
+        wanted = [];
+        Assert.Empty(Run());
     }
 
     [Fact]

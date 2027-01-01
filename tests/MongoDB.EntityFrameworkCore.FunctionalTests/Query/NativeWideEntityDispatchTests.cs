@@ -219,14 +219,12 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
         }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Wide_entity_reads_every_property_whatever_the_element_order(MongoQueryProvider mode)
+    [Fact]
+    public void Wide_entity_reads_every_property_whatever_the_element_order()
     {
-        var collection = Seed(nameof(Wide_entity_reads_every_property_whatever_the_element_order) + mode);
+        var collection = Seed(nameof(Wide_entity_reads_every_property_whatever_the_element_order));
 
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         AssertStreamingEligible(db);
 
         AssertRows(db.Entities.AsNoTracking().OrderBy(r => r.Name).ToList());

@@ -33,8 +33,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     public class RStop
     {
         public string City { get; set; } = null!;
@@ -130,28 +128,22 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
 
     private static void AssertRows(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run, params string[] expected)
     {
-        foreach (var mode in AllModes)
+        foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
-            {
-                var rows = run(mode, tracking);
-                Assert.True(
-                    expected.SequenceEqual(rows),
-                    $"{mode}/{tracking}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-            }
+            var rows = run(MongoQueryProvider.NativeOnly, tracking);
+            Assert.True(
+                expected.SequenceEqual(rows),
+                $"{tracking}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
         }
     }
 
     /// <summary>The chosen value cannot be read back, so the query is refused.</summary>
     private static void AssertConditionalRefused(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
     {
-        foreach (var mode in AllModes)
+        foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
-            {
-                var ex = Assert.Throws<NotSupportedException>(() => run(mode, tracking));
-                Assert.Contains("chooses between two whole complex values", ex.Message);
-            }
+            var ex = Assert.Throws<NotSupportedException>(() => run(MongoQueryProvider.NativeOnly, tracking));
+            Assert.Contains("chooses between two whole complex values", ex.Message);
         }
     }
 

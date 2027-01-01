@@ -36,7 +36,6 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
     // Each query runs with null, with a value, and with null again, so that the cached plan is used for both.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Filters(MongoQueryProvider mode)
     {

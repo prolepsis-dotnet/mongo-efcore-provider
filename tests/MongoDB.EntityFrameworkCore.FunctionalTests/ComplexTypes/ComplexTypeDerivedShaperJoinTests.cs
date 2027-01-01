@@ -168,10 +168,7 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
             return people.Join(people.OfType<Employee>(), p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => p.Name + e.Level);
         });
         Assert.Equal(2, expected.Count);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(expected.Order(), Run(mode).Order());
-        }
+        Assert.Equal(expected.Order(), Run(MongoQueryProvider.NativeOnly).Order());
 
         List<string> Run(MongoQueryProvider mode)
             => Outcome(collection, mode,
@@ -248,13 +245,10 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // A NON-complex mixed projection (`x.e` the derived outer root, `e.Name` the OUTER name, `R` the referrer's).
         // Hand-written answer.
         var collection = Seed(nameof(Derived_outer_root_in_a_join_without_complex_properties));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.Equal(["Dev|Dev|Boss"], PlainOutcome(collection, mode, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
-                .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")));
-            Assert.Equal(["Dev|2|Boss"], PlainOutcome(collection, mode, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
-                .Select(e => new { e.Name, e.Level, R = e.Referrer!.Name }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.R}")));
-        }
+        Assert.Equal(["Dev|Dev|Boss"], PlainOutcome(collection, MongoQueryProvider.NativeOnly, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
+            .Select(e => new { e, e.Name, R = e.Referrer!.Name }).ToList().Select(x => $"{x.e.Name}|{x.Name}|{x.R}")));
+        Assert.Equal(["Dev|2|Boss"], PlainOutcome(collection, MongoQueryProvider.NativeOnly, db => db.People.OfType<PlainEmployee>().Where(e => e.ReferrerId != null)
+            .Select(e => new { e.Name, e.Level, R = e.Referrer!.Name }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.R}")));
     }
 
     // ── The same shape with the referrer typed as the hierarchy's BASE type ───

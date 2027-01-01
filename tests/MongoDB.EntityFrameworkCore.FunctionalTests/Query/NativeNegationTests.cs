@@ -88,7 +88,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Not_over_field_to_field_comparison_matches_linq_to_objects()
     {
         var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_matches_linq_to_objects));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A == x.B))
             .Select(x => x.Id).OrderBy(id => id).ToList();
@@ -131,7 +131,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Not_over_boolean_ternary_matches_linq_to_objects()
     {
         var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_matches_linq_to_objects));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
+        using var native = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true))
             .Select(x => x.Id).OrderBy(id => id).ToList();
@@ -200,14 +200,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p2", "p3"], nativeOnlyLabels);
         }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(["p2", "p3"], nativeLabels);
-        }
     }
 
     // Same shape, OrElse form: !(x.Flag || x.Other). Truth table over the same seed:
@@ -226,14 +218,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
             var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p3"], nativeOnlyLabels);
-        }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(["p3"], nativeLabels);
         }
     }
 

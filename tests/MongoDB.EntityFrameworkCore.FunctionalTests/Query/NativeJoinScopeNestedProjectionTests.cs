@@ -69,10 +69,8 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
     private static readonly Expression<Func<Order, object>> Selector =
         o => new { o.OrderNo, CustomerInfo = new { o.Customer!.Name } };
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Nested_projection_over_reference_include_matches_oracle(MongoQueryProvider mode)
+    [Fact]
+    public void Nested_projection_over_reference_include_matches_oracle()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName(
@@ -95,7 +93,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
             seed.SaveChanges();
         }
 
-        using var db = new JoinScopeDbContext(database, ordersName, customersName, mode);
+        using var db = new JoinScopeDbContext(database, ordersName, customersName, MongoQueryProvider.NativeOnly);
 
         var actual = db.Set<Order>().Include(o => o.Customer)
             .OrderBy(o => o.OrderNo)

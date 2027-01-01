@@ -217,18 +217,16 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         => Check(nameof(DateTime_list_with_null_constant),
             q => q.Where(x => new DateTime?[] {null}.Contains(x.When)), "c");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Rank_equals_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_equals_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(
@@ -242,18 +240,16 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
             2, ["b"]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Rank_in_list_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_in_list_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(

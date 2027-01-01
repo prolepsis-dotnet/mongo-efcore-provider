@@ -30,12 +30,10 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 [XUnitCollection("QueryTests")]
 public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public async Task FindAsync_by_type(MongoQueryProvider mode)
+    [Fact]
+    public async Task FindAsync_by_type()
     {
-        await using var db = CreateContext(mode);
+        await using var db = CreateContext(MongoQueryProvider.NativeOnly);
 
         var found = await db.FindAsync(typeof(Customer), 1);
 
@@ -46,12 +44,10 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Null(await db.FindAsync(typeof(Customer), 9));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Upcast_loads_the_whole_entity(MongoQueryProvider mode)
+    [Fact]
+    public void Upcast_loads_the_whole_entity()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         var customers = db.Set<Customer>().OrderBy(c => c.Id);
 
         Assert.Equal(["Vip a 7 Oslo 2", "Customer b   0"], customers.Select(c => (object)c).ToList().Select(Show));
@@ -62,12 +58,10 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Equal(["Oslo", null], customers.Select(c => (object?)c.City).ToList().Select(c => ((City?)c)?.Name));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Downcast_is_applied_to_each_row(MongoQueryProvider mode)
+    [Fact]
+    public void Downcast_is_applied_to_each_row()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         var customers = db.Set<Customer>().AsNoTracking().OrderBy(c => c.Id);
 
         Assert.Equal([3], customers.Where(c => c is Vip).Select(c => (Vip)c).ToList().Select(v => v.Level));
@@ -75,12 +69,10 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Throws<InvalidCastException>(() => customers.Select(c => (Vip)c).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Cast_after_a_set_operator(MongoQueryProvider mode)
+    [Fact]
+    public void Cast_after_a_set_operator()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
 
         Assert.Equal(
             ["Customer b   0", "Vip a 7 Oslo 2"],
@@ -89,12 +81,10 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
 
     // EF adds no Include for the owned types and auto-included navigations here, so the entities would come back without them, and saving one
     // would overwrite the stored data. These must throw rather than return such entities.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Set_operator_after_a_cast_does_not_return_partial_entities(MongoQueryProvider mode)
+    [Fact]
+    public void Set_operator_after_a_cast_does_not_return_partial_entities()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         var objects = db.Set<Customer>().Select(c => (object)c);
 
         IQueryable<object>[] queries =
@@ -131,18 +121,16 @@ public class NativeEntityCastTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Equal([1, 2], joined.OrderBy(x => x.p.Id).Select(x => (object)x.p).ToList().Select(p => ((Pet)p).Id));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public async Task Query_filter_applies_before_the_cast(MongoQueryProvider mode)
+    [Fact]
+    public async Task Query_filter_applies_before_the_cast()
     {
-        await using (var db = CreateContext(mode, b => b.HasQueryFilter(c => c.Name != "a")))
+        await using (var db = CreateContext(MongoQueryProvider.NativeOnly, b => b.HasQueryFilter(c => c.Name != "a")))
         {
             Assert.Null(await db.FindAsync(typeof(Customer), 1));
             Assert.Equal("Customer b   0", Show(await db.FindAsync(typeof(Customer), 2)));
         }
 
-        await using (var db = CreateContext(mode, b => b.HasQueryFilter(c => c.City!.Name == "Oslo"), nameof(Query_filter_applies_before_the_cast) + "Nav"))
+        await using (var db = CreateContext(MongoQueryProvider.NativeOnly, b => b.HasQueryFilter(c => c.City!.Name == "Oslo"), nameof(Query_filter_applies_before_the_cast) + "Nav"))
         {
             Assert.Equal("Vip a 7 Oslo 2", Show(await db.FindAsync(typeof(Customer), 1)));
             Assert.Null(await db.FindAsync(typeof(Customer), 2));

@@ -32,9 +32,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>Coverage gaps found by mutation testing the element-leaf stack (#119, #121, #122): each test kills a surviving mutant.</summary>
 public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static readonly TheoryData<MongoQueryProvider> Modes
-        = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native];
-
     // ---- Owned array: stored-value Select on a client-shaped (whole-document) projection ----------------------------------------------------------
 
     public class Kid
@@ -75,11 +72,11 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     /// (<c>TryBindOwnedElementStoredSelect</c>, whole-document route).
     /// </summary>
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "Method", QueryTrackingBehavior.NoTracking)]
-    [InlineData(MongoQueryProvider.Native, "Method", QueryTrackingBehavior.TrackAll)]
-    [InlineData(MongoQueryProvider.Native, "Init", QueryTrackingBehavior.TrackAll)]
+    [InlineData("Method", QueryTrackingBehavior.NoTracking)]
+    [InlineData("Method", QueryTrackingBehavior.TrackAll)]
+    [InlineData("Init", QueryTrackingBehavior.TrackAll)]
     public void A_client_shaped_projection_reads_the_stored_values_of_an_owned_Select(
-        MongoQueryProvider mode, string form, QueryTrackingBehavior tracking)
+        string form, QueryTrackingBehavior tracking)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("gapWholeDoc") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Owner>(name);
@@ -89,7 +86,7 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
             seed.SaveChanges();
         }
 
-        using var db = CreateOwners(collection, mode, tracking);
+        using var db = CreateOwners(collection, MongoQueryProvider.NativeOnly, tracking);
         if (tracking == QueryTrackingBehavior.TrackAll)
             db.Entities.Single(e => e.Id == 1).Kids[1].W = 99; // unsaved: a stored-value Select must not see it
 
@@ -155,11 +152,10 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     /// <summary>A negated element leaf is an operator the shaper evaluates over what the leaf read (<c>IsClientOperator</c>: Not).</summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Not_over_an_element_leaf_is_evaluated_by_the_shaper(MongoQueryProvider mode)
+    [Fact]
+    public void Not_over_an_element_leaf_is_evaluated_by_the_shaper()
     {
-        using var db = CreateAnimals(mode, nameof(Not_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Not_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
 
         var first = db.Animals.Where(a => a.Id == rex)
             .Select(a => new { a.Name, Inactive = !a.Methods.OrderBy(m => m.Rank).First().Active }).Single();
@@ -171,11 +167,10 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     /// <summary>A numeric cast over an element leaf is an operator the shaper evaluates (<c>IsClientOperator</c>: Convert).</summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper(MongoQueryProvider mode)
+    [Fact]
+    public void A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper()
     {
-        using var db = CreateAnimals(mode, nameof(A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(A_numeric_cast_over_an_element_leaf_is_evaluated_by_the_shaper), out var rex, out _);
 
         var row = db.Animals.Where(a => a.Id == rex)
             .Select(a => new { Half = (double)a.Methods.OrderBy(m => m.Rank).Last().Rank / 4 }).Single();
@@ -184,13 +179,12 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     }
 
     /// <summary>
-    /// <c>Admitted_terminals_as_operands</c> runs only in NativeOnly; <c>Native</c> must read the same values.
+    /// The terminals of <c>Admitted_terminals_as_operands</c>, read by one query.
     /// </summary>
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes(MongoQueryProvider mode)
+    [Fact]
+    public void Admitted_terminals_as_operands_in_one_query()
     {
-        using var db = CreateAnimals(mode, nameof(Admitted_terminals_as_operands_read_the_same_values_in_the_other_modes), out var rex, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Admitted_terminals_as_operands_in_one_query), out var rex, out _);
 
         var row = db.Animals.Where(a => a.Id == rex)
             .Select(a => new
@@ -210,13 +204,11 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
 
     /// <summary>Every <c>OrDefault</c> terminal under an operator is refused with the named reason, not just First/LastOrDefault.</summary>
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, "SingleOrDefault")]
-    [InlineData(MongoQueryProvider.Native, "SingleOrDefault")]
-    [InlineData(MongoQueryProvider.NativeOnly, "ElementAtOrDefault")]
-    [InlineData(MongoQueryProvider.Native, "ElementAtOrDefault")]
-    public void Every_OrDefault_terminal_under_an_operator_is_refused(MongoQueryProvider mode, string terminal)
+    [InlineData("SingleOrDefault")]
+    [InlineData("ElementAtOrDefault")]
+    public void Every_OrDefault_terminal_under_an_operator_is_refused(string terminal)
     {
-        using var db = CreateAnimals(mode, nameof(Every_OrDefault_terminal_under_an_operator_is_refused) + terminal, out var rex, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(Every_OrDefault_terminal_under_an_operator_is_refused) + terminal, out var rex, out _);
         var query = db.Animals.Where(a => a.Id == rex);
 
         var exception = Assert.Throws<InvalidOperationException>(
@@ -231,11 +223,10 @@ public class ElementLeafCoverageGapTests(TemporaryDatabaseFixture database) : IC
     /// A condition on the outer entity in the element leaf's correlation that is not a default-stored property compared with a constant or query
     /// parameter is refused with <see cref="ElementLeafDeclineReasons.OuterCondition"/>.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void An_outer_condition_that_is_not_a_stored_comparison_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void An_outer_condition_that_is_not_a_stored_comparison_is_named()
     {
-        using var db = CreateAnimals(mode, nameof(An_outer_condition_that_is_not_a_stored_comparison_is_named), out _, out _);
+        using var db = CreateAnimals(MongoQueryProvider.NativeOnly, nameof(An_outer_condition_that_is_not_a_stored_comparison_is_named), out _, out _);
 
         // The outer property is stored as a string (a converter), so it is not a default-stored property the lookup can gate on.
         var exception = Assert.Throws<InvalidOperationException>(

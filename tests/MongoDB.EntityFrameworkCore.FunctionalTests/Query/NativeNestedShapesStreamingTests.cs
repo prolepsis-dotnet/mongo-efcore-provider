@@ -307,12 +307,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = Db(mode, suffix);
-            var results = db.Places.AsNoTracking().SelectMany(p => p.Visits).ToList().OrderBy(v => v.Who).Select(v => v.Who + v.Days).ToList();
-            Assert.Equal(["a2", "b5", "c1"], results);
-        }
+        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        var results = db.Places.AsNoTracking().SelectMany(p => p.Visits).ToList().OrderBy(v => v.Who).Select(v => v.Who + v.Days).ToList();
+        Assert.Equal(["a2", "b5", "c1"], results);
 
         using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
         AssertStreams(streaming.Places.AsNoTracking().SelectMany(p => p.Visits));

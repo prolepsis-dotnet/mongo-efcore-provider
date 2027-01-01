@@ -172,12 +172,9 @@ public class DateArithmeticThenOperatorTests(TemporaryDatabaseFixture database) 
     {
         using var zone = new LocalTimeZone(-5);
         var expected = Show(query(Visits(linked: true).AsQueryable()));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Visits));
-            Assert.True(expected == actual, $"{text} ({mode})\nexpected {expected}\nactual   {actual}");
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        var actual = Show(query(db.Visits));
+        Assert.True(expected == actual, $"{text}\nexpected {expected}\nactual   {actual}");
     }
 
     private void CheckThrows<T>(Func<IQueryable<Visit>, IEnumerable<T>> query)

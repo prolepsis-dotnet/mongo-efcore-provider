@@ -236,15 +236,14 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
             q => q.OrderBy(o => o.Sent != null).ThenBy(o => o.Id).Take(3).Select(o => o.Id)),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in Shapes.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -252,9 +251,9 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Matches_the_query_over_objects(string shape, MongoQueryProvider mode)
+    public void Matches_the_query_over_objects(string shape)
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         var (query, expected) = Shapes[shape];
         Assert.Equal(Show(expected(Objects().AsQueryable())), Show(query(db.Orders)));
     }
@@ -304,15 +303,14 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
         ["join_conditional"] = q => q.Join(q, a => a.Id, b => b.Id, (a, b) => new { V = (b.Rank > 1 ? (int?)a.Rank : null)!.Value }).ToList(),
     };
 
-    public static TheoryData<string, MongoQueryProvider> NullCases
+    public static TheoryData<string> NullCases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var shape in NullReads.Keys)
             {
-                cases.Add(shape, MongoQueryProvider.NativeOnly);
-                cases.Add(shape, MongoQueryProvider.Native);
+                cases.Add(shape);
             }
 
             return cases;
@@ -320,9 +318,9 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Theory, MemberData(nameof(NullCases))]
-    public void Reading_the_value_of_a_null_throws(string shape, MongoQueryProvider mode)
+    public void Reading_the_value_of_a_null_throws(string shape)
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.IsNotType<NativeTranslationNotSupportedException>(Assert.Throws<InvalidOperationException>(() => NullReads[shape](db.Orders)));
     }
 
@@ -358,12 +356,10 @@ public class ComputedNullableValueTests(TemporaryDatabaseFixture database) : ICl
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void ExecuteUpdate_does_not_store_a_null_in_a_required_property(MongoQueryProvider mode)
+    [Fact]
+    public void ExecuteUpdate_does_not_store_a_null_in_a_required_property()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         int? none = null;
         var orders = db.Orders.Where(o => o.Id == 3);
         Assert.ThrowsAny<MongoException>(() => orders.ExecuteUpdate(s => s.SetProperty(o => o.Rank, o => (o.Score + 1)!.Value)));

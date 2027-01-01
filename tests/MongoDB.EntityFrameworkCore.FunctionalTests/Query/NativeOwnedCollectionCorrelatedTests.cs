@@ -220,7 +220,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         foreach (var predicate in predicates)
         {
             List<string> expected;
-            using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+            using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
             {
                 expected = db.Entities.AsNoTracking().ToList()
                     .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
@@ -316,7 +316,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             b => b.Posts.Any(p => p.Comments.Any(c => c.Title == b.Title));
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, DeepBlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, DeepBlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
@@ -460,7 +460,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         System.Linq.Expressions.Expression<Func<Blog, bool>> predicate = b => !b.Posts.Any(p => p.Title == b.Title);
 
         bool expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList().All(predicate.Compile());
         }

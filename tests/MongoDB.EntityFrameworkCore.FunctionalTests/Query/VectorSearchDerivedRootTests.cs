@@ -56,13 +56,11 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
         }
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Vector_search_over_derived_root_is_scoped(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Vector_search_over_derived_root_is_scoped()
     {
         var coll = "Ef503Vec" + Guid.NewGuid().ToString("N")[..8];
-        using (var seed = new Ctx(database, coll, MongoQueryProvider.Native))
+        using (var seed = new Ctx(database, coll, MongoQueryProvider.NativeOnly))
         {
             seed.Database.EnsureCreated(new MongoDatabaseCreationOptions(CreateMissingVectorIndexes: false, WaitForVectorIndexes: false));
             seed.All.AddRange(
@@ -73,7 +71,7 @@ public class VectorSearchDerivedRootTests(AtlasTemporaryDatabaseFixture database
             seed.Database.WaitForVectorIndexes();
         }
 
-        using var db = new Ctx(database, coll, mode);
+        using var db = new Ctx(database, coll, MongoQueryProvider.NativeOnly);
         // $vectorSearch cannot be scoped to a derived type, so a derived root is refused rather than returning the sibling's rows.
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Pubs.VectorSearch(e => e.Embedding, new float[] { 1f, 0f }, limit: 5).Select(e => e.Label).ToList());

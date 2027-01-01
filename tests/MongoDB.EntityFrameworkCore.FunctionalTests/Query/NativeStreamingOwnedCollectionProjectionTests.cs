@@ -234,7 +234,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     public void Tracked_query_still_refuses_an_owned_collection_without_its_owner()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.Native, OrderModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
 
         // EF's own rule, hit before any shaper is chosen: the streamed form is untracked-only, so it never changes it.
         Assert.Throws<InvalidOperationException>(() => db.Entities.Select(o => new { o.Code, o.Lines }).ToList());

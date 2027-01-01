@@ -294,19 +294,17 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     }
 
     // The page is taken first. A join defers it, and OfType must not run ahead of it then.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void OfType_after_a_join(MongoQueryProvider mode)
+    [Fact]
+    public void OfType_after_a_join()
     {
-        var animals = fixture.NewCollection(values: [mode]);
+        var animals = fixture.NewCollection(values: [MongoQueryProvider.NativeOnly]);
         animals.Insert(
             new BsonDocument { { "_id", 1 }, { "_t", "Cat" }, { "KennelId", 1 }, { "Lives", 9 } },
             new BsonDocument { { "_id", 2 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wuff" } },
             new BsonDocument { { "_id", 3 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wau" } });
-        var kennels = fixture.NewCollection("Kennels" + nameof(OfType_after_a_join) + mode);
+        var kennels = fixture.NewCollection("Kennels" + nameof(OfType_after_a_join));
         kennels.Insert(new BsonDocument { { "_id", 1 }, { "Name", "North" } });
-        using var db = new AnimalContext(fixture, animals.Name, kennels.Name, mode);
+        using var db = new AnimalContext(fixture, animals.Name, kennels.Name, MongoQueryProvider.NativeOnly);
 
         var page = db.Animals.Join(db.Set<Kennel>(), a => a.KennelId, k => k.Id, (a, k) => a).OrderBy(a => a.Id).Take(2);
 
@@ -341,15 +339,12 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     [Fact]
     public void A_reference_as_an_operand_is_refused()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
 
-            // The driver's rows would be read as nulls.
-            AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Concat(db.Owners).ToList());
-            AssertNotTranslated(() => db.Owners.Union(db.Orders.Select(o => o.Owner!)).ToList());
-            AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Except(db.Owners).ToList());
-        }
+        // The driver's rows would be read as nulls.
+        AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Concat(db.Owners).ToList());
+        AssertNotTranslated(() => db.Owners.Union(db.Orders.Select(o => o.Owner!)).ToList());
+        AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Except(db.Owners).ToList());
     }
 
     private static readonly Dictionary<string, Func<IQueryable<Order>, IQueryable<Row>>> Projections = new()
@@ -466,21 +461,18 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         Assert.Equal(3, db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3)).Count(o => o.Owner!.Name == "Alice"));
     }
 
-    // What can't be translated after the set operation has no fallback either, because the driver doesn't know the joins of the operands.
+    // The message names the operand that joins, not the owned objects.
     [Fact]
-    public void Operands_with_joins_have_no_fallback()
+    public void An_untranslated_operator_over_operands_with_joins_names_the_joins()
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
 
-            var message = AssertNotTranslated(
-                () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
-                    .GroupBy(o => o.Tag).Select(g => new { g.Key, N = g.Max(o => o.Owner!.Id) }).ToList());
+        var message = AssertNotTranslated(
+            () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
+                .GroupBy(o => o.Tag).Select(g => new { g.Key, N = g.Max(o => o.Owner!.Id) }).ToList());
 
-            Assert.Contains("an operand that joins another collection", message);
-            Assert.DoesNotContain("owned objects", message);
-        }
+        Assert.Contains("an operand that joins another collection", message);
+        Assert.DoesNotContain("owned objects", message);
     }
 
     // Compared by value, as the server does.

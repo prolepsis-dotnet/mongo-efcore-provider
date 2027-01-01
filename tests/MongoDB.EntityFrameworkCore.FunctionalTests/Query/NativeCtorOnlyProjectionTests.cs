@@ -151,13 +151,11 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         return database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity(MongoQueryProvider mode)
+    [Fact]
+    public void Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity()
     {
-        var collection = SeedBlogWithAddress(nameof(Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity) + mode);
-        using var db = CreateContext(collection, mode, BlogModel);
+        var collection = SeedBlogWithAddress(nameof(Select_with_owned_nav_entity_ctor_only_dto_reads_the_owned_entity));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         // AsNoTracking: a tracking query rejects projecting an owned entity without its owner (EF constraint).
         var results = db.Entities.AsNoTracking().Select(b => new AddressDto(b.Address)).ToList();
