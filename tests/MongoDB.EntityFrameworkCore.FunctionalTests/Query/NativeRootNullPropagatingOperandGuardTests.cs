@@ -121,7 +121,7 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
         Guarded(Readings(x => x.Date.AddDays(x.Flag ? 1 : x.Amount!.Value) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
         // CHANGED: the START date is a conditional whose false branch is nullable. Base [f, h, m, n, v]; now [h, m, n, v].
         Guarded(Readings(x => (x.Flag ? x.Date : x.NullableDate!.Value).AddDays(1) < Cutoff), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
-        // `>` never matched a null operand (null is below every value): unchanged in every mode.
+        // `>` never matched a null operand (null is below every value): unchanged.
         Native(Readings(x => x.NullableDate!.Value.AddDays(1) > May), "h", "v");
         Native(Readings(x => x.Date.AddDays(x.Amount!.Value) > May), "h", "v");
     }
@@ -152,9 +152,9 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
         Guarded(Readings(x => (x.A ?? x.Label!.Length) < 5), ["v"], ["f", "m", "n", "v"]);
         // CHANGED: the fallback is a conditional with a nullable false branch. Base [f, h, m, n, v]; now [h, m, n, v].
         Guarded(Readings(x => (x.A ?? (x.Flag ? 0 : x.B!.Value)) < 5), ["h", "m", "n", "v"], ["f", "h", "m", "n", "v"]);
-        // A non-nullable fallback (`Rank`) is never null: no guard, unchanged, every row matches in every mode.
+        // A non-nullable fallback (`Rank`) is never null: no guard, unchanged, every row matches.
         Native(Readings(x => (x.A ?? x.Rank) < 5), "f", "h", "m", "n", "v");
-        // `>`: unchanged in every mode.
+        // `>`: unchanged.
         Native(Readings(x => (x.A ?? x.B) > 1), "h", "v");
     }
 }

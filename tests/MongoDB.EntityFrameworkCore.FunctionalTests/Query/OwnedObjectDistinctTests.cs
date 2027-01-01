@@ -365,7 +365,6 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
             Show(Groupings[grouping](GroupedRows[rows](db.Orders.AsNoTracking(), new Sets(inMemory: false)))));
     }
 
-    // The driver would give rows whose objects are null, so these are refused, not left to it.
     [Fact]
     public void An_object_of_the_owner_beside_the_elements_of_its_list_is_refused_in_a_set_operation()
     {
@@ -376,7 +375,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Refused(orders.SelectMany(o => o.Lines, (o, l) => o.Address).Concat(orders.SelectMany(o => o.Lines, (o, l) => o.Address)));
         Refused(orders.Where(o => o.Id < 3).SelectMany(o => o.Lines, (o, l) => new { o.Home, l.Sku }).Concat(orders.SelectMany(o => o.Lines, (o, l) => new { o.Home, l.Sku })));
 
-        // An operand's own Distinct has no fallback either.
+        // An operand with its own Distinct, ahead of a filter that can't be translated.
         var elements = orders.SelectMany(o => o.Lines);
         Refused(elements.Concat(elements.Distinct()).Where(l => l.Sku.IsNormalized()));
 
@@ -538,7 +537,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
 
         Refuses(orders.Select(o => new { o.Home, Skus = o.Lines.Select(l => l.Sku).ToList() }).Distinct());
 
-        // Values that are made in another way on each side. The driver returns nulls for the first.
+        // Values that are made in another way on each side.
         Refuses(orders.Select(o => new { K = "a", o.Home }).Union(orders.Select(o => new { K = "b", o.Home })));
         Refuses(orders.Select(o => o.Address!.Geo).Union(orders.Select(o => o.Home.Geo)));
 

@@ -22,7 +22,7 @@ using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
-/// <summary>A query refused because of the form a property is stored in names the property, under <c>NativeOnly</c> too.</summary>
+/// <summary>A query refused because of the form a property is stored in names the property.</summary>
 public class NativeStoredFormRefusalTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private enum Status

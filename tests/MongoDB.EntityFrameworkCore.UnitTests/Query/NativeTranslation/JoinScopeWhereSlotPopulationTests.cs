@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// Drives real <c>.Join(...)</c> queries through the QMTEV pipeline and asserts on the populated
 /// <see cref="MongoSelectDefinition"/> directly, proving the native slot arms resolve join-scope keys against a
 /// real EF-generated <c>TransparentIdentifier&lt;TOuter,TInner&gt;</c>. End-to-end tests can't distinguish a
-/// Where-arm decline from a Select-side decline, since both raise the same exception under NativeOnly.
+/// Where-arm decline from a Select-side decline, since both raise the same exception.
 /// </summary>
 public class JoinScopeWhereSlotPopulationTests
 {
@@ -219,8 +219,8 @@ public class JoinScopeWhereSlotPopulationTests
         var matchOp = Assert.IsType<MongoMatchOp>(Assert.Single(mongoQ.Select.PipelineOps));
         Assert.IsType<MongoBinaryExpression>(matchOp.Predicate);
 
-        // Route isn't asserted: EF appends a trailing Select of `new { o, r }` (two whole-entity leaves) that
-        // routes this shape to Fallback regardless of the Where arm. PipelineOps is the signal — empty when the
+        // Route isn't asserted: it also depends on the trailing Select of `new { o, r }` (two whole-entity leaves)
+        // that EF appends. PipelineOps is the signal — empty when the
         // Where arm declines, populated only when AddPredicateConjunct ran.
     }
 

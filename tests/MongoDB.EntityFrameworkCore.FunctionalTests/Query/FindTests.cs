@@ -97,7 +97,7 @@ public class FindTests(ReadOnlySampleGuidesFixture database)
     [Fact]
     public void Find_equivalent_in_LINQ_works_v3()
     {
-        // Just ensures underling LINQ provider accepting translation
+        // Just ensures that the equivalent query is translated
         var result = _db.Planets.First(p => Equals(p._id, ObjectId.Parse("621ff30d2a3e781873fcb661")));
         Assert.NotNull(result);
         Assert.Equal("Earth", result.name);

@@ -104,7 +104,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         using var db = CreateContext();
 
-        // Explicit numCandidates, rather than the limit*10 the driver derives when null.
+        // Explicit numCandidates, rather than the limit*10 derived when null.
         var labels = db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4, new VectorQueryOptions(NumberOfCandidates: 20))
             .ToList()
@@ -294,7 +294,6 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     public void Zero_results_logs_the_diagnostic_natively()
     {
         // Raised by QueryingEnumerable from AdditionalState, filled by the deferred $vectorSearch slot at Build time.
-        // NativeOnly forbids the fallback, so this is the native path's own diagnostic.
         using var db = CreateContext(warnings: w => w.Throw(MongoEventId.VectorSearchReturnedZeroResults));
 
         var message = Assert.Throws<InvalidOperationException>(
@@ -309,7 +308,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     [AtlasFact]
     public void Unmatched_index_name_warns_natively()
     {
-        // Raised in VectorSearchStageBuilder.Resolve, shared by the native deferred slot and the driver-LINQ bridge.
+        // Raised in VectorSearchStageBuilder.Resolve.
         using var db = CreateContext(warnings: w => w.Throw(MongoEventId.VectorSearchNeedsIndex));
 
         var message = Assert.Throws<InvalidOperationException>(
@@ -321,15 +320,14 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Contains("VectorSearchNeedsIndex", message);
     }
 
-    // Exception parity across modes; pins why VectorSearchStageBuilder keeps its reflection boundary.
+    // The exceptions for options that can't be used are those of the released versions.
 
     [AtlasFact]
     public void Exact_with_num_candidates_throws_InvalidOperationException()
     {
         using var db = CreateContext();
 
-        // Thrown from ordinary code in VectorSearchStageBuilder.Resolve, before CreateStage's reflection Invoke, so it
-        // surfaces unwrapped. Moving the guard inside the reflection boundary would wrap it on both paths.
+        // Thrown by VectorSearchStageBuilder.Resolve, not wrapped.
         var exception = Assert.Throws<InvalidOperationException>(
             () => db.Docs
                 .VectorSearch(e => e.Embedding, QueryVector, limit: 4,
@@ -346,10 +344,8 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         using var db = CreateContext();
 
-        // The driver's builder rejects a non-positive limit inside the shared reflection Invoke, hence
-        // TargetInvocationException wrapping ArgumentOutOfRangeException('limit'). Don't add
-        // BindingFlags.DoNotWrapExceptions (changes the driver-LINQ path too) or teach
-        // MongoPipelineFactory.ValidatePagingStages to inspect $vectorSearch (yields a divergent 'count' exception).
+        // VectorSearchStageBuilder.BuildStage throws what released versions throw for a non-positive limit: a
+        // TargetInvocationException wrapping ArgumentOutOfRangeException('limit').
         var outer = Assert.Throws<TargetInvocationException>(
             () => db.Docs.VectorSearch(e => e.Embedding, QueryVector, limit: 0).ToList());
 
@@ -357,12 +353,11 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Equal("limit", inner.ParamName);
     }
 
-    // Stage order is a server constraint, not a routing proof.
+    // Stage order is a server constraint.
 
     [AtlasFact]
     public void Vector_search_emits_the_stage_first()
     {
-        // Not a routing proof: both paths emit an identical $vectorSearch + $addFields pair. Pins only that
         // $vectorSearch is stage 0 (the server rejects it elsewhere — Location40602) and the __score companion
         // immediately follows it, ahead of user-composed stages.
         using var db = CreateContext(out var spyLogger);
@@ -429,7 +424,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         }
     }
 
-    // Elsewhere a null check of an array uses $type (#302), or $expr on the driver path. The filter of a vector search takes neither.
+    // Elsewhere a null check of an array uses $type (#302), which the filter of a vector search doesn't take.
     [AtlasFact]
     public void Pre_filter_with_a_null_check_of_an_array()
     {
@@ -457,7 +452,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     // An unsupported computed pre-filter (string transform) needs $expr, which the vectorSearch `filter` rejects
     // server-side, so it is declined at translate time.
     [AtlasFact]
-    public void Untranslatable_pre_filter_declines_at_translate_time_under_native_only()
+    public void Untranslatable_pre_filter_declines_at_translate_time()
     {
         using var db = CreateContext();
 

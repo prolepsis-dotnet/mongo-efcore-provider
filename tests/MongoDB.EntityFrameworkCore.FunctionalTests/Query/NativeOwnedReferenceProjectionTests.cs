@@ -64,7 +64,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
         public Address? Address { get; } = address;
     }
 
-    public static TheoryData<bool> ModesAndUses
+    public static TheoryData<bool> Uses
     {
         get
         {
@@ -77,7 +77,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Bare(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -91,7 +91,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public async Task Bare_async(bool usedTwice)
     {
         await using var db = CreateContext(usedTwice);
@@ -102,7 +102,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Through_another_owned_reference(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -131,7 +131,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Twice(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -147,7 +147,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Beside_what_is_inside_it(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -181,7 +181,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void As_the_only_constructor_argument(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -192,7 +192,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Tracking_query_throws_without_the_owner(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -207,7 +207,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
         => Assert.Contains(OwnerlessTrackingMessage, Assert.Throws<InvalidOperationException>(query).Message);
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Tracking_query_reads_it_beside_the_owner(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);
@@ -220,7 +220,7 @@ public class NativeOwnedReferenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     [Theory]
-    [MemberData(nameof(ModesAndUses))]
+    [MemberData(nameof(Uses))]
     public void Identity_resolution_query(bool usedTwice)
     {
         using var db = CreateContext(usedTwice);

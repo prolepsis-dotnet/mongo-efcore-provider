@@ -74,8 +74,7 @@ public class NativeSelectManyCtorProjectionTests(TemporaryDatabaseFixture databa
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        // Success under NativeOnly proves native. OrderBy is client-side because a server-side sort over
-        // SelectMany().Select() is a separate, unsupported shape.
+        // OrderBy is client-side, so only the projection is under test.
         var results = db.Entities
             .SelectMany(b => b.Posts, (b, p) => new BlogPostSummary(b.Title, p.Heading))
             .AsEnumerable()

@@ -234,7 +234,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Captured_instance_is_read_per_execution()
     {
-        // One lambda, one context per mode: the second run hits the compiled-query cache, so a member value baked into the
+        // One lambda, one context: the second run hits the compiled-query cache, so a member value baked into the
         // plan would answer the first run's rows again. A null captured value takes the per-execution null branch.
         var collection = SeedEq(nameof(Captured_instance_is_read_per_execution));
         using var db = Context(collection, ConfigureEq);
@@ -245,8 +245,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             return [.. Names(db.Entities.AsNoTracking().Where(c => c.Home == other))];
         }
 
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
     }
 
     // ── Leaf kinds: converters, BsonRepresentation, Guid, DateTime, decimal, enum ──────────────────────────────────
@@ -803,9 +803,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             return [.. Names(db.Entities.AsNoTracking().Where(c => c.Opt!.Inner == value))];
         }
 
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
             ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"]);
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
     }
 
     [Fact]

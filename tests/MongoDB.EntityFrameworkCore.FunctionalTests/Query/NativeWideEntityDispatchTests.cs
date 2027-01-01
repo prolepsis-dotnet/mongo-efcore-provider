@@ -188,7 +188,7 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
     }
 
     // Guards against the model drifting and silently routing these queries to the DOM shaper, which would make
-    // every NativeOnly leg vacuous.
+    // these tests vacuous.
     private static void AssertStreamingEligible(DbContext db)
         => Assert.True(
             StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(WideRow))!),

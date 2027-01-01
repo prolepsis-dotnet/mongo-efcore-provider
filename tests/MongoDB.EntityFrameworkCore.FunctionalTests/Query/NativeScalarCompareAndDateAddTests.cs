@@ -54,7 +54,7 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     public void Compare_over_ordered_primitives_goes_native_and_matches(string shape, int[] expected)
     {
         var collection = Seed(nameof(Compare_over_ordered_primitives_goes_native_and_matches));
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -84,7 +84,7 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     public void AddTicks_whole_milliseconds_goes_native()
     {
         var collection = Seed(nameof(AddTicks_whole_milliseconds_goes_native));
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -112,7 +112,7 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     public void Date_part_over_AddYears_and_AddMonths_goes_native()
     {
         var collection = Seed(nameof(Date_part_over_AddYears_and_AddMonths_goes_native));
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

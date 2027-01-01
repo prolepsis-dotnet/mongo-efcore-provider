@@ -66,10 +66,10 @@ public class NativeOwnedCollectionNullCheckTests(TemporaryDatabaseFixture databa
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Owned_collection_null_checks_match_stored_state_in_every_mode(string shape, string[] expected)
+    public void Owned_collection_null_checks_match_stored_state(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

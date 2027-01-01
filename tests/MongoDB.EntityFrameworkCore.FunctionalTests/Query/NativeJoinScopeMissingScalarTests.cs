@@ -314,7 +314,7 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         {
             return Unmatched;
         }
-        // A NativeOnly decline (NativeTranslationNotSupportedException) is not a row outcome: it fails the test.
+        // A refusal (NativeTranslationNotSupportedException) is an InvalidOperationException, so it ends up here too.
         catch (Exception ex) when (ex is FormatException or InvalidOperationException)
         {
             return Throws;

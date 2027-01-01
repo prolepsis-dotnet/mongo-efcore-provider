@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// EF-377: a chained Join with a bare key-equality hop (no model navigation) left a dependent hop's <c>$lookup</c>
 /// localField unscoped, or dropped the hop's own <c>$lookup</c>, once a later join forced flat mode, silently
 /// dropping every row. Covers the bare hop in first, second and both positions, plus the shared <c>GroupJoin</c>
-/// translator path. The <c>_go_native_under_NativeOnly</c> facts pin native translation.
+/// translator path.
 /// </summary>
 public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -55,7 +55,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Bare_first_hop_then_navigation_backed_second_hop_goes_native_under_NativeOnly()
+    public void Bare_first_hop_then_navigation_backed_second_hop_goes_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 
@@ -99,7 +99,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Navigation_backed_first_hop_then_bare_second_hop_goes_native_under_NativeOnly()
+    public void Navigation_backed_first_hop_then_bare_second_hop_goes_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 
@@ -141,7 +141,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Both_hops_bare_key_equality_joins_go_native_under_NativeOnly()
+    public void Both_hops_bare_key_equality_joins_go_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 

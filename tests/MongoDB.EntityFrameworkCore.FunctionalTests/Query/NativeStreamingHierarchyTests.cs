@@ -133,7 +133,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, AnimalModel);
             return db.Entities.AsNoTracking().OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList();
@@ -151,7 +151,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, AnimalModel);
             var dogs = db.Entities.AsNoTracking().OfType<Dog>().OrderBy(a => a.Id).AsEnumerable().Select(Describe).ToList();
@@ -174,7 +174,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, AnimalModel);
             var animals = db.Entities.OrderBy(a => a.Id).ToList();
@@ -326,7 +326,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, VehicleModel);
             return db.Entities.AsNoTracking().OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList();
@@ -347,7 +347,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, VehicleModel);
             var cars = db.Entities.AsNoTracking().OfType<Car>().OrderBy(v => v.Id).AsEnumerable().Select(Describe).ToList();
@@ -370,7 +370,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, VehicleModel);
             var vehicles = db.Entities.OrderBy(v => v.Id).ToList();
@@ -460,7 +460,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, FruitModel);
             return db.Entities.AsNoTracking().OrderBy(f => f.Id).AsEnumerable()
@@ -506,7 +506,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, ShapeModel);
             return db.Entities.AsNoTracking().OrderBy(s => s.Id).AsEnumerable()

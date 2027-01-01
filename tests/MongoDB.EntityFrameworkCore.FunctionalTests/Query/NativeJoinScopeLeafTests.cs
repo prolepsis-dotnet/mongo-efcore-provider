@@ -71,7 +71,7 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "dangling" }, { "CompanyId", ObjectId.GenerateNewId() } }
         ]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(names);
@@ -95,7 +95,7 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
         ]);
 
         // E1 has no manager, E2's manager has none, E3 reaches E1, E4's manager dangles.
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(names);
@@ -103,7 +103,7 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             },
             ["-", "-", "-", "E1"]);
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(names);

@@ -270,7 +270,7 @@ Gears.{ "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.Squ
 #else
     public override async Task Include_with_join_collection1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.Include_with_join_collection1(async), "Expression not supported");
     }
 #endif
@@ -328,7 +328,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 #else
     public override async Task Include_with_join_and_inheritance1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance1(async), "Expression not supported");
     }
 #endif
@@ -352,7 +352,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 #else
     public override async Task Include_with_join_and_inheritance2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance2(async), "Expression not supported");
     }
 #endif
@@ -1130,7 +1130,7 @@ Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearNic
 #else
     public override async Task GroupJoin_Composite_Key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.GroupJoin_Composite_Key(async), "Expression not supported");
     }
 #endif
@@ -3492,7 +3492,7 @@ Gears.{ "$project" : { "_v" : { "$concat" : [{ "$ifNull" : ["$FullName", ""] }, 
 #else
     public override async Task String_concat_nullable_expressions_are_coalesced(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.String_concat_nullable_expressions_are_coalesced(async), "Expression not supported");
     }
 #endif
@@ -4772,7 +4772,7 @@ Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, { "$if
 #else
     public override async Task Enum_flags_closure_typed_as_underlying_type_generates_correct_parameter_type(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: Expression not supported EF-X527
         await SpecFails.ThrowsAsync(() => base.Enum_flags_closure_typed_as_underlying_type_generates_correct_parameter_type(async), "Expression not supported");
     }
 #endif

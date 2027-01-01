@@ -138,8 +138,8 @@ public class GroupByWholeObjectTests(TemporaryDatabaseFixture database) : IClass
         }
     }
 
-    // The objects of the key are in the form in which they are compared, and what identifies an object by a key of its own isn't its contents. The driver would
-    // compare what is stored, so nothing is left to it.
+    // The objects of the key are in the form in which they are compared, and what identifies an object by a key of its own isn't its contents. Comparing
+    // what is stored would be wrong, so these are refused.
     [Fact]
     public void What_cannot_be_translated_is_refused()
     {

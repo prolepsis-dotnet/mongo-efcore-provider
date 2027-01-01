@@ -180,11 +180,11 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed([1, 2, 3], nameof(Last_without_an_explicit_order_goes_native_and_returns_the_last_row));
 
-        using var nativeOnlyDb = CreateContext(collection);
-        var nativeValue = nativeOnlyDb.Entities.Last().Value;
+        using var db = CreateContext(collection);
+        var nativeValue = db.Entities.Last().Value;
 
         // Row order is undefined for an unordered source, so take the last row of the server's own order.
-        var expected = nativeOnlyDb.Entities.AsNoTracking().AsEnumerable().Last().Value;
+        var expected = db.Entities.AsNoTracking().AsEnumerable().Last().Value;
 
         Assert.Equal(expected, nativeValue);
     }
@@ -195,8 +195,8 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
         var collection = Seed([], nameof(LastOrDefault_without_an_explicit_order_goes_native_and_returns_null_when_empty));
 
         // $group{_id:null} over no input emits no document at all; the reducer must still yield null.
-        using var nativeOnlyDb = CreateContext(collection);
-        Assert.Null(nativeOnlyDb.Entities.LastOrDefault());
+        using var db = CreateContext(collection);
+        Assert.Null(db.Entities.LastOrDefault());
     }
 
     [Fact]

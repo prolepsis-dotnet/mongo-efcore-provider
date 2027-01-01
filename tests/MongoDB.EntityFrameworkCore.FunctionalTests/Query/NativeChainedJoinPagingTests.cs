@@ -122,7 +122,7 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
         var (owners, ords, lines) = CreateCollectionNames(nameof(Paging_after_both_joins_following_a_first_level_filter_goes_native));
         SeedData(owners, ords, lines);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var ctx = new PagingDbContext(database, owners, ords, lines);
             return ctx.Owners.Join(ctx.Ords, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -278,7 +278,7 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
         var (owners, ords, lines) = CreateCollectionNames(testName);
         SeedData(owners, ords, lines);
 
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var ctx = new PagingDbContext(database, owners, ords, lines);
             return query(ctx);

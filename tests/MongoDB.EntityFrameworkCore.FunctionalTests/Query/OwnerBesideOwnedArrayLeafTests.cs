@@ -66,7 +66,7 @@ public class OwnerBesideOwnedArrayLeafTests(TemporaryDatabaseFixture database) :
         Assert.Equal([1, 2], row.Ws);
     }
 
-    // Native since #122 (a whole-root leaf beside an array leaf): NativeOnly proves the native read side serves the row.
+    // Native since #122 (a whole-root leaf beside an array leaf).
     [Theory]
     [InlineData(QueryTrackingBehavior.NoTracking)]
     [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]

@@ -92,7 +92,7 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     {
         var names = Seed();
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new StJoinDbContext(database, names, null);
             var rows = db.Employees.OrderBy(e => e.Id).Select(e => new object[] { e, e.Manager }).ToList();

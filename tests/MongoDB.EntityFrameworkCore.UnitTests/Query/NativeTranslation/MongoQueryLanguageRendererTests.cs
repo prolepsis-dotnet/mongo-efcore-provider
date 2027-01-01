@@ -431,8 +431,7 @@ public class MongoQueryLanguageRendererTests
         Assert.Equal(1, index1);
     }
 
-    // MongoRegexExpression → { field: { $regularExpression: { pattern, options: "s" } } }, the same
-    // shape the driver-LINQ path emits.
+    // MongoRegexExpression → { field: { $regularExpression: { pattern, options: "s" } } }
 
     [Fact]
     public void Renders_starts_with_as_anchored_regex()
@@ -851,7 +850,7 @@ public class MongoQueryLanguageRendererTests
         // RenderUnary's fall-to-$expr branch calls CanRender on the operand directly, bypassing CanRender's Not
         // arm and its AllFieldsDefaultSerialized guard; a bare outer field is unconditionally renderable there.
         // Without its own guard, a value-converted bool under Not would render as raw truthiness on the stored
-        // "True"/"False" strings (both truthy). The exception becomes a driver-LINQ fallback in TryBuildPipeline.
+        // "True"/"False" strings (both truthy). The exception refuses the query.
         var convertedActive = GetConvertedActiveProperty();
         var pred = new MongoUnaryExpression(
             MongoUnaryOperator.Not, new MongoOuterFieldExpression(convertedActive, "ConvertedActive"));
@@ -1069,8 +1068,8 @@ public class MongoQueryLanguageRendererTests
     [Fact]
     public void A_hand_built_non_integer_count_threshold_routes_to_expr()
     {
-        // Reachable only from a hand-built tree: in real LINQ, `Count > 2.5` inserts Convert(count, double), which
-        // TranslateOperand's convert guard rejects first, so the predicate falls back before this renderer.
+        // Reachable only from a hand-built tree: in real LINQ, `Count > 2.5` inserts Convert(count, double), so the
+        // comparison is of a MongoConvertExpression over the size.
         var rendered = RenderCount(MongoBinaryOperator.GreaterThan, 2.5).AsBsonDocument;
 
         Assert.True(rendered.Contains("$expr"));

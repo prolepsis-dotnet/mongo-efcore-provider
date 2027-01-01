@@ -272,8 +272,7 @@ public class NativeStringPredicateProjectionTests(TemporaryDatabaseFixture datab
     }
 
     // The outer and nested members share the name "B" and type string; neither may be mistaken for the other.
-    // (A nested anonymous type isn't native today, so NativeOnly isn't exercised; the structural match itself is
-    // pinned by SlotPopulationTests.Only_the_exact_staged_subtree_is_wrapped.)
+    // (The structural match itself is pinned by SlotPopulationTests.Only_the_exact_staged_subtree_is_wrapped.)
     [Fact]
     public void Nested_members_sharing_a_name_each_keep_their_own_computation()
     {

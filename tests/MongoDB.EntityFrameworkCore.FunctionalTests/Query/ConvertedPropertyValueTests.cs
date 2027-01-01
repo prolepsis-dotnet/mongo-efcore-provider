@@ -334,7 +334,6 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
         }
     }
 
-    // The driver's LINQ provider can't build a serializer for these.
     [Fact]
     public void An_object_initializer_that_reads_the_row_is_refused()
     {

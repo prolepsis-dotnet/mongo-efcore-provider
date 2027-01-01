@@ -543,7 +543,7 @@ public class MongoExpressionTranslatorTests
 
     // As in Where_equals_using_object_overload_on_mismatched_types: a ulong binds to Equals(object), which is
     // always false for a non-int argument. Emitting $eq would be wrong (MongoDB compares numbers by value), so
-    // it folds to `false`, as the driver-LINQ bridge does.
+    // it folds to `false`, as in C#.
     [Fact]
     public void Equals_method_call_using_object_overload_on_mismatched_types_folds_to_false_constant()
     {
@@ -590,7 +590,7 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(false, constant.Value);
     }
 
-    // bridge) one boxing layer is peeled from each and the unboxed types must match.
+    // object.Equals boxes both arguments: one boxing layer is peeled from each and the unboxed types must match.
 
     [Fact]
     public void Static_object_equals_translates_to_equal_binary()
@@ -1305,7 +1305,7 @@ public class MongoExpressionTranslatorTests
     [Fact]
     public void StartsWith_with_string_comparison_current_culture_overload_translates_ordinally()
     {
-        // CurrentCulture is matched ordinally, as the driver-LINQ path does (D-CULTURE: accepted divergence).
+        // CurrentCulture is matched ordinally (D-CULTURE: accepted divergence).
         var entityType = GetEntityType<Customer>();
         var translator = NewTranslator(entityType);
         Expression<Func<Customer, bool>> predicate = c => c.Name.StartsWith("A", StringComparison.CurrentCulture);
@@ -1323,8 +1323,8 @@ public class MongoExpressionTranslatorTests
     public void Field_to_field_term_with_OrdinalIgnoreCase_reports_not_translatable(string kind)
     {
         // Field-to-field OrdinalIgnoreCase declines: the only $expr folding tool is $toLower, which is ASCII-only
-        // and would silently mismatch non-ASCII rows. Driver-LINQ then throws cleanly (see
-        // NativeStringCaseInsensitiveMatchTests.DriverLinq_field_to_field_OrdinalIgnoreCase_throws).
+        // and would silently mismatch non-ASCII rows. The query is refused; see
+        // NativeStringCaseInsensitiveMatchTests.Field_to_field_term_OrdinalIgnoreCase_declines_cleanly_rather_than_answer_wrong.
         var entityType = GetEntityType<Customer>();
         var translator = NewTranslator(entityType);
         Expression<Func<Customer, bool>> predicate = kind switch
@@ -1411,8 +1411,8 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(MongoBinaryOperator.Multiply, mul.Operator);
     }
 
-    // Modulo maps straight to $mod (as driver-LINQ does). Integer division uses C#'s truncating semantics
-    // (IntegerDivide → $toLong of $divide), deliberately differing from driver-LINQ.
+    // Modulo maps straight to $mod. Integer division uses C#'s truncating semantics
+    // (IntegerDivide → $toLong of $divide).
 
     [Fact]
     public void Translates_integral_divide_operand_as_IntegerDivide()
@@ -1469,8 +1469,8 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(2, concat.Operands.Count);
     }
 
-    // A numeric cast in a field-to-field/arithmetic comparison renders as MongoConvertExpression ($toX), as
-    // driver-LINQ does; the arithmetic result is unchanged. End-to-end coverage is in NativeCastTests.
+    // A numeric cast in a field-to-field/arithmetic comparison renders as MongoConvertExpression ($toX); the
+    // arithmetic result is unchanged. End-to-end coverage is in NativeCastTests.
 
     [Fact]
     public void Cast_in_field_to_field_comparison_translates_to_a_convert_node()
@@ -1526,7 +1526,7 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(MongoBinaryOperator.GreaterThan, cmp.Operator);
 
         // The widening layer is absorbed, not rendered as a MongoConvertExpression, keeping the comparison in the
-        // indexable query dialect (a $toDouble would force $expr), as driver-LINQ does.
+        // indexable query dialect (a $toDouble would force $expr).
         var field = Assert.IsType<MongoFieldExpression>(cmp.Left);
         Assert.Equal("Age", field.ElementName);
 
@@ -2116,7 +2116,7 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void TryTranslateValue_string_concat_with_DateTime_operand_translates() // accepted divergence, matches driver-LINQ — see NativeStringConcatTests
+    public void TryTranslateValue_string_concat_with_DateTime_operand_translates() // accepted divergence from .NET's text — see NativeStringConcatTests
     {
         var (translator, body) = BuildValueBody<Order>(o => o.Tag + o.When);
         Assert.True(translator.TryTranslateValue(body, out var expr));
@@ -2707,8 +2707,7 @@ public class MongoExpressionTranslatorTests
     [Fact]
     public void Element_predicate_outside_the_renderable_set_is_now_admitted_at_translate_time()
     {
-        // A regex element predicate has no aggregation rendering, but the translator admits it; the decline
-        // happens at pipeline build (MongoAggregationExpressionRenderer.Render), giving a graceful fallback
+        // The translator admits a regex element predicate, and MongoAggregationExpressionRenderer renders it as $regexMatch
         // (see NativeOwnedCollectionFilteredCountTests).
         var comparison = Assert.IsType<MongoBinaryExpression>(
             TryTranslateBlogPredicate(b => b.Posts.Count(p => p.Heading.StartsWith("h")) > 0));
