@@ -655,7 +655,9 @@ Scope, joins, grouping:
   operand's new object is a `$mergeObjects`, because the server otherwise takes it apart into the paths of its members, and one of its two engines puts those
   before the other fields: rows that are equal then didn't match (`RenderProject`). A missing member is read as null like the others, except where C# reads a non-nullable type:
   that has to throw. A null of source2 behind one declines. A `Distinct` keeps a missing required member apart from a null one, but not under a joined
-  or owned document, which is missing in ordinary data (`WithNullUnderMissingParent`).
+  or owned document, which is missing in ordinary data. `IsUnderParent` decides that for every operand, also through a conditional or `??`: one without a `$group` gets its
+  `$ifNull` in the `$project` (`ComparedMissingAsNull`), one with a `Distinct` or `GroupBy` there too (`WithNullUnderMissingParent`), and for the members of an object in the
+  key, which are compared inside of it, in the key itself (`WithNullsInKeyObjects`).
   - A whole number or an enum that the operands store as different types of number is converted to its own type in each operand that doesn't store it so
     (`ReadNumbersAlike`, #280), also in a new object and in all operands of an earlier link; later operators then see a computed number. Not if all store it alike, so that a
     filter after them can compare the stored value, unless one is a group's aggregate, which has no property to compare it by. A small or an unsigned integer is converted as

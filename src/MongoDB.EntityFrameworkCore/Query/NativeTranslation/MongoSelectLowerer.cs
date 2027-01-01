@@ -509,15 +509,16 @@ internal sealed class MongoSelectLowerer
         SyntheticSortFieldAllocator sortFields,
         IReadOnlyList<MongoProjection>? firstOperand = null)
     {
+        IReadOnlyList<string> presentDocuments = [.. operand.PresentUnwoundDocuments];
         if (operand.Grouping is { } grouping)
         {
-            AddGroupStage(grouping, stages);
+            AddGroupStage(WithNullsInKeyObjects(grouping, presentDocuments), stages);
             AppendSelectOpStages(operand.GroupOps, stages, sortFields);
         }
 
         stages.Add(new MongoProjectStage(
-            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p))], missingAsNull: true,
-            [.. operand.PresentUnwoundDocuments]));
+            [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p, presentDocuments))],
+            missingAsNull: true, presentDocuments));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields, operand.EmittedProjection);
     }
 
@@ -548,16 +549,54 @@ internal sealed class MongoSelectLowerer
                 : value;
     }
 
-    // A Distinct tells a missing required member from a null one (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent
-    // isn't there, a joined document or an owned object, and other operands have null for that. An unwound document is always there.
-    private static MongoProjection WithNullUnderMissingParent(MongoSelectDefinition operand, MongoProjection projection)
-        => operand is { IsDistinct: true, Grouping: { } grouping }
-           && projection.Expression is MongoConditionalExpression { IfFalse: MongoElementRefExpression key }
-           && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { MarksMissing: true, FieldRef: MongoFieldExpression field }
-           && field.ElementName.Contains('.')
-           && !operand.IsPropertyOfUnwoundDocument(field.Property, field.ElementName)
+    // The `$group` of a Distinct or GroupBy leaves out a part of the key that is missing, and a Distinct tells that from a null one
+    // (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent isn't there, a joined document or an owned object, and other
+    // operands have null for that (ComparedMissingAsNull). The read from `_id` doesn't show what the part was, so its type is made nullable, which says the same.
+    private static MongoProjection WithNullUnderMissingParent(
+        MongoSelectDefinition operand, MongoProjection projection, IReadOnlyList<string> presentDocuments)
+        => operand.Grouping is { } grouping
+           && projection.Expression switch
+               {
+                   MongoElementRefExpression element => element,
+                   MongoConditionalExpression { IfFalse: MongoElementRefExpression element } when operand.IsDistinct => element,
+                   _ => null
+               } is { } key
+           && !key.Type.IsNullableType()
+           && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { FieldRef: var value }
+           && MongoAggregationExpressionRenderer.IsUnderParent(value, presentDocuments)
             ? projection with { Expression = new MongoElementRefExpression(key.Path, key.Type.MakeNullable()), RenderedAs = null }
             : projection;
+
+    // The same for the members of an object that the key holds. They are compared inside of it, so they have to be null there already. One that C# reads as a
+    // non-nullable type stays missing, as in ComparedMissingAsNull.
+    private static MongoGrouping WithNullsInKeyObjects(MongoGrouping grouping, IReadOnlyList<string> presentDocuments)
+    {
+        return grouping.Key.Any(part => part.FieldRef is MongoDocumentConstructionExpression)
+            ? new MongoGrouping([.. grouping.Key.Select(part => part with { FieldRef = WithNulls(part.FieldRef) })], grouping.Accumulators)
+            {
+                HasConstructedRows = grouping.HasConstructedRows
+            }
+            : grouping;
+
+        MongoExpression WithNulls(MongoExpression value)
+            => value is MongoDocumentConstructionExpression made
+                ? new MongoDocumentConstructionExpression(
+                    made.OriginalExpression, [.. made.Members.Select(m => (m.MemberName, Member(made, m.MemberName, m.Value)))], made.ValuesOfNullable)
+                {
+                    MembersOfOptionalReference = made.MembersOfOptionalReference
+                }
+                : value;
+
+        MongoExpression Member(MongoDocumentConstructionExpression made, string name, MongoExpression value)
+            => value switch
+            {
+                MongoDocumentConstructionExpression => WithNulls(value),
+                MongoFieldExpression { NullSafe: false } field
+                    when made.TypeOfMember(name).IsNullableType() && MongoAggregationExpressionRenderer.IsUnderParent(field, presentDocuments)
+                    => new MongoFieldExpression(field.Property, field.ElementName, nullSafe: true),
+                _ => value
+            };
+    }
 
     // One stage per set-op link, in LINQ source order (a left-nested chain has several). Each Union dedups
     // right after its own $unionWith: Concat(Union(A,B),C) must dedup A,B before C joins, and hoisting the
