@@ -1236,6 +1236,9 @@ Shapers and projections:
     also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values (`ComparesUnlikeClient`).
   - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
     single one is compared with `MinKey`, which no document has as its key (`MongoParameterExpression.IsEntityKey`). A null property of an owned object is a value.
+  - Compare the key of the joined document, never only the foreign key: that can point to a document that was deleted or has another type, and the reference is
+    null then (#614). So `list.Contains(v.Animal)` takes the `$lookup` too. The list can be one of object, an interface or an unmapped base class, unless the CLR type of an item
+    doesn't say whether it is such an entity (`CanHoldEntities`).
   - After a `SelectMany` a reference is a join without a navigation (`TryTranslateJoinFromUnwoundRows`), which has to narrow its `$lookup` to a derived type itself.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /

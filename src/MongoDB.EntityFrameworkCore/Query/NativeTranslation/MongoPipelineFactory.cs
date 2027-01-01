@@ -1223,6 +1223,9 @@ internal sealed class MongoPipelineFactory
                     continue;
                 }
 
+                if (!entityMemberProperty.DeclaringType.ClrType.IsInstanceOfType(element))
+                    continue; // another object in a list of object or of an interface
+
                 // An entity without a key is equal to no document, also to none at all, which a null item is.
                 if (getter.GetClrValue(element) is { } key)
                     array.Add(Serialize(key));

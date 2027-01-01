@@ -652,53 +652,6 @@ internal static class NativeJoinScopeTranslator
            && ReferenceEquals(member.Expression, rootParam)
            && member.IsTransparentIdentifierOuterOrInnerAccess();
 
-    /// <summary>
-    /// <c>customers.Contains(od.Order)</c>, arriving as <c>customers.Contains(ti.Inner)</c> after nav-expansion. Needs no <c>$lookup</c>: the
-    /// outer document's FK already holds the principal key, so it rewrites to an FK <c>$in</c> over the list's principal keys (the navigation analog
-    /// of <see cref="MongoExpressionTranslator.TryTranslateEntityListContains"/>); a dangling FK still compares correctly. Single-property,
-    /// non-shadow keys only (<see cref="MongoInExpression"/> can't express a composite <c>$in</c>).
-    /// </summary>
-    public static bool TryMatchInnerListContains(
-        ParameterExpression rootParam, Expression body, INavigation navigation,
-        [NotNullWhen(true)] out MongoExpression? result)
-    {
-        result = null;
-
-        if (body is not MethodCallExpression call
-            || !MongoExpressionTranslator.TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsBareInnerAccess(rootParam, MongoExpressionTranslator.Unwrap(item))
-            || MemberOwnerType.IsDowncast(item, out _, out _)) // `(Dog)v.Animal` compares the type too, which takes the join
-            return false;
-
-        if (navigation.IsCollection)
-            return false; // reversed (principal-side) shape
-
-        var foreignKey = navigation.ForeignKey;
-        if (foreignKey.Properties.Count != 1)
-            return false; // composite FK
-
-        var fkProperty = foreignKey.Properties[0];
-        if (fkProperty.IsShadowProperty())
-            return false;
-
-        var principalKeyProperties = foreignKey.PrincipalKey.Properties;
-        if (principalKeyProperties.Count != 1)
-            return false; // composite principal key
-
-        var principalKeyProperty = principalKeyProperties[0];
-        if (principalKeyProperty.IsShadowProperty())
-            return false;
-
-        var valuesNode = MongoExpressionTranslator.TranslateEntityKeyInValues(collection, principalKeyProperty);
-        if (valuesNode is null)
-            return false;
-
-        result = new MongoInExpression(
-            new MongoFieldExpression(fkProperty, MongoExpressionTranslator.GetPropertyFieldPath(fkProperty)),
-            valuesNode, negated: false);
-        return true;
-    }
-
     private static bool TryTranslateCore(
         MongoJoinScope scope, ParameterExpression rootParam, Expression body, bool valueMode,
         [NotNullWhen(true)] out MongoExpression? result)
