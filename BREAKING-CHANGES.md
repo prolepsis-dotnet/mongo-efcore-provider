@@ -299,7 +299,8 @@ db.Orders.Select(o => o.Date).Concat(db.Orders.Select(o => o.LocalAt));         
 db.Orders.SelectMany(o => o.Items, (o, i) => new { i.Name, N = new { o.Rank, i.Price } }).Concat(..);  // a nested object
 db.Orders.Select(o => new { P = new { Kind = "a", o.Rank } }).Concat(..);               // a constant in a nested object
 db.Orders.Join(.., (o, c) => new { Kind = 1 }).Concat(..);                              // only constants, over a join
-db.Orders.Select(o => (object)o.Rank).Concat(..);                                       // a cast to object
+db.Orders.Select(o => (object)o.Price).Concat(db.Orders.Select(o => (object)o.Rank));   // objects of two types: the ranks were decimals too
+db.Orders.Select(o => (object)o.Rank).Union(db.Orders.Select(o => (object)o.LongRank)); // numbers of two types: the long ones were int too
 db.Orders.Where(o => o.Customer.Name == "Ann").Select(o => new { Order = o, o.Id }).Concat(..);  // whole entities, and a join
 grouped.Select(g => new { A = g.Count() }).Distinct().Union(..);                        // Distinct over a part of the groups
 db.Orders.Select(o => o.Placed.UtcDateTime).Union(..);                                  // the UTC time of a DateTimeOffset
@@ -319,7 +320,7 @@ The two sides are compared and read as they are stored, so they have to be store
 #### Mitigations
 
 - Don't nest the object: `new { i.Name, o.Rank, i.Price }`, `new { Kind = "a", o.Rank }`.
-- Leave out a cast to `object`.
+- For values of two types as `object`, give each type a member of its own: `Select(o => new { Price = (decimal?)o.Price, Rank = (int?)null }).Concat(Select(o => new { Price = (decimal?)null, Rank = (int?)o.Rank }))`. Or leave out the cast to `object` and give both sides one type: `Select(o => (long)o.Rank).Union(Select(o => o.LongRank))`.
 - For two `int` properties of which one or both are stored as text, cast both sides to `long?`, also if they can't be `null`: `Select(o => (long?)o.TextQty).Concat(Select(o => (long?)o.OtherTextQty))`. This works for a single value, not inside an object.
 - Select the members that you need instead of a whole entity.
 - Leave out a `Distinct` before a `Union`, which removes the duplicates itself.

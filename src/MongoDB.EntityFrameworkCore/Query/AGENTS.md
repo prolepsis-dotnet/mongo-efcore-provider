@@ -869,6 +869,11 @@ Rendering (null/missing/dialect semantics):
   what is stored, without an error (#618). `TryResolveFieldAccess` doesn't find the property of a joined document, so its reads ask the projection
   (`TryCreateJoinScopeLiftedRead`) or the key of a `Distinct` for it (`MongoGroupingKeyPart.StoredProperty`: the key of an optional reference's value isn't the field itself). Test with a converter that changes the number: reading by
   type is lenient, and right by chance for a number or an enum that is stored as text.
+- **A value selected as `object` is read by the type that the query boxes** (`(object)o.Price`, `(object)g.Key`; `CreateAliasRead`, `FindBoxedType`), or the reader returns what is stored, without
+  an error: a `Decimal128`, or an `int` for an enum (#624). The type comes from the C# expression, not from the staged field, which has lost a cast such as `(object)(int)o.Level`.
+  All rows of a set operation are read through the first operand's expression: where another operand boxes another type, the server must give the values of all operands as the types that they have in C#, and they are then read from
+  that (`TryReadObjectsAlike`, `IsStoredAsItsType`). Otherwise a query that reads the value is refused (not one that counts the rows: `UnreadableObjects`), as is a `?:` or `??` whose branches have such types. What compares the rows (`Distinct`, `GroupBy` and all set
+  operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
@@ -921,7 +926,8 @@ Rendering (null/missing/dialect semantics):
 - **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
   `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
   `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
-  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. So is
+  place that translates such a lambda must call it. A boxed condition is null too, so `"r" + !o.Customer.Active` is `"r"` (#589); the client's evaluator answers the
+  `o.Customer == null` of the rewritten value by the key of the joined document (`NullPropagatingEvaluator.TryGetNullCheckedKey`). `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. So is
   `HasValue`, which is `!= null` (#561). Only a missing reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a
   `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so

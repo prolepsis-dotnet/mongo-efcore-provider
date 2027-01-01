@@ -15,11 +15,15 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
-using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
@@ -48,6 +52,11 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
 
             case var _ when NativeQueryParameter.TryGetQueryParameterName(node, out _):
                 return NativeQueryParameter.ReplaceQueryParameters(node, QueryCompilationContext.QueryContextParameter);
+
+            case BinaryExpression nullCheck when TryGetNullCheckedKey(nullCheck, out var key):
+                return readValue(key, key.Type) is { } keyValue
+                    ? Expression.MakeBinary(nullCheck.NodeType, keyValue, Expression.Constant(null, keyValue.Type))
+                    : MarkUnresolved(node);
 
             case BinaryExpression { NodeType: ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr } condition when condition.Type == typeof(bool):
                 return Expression.MakeBinary(condition.NodeType, EvaluateTest(condition.Left), EvaluateTest(condition.Right));
@@ -106,6 +115,39 @@ internal class NullPropagatingEvaluator(Func<Expression, Type, Expression?> read
             default:
                 return MarkUnresolved(node);
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> compares a referenced entity with null, <c>o.Customer == null</c>: the entity is there if <paramref name="key"/>, a property of its
+    /// key read as a nullable, is.
+    /// </summary>
+    internal static bool TryGetNullCheckedKey(Expression node, [NotNullWhen(true)] out Expression? key)
+    {
+        key = node is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } check
+              && (IsNull(check.Right) ? check.Left : IsNull(check.Left) ? check.Right : null) is { } operand
+              && NativeJoinScopeProjectionBinder.RemoveEmbeddedIncludes(StripConvert(operand)) is var entity
+              && GetEntityType(entity) is { } entityType
+              && !entityType.IsOwned()
+              && entityType.FindPrimaryKey()?.Properties[0] is { } property
+            ? Expression.Call(
+                typeof(EF), nameof(EF.Property), [property.ClrType.MakeNullable()], entity, Expression.Constant(property.Name))
+            : null;
+        return key is not null;
+
+        static bool IsNull(Expression expression)
+            => expression is ConstantExpression { Value: null };
+
+        // The joined side of a derived type is read as a cast of the document's. `as` is a test of the type, which the key doesn't answer.
+        static Expression StripConvert(Expression expression)
+            => expression is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast ? StripConvert(cast.Operand) : expression;
+
+        static IEntityType? GetEntityType(Expression expression)
+            => expression switch
+            {
+                StructuralTypeShaperExpression shaper => shaper.StructuralType as IEntityType,
+                ObjectAccessExpression access => access.Navigation?.TargetEntityType ?? access.EntityType,
+                _ => null
+            };
     }
 
     // `(long?)x.Score.Value`: only casts around the Value.
