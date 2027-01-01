@@ -146,6 +146,9 @@ public class NativeJoinScopeMissingScalarTests(TemporaryDatabaseFixture database
         ["array_item"] = (q => Join(q.Select(o => o.Customer!.Nums[1])), "4", Unmatched),
         ["wrapped_array_max"] = (q => Join(q.Select(o => new { V = o.Customer!.Nums.Max() }).AsEnumerable().Select(a => a.V)), "4", Unmatched),
         ["concat"] = (q => Join(q.Select(o => o.Customer!.Rank).Concat(q.Where(o => o.Id > 99).Select(o => o.Id))), "5", "0"),
+        ["union_distinct"] = (q => Join(q.Select(o => o.Customer!.Rank).Union(q.Select(o => o.Customer!.Rank).Distinct())), "5", "0"),
+        ["union_conditional"] = (q => Join(q.Select(o => new { V = o.Id > 99 ? -1 : o.Customer!.Rank }).Union(q.Select(o => new { V = o.Id > 99 ? -1 : o.Customer!.Rank }).Distinct())
+            .AsEnumerable().Select(a => a.V)), "5", "0"),
     };
 
     public static TheoryData<string> UnmatchedShapeNames => [.. UnmatchedShapes.Keys];
