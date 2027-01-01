@@ -70,11 +70,9 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         public DbSet<Customer> Customers { get; set; } = null!;
 
         public OrderCustomerDbContext(
-            TemporaryDatabaseFixture db, string orders, string customers, List<string> logs,
-            MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+            TemporaryDatabaseFixture db, string orders, string customers, List<string> logs)
             : base(new DbContextOptionsBuilder<OrderCustomerDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .LogTo(logs.Add)
@@ -160,7 +158,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var results = db.Customers.Include(c => c.Orders).ToList();
 
@@ -183,7 +181,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var _ = db.Customers.Include(c => c.Orders).ToList();
 
@@ -212,7 +210,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var customers = db.Customers.Include(c => c.Orders).OrderBy(c => c.FullName).ToList();
 
@@ -239,7 +237,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var customers = db.Customers.AsNoTracking().Include(c => c.Orders).ToList();
 
@@ -279,11 +277,9 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         public DbSet<NestedCustomer> Customers { get; set; } = null!;
 
         public NestedOrderCustomerDbContext(
-            TemporaryDatabaseFixture db, string orders, string customers, string orderDetails,
-            MongoQueryProvider mode = MongoQueryProvider.NativeOnly, ILoggerFactory? loggerFactory = null)
+            TemporaryDatabaseFixture db, string orders, string customers, string orderDetails, ILoggerFactory? loggerFactory = null)
             : base(Configure(new DbContextOptionsBuilder<NestedOrderCustomerDbContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)), loggerFactory)
                 .Options)
@@ -387,7 +383,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
 
         var (loggerFactory, spy) = SpyLoggerProvider.Create();
         using var db = new NestedOrderCustomerDbContext(
-            database, ordersName, customersName, orderDetailsName, MongoQueryProvider.NativeOnly, loggerFactory);
+            database, ordersName, customersName, orderDetailsName, loggerFactory);
 
         var results = db.Customers
             .Include(c => c.Orders).ThenInclude(o => o.OrderDetails)
@@ -445,7 +441,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var counts = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count })
@@ -469,7 +465,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         var _ = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count })
@@ -499,7 +495,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         // c.Orders.Count(o => ...) is a correlated Count-with-predicate: a `$size` of a `$filter` over the `$lookup` array (it
         // used to throw InvalidOperationException in every mode). NativeOnly proves it is native; the empty description

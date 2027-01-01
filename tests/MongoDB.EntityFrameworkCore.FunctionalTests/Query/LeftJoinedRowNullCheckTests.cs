@@ -17,7 +17,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -28,94 +27,94 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Tells_an_order_without_a_customer()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y != null orderby x.Id select new { x.Id, y.Name });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null, C = y == null ? "none" : y.Name });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Where(c => c.Id < 3).Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Where(r => r.Id < 3) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Select(r => new { Number = r.Id }) on x.CustomerId equals y.Number into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, Inner = new { c.Name } }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y != null orderby x.Id select new { x.Id, y.Name });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null, C = y == null ? "none" : y.Name });
+        Check((o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
+        Check((o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
+        Check((o, c) => from x in o join y in c.Where(c => c.Id < 3).Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Where(r => r.Id < 3) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Select(r => new { Number = r.Id }) on x.CustomerId equals y.Number into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, Inner = new { c.Name } }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
     }
 
     [Fact]
     public void In_other_operators()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby y == null, x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { x, y }).All(r => r.y != null) });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { x, y }).Count(r => r.y == null) });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() join z in c on x.OtherId equals z.Id where y == null orderby x.Id select new { x.Id, z.Name });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty()
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby y == null, x.Id select x.Id);
+        Check((o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { x, y }).All(r => r.y != null) });
+        Check((o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { x, y }).Count(r => r.y == null) });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() join z in c on x.OtherId equals z.Id where y == null orderby x.Id select new { x.Id, z.Name });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty()
             join z in c.Select(c => new { c.Id, c.Name }) on x.OtherId equals z.Id into zs from z in zs.DefaultIfEmpty() orderby x.Id select new { x.Id, NoY = y == null, NoZ = z == null });
     }
 
     [Fact]
     public void Of_a_row_of_a_constructor()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y != null && y.Name != null orderby y.Name select new { x.Id, y.Name });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)).Where(r => r.Id > 1).Select(r => new RecordRow(r.Id, r.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => Tuple.Create(c.Id, c.Name)) on x.CustomerId equals y.Item1 into ys from y in ys.DefaultIfEmpty() orderby y == null, x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y != null && y.Name != null orderby y.Name select new { x.Id, y.Name });
+        Check((o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)).Where(r => r.Id > 1).Select(r => new RecordRow(r.Id, r.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => Tuple.Create(c.Id, c.Name)) on x.CustomerId equals y.Item1 into ys from y in ys.DefaultIfEmpty() orderby y == null, x.Id select x.Id);
     }
 
     [Fact]
     public void After_operators_on_the_projection()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Where(r => r.Id < 3).Select(r => new { r.Name, r.Id }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).OrderBy(r => r.Name).Select(r => new { r.Name, Number = r.Id }).Where(r => r.Number > 1).Select(r => new Row { Id = r.Number, Name = r.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).Where(r => r.Id < 3).Select(r => new { r.Name, r.Id }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }).OrderBy(r => r.Name).Select(r => new { r.Name, Number = r.Id }).Where(r => r.Number > 1).Select(r => new Row { Id = r.Number, Name = r.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = y == null });
     }
 
     [Fact]
     public void Of_one_row_or_another()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (x.Id > 2 ? y : null) == null });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, Any = (x.Id > 2 ? y : new Row { Id = 1 }) != null });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() join z in c.Where(c => c.Id == 1).Select(c => new { c.Id, c.Name }) on x.OtherId equals z.Id into zs from z in zs.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (y ?? z) == null });
+        Check((o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (x.Id > 2 ? y : null) == null });
+        Check((o, c) => from x in o join y in c.Select(c => new Row { Id = c.Id, Name = c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, Any = (x.Id > 2 ? y : new Row { Id = 1 }) != null });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() join z in c.Where(c => c.Id == 1).Select(c => new { c.Id, c.Name }) on x.OtherId equals z.Id into zs from z in zs.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (y ?? z) == null });
     }
 
     [Fact]
     public void A_row_in_the_result_is_null_without_a_document()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select y);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, In = new { y } });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordStructRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y.Name });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select y).First() });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select y);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y });
+        Check((o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, In = new { y } });
+        Check((o, c) => from x in o join y in c.Select(c => new RecordStructRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y.Name });
+        Check((o, c) => new[] { (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select y).First() });
         // The members alone don't tell it: without a document they are null, and nothing threw.
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Name }) on x.Text equals y.Name into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y });
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Name }) on x.Text equals y.Name into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, y });
     }
 
     [Fact]
     public void A_struct_is_never_null()
-        => Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new RecordStructRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (object)y == null });
+        => Check((o, c) => from x in o join y in c.Select(c => new RecordStructRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() orderby x.Id select new { x.Id, None = (object)y == null });
 
     [Fact]
     public void A_constructed_row_is_never_null_in_any_operator()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => c.Select(c => new RecordRow(c.Id, c.Name)).Distinct().Where(r => r != null && r.Id > 1).OrderBy(r => r.Id).Select(r => r.Id));
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { c.Select(c => new { c.Id, c.Name }).Count(r => r != null), c.Select(c => new RecordRow(c.Id, c.Name)).Count(r => r == null) });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => c.Select(c => new { c.Id, c.Name }).OrderBy(r => r == null).ThenBy(r => r.Id).Select(r => r.Id));
-        Check(MongoQueryProvider.NativeOnly, (o, c) => c.Select(c => new RecordRow(c.Id, c.Name)).OrderBy(r => r.Id).Reverse().Select(r => new { r.Name, Ok = r != null }));
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { c.Select(c => new { c.Id, c.Name }).Concat(c.Select(c => new { c.Id, c.Name })).Count(r => r != null) });
-        Check(MongoQueryProvider.NativeOnly, (o, c) => new[] { c.Select(c => Tuple.Create(c.Id, c.Name)).Concat(c.Select(c => Tuple.Create(c.Id, c.Name))).Count(r => r == null) });
+        Check((o, c) => c.Select(c => new RecordRow(c.Id, c.Name)).Distinct().Where(r => r != null && r.Id > 1).OrderBy(r => r.Id).Select(r => r.Id));
+        Check((o, c) => new[] { c.Select(c => new { c.Id, c.Name }).Count(r => r != null), c.Select(c => new RecordRow(c.Id, c.Name)).Count(r => r == null) });
+        Check((o, c) => c.Select(c => new { c.Id, c.Name }).OrderBy(r => r == null).ThenBy(r => r.Id).Select(r => r.Id));
+        Check((o, c) => c.Select(c => new RecordRow(c.Id, c.Name)).OrderBy(r => r.Id).Reverse().Select(r => new { r.Name, Ok = r != null }));
+        Check((o, c) => new[] { c.Select(c => new { c.Id, c.Name }).Concat(c.Select(c => new { c.Id, c.Name })).Count(r => r != null) });
+        Check((o, c) => new[] { c.Select(c => Tuple.Create(c.Id, c.Name)).Concat(c.Select(c => Tuple.Create(c.Id, c.Name))).Count(r => r == null) });
     }
 
     [Fact]
     public void Another_row_of_the_same_values_is_never_null()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { Number = x.Id, Name = y == null ? null : y.Name }).Where(r => r != null).OrderBy(r => r.Number));
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id orderby x.Id select new { x.Id, None = y == null });
+        Check((o, c) => (from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { Number = x.Id, Name = y == null ? null : y.Name }).Where(r => r != null).OrderBy(r => r.Number));
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id orderby x.Id select new { x.Id, None = y == null });
 
         // In memory this throws. Of the same type and the same members as the row of the join.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Equal(5, (from x in db.Orders join y in db.Customers.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { y.Id, y.Name }).Count(r => r != null));
     }
 
     [Fact]
     public void Is_refused_where_the_document_is_not_known()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => (from x in db.Orders join y in db.Customers.Select(c => new { C = c }) on x.CustomerId equals y.C.Id into ys from y in ys.DefaultIfEmpty() where y == null select x.Id).ToList());
@@ -126,7 +125,7 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void An_operator_of_the_type_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         // It can take a row for null that isn't.
         Assert.Throws<NativeTranslationNotSupportedException>(
@@ -139,7 +138,7 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void An_operator_of_the_type_deletes_nothing()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         // In memory the order without a text stays.
         Assert.ThrowsAny<InvalidOperationException>(
@@ -151,7 +150,7 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Distinct_rows_are_not_answered_without_the_missing_one()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var rows = from x in db.Orders join y in db.Customers.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() select new { x.Id, x.CustomerId, y };
 
         Assert.Equal(5, rows.Distinct().Count());
@@ -162,19 +161,19 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Of_a_row_with_a_tuple()
     {
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, T = new ValueTuple<int, string?>(c.Id, c.Name) }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where x.CustomerId > 0 && x.CustomerId < 4 && y.T.Item1 > 1 orderby y.T.Item1 select x.Id);
-        Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, T = new ValueTuple<int, string?>(c.Id, c.Name) }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, T = new ValueTuple<int, string?>(c.Id, c.Name) }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where x.CustomerId > 0 && x.CustomerId < 4 && y.T.Item1 > 1 orderby y.T.Item1 select x.Id);
+        Check((o, c) => from x in o join y in c.Select(c => new { c.Id, T = new ValueTuple<int, string?>(c.Id, c.Name) }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
     }
 
 #if EF10 || EF11
     [Fact]
     public void Of_the_join_operators()
-        => Check(MongoQueryProvider.NativeOnly, (o, c) => o.LeftJoin(c.Select(c => new { c.Id, c.Name }), x => x.CustomerId, y => y.Id, (x, y) => new { x.Id, None = y == null }).OrderBy(r => r.Id));
+        => Check((o, c) => o.LeftJoin(c.Select(c => new { c.Id, c.Name }), x => x.CustomerId, y => y.Id, (x, y) => new { x.Id, None = y == null }).OrderBy(r => r.Id));
 #else
     [Fact]
     public void A_refusal_shows_the_query_as_it_was_written()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         // Navigation expansion refuses the operator, with the query in its message.
         var refusal = Assert.ThrowsAny<InvalidOperationException>(
@@ -190,9 +189,9 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
     private static List<Order> Orders()
         => [new() { Id = 1, CustomerId = 9, OtherId = 1, Text = "Ann" }, new() { Id = 2, CustomerId = 1, OtherId = 9 }, new() { Id = 3, CustomerId = 2, OtherId = 3 }, new() { Id = 4, CustomerId = 3, OtherId = 9 }, new() { Id = 5, OtherId = 2, Text = "Cy" }];
 
-    private void Check<T>(MongoQueryProvider mode, Func<IQueryable<Order>, IQueryable<Customer>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
+    private void Check<T>(Func<IQueryable<Order>, IQueryable<Customer>, IEnumerable<T>> query, [CallerArgumentExpression(nameof(query))] string text = "")
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         var expected = query(Orders().AsQueryable(), Customers().AsQueryable()).ToList();
         string? failure = null;
         try
@@ -209,11 +208,11 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
         Assert.True(failure is null, $"{text}\n{failure}");
     }
 
-    private ShopContext CreateContext(MongoQueryProvider mode)
+    private ShopContext CreateContext()
     {
         var context = new ShopContext(
             new DbContextOptionsBuilder().UseMongoDB(
-                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
         if (!context.Orders.Any())
         {

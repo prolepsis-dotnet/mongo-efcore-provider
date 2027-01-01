@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using StoredAs = MongoDB.EntityFrameworkCore.FunctionalTests.Query.StoredValueConversionTests.Storage;
 
@@ -180,7 +179,7 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
     [Theory, MemberData(nameof(Storages))]
     public void Not_translated_natively(StoredAs storage)
     {
-        using var db = CreateDb(storage, MongoQueryProvider.NativeOnly);
+        using var db = CreateDb(storage);
         var failures = new List<string>();
 
         CheckRefused(db, failures, "Concat", (o, _) => o.Where(x => x.CustomerId != null).Select(x => x.Customer!.Score).Concat(o.Where(x => x.CustomerId != null).Select(x => x.Price)));
@@ -252,10 +251,10 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
         return (orders.ToList(), customers.ToList());
     }
 
-    private StoredNumberContext CreateDb(StoredAs storage, MongoQueryProvider? mode = null)
+    private StoredNumberContext CreateDb(StoredAs storage)
     {
         var prefix = $"StoredNumberJoin_{storage}";
-        var db = new StoredNumberContext(database, storage, prefix, mode);
+        var db = new StoredNumberContext(database, storage, prefix);
         if (!db.Set<Order>().Any())
         {
             var (orders, customers) = Data();
@@ -268,13 +267,9 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
         return db;
     }
 
-    private class StoredNumberContext(TemporaryDatabaseFixture database, StoredAs storage, string prefix, MongoQueryProvider? mode)
+    private class StoredNumberContext(TemporaryDatabaseFixture database, StoredAs storage, string prefix)
         : DbContext(new DbContextOptionsBuilder<StoredNumberContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b =>
-            {
-                if (mode is { } provider)
-                    b.UseQueryProvider(provider);
-            })
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, StorageCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

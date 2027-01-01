@@ -38,13 +38,12 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
         public string? Label { get; set; }
     }
 
-    private SingleEntityDbContext<Item> Seed(MongoQueryProvider mode, out IMongoCollection<BsonDocument> raw)
+    private SingleEntityDbContext<Item> Seed(out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<Item>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, null, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         db.Add(new Item { _id = ObjectId.GenerateNewId(), Name = "a b" });
         db.SaveChanges();
@@ -59,7 +58,7 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
     [Fact]
     public void A_bulk_operation_without_a_native_translation_is_refused_and_writes_nothing()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
+        using var db = Seed(out var raw);
         var items = db.Entities.Where(i => i.Name.Split(' ', StringSplitOptions.TrimEntries)[0] == "a");
         var before = Stored(raw);
 
@@ -79,7 +78,7 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
     [Fact]
     public void A_null_in_a_concatenation_adds_nothing()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
+        using var db = Seed(out var raw);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Label, i => i.Name + i.Nickname));
         Assert.Equal("a b", Stored(raw)["Label"].AsString);

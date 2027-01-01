@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -232,7 +231,6 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         }, modelBuilderAction: mb =>
         {
             mb.Entity<Order>().OwnsOne(o => o.Header);
@@ -312,7 +310,6 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         }, modelBuilderAction: mb =>
         {
             mb.Entity<Order>().OwnsOne(o => o.Header);
@@ -410,7 +407,6 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
                 b.LogTo(log, [DbLoggerCategory.Database.Command.Name]).EnableSensitiveDataLogging();
 
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
     public class Order

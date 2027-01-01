@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -166,7 +165,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     [Fact]
     public void A_list_of_a_group_that_would_compare_other_text_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var groups = db.Set<Order>().GroupBy(x => x.CustomerId);
         Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.Select(x => x.Price == 1m).ToList() }).ToList());
         Assert.ThrowsAny<InvalidOperationException>(() => groups.Select(g => new { g.Key, V = g.Select(x => x.Blank == null).ToList() }).ToList());
@@ -179,7 +178,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     [Fact]
     public void A_setter_that_compares_what_is_stored_as_other_text_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Set<Order>().ExecuteUpdate(s => s.SetProperty(x => x.Total, x => x.Price == 1m ? 100 : 200)));
         Assert.Equal(Data().Orders.Sum(o => o.Total), db.Set<Order>().Sum(o => o.Total));
@@ -189,7 +188,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     [Fact]
     public void A_stored_form_with_another_order_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var february = new DateTime(2024, 2, 1, 0, 0, 0, DateTimeKind.Utc);
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Set<Order>().GroupBy(x => x.CustomerId).Select(g => new { g.Key, V = g.Sum(x => x.When > february ? 1 : 0) }).ToList());
@@ -202,7 +201,7 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
     private void Run(Action<CheckQuery> checks)
     {
         var failures = new List<string>();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         checks((name, query) =>
         {
             var (orders, customers) = Data();
@@ -229,12 +228,11 @@ public class ComputedStoredFormComparisonTests(TemporaryDatabaseFixture database
             => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
     }
 
-    private Db CreateContext(MongoQueryProvider mode)
+    private Db CreateContext()
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options);
         lock (SeedLock)

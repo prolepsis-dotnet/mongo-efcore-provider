@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -68,13 +67,13 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
             new() { Id = 1, Total = 1, Customer = a, CustomerId = 1, Store = store }, new() { Id = 2, Total = 2, Customer = a, CustomerId = 1, Store = store },
             new() { Id = 3, Total = 3, Customer = b, CustomerId = 2, Store = store }, new() { Id = 4, Total = 1, Customer = a, CustomerId = 1, Store = store }
         ];
-        using (var seed = new Db(database, name, MongoQueryProvider.NativeOnly))
+        using (var seed = new Db(database, name))
         {
             seed.AddRange(orders);
             seed.SaveChanges();
         }
 
-        using var db = new Db(database, name, MongoQueryProvider.NativeOnly);
+        using var db = new Db(database, name);
         db.ChangeTracker.QueryTrackingBehavior = tracked ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
         var actual = Shapes[shape](db.Orders, db.Customers).ToList();
@@ -119,7 +118,7 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
         public string Name { get; set; } = "";
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string name, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string name) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -129,7 +128,7 @@ public class DistinctAfterRequiredReferenceTests(TemporaryDatabaseFixture databa
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

@@ -99,11 +99,11 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         item.OwnsMany(i => i.Kids, k => k.Property(x => x.Scaled).HasConversion(v => v * 100, v => v / 100));
     }
 
-    private (SingleEntityDbContext<Item>, IMongoCollection<BsonDocument>) Seed(MongoQueryProvider mode)
+    private (SingleEntityDbContext<Item>, IMongoCollection<BsonDocument>) Seed()
     {
         var collection = database.NewCollection<Item>($"Copy{ObjectId.GenerateNewId()}");
         var db = SingleEntityDbContext.Create(
-            collection, Configure, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode));
+            collection, Configure);
         db.Add(new Item
         {
             Id = ObjectId.GenerateNewId(), Rank = 7, Wide = 3, AsText = 1, OtherAsText = 5, Converted = 9, Scaled = 4, Kind = Kind.Second,
@@ -190,7 +190,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData("Title=Name+Initial", "Title")]
     public void A_value_in_another_form_is_refused_and_nothing_is_written(string setter, string target)
     {
-        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
+        var (db, raw) = Seed();
         using (db)
         {
             var before = Stored(raw);
@@ -224,7 +224,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData("Rank=Billing.Zip", "Rank", "12")]
     public void A_value_in_the_targets_form_is_written(string setter, string target, string expected)
     {
-        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
+        var (db, raw) = Seed();
         using (db)
         {
             Assert.Equal(1, Update(db.Entities, setter));
@@ -243,7 +243,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData("MaybeAsText>2", "\"3\"")]
     public void A_condition_over_a_converted_property_is_right_or_refused(string condition, string expected)
     {
-        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
+        var (db, raw) = Seed();
         using (db)
         {
             var before = Stored(raw);
@@ -326,8 +326,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = database.NewCollection<Holder>($"Holder{ObjectId.GenerateNewId()}");
         using var db = SingleEntityDbContext.Create(
-            collection, ConfigureHolder,
-            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection, ConfigureHolder);
         db.Add(new Holder { Ratio = 0.1, Price = 0.1m, Text = "t" });
         db.SaveChanges();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
@@ -344,7 +343,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData("Rank=Converted", "9")]
     public void A_number_stored_as_text_is_written_as_a_number(string setter, string expected)
     {
-        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
+        var (db, raw) = Seed();
         using (db)
         {
             Assert.Equal(1, Update(db.Entities, setter));

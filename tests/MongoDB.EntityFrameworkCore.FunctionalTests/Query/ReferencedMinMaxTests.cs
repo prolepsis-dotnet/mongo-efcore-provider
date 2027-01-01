@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -90,29 +89,29 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
     public void A_value_that_is_not_there_is_not_less_than_another()
     {
         // LINQ to objects throws for a Max of no values that can't be null.
-        Assert.Equal([2], Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Max(o => o.PlacedAt) < March.AddMonths(1))));
-        Assert.Equal([1], Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Max(o => o.Total) < 15)));
+        Assert.Equal([2], Ids(customers => customers.Where(c => c.Orders.Max(o => o.PlacedAt) < March.AddMonths(1))));
+        Assert.Equal([1], Ids(customers => customers.Where(c => c.Orders.Max(o => o.Total) < 15)));
     }
 
     [Fact]
     public void A_bool_that_is_not_there_is_not_false()
     {
         var no = false;
-        Assert.Equal([], Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Max(o => o.Paid) == false)));
-        Assert.Equal([], Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Max(o => o.Paid) == no)));
-        Assert.Equal([1, 3], Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Min(o => o.Paid) == false).OrderBy(c => c.Id)));
+        Assert.Equal([], Ids(customers => customers.Where(c => c.Orders.Max(o => o.Paid) == false)));
+        Assert.Equal([], Ids(customers => customers.Where(c => c.Orders.Max(o => o.Paid) == no)));
+        Assert.Equal([1, 3], Ids(customers => customers.Where(c => c.Orders.Min(o => o.Paid) == false).OrderBy(c => c.Id)));
     }
 
     [Fact]
     public void A_Max_of_the_customers_values_is_never_false_for_one_without_orders()
         => Assert.ThrowsAny<InvalidOperationException>(
-            () => Read(MongoQueryProvider.NativeOnly, customers => customers.Max(c => c.Orders.Max(o => o.Paid))));
+            () => Read(customers => customers.Max(c => c.Orders.Max(o => o.Paid))));
 
     [Fact]
     public void A_function_that_would_ignore_a_missing_value_is_refused()
     {
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => Math.Max(c.Orders.Max(o => o.Total), 5) > 7)));
+            () => Ids(customers => customers.Where(c => Math.Max(c.Orders.Max(o => o.Total), 5) > 7)));
         AssertIds(customers => customers.Where(c => Math.Max(c.Orders.Max(o => (decimal?)o.Total) ?? 0, 5) > 7).OrderBy(c => c.Id));
     }
 
@@ -120,7 +119,7 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
     public void A_DateTimeOffset_is_refused()
         // The same instant can be stored with different offsets, which the server compares too (#324).
         => Assert.ThrowsAny<InvalidOperationException>(
-            () => Ids(MongoQueryProvider.NativeOnly, customers => customers.OrderBy(c => c.Orders.Max(o => o.Sent))));
+            () => Ids(customers => customers.OrderBy(c => c.Orders.Max(o => o.Sent))));
 
     [Fact]
     public void Filter_by_a_date_that_is_null()
@@ -165,7 +164,7 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
     public void Select_a_date_and_text()
         => Assert.Equal(
             Query(Data().AsQueryable()),
-            Read(MongoQueryProvider.NativeOnly, Query));
+            Read(Query));
 
     private static List<string> Query(IQueryable<Customer> customers)
         => customers.OrderBy(c => c.Id)
@@ -177,13 +176,12 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
         => Assert.Contains(
             "Nullable object",
             Assert.Throws<InvalidOperationException>(
-                () => Read(MongoQueryProvider.NativeOnly, customers => customers.Select(c => new { Last = c.Orders.Max(o => o.PlacedAt) }).ToList())).Message);
+                () => Read(customers => customers.Select(c => new { Last = c.Orders.Max(o => o.PlacedAt) }).ToList())).Message);
 
     [Fact]
     public void Select_a_local_date_with_its_kind()
     {
         var read = Read(
-            MongoQueryProvider.NativeOnly,
             customers => customers.OrderBy(c => c.Id).Select(c => new { c.Id, Last = c.Orders.Max(o => (DateTime?)o.LocalAt) }).ToList());
 
         Assert.Equal(Data().Select(c => c.Orders.Count == 0 ? (DateTime?)null : c.Orders.Max(o => o.LocalAt)), read.Select(r => r.Last));
@@ -194,48 +192,47 @@ public class ReferencedMinMaxTests(TemporaryDatabaseFixture database) : IClassFi
     public void A_part_of_a_local_date_in_a_filter_is_refused()
         // The server would give the month in UTC.
         => Assert.ThrowsAny<InvalidOperationException>(
-            () => Ids(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Orders.Max(o => o.LocalAt).Month > 2)));
+            () => Ids(customers => customers.Where(c => c.Orders.Max(o => o.LocalAt).Month > 2)));
 
     [Fact]
     public void Sort_by_a_value_that_is_stored_in_another_order_is_refused()
     {
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Ids(MongoQueryProvider.NativeOnly, customers => customers.OrderBy(c => c.Orders.Max(o => o.StatusText))));
+            () => Ids(customers => customers.OrderBy(c => c.Orders.Max(o => o.StatusText))));
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Ids(MongoQueryProvider.NativeOnly, customers => customers.OrderBy(c => c.Orders.Max(o => o.Duration))));
+            () => Ids(customers => customers.OrderBy(c => c.Orders.Max(o => o.Duration))));
     }
 
     private void AssertIds(Func<IQueryable<Customer>, IQueryable<Customer>> query)
     {
         var expected = query(Data().AsQueryable()).Select(c => c.Id).ToList();
-        Assert.Equal(expected, Ids(MongoQueryProvider.NativeOnly, query));
+        Assert.Equal(expected, Ids(query));
     }
 
-    private List<int> Ids(MongoQueryProvider mode, Func<IQueryable<Customer>, IQueryable<Customer>> query)
-        => Read(mode, customers => query(customers).Select(c => c.Id).ToList());
+    private List<int> Ids(Func<IQueryable<Customer>, IQueryable<Customer>> query)
+        => Read(customers => query(customers).Select(c => c.Id).ToList());
 
-    private T Read<T>(MongoQueryProvider mode, Func<IQueryable<Customer>, T> query)
+    private T Read<T>(Func<IQueryable<Customer>, T> query)
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         return query(db.Set<Customer>());
     }
 
     private string Log(Action<Db> query)
     {
         var log = new List<string>();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, log);
+        using var db = CreateContext(log);
         log.Clear();
         query(db);
         return Assert.Single(log, line => line.Contains("aggregate("));
     }
 
-    private Db CreateContext(MongoQueryProvider mode, List<string>? log = null)
+    private Db CreateContext(List<string>? log = null)
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .EnableSensitiveDataLogging();
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
         if (log != null)
         {
             options.LogTo(log.Add);

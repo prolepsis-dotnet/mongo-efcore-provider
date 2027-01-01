@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -246,14 +245,14 @@ public class NativeIntegerDivisionTests(NativeIntegerDivisionTests.Fixture fixtu
     {
         var expected = Queries[name](Rows.AsQueryable());
 
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
         Assert.Equal(expected, Queries[name](db.Set<Row>().AsNoTracking()));
     }
 
     [Fact]
     public void Division_by_zero_is_refused_by_the_server()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
 
         Assert.ThrowsAny<MongoException>(() => db.Set<Row>().Select(x => x.L / (x.Id - 1)).ToList());
         Assert.ThrowsAny<MongoException>(() => db.Set<Row>().Select(x => x.I / (x.Id - 1)).ToList());
@@ -263,7 +262,7 @@ public class NativeIntegerDivisionTests(NativeIntegerDivisionTests.Fixture fixtu
     [Fact]
     public void Dividend_that_overflows_a_long_is_refused_by_the_server()
     {
-        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = fixture.CreateContext();
 
         Assert.ThrowsAny<MongoException>(() => db.Set<Row>().Where(x => x.L * 10 / 4 > 0).ToList());
     }
@@ -338,14 +337,14 @@ public class NativeIntegerDivisionTests(NativeIntegerDivisionTests.Fixture fixtu
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            await using var db = CreateContext();
             db.AddRange(Rows);
             await db.SaveChangesAsync();
         }
 
-        internal DbContext CreateContext(MongoQueryProvider mode)
+        internal DbContext CreateContext()
             => new RowContext(new DbContextOptionsBuilder()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
     }

@@ -50,6 +50,40 @@ db.Orders.Where(o => o.Year == 2024)      // on the server
     .OrderBy(o => o.Title.ToUpper());     // in memory
 ```
 
+### `UseQueryProvider`, `WithQueryProvider` and `MongoQueryProvider` are removed
+
+#### Old behavior
+
+The query provider could be selected for a context or for one query, with `MongoQueryProvider.DriverLinq` (the default), `Native` or `NativeOnly`:
+
+```csharp
+optionsBuilder.UseMongoDB(connectionString, databaseName, o => o.UseQueryProvider(MongoQueryProvider.Native));
+
+db.Orders.WithQueryProvider(MongoQueryProvider.Native).Where(o => o.Rank > 1);
+```
+
+#### New behavior
+
+There is one query provider, which translates every query itself, as `NativeOnly` did. These members no longer exist, so code that uses them doesn't compile:
+
+- the enum `MongoQueryProvider`
+- `MongoDbContextOptionsBuilder.UseQueryProvider`
+- `MongoQueryableExtensions.WithQueryProvider`
+- `MongoOptionsExtension.QueryProvider` and `MongoOptionsExtension.WithQueryProvider`
+- `IRootQueryable<T>`, which only `WithQueryProvider` returned, and the two `VectorSearch` overloads that take it
+- `MongoQueryCompilationContext.QueryProvider`, and the constructor of `MongoQueryCompilationContext` that takes a `MongoQueryProvider`
+- the constructor of `MongoQueryCompilationContextFactory` that takes an `IDbContextOptions`
+
+A library that was compiled against an earlier version and calls one of them fails with `MissingMethodException` or `TypeLoadException`.
+
+#### Why
+
+There is nothing left to select: [the driver's LINQ provider is no longer used](#a-query-that-cant-be-translated-throws-instead-of-running-through-the-drivers-linq-provider).
+
+#### Mitigations
+
+Remove the calls. `VectorSearch` is called on the `DbSet<T>` itself. If you selected `DriverLinq`, or didn't select a provider, see the entry above for the queries that throw now, and [the differences in results](#differences-between-the-native-translator-and-the-drivers-linq-provider).
+
 ### Sorting and comparing by `ToUpper` or `ToLower` throws
 
 #### Old behavior

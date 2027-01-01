@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -57,9 +56,9 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var x = new Addr { City = "X", Zip = 1 };
                 var q = db.Entities.AsNoTracking();
                 q = shape switch
@@ -83,9 +82,9 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
     public void Owned_collection_Contains_and_Any_equality_go_native_over_stored_state(string shape, string[] expected)
     {
         var collection = Seed();
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = Create(collection, mode);
+            using var db = Create(collection);
             var x = new Addr { City = "X", Zip = 1 };
             var q = db.Entities.AsNoTracking();
             q = shape switch
@@ -97,7 +96,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
             return q.Select(p => p.Id).OrderBy(id => id).ToList();
         }
 
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
+        Assert.Equal(expected, Run());
     }
 
     [Fact]
@@ -107,9 +106,9 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
 
         // Zip is non-nullable, so the parameter comparand is admitted: a null becomes per-property null checks.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 Addr? none = null;
                 return db.Entities.AsNoTracking().Where(p => p.Home == none).Select(p => p.Id).OrderBy(id => id).ToList();
             },
@@ -136,7 +135,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         ]);
         var collection = database.OpenCollection<Person>(name);
 
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         string? city = null;
         var zip = 2;
         var x = new Addr { City = null, Zip = 2 };
@@ -153,7 +152,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         Assert.Equal(expected, q.Select(p => p.Id).ToList().Order());
     }
 
-    private static SingleEntityDbContext<Person> Create(TestCollection<Person> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Person> Create(TestCollection<Person> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb =>
@@ -164,7 +163,6 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static BsonDocument AddrDoc(string city, int zip) => new() { { "City", city }, { "Zip", zip } };

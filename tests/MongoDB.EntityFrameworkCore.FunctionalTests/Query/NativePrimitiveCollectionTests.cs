@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -58,9 +57,9 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var n = 3;
                 var q = db.Entities.AsNoTracking();
                 q = shape switch
@@ -90,7 +89,7 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
         var collection = Seed();
 
         // Stored as one delimited string: there is no array to size or index.
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
             using var db = SingleEntityDbContext.Create(
                 collection,
@@ -99,21 +98,19 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
                 optionsBuilderAction: b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
                 });
             return db.Entities.Where(x => x.Tags.Length > 1).Select(x => x.Name).ToList();
         }
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run());
     }
 
-    private static SingleEntityDbContext<TagRow> Create(TestCollection<TagRow> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<TagRow> Create(TestCollection<TagRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<TagRow> Seed()

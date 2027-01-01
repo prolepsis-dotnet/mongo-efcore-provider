@@ -25,16 +25,12 @@ using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// An aggregate or quantifier over a cross-document collection reached through a collection navigation, in a <c>Where</c>
 /// or an <c>OrderBy</c>/<c>ThenBy</c> Hand-computed over raw seeds with an empty group and orders whose customer is dangling or null.
-/// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.Native"/> must answer exactly.
-/// </para>
 /// </summary>
 public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -91,7 +87,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     private void AssertExact(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         var rows = query(db);
         Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
@@ -154,7 +150,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     {
         var names = Seed();
 
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(v => CountAbove(db, (int)v!), 15, ["A1", "A2", "B1"], 650, ["A2"]);
     }
 
@@ -212,7 +208,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         var names = Seed();
         var (loggerFactory, spy) = Utilities.SpyLoggerProvider.Create();
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .UseLoggerFactory(loggerFactory)
             .EnableSensitiveDataLogging()
@@ -379,7 +375,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     public void Include_with_a_Count_filter_keeps_the_orders()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         var rows = db.Set<Cust>().Include(c => c.Orders).Where(c => c.Orders.Count > 1).ToList();
 
         var cust = Assert.Single(rows);
@@ -387,10 +383,10 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         Assert.Equal([1, 2, 3], cust.Orders.Select(o => o.Id).OrderBy(i => i));
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

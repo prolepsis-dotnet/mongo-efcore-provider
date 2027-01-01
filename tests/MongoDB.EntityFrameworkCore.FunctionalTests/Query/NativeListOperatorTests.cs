@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -407,7 +406,7 @@ public class NativeListOperatorTests(TemporaryDatabaseFixture database) : IClass
             () => db.Entities.Where(x => Strings.Any(s => x.Str!.StartsWith(s, StringComparison.OrdinalIgnoreCase))).ToList());
     }
 
-    private SingleEntityDbContext<Row> Seed(out List<Row> rows, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private SingleEntityDbContext<Row> Seed(out List<Row> rows)
     {
         var collection = database.OpenCollection<Row>(TemporaryDatabaseFixtureBase.CreateCollectionName("lists") + Guid.NewGuid().ToString("N")[..8]);
         rows = CreateRows();
@@ -418,7 +417,6 @@ public class NativeListOperatorTests(TemporaryDatabaseFixture database) : IClass
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

@@ -44,13 +44,12 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
         ["substring"] = u => u.Nick!.Substring(0, 0) != ""
     };
 
-    private SingleEntityDbContext<User> Seed(MongoQueryProvider mode, out IMongoCollection<BsonDocument> raw)
+    private SingleEntityDbContext<User> Seed(out IMongoCollection<BsonDocument> raw)
     {
         var collection = database.NewCollection<User>(values: [Guid.NewGuid().ToString("N")]);
         var db = SingleEntityDbContext.Create(collection, null, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         db.AddRange(new User { _id = 1, Nick = "ann" }, new User { _id = 2, Nick = "" }, new User { _id = 3, Nick = null });
         db.SaveChanges();
@@ -69,14 +68,14 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
     {
         var predicate = Predicates[name];
 
-        using (var db = Seed(MongoQueryProvider.NativeOnly, out var raw))
+        using (var db = Seed(out var raw))
         {
             Assert.Equal(expected, db.Entities.Where(predicate).AsNoTracking().ToList().Select(u => u._id).Order());
             Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteUpdate(s => s.SetProperty(u => u.Marked, true)));
             Assert.Equal(expected, Ids(raw, marked: true));
         }
 
-        using (var db = Seed(MongoQueryProvider.NativeOnly, out var raw))
+        using (var db = Seed(out var raw))
         {
             Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteDelete());
             Assert.Equal(new[] { 1, 2, 3 }.Except(expected), Ids(raw));
@@ -89,7 +88,7 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
     [InlineData("coalesce")]
     public void A_bulk_operation_without_a_native_translation_writes_nothing(string name)
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
+        using var db = Seed(out var raw);
         var users = db.Entities.Where(Predicates[name]);
 
         Assert.ThrowsAny<InvalidOperationException>(() => users.ExecuteUpdate(s => s.SetProperty(u => u.Marked, true)));

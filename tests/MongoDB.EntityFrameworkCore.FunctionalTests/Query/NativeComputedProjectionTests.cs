@@ -22,14 +22,13 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Numeric arithmetic computed projection leaves bound into <c>$project</c> (comparison operands are in
-/// <see cref="NativeExprComparisonTests"/>). Each shape is proven native under <see cref="MongoQueryProvider.NativeOnly"/>,
+/// <see cref="NativeExprComparisonTests"/>). Each shape is
 /// checked for its values and the expected MQL operator; unrepresentable leaves throw. Also covers a whole-root-entity leaf mixed with computed/scalar/count siblings
 /// (<c>NativeRoute.Projection</c>, distinct from bare <c>Select(c => c)</c>'s <c>NativeRoute.WholeEntity</c>).
 /// </summary>
@@ -74,7 +73,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     }
 
     private SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, List<string> logs, MongoQueryProvider mode,
+        TestCollection<T> collection, List<string> logs,
         Action<ModelBuilder>? modelBuilderAction = null) where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -84,7 +83,6 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class CustomerWithPosts
@@ -141,7 +139,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Multiply_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
@@ -157,7 +155,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Subtract_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
                 .OrderBy(r => r.Name).ToList();
@@ -173,7 +171,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Add_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
                 .OrderBy(r => r.Name).ToList();
@@ -189,7 +187,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Modulo_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
                 .OrderBy(r => r.Name).ToList();
@@ -205,7 +203,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Floating_division_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             // c.Weight / c.Score: the compiler inserts an implicit int->double widening Convert on Score,
             // which TryTranslateValue must unwrap (allowNumericWidening: true) to go native.
@@ -223,7 +221,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Mixed_member_and_arithmetic_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
@@ -239,7 +237,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Nullable_operand_arithmetic_propagates_null));
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
                 .OrderBy(r => r.Name).ToList();
@@ -261,7 +259,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(
             nameof(Mixed_whole_entity_and_scalar_member_leaf_works));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Select(c => new { Entity = c, Name = c.Name })
             .OrderBy(r => r.Entity.Name).ToList();
@@ -277,7 +275,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomersWithPosts(
             nameof(Mixed_whole_entity_and_owned_collection_count_leaf_works));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly, CustomerWithPostsModel);
+        using var db = CreateContext(collection, logs, CustomerWithPostsModel);
 
         var results = db.Entities.Select(c => new { c, PostCount = c.Posts.Count })
             .OrderBy(r => r.c.Name).ToList();
@@ -291,7 +289,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     public void Owned_collection_LongCount_beside_a_whole_entity_works()
     {
         var (collection, logs) = SeedCustomersWithPosts(nameof(Owned_collection_LongCount_beside_a_whole_entity_works));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly, CustomerWithPostsModel);
+        using var db = CreateContext(collection, logs, CustomerWithPostsModel);
 
         var results = db.Entities.Select(c => new { c, N = c.Posts.LongCount() }).OrderBy(r => r.c.Name).ToList();
 
@@ -309,7 +307,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Bob" }, { "Age", 2 }, { "Score", 2 } },
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Carol" }, { "Age", 3 }, { "Score", 3 }, { "Posts", BsonNull.Value } },
         ]);
-        using var db = CreateContext(database.OpenCollection<CustomerWithPosts>(collectionName), [], MongoQueryProvider.NativeOnly, CustomerWithPostsModel);
+        using var db = CreateContext(database.OpenCollection<CustomerWithPosts>(collectionName), [], CustomerWithPostsModel);
 
         var results = db.Entities.Select(c => new { c, N = c.Posts.Count }).OrderBy(r => r.c.Name).ToList();
 
@@ -322,7 +320,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomersWithPosts(
             nameof(Filtered_owned_collection_Count_beside_a_whole_entity_counts_only_matching_elements));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly, CustomerWithPostsModel);
+        using var db = CreateContext(collection, logs, CustomerWithPostsModel);
 
         var query = db.Entities.Select(c => new { c, N = c.Posts.Count(p => p.Heading == "a1") }).OrderBy(r => r.c.Name);
 
@@ -348,7 +346,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             },
         ]);
         using var db = CreateContext(
-            database.OpenCollection<CustomerWithTwoCollections>(collectionName), [], MongoQueryProvider.NativeOnly,
+            database.OpenCollection<CustomerWithTwoCollections>(collectionName), [],
             mb => mb.Entity<CustomerWithTwoCollections>(b => { b.OwnsMany(c => c.Posts); b.OwnsMany(c => c.Tags); }));
 
         var results = db.Entities.Select(c => new { c, P = c.Posts.Count, T = c.Tags.Count }).OrderBy(r => r.c.Name).ToList();
@@ -370,7 +368,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Bob" }, { "posts", new BsonArray() } },
         ]);
         using var db = CreateContext(
-            database.OpenCollection<CustomerWithRenamedPosts>(collectionName), [], MongoQueryProvider.NativeOnly,
+            database.OpenCollection<CustomerWithRenamedPosts>(collectionName), [],
             mb => mb.Entity<CustomerWithRenamedPosts>().OwnsMany(c => c.Posts));
 
         var results = db.Entities.Select(c => new { c, N = c.Posts.Count }).OrderBy(r => r.c.Name).ToList();
@@ -408,7 +406,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         var (collection, logs) = SeedCustomers(
             nameof(Wrapped_and_bare_whole_entity_leaves_both_go_native_and_work));
 
-        using (var wrapped = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var wrapped = CreateContext(collection, logs))
         {
             var results = wrapped.Entities.Select(c => new { c }).OrderBy(r => r.c.Name).ToList();
 
@@ -416,7 +414,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             Assert.Equal([7, 20, -7], results.Select(r => r.c.Age).ToArray());
         }
 
-        using (var bare = CreateContext(collection, [], MongoQueryProvider.NativeOnly))
+        using (var bare = CreateContext(collection, []))
         {
             var results = bare.Entities.OrderBy(c => c.Name).ToList();
 
@@ -432,7 +430,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(
             nameof(Mixed_whole_entity_and_computed_leaf_ordered_by_the_computed_sibling_goes_native));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Select(c => new { c, Total = c.Age * c.Score })
             .OrderBy(r => r.Total).ToList();
@@ -458,7 +456,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         var collection = database.OpenCollection<Customer>(collectionName);
         var logs = new List<string>();
 
-        using (var nativeOnly = CreateContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, logs))
         {
             var results = nativeOnly.Entities.Select(c => new { c.Name, X = c.Age / c.Score })
                 .ToList().OrderBy(r => r.Name).ToList();
@@ -475,7 +473,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(String_method_call_projection_is_evaluated_on_the_client));
 
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
         Assert.Equal(["Alice", "B", "Car"],
             db.Entities.OrderBy(c => c.Name).Select(c => new { X = c.Name.Split('o', StringSplitOptions.None)[0] }).ToList().Select(r => r.X));
     }
@@ -486,7 +484,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     public void Mixed_whole_entity_and_computed_leaf_returns_the_correct_computed_value()
     {
         var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_returns_the_correct_computed_value));
-        using var db = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, []);
 
         var results = db.Entities.Select(c => new { c, Total = c.Age * c.Score }).OrderBy(r => r.c.Name).ToList();
 
@@ -505,7 +503,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     public void Mixed_whole_entity_and_computed_leaf_goes_native()
     {
         var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_goes_native));
-        using var db = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, []);
 
         var results = db.Entities.Select(c => new { c, Total = c.Age * c.Score }).OrderBy(r => r.c.Name).ToList();
 
@@ -518,7 +516,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     public void Mixed_whole_entity_and_computed_leaf_works()
     {
         var (collection, _) = SeedCustomers(nameof(Mixed_whole_entity_and_computed_leaf_works));
-        using var db = CreateContext(collection, [], MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, []);
 
         var results = db.Entities.Select(c => new { c, Total = c.Age * c.Score }).OrderBy(r => r.c.Name).ToList();
 
@@ -536,7 +534,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
 
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(collection, [], MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection, []))
         {
             var nativeOnlyResults = nativeOnly.Entities
                 .Where(c => c.Name.StartsWith(namePrefix))
@@ -548,7 +546,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
             Assert.Equal(14, nativeOnlyRow.Total);
         }
 
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var results = db.Entities
             .Where(c => c.Name.StartsWith(namePrefix))

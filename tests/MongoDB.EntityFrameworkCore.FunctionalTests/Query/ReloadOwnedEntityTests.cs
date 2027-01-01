@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -52,32 +51,32 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     private enum Kind { A, B }
 
     [Fact]
-    public void Owner_with_int_key() => Reloads(1, 2, MongoQueryProvider.NativeOnly);
+    public void Owner_with_int_key() => Reloads(1, 2);
 
     [Fact]
-    public void Owner_with_ObjectId_key() => Reloads(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), MongoQueryProvider.NativeOnly);
+    public void Owner_with_ObjectId_key() => Reloads(ObjectId.GenerateNewId(), ObjectId.GenerateNewId());
 
     [Fact]
-    public void Owner_with_Guid_key() => Reloads(Guid.NewGuid(), Guid.NewGuid(), MongoQueryProvider.NativeOnly);
+    public void Owner_with_Guid_key() => Reloads(Guid.NewGuid(), Guid.NewGuid());
 
     [Fact]
     public void Owner_with_enum_key_stored_as_a_string()
-        => Reloads(Kind.A, Kind.B, MongoQueryProvider.NativeOnly, b => b.Property(o => o.Id).HasConversion<string>());
+        => Reloads(Kind.A, Kind.B, b => b.Property(o => o.Id).HasConversion<string>());
 
     [Fact]
-    public void Owner_with_string_key() => Reloads("one", "two", MongoQueryProvider.NativeOnly);
+    public void Owner_with_string_key() => Reloads("one", "two");
 
     [Fact]
     public void Owner_with_string_key_stored_as_an_ObjectId()
         => Reloads(
-            ObjectId.GenerateNewId().ToString(), ObjectId.GenerateNewId().ToString(), MongoQueryProvider.NativeOnly,
+            ObjectId.GenerateNewId().ToString(), ObjectId.GenerateNewId().ToString(),
             b => b.Property(o => o.Id).HasBsonRepresentation(BsonType.ObjectId));
 
     [Fact]
     public void Owner_with_converted_string_key()
-        => Reloads("one", "two", MongoQueryProvider.NativeOnly, b => b.Property(o => o.Id).HasConversion(s => "x" + s, s => s.Substring(1)));
+        => Reloads("one", "two", b => b.Property(o => o.Id).HasConversion(s => "x" + s, s => s.Substring(1)));
 
-    private void Reloads<TKey>(TKey key, TKey otherKey, MongoQueryProvider mode, Action<EntityTypeBuilder<Order<TKey>>>? configure = null)
+    private void Reloads<TKey>(TKey key, TKey otherKey, Action<EntityTypeBuilder<Order<TKey>>>? configure = null)
         where TKey : notnull
     {
         var collection = database.NewCollection<Order<TKey>>("Reloads" + Guid.NewGuid().ToString("N"));
@@ -92,7 +91,6 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         using (var db = Create())
@@ -235,7 +233,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Database_values_with_converted_properties()
     {
-        using var db = SeedTrips(nameof(Database_values_with_converted_properties), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Database_values_with_converted_properties));
         var trip = db.Entities.Single(t => t.Id == "1");
 
         Assert.Equal("1", db.Entry(trip).GetDatabaseValues()!["Id"]);
@@ -255,7 +253,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     public void Converted_key_in_a_query()
     {
         // Trip 2 has no start, so its start has no key.
-        using var db = SeedTrips(nameof(Converted_key_in_a_query), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Converted_key_in_a_query));
         var one = "1";
 
         Assert.Equal(["first"], db.Entities.Where(t => EF.Property<string>(t.Start!, "TripId") == one).Select(t => t.Name).ToList());
@@ -270,7 +268,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     public void Key_compared_with_a_null_parameter_is_refused()
     {
         // A second condition for null would keep the server from using the index on the key.
-        using var db = SeedTrips(nameof(Key_compared_with_a_null_parameter_is_refused), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Key_compared_with_a_null_parameter_is_refused));
         string? none = null;
 
         var equal = Assert.Throws<InvalidOperationException>(
@@ -285,7 +283,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Converted_member_of_an_item_is_read_through_its_property()
     {
-        using var db = SeedTrips(nameof(Converted_member_of_an_item_is_read_through_its_property), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Converted_member_of_an_item_is_read_through_its_property));
         var first = db.Entities.Where(t => t.Id == "1");
 
         Assert.Equal([["CH"]], first.Select(t => new object[] { t.Ports[1].Code }).ToList());
@@ -294,7 +292,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Distinct_and_set_operations_over_a_converted_member_of_an_item_are_refused()
     {
-        using var db = SeedTrips(nameof(Distinct_and_set_operations_over_a_converted_member_of_an_item_are_refused), MongoQueryProvider.NativeOnly);
+        using var db = SeedTrips(nameof(Distinct_and_set_operations_over_a_converted_member_of_an_item_are_refused));
         var codes = db.Entities.Select(t => new object[] { t.Ports[1].Code });
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => codes.Distinct().ToList());
@@ -311,7 +309,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
     {
         var name = nameof(Database_values_are_found_by_the_index_on_the_key) + element;
         var logs = new List<string>();
-        using var db = SeedTrips(name, MongoQueryProvider.NativeOnly, logs);
+        using var db = SeedTrips(name, logs);
         var trip = db.Entities.Single(t => t.Id == "1");
         logs.Clear();
 
@@ -335,7 +333,7 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal(1, statistics["totalKeysExamined"].ToInt32());
     }
 
-    private SingleEntityDbContext<Trip> SeedTrips(string name, MongoQueryProvider mode, List<string>? logs = null)
+    private SingleEntityDbContext<Trip> SeedTrips(string name, List<string>? logs = null)
     {
         var collection = database.NewCollection<Trip>(TemporaryDatabaseFixtureBase.CreateCollectionName(name));
         using (var db = Create())
@@ -364,7 +362,6 @@ public class ReloadOwnedEntityTests(TemporaryDatabaseFixture database) : IClassF
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 }

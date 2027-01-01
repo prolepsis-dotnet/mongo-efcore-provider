@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -150,7 +149,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         var collection = Seed(nameof(Aggregate_or_distinct_over_a_missing_or_null_required_element) + shape);
         var (run, expected) = Shapes[shape];
 
-        var actual = RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, expected);
+        var actual = RunPerRowSet(collection, run, expected);
         Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
@@ -175,7 +174,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         var collection = Seed(nameof(Nullable_aggregate_or_distinct_skips_or_merges_missing_and_null) + shape);
         var (run, expected) = NullableShapes[shape];
 
-        var actual = RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, expected);
+        var actual = RunPerRowSet(collection, run, expected);
         Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
@@ -190,9 +189,9 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         Assert.Equal(
             ["Local", "Local"],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title == "a" || x.Title == "b")
                     .Select(x => x.When).Distinct().AsEnumerable().Select(v => v.Kind.ToString()).ToList();
             }));
@@ -207,14 +206,14 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
     {
         var collection = Seed(nameof(Distinct_over_a_converted_key_reads_a_missing_row_as_default));
 
-        List<int> Run(MongoQueryProvider mode)
+        List<int> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.Title != "d")
                 .Select(x => x.Conv).Distinct().AsEnumerable().Order().ToList();
         }
 
-        Assert.Equal([0, 1, 2], Run(MongoQueryProvider.NativeOnly));
+        Assert.Equal([0, 1, 2], Run());
     }
 
     /// <summary>
@@ -233,13 +232,13 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ];
         string[] entities = [Throws, "0", Throws, "0,1,2", Throws];
 
-        Assert.Equal(entities, RunPerRowSet(collection, MongoQueryProvider.NativeOnly, q => Sorted(q.AsEnumerable().Select(x => (byte)x.EB)), entities));
+        Assert.Equal(entities, RunPerRowSet(collection, q => Sorted(q.AsEnumerable().Select(x => (byte)x.EB)), entities));
         foreach (var run in shapes)
         {
-            Assert.Equal(entities, RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, entities));
+            Assert.Equal(entities, RunPerRowSet(collection, run, entities));
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
                 () => db.Entities.AsNoTracking().Select(x => (byte)x.EB).Distinct().ToList());
@@ -254,7 +253,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
     {
         var collection = Seed(nameof(Underlying_cast_of_a_string_stored_enum_is_evaluated_on_the_client_and_is_refused_under_Distinct));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var rows = db.Entities.AsNoTracking().Where(x => x.Title == "a");
         var value = Assert.Single(rows.Select(x => (int)x.EStr).ToList());
         Assert.Equal((int)rows.Single().EStr, value);
@@ -290,12 +289,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<Labelled>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, bool includeNull, bool wrapped)
+        List<string> Run(bool includeNull, bool wrapped)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking().Where(x => includeNull || x.Rank < 4);
             var values = wrapped
@@ -306,10 +304,10 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var wrapped in new[] { false, true })
         {
-            Assert.Equal(["<null>", "x"], NativeModeAssert.NativeRows(m => Run(m, includeNull: false, wrapped)));
+            Assert.Equal(["<null>", "x"], NativeModeAssert.NativeRows(() => Run(includeNull: false, wrapped)));
 
             // An explicit null throws natively (D-F10's explicit-null rule, as for the bare projection).
-            var ex = Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.NativeOnly, includeNull: true, wrapped));
+            var ex = Assert.Throws<InvalidOperationException>(() => Run(includeNull: true, wrapped));
             Assert.Contains("is null for required non-nullable property 'Label'", ex.Message);
         }
     }
@@ -342,12 +340,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<Blobbed>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, bool includeMissing, bool tags)
+        List<string> Run(bool includeMissing, bool tags)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking().Where(x => includeMissing || x.Rank < 4);
             var values = tags
@@ -358,9 +355,9 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var tags in new[] { false, true })
         {
-            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeModeAssert.NativeRows(m => Run(m, includeMissing: false, tags)));
+            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeModeAssert.NativeRows(() => Run(includeMissing: false, tags)));
             Assert.Equal(tags ? ["<null>", "a|b", "c"] : ["0102", "03", "<null>"],
-                NativeModeAssert.NativeRows(m => Run(m, includeMissing: true, tags)));
+                NativeModeAssert.NativeRows(() => Run(includeMissing: true, tags)));
         }
     }
 
@@ -391,12 +388,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<ManyCollections>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, string which)
+        List<string> Run(string which)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking();
             IEnumerable<string> values = which switch
@@ -410,14 +406,14 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         }
 
         // Explicit null and missing both read null and group together (one <null> row, the C# answer).
-        Assert.Equal(["01", "<null>"], NativeModeAssert.NativeAndExpected(m => Run(m, "blob"), ["01", "<null>"]));
-        Assert.Equal(["<null>", "a"], NativeModeAssert.NativeAndExpected(m => Run(m, "tags"), ["<null>", "a"]));
-        Assert.Equal(["<null>", "c"], NativeModeAssert.NativeAndExpected(m => Run(m, "codes"), ["<null>", "c"]));
-        Assert.Equal(["1|2", "<null>"], NativeModeAssert.NativeAndExpected(m => Run(m, "numbers"), ["1|2", "<null>"]));
+        Assert.Equal(["01", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("blob"), ["01", "<null>"]));
+        Assert.Equal(["<null>", "a"], NativeModeAssert.NativeAndExpected(() => Run("tags"), ["<null>", "a"]));
+        Assert.Equal(["<null>", "c"], NativeModeAssert.NativeAndExpected(() => Run("codes"), ["<null>", "c"]));
+        Assert.Equal(["1|2", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("numbers"), ["1|2", "<null>"]));
     }
 
     private static List<string> RunPerRowSet(
-        TestCollection<Item> collection, MongoQueryProvider mode, Func<IQueryable<Item>, string> run, string[] expected)
+        TestCollection<Item> collection, Func<IQueryable<Item>, string> run, string[] expected)
     {
         var perRowSet = new List<string>();
         for (var i = 0; i < RowSets.Length; i++)
@@ -428,7 +424,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
                 continue;
             }
 
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             try
             {
                 perRowSet.Add(run(Rows(db.Entities.AsNoTracking(), RowSets[i])));
@@ -480,7 +476,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         return database.OpenCollection<Item>(raw.CollectionNamespace.CollectionName);
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -492,6 +488,5 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

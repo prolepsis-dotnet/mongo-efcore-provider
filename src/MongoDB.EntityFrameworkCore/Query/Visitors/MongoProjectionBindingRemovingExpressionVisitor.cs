@@ -77,19 +77,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>True for the fallback shaper, which sees whole un-projected documents.</summary>
     protected virtual bool ReadsUnprojectedDocuments => false;
 
-    /// <summary>
-    /// True when an owned entity's owner key may legitimately be absent from the shaped document, so a missing key reads
-    /// as a non-null placeholder instead of throwing (see the mixed visitor's retained-Select case).
-    /// </summary>
-    protected virtual bool OwnerKeyMayBeAbsent => false;
-
-    /// <summary>
-    /// The projected document key an owned-reference leaf is read from when the driver returns projected documents (a retained
-    /// pushed-down <c>Select</c>): the member name, which differs from the navigation's own element name once the leaf is renamed
-    /// (<c>new { R = x.O }</c>). <see langword="null"/> keeps the navigation's element name.
-    /// </summary>
-    protected virtual string? ResolveProjectedOwnedReferenceAlias(INavigation navigation) => null;
-
     /// <summary>Whether <paramref name="alias"/> is a native whole-root-entity ("$$ROOT") leaf.</summary>
     private bool IsWholeRootEntityAlias(string? alias)
         => alias != null
@@ -743,12 +730,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         _projectionBindings[accessExpression] = parameterExpression;
                         fieldName ??= entityProjectionExpression.Name;
 
-                        if (accessExpression is ObjectAccessExpression { Navigation: { } projectedNavigation }
-                            && ResolveProjectedOwnedReferenceAlias(projectedNavigation) is { } projectedAlias)
-                        {
-                            fieldName = projectedAlias;
-                        }
-
                         switch (accessExpression)
                         {
                             case ObjectAccessExpression crossCollectionAccess
@@ -918,26 +899,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         return base.VisitMethodCall(methodCallExpression);
     }
 
-    // A non-null stand-in for an absent owner key: default for a non-nullable value type, "" for string. Other key
-    // types have no safe stand-in, so the read stays required.
-    private static bool TryGetOwnerKeyPlaceholder(Type keyType, [NotNullWhen(true)] out object? placeholder)
-    {
-        if (keyType == typeof(string))
-        {
-            placeholder = string.Empty;
-            return true;
-        }
-
-        if (keyType.IsValueType && Nullable.GetUnderlyingType(keyType) == null)
-        {
-            placeholder = Activator.CreateInstance(keyType)!;
-            return true;
-        }
-
-        placeholder = null;
-        return false;
-    }
-
     protected Expression CreateGetValueExpression(
         Expression docExpression,
         IProperty property,
@@ -1005,20 +966,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                     if (ownerBsonDocExpression != null)
                     {
-                        // The principal is the owner's own stored key (another owned key up the chain recurses and applies
-                        // this at the root). Only a shadow owned key: a CLR-mapped one would surface the placeholder.
-                        if (OwnerKeyMayBeAbsent
-                            && property.IsShadowProperty()
-                            && !principalProperty.IsOwnedTypeKey()
-                            && TryGetOwnerKeyPlaceholder(principalProperty.ClrType, out var placeholder))
-                        {
-                            var ownerDocument = CreateGetValueExpression(
-                                ownerBsonDocExpression, (string?)null, false, typeof(BsonDocument));
-                            Expression keyRead = BsonBinding.CreateGetPropertyValueOrPlaceholder(
-                                ownerDocument, principalProperty, principalProperty.ClrType, placeholder);
-                            return keyRead.ConvertIfRequired(type);
-                        }
-
                         return CreateGetValueExpression(ownerBsonDocExpression, principalProperty, type);
                     }
                 }

@@ -19,7 +19,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Metadata.Conventions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -28,8 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// Native predicates, ordering, scalar projection, grouping and aggregates over complex-property leaves
-/// (<c>c.Address.City</c>, <c>c.Address.Location.Lat</c>). Every shape runs under <see cref="MongoQueryProvider.NativeOnly"/>
-/// (proves it goes native) and is compared with hand-written rows.
+/// (<c>c.Address.City</c>, <c>c.Address.Location.Lat</c>). Every shape is compared with hand-written rows.
 /// </summary>
 /// <remarks>
 /// Every query here projects scalars, anonymous types of scalars or aggregates; materializing entities and whole complex
@@ -131,7 +129,6 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
     private List<T> Run<TEntity, T>(
         TestCollection<TEntity> collection,
-        MongoQueryProvider mode,
         Func<IQueryable<TEntity>, IEnumerable<T>> query,
         Action<ModelBuilder> configure,
         Action<ModelConfigurationBuilder>? conventions = null)
@@ -140,20 +137,19 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         using var db = SingleEntityDbContext.Create(collection, configure, conventions, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         return query(db.Entities.AsNoTracking()).ToList();
     }
 
-    private List<T> Rich<T>(TestCollection<RichCustomer> collection, MongoQueryProvider mode,
+    private List<T> Rich<T>(TestCollection<RichCustomer> collection,
         Func<IQueryable<RichCustomer>, IEnumerable<T>> query)
-        => Run(collection, mode, query, ConfigureRich);
+        => Run(collection, query, ConfigureRich);
 
     private List<T> Rows<T>(Func<IQueryable<RichCustomer>, IEnumerable<T>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = SeedRich(name);
-        return NativeModeAssert.NativeRows(m => Rich(collection, m, query));
+        return NativeModeAssert.NativeRows(() => Rich(collection, query));
     }
 
     private string LoggedMql<TEntity, T>(
@@ -168,7 +164,6 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
                {
                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                    b.EnableSensitiveDataLogging();
-                   new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
                }))
         {
             _ = query(db.Entities.AsNoTracking()).ToList();
@@ -298,7 +293,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = SeedRich();
         var prefix = "Par";
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m,
+        NativeModeAssert.NativeAndExpected(() => Rich(collection,
             q => q.Where(c => c.Address.City.StartsWith(prefix)).OrderBy(c => c.Name).Select(c => c.Address.Location.Lat)),
             [1.5, 2.5]);
     }
@@ -318,14 +313,14 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     public void Select_EF_Property_spellings_of_complex_leaves()
     {
         var collection = SeedRich();
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c.Name, City = EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") }).ToList()
                 .Select(x => x.Name + ":" + x.City)),
             ["Ann:Paris", "Bob:London", "Cid:Paris", "Dee:Berlin", "Eve:Amsterdam"]);
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => EF.Property<RichAddress>(c, "Address").Location.Lon)),
             [10.0, 20.0, 10.0, 30.0, 40.0]);
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, q => q
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q
                 .Where(c => EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") == "Paris")
                 .OrderBy(c => c.Name).Select(c => c.Name)),
             ["Ann", "Cid"]);
@@ -395,7 +390,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         // LINQ's Min skips nulls, so the missing/null Zip doesn't win.
         var minCollection = SeedRich(nameof(Terminal_aggregates_over_complex_leaves) + "_nullablemin");
-        NativeModeAssert.NativeAndExpected(m => Rich(minCollection, m, q => new[] { q.Min(c => c.Address.Zip) }), [2]);
+        NativeModeAssert.NativeAndExpected(() => Rich(minCollection, q => new[] { q.Min(c => c.Address.Zip) }), [2]);
     }
 
     // ── Element names ───────────────────────────────────────────────────────────────────────────────────────────
@@ -427,7 +422,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         }
 
         List<T> Rows<T>(Func<IQueryable<TwoAddressCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(m => Run(collection, m, q, Configure));
+            => NativeModeAssert.NativeRows(() => Run(collection, q, Configure));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.BillingAddress.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Bob"], Rows(q => q.Where(c => c.ShippingAddress.City == "Paris").Select(c => c.Name)));
@@ -475,7 +470,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         static void Conventions(ModelConfigurationBuilder cb) => cb.Conventions.Add(_ => new CamelCaseElementNameConvention());
 
         List<T> Rows<T>(Func<IQueryable<RichCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(m => Run(collection, m, q, ConfigureRich, Conventions));
+            => NativeModeAssert.NativeRows(() => Run(collection, q, ConfigureRich, Conventions));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.Address.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Bob", "Ann"], Rows(q => q.OrderBy(c => c.Address.Location.Lat).Select(c => c.Name)));
@@ -524,7 +519,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
             });
 
         List<T> Rows<T>(Func<IQueryable<RichCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(m => Run(collection, m, q, Configure));
+            => NativeModeAssert.NativeRows(() => Run(collection, q, Configure));
 
         Assert.Equal(["Ann"], Rows(q => q.Where(c => c.Address.City == "Paris").Select(c => c.Name)));
         Assert.Equal(["Decoy"], Rows(q => q.Where(c => c.Address.Location.Lat > 4).Select(c => c.Name)));
@@ -593,7 +588,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         var collection = SeedConverted(nameof(Value_converted_and_represented_complex_leaves_in_equality_predicates));
 
         List<T> Rows<T>(Func<IQueryable<ConvertedCustomer>, IEnumerable<T>> q)
-            => NativeModeAssert.NativeRows(m => Run(collection, m, q, ConfigureConverted));
+            => NativeModeAssert.NativeRows(() => Run(collection, q, ConfigureConverted));
 
         Assert.Equal(["Ann", "Cid"], Rows(q => q.Where(c => c.Box.Count == 3).OrderBy(c => c.Name).Select(c => c.Name)));
         Assert.Equal(["Bob"], Rows(q => q.Where(c => c.Box.Code == 2).Select(c => c.Name)));
@@ -626,7 +621,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
                      (q => new[] { q.Select(c => new { V = c.Box.Count }).Max(x => x.V).ToString() }, ["12"])
                  })
         {
-            Assert.Equal(expected, Run(collection, MongoQueryProvider.NativeOnly, query, ConfigureConverted));
+            Assert.Equal(expected, Run(collection, query, ConfigureConverted));
         }
     }
 
@@ -639,7 +634,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         Func<IQueryable<RichCustomer>, IEnumerable<(string, double)>> query = q => q.OrderBy(c => c.Name)
             .Select(c => new { Up = c.Address.City.ToUpper(), c.Address.Location.Lat }).ToList().Select(x => (x.Up, x.Lat));
 
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, query),
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, query),
             [("PARIS", 1.5), ("LONDON", 0.5), ("PARIS", 2.5), ("BERLIN", 3.5), ("AMSTERDAM", 1.0)]);
     }
 
@@ -670,9 +665,9 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         return collection;
     }
 
-    private List<T> Optional<T>(TestCollection<CustomerWithOptionalAddress> collection, MongoQueryProvider mode,
+    private List<T> Optional<T>(TestCollection<CustomerWithOptionalAddress> collection,
         Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<T>> query)
-        => Run(collection, mode, query, ConfigureOptional);
+        => Run(collection, query, ConfigureOptional);
 
     // Rows: Missing (no Address element), Null (Address: null), A (City "a", Lat 1), D (City "d", Lat 3).
     public static readonly Dictionary<string, (Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<string>> Run, string[] Expected)>
@@ -714,7 +709,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         var collection = SeedOptional(nameof(Optional_parent_missing_or_null_reads_as_null) + shape);
         var (run, expected) = OptionalParentShapes[shape];
 
-        NativeModeAssert.NativeAndExpected(m => Optional(collection, m, run), [.. expected]);
+        NativeModeAssert.NativeAndExpected(() => Optional(collection, run), [.. expected]);
     }
 
     // EF throws "Nullable object must have a value." when a non-nullable value is read through a null optional complex
@@ -738,13 +733,13 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
-        Assert.Equal([1.0, 3.0], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal([1.0, 3.0], Optional(collection,
             q => q.Where(c => c.Address != null).OrderBy(c => c.Name).Select(c => c.Address!.Location.Lat)));
-        Assert.Equal([1.0, 3.0, null, null], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal([1.0, 3.0, null, null], Optional(collection,
             q => q.OrderBy(c => c.Name).Select(c => (double?)c.Address!.Location.Lat)));
     }
 
@@ -766,14 +761,14 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
-        Assert.Equal(["1:1", "3:1"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["1:1", "3:1"], Optional(collection,
             q => q.Where(c => c.Address != null).GroupBy(c => c.Address!.Location.Lat).Select(g => new { g.Key, C = g.Count() })
                 .ToList().Select(x => x.Key + ":" + x.C).OrderBy(x => x)));
-        Assert.Equal(["<null>:2", "1:1", "3:1"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["<null>:2", "1:1", "3:1"], Optional(collection,
             q => q.GroupBy(c => (double?)c.Address!.Location.Lat).Select(g => new { g.Key, C = g.Count() })
                 .ToList().Select(x => (x.Key?.ToString() ?? "<null>") + ":" + x.C).OrderBy(x => x)));
     }
@@ -786,12 +781,12 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = SeedOptional(nameof(Optional_parent_value_type_aggregates_skip_a_missing_or_null_parent));
 
-        Assert.Equal([1.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Min(c => c.Address!.Location.Lat) }));
-        Assert.Equal([3.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Max(c => c.Address!.Location.Lat) }));
-        Assert.Equal([2.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Average(c => c.Address!.Location.Lat) }));
-        Assert.Equal([4.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Sum(c => c.Address!.Location.Lat) }));
+        Assert.Equal([1.0], Optional(collection, q => new[] { q.Min(c => c.Address!.Location.Lat) }));
+        Assert.Equal([3.0], Optional(collection, q => new[] { q.Max(c => c.Address!.Location.Lat) }));
+        Assert.Equal([2.0], Optional(collection, q => new[] { q.Average(c => c.Address!.Location.Lat) }));
+        Assert.Equal([4.0], Optional(collection, q => new[] { q.Sum(c => c.Address!.Location.Lat) }));
 
-        Assert.Equal([0.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Where(c => c.Address == null).Sum(c => c.Address!.Location.Lat) }));
+        Assert.Equal([0.0], Optional(collection, q => new[] { q.Where(c => c.Address == null).Sum(c => c.Address!.Location.Lat) }));
         var shapes = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<double>>>
         {
             ["min"] = q => new[] { q.Where(c => c.Address == null).Min(c => c.Address!.Location.Lat) },
@@ -801,7 +796,7 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
     }
@@ -813,9 +808,9 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = SeedOptional(nameof(Optional_parent_leaf_guarded_by_a_parent_test_stays_native));
 
-        Assert.Equal([3.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Max(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
-        Assert.Equal([-1.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Min(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
-        Assert.Equal([1.0, 3.0, -1.0, -1.0], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal([3.0], Optional(collection, q => new[] { q.Max(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
+        Assert.Equal([-1.0], Optional(collection, q => new[] { q.Min(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
+        Assert.Equal([1.0, 3.0, -1.0, -1.0], Optional(collection,
             q => q.OrderBy(c => c.Name).Select(c => c.Address != null ? c.Address.Location.Lat : -1.0)));
     }
 
@@ -841,42 +836,42 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in allGroups)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
         // Groups that all have a parent answer their value.
-        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["A:1", "D:3"], Optional(collection,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["A:1", "D:3"], Optional(collection,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["A:1", "D:3"], Optional(collection,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Average(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // A query that proves the parent present (the issue's second example) reads no null at all.
-        Assert.Equal(["a:1", "d:3"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["a:1", "d:3"], Optional(collection,
             q => q.Where(c => c.Address != null).GroupBy(c => c.Address!.City)
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // A missing parent among others is skipped, not the smallest value: True = {A, Missing}, False = {D, Null}.
-        Assert.Equal(["False:3", "True:1"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["False:3", "True:1"], Optional(collection,
             q => q.GroupBy(c => c.Name == "A" || c.Name == "Missing")
                 .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["False:3", "True:1"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["False:3", "True:1"], Optional(collection,
             q => q.GroupBy(c => c.Name == "A" || c.Name == "Missing")
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // Sum is unaffected: a missing value contributes 0.
-        Assert.Equal(["A:1", "D:3", "Missing:0", "Null:0"], Optional(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["A:1", "D:3", "Missing:0", "Null:0"], Optional(collection,
             q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Sum(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
     }
@@ -886,7 +881,6 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Optional_parent_value_type_group_accumulators_that_cannot_read_strictly_are_refused()
     {
-        const MongoQueryProvider mode = MongoQueryProvider.NativeOnly;
         var collection = SeedOptional(nameof(Optional_parent_value_type_group_accumulators_that_cannot_read_strictly_are_refused));
 
         var shapes = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<string>>>
@@ -926,13 +920,13 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         };
 
         // The user's own nullable cast reads the null, here as in a plain member.
-        Assert.Equal(["A:1", "D:3", "Missing:9", "Null:9"], Optional(collection, mode,
+        Assert.Equal(["A:1", "D:3", "Missing:9", "Null:9"], Optional(collection,
             q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = (double?)g.Min(x => x.Address!.Location.Lat) ?? 9 })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Record.Exception(() => Optional(collection, mode, query));
+            var exception = Record.Exception(() => Optional(collection, query));
             Assert.True(exception != null, shape + ": answered instead of throwing");
         }
     }
@@ -944,11 +938,11 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
         // With complex properties materialized the entity beside the leaf reads correctly in both
         // spellings; it must never return null rows. The whole-entity matrix is in ComplexTypeMaterializationTests.
         var collection = SeedRich();
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c, City = EF.Property<string>(EF.Property<RichAddress>(c, "Address"), "City") }).ToList()
                 .Select(x => x.c.Name + ":" + x.c.Address.Location.Lat + ":" + x.City)),
             ["Ann:1.5:Paris", "Bob:0.5:London", "Cid:2.5:Paris", "Dee:3.5:Berlin", "Eve:1:Amsterdam"]);
-        NativeModeAssert.NativeAndExpected(m => Rich(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Rich(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c, c.Address.City }).ToList().Select(x => x.c.Address.City + ":" + x.City)),
             ["Paris:Paris", "London:London", "Paris:Paris", "Berlin:Berlin", "Amsterdam:Amsterdam"]);
     }

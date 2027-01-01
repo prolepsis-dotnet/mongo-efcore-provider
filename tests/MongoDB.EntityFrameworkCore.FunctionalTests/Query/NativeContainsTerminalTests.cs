@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -55,19 +54,18 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private List<bool> Run(string name, Func<SingleEntityDbContext<Row>, bool> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return new List<bool> { query(db) };
         });
     }
@@ -98,9 +96,9 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Entity_contains_goes_native()
     {
         var collection = Seed(nameof(Entity_contains_goes_native));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             var b = db.Entities.Single(r => r.Name == "b");
             return new List<bool> { db.Entities.Where(r => r.Value >= 2).Contains(b), db.Entities.Where(r => r.Value >= 3).Contains(b) };
         });
@@ -116,9 +114,9 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Contains_over_computed_projection()
     {
         var collection = Seed(nameof(Contains_over_computed_projection));
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return new List<bool> { db.Entities.Select(r => r.Name + "!").Contains("b!") };
         });
         Assert.Equal([true], result);
@@ -131,9 +129,9 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = Seed(nameof(Where_entity_equals_null_local_returns_no_rows_natively));
         Row? none = null;
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.Where(r => r == none).Select(r => r.Name).ToList();
         }, allowEmpty: true);
         Assert.Empty(result);
@@ -161,7 +159,6 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
         var leafEntity = db.Entities.Single(n => n.Id == leaf.Id);
 
@@ -177,7 +174,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = Seed(nameof(Contains_null_over_array_field_projection_is_refused));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Name = "d", Value = 4, Tags = ["x", null] });
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(r => r.Tags).Contains(null));
     }

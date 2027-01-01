@@ -567,8 +567,8 @@ internal sealed class LookupExpression
     /// </summary>
     /// <remarks>
     /// Without it, <see cref="MongoQueryExpression.AddLookup"/>'s bare-then-pipelined merge would fold a later
-    /// filtered/paged <c>Include</c>'s array into this one, corrupting the count in every
-    /// <see cref="Infrastructure.MongoQueryProvider"/>. The Include is renamed instead (see <see cref="RenamedToAvoidJoinCollision"/>).
+    /// filtered/paged <c>Include</c>'s array into this one, corrupting the
+    /// count. The Include is renamed instead (see <see cref="RenamedToAvoidJoinCollision"/>).
     /// </remarks>
     public bool IsBareCountSizeSource { get; set; }
 

@@ -17,7 +17,6 @@ using System.Collections;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -88,7 +87,7 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
     {
         Assert.SkipUnless(name != "List" || fixture.TestServer.SupportsSortArray, "Sorting the elements needs $sortArray (server 5.2+).");
 
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         Assert.Equal(Rows(Fixture.Orders.AsQueryable()), Rows(db.Orders.AsNoTracking()));
 
         List<string> Rows(IQueryable<Order> orders)
@@ -176,14 +175,14 @@ public class MemberNamesByCaseTests(MemberNamesByCaseTests.Fixture fixture) : IC
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
+        public Db Create()
             => new(new DbContextOptionsBuilder<Db>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

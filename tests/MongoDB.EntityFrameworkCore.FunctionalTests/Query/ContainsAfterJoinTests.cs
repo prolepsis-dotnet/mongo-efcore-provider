@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -322,7 +321,6 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated()
         => CheckRefused(
-            MongoQueryProvider.NativeOnly,
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Sent).First()).Contains(Elsewhere),
             s => s.Customers.Select(c => c.Orders.Where(o => o.Rank == 5).Select(o => (DateTimeOffset?)o.Sent).SingleOrDefault()).Contains(Elsewhere),
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.Min(o => o.Sent)).Contains(Elsewhere),
@@ -395,7 +393,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Does_not_take_a_filter_on_another_row_for_one_on_the_divisor()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
 
         Assert.Throws<MongoCommandException>(
             () => db.Set<Customer>().GroupJoin(db.Set<Customer>(), c => (int?)c.Id, x => x.SponsorId, (c, xs) => new { c, xs }).Where(x => x.c.Rank != 0)
@@ -418,7 +416,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
     [Fact]
     public void Finds_a_value_computed_from_a_collection_read_by_name()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         var counts = db.Set<Customer>().Select(c => EF.Property<List<Order>>(c, "Orders").Count + 1);
 
         Assert.True(counts.Contains(2));
@@ -450,25 +448,22 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         });
 
     private void CheckRefused(params Func<Source, bool>[] queries)
-        => CheckRefused(MongoQueryProvider.NativeOnly, queries);
-
-    private void CheckRefused(MongoQueryProvider mode, params Func<Source, bool>[] queries)
     {
         foreach (var query in queries)
         {
-            using var db = fixture.Create(mode);
+            using var db = fixture.Create();
             var exception = Record.Exception(() => query(new(db.Set<Order>(), db.Set<Customer>())));
             Assert.True(exception is InvalidOperationException, $"Query {Array.IndexOf(queries, query)}: {exception?.GetType().Name ?? "no exception"}");
         }
     }
 
     private void Check(
-        IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        IEnumerable<(string Name, Func<Source, bool> Query, bool Expected)> queries)
     {
         List<string> wrong = [];
         foreach (var (name, query, expected) in queries)
         {
-            using var db = fixture.Create(mode);
+            using var db = fixture.Create();
             try
             {
                 if (query(new(db.Set<Order>(), db.Set<Customer>())) != expected)
@@ -630,15 +625,15 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             var objects = Objects;
             db.AddRange(objects.Customers);
             db.AddRange(objects.Orders);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
-            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+        public Db Create()
+            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

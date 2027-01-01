@@ -73,11 +73,11 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
     {
         var collection = database.NewCollection<H<TC>>(TemporaryDatabaseFixtureBase.CreateCollectionName(typeof(TC).Name) + Guid.NewGuid().ToString("N")[..8]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        SingleEntityDbContext<H<TC>> Ctx(MongoQueryProvider m) => SingleEntityDbContext.Create(collection, mb => mb.Entity<H<TC>>().ComplexCollection(h => h.Items), null,
-            b => { b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)); new MongoDbContextOptionsBuilder(b).UseQueryProvider(m); });
+        SingleEntityDbContext<H<TC>> Ctx() => SingleEntityDbContext.Create(collection, mb => mb.Entity<H<TC>>().ComplexCollection(h => h.Items), null,
+            b => { b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));  });
         BsonValue StoredItems(string name) => raw.Find(Builders<BsonDocument>.Filter.Eq("Name", name)).Single()["Items"];
 
-        using (var db = Ctx(MongoQueryProvider.NativeOnly))
+        using (var db = Ctx())
         {
             db.Entities.Add(new H<TC> { Name = "a", Items = make([new PTag { Label = "x" }]) });
             db.SaveChanges();
@@ -86,7 +86,7 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
         Assert.Equal("""[{ "Label" : "x" }]""", StoredItems("a").ToJson());
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "b" }, { "Items", new BsonArray { new BsonDocument("Label", "y") } } });
 
-        using (var db = Ctx(MongoQueryProvider.NativeOnly))
+        using (var db = Ctx())
         {
             Assert.Equal(["a=x", "b=y"], db.Entities.AsNoTracking().ToList().Select(h => h.Name + "=" + string.Join("+", h.Items.Select(i => i.Label))).Order());
             var b = db.Entities.Single(h => h.Name == "b");
@@ -97,7 +97,7 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
 
         Assert.Equal("""[{ "Label" : "y" }, { "Label" : "z" }]""", StoredItems("b").ToJson());
 
-        using (var db = Ctx(MongoQueryProvider.NativeOnly))
+        using (var db = Ctx())
         {
             ((ICollection<PTag>)db.Entities.Single(h => h.Name == "b").Items).Add(new PTag { Label = "w" });
             db.SaveChanges();
@@ -105,15 +105,15 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
 
         Assert.Equal("""[{ "Label" : "y" }, { "Label" : "z" }, { "Label" : "w" }]""", StoredItems("b").ToJson());
 
-        List<string> Query(MongoQueryProvider m)
+        List<string> Query()
         {
-            using var db = Ctx(m);
+            using var db = Ctx();
             return db.Entities.Where(h => h.Items.Any(i => i.Label == "y")).Select(h => h.Name).ToList();
         }
 
-        Assert.Equal(["b"], Query(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["b"], Query());
 
-        using (var db = Ctx(MongoQueryProvider.NativeOnly))
+        using (var db = Ctx())
         {
             if (bulkServed)
             {

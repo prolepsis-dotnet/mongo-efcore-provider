@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -80,35 +79,35 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     public void A_null_is_left_out()
     {
         // LINQ to objects throws.
-        Assert.Equal(["1:2", "2:3", "3:6", "4:"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Max(o => (int?)o.ShippedAt!.Value.Month)));
-        Assert.Equal(["1:1", "2:0", "3:2", "4:0"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => o.Note!.Length)));
-        Assert.Equal(["1:2", "2:4", "3:3", "4:0"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => o.Home!.Zone)));
+        Assert.Equal(["1:2", "2:3", "3:6", "4:"], Values(c => c.Orders.Max(o => (int?)o.ShippedAt!.Value.Month)));
+        Assert.Equal(["1:1", "2:0", "3:2", "4:0"], Values(c => c.Orders.Sum(o => o.Note!.Length)));
+        Assert.Equal(["1:2", "2:4", "3:3", "4:0"], Values(c => c.Orders.Sum(o => o.Home!.Zone)));
     }
 
     [Fact]
     public void A_required_value_that_no_order_has_is_not_zero()
         // Bob's only order has no note.
         => Assert.ThrowsAny<InvalidOperationException>(
-            () => Read(MongoQueryProvider.NativeOnly, customers => customers.Where(c => c.Id == 2).Select(c => new { V = c.Orders.Max(o => o.Note!.Length) }).ToList()));
+            () => Read(customers => customers.Where(c => c.Id == 2).Select(c => new { V = c.Orders.Max(o => o.Note!.Length) }).ToList()));
 
     [Fact]
     public void A_function_that_would_take_a_null_for_a_number_is_refused()
     {
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => Math.Max(o.Rating!.Value, 1))));
+            () => Values(c => c.Orders.Sum(o => Math.Max(o.Rating!.Value, 1))));
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => Math.Max(c.Base!.Zone, 1))));
+            () => Values(c => c.Orders.Sum(o => Math.Max(c.Base!.Zone, 1))));
     }
 
     [Fact]
     public void A_missing_value_of_the_customer_is_not_less_than_another()
         // Bob and Dee have no base, for which LINQ to objects throws.
-        => Assert.Equal(["1:16.50", "2:0", "3:0", "4:0"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => c.Base!.Zone < 3 ? o.Total : 0)));
+        => Assert.Equal(["1:16.50", "2:0", "3:0", "4:0"], Values(c => c.Orders.Sum(o => c.Base!.Zone < 3 ? o.Total : 0)));
 
     [Fact]
     public void An_inner_lambda_that_reads_the_order_is_refused()
         => Assert.ThrowsAny<InvalidOperationException>(
-            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => o.Lines.Sum(l => l.Pieces * o.Quantity))));
+            () => Values(c => c.Orders.Sum(o => o.Lines.Sum(l => l.Pieces * o.Quantity))));
 
     [Fact]
     public void Parts_of_a_date_and_computed_dates()
@@ -123,9 +122,9 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     public void A_computed_value_of_a_local_date_is_refused()
     {
         // The server would give the month in UTC, and a computed date has no property to say that it is local.
-        Assert.ThrowsAny<InvalidOperationException>(() => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Max(o => (int?)o.LocalAt.Month)));
+        Assert.ThrowsAny<InvalidOperationException>(() => Values(c => c.Orders.Max(o => (int?)o.LocalAt.Month)));
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Values(MongoQueryProvider.NativeOnly, c => c.Orders.Max(o => o.Paid ? (DateTime?)o.LocalAt : null)));
+            () => Values(c => c.Orders.Max(o => o.Paid ? (DateTime?)o.LocalAt : null)));
     }
 
     [Fact]
@@ -177,7 +176,7 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     {
         AssertValues(c => c.Orders.Sum(o => o.TextNumber));
         AssertValues(c => c.Orders.Sum(o => o.Paid ? o.TextNumber : 0));
-        Assert.Equal(["1:6", "2:6", "3:18", "4:0"], Values(MongoQueryProvider.NativeOnly, c => c.Orders.Sum(o => EF.Property<int>(o, "Hidden") * 2)));
+        Assert.Equal(["1:6", "2:6", "3:18", "4:0"], Values(c => c.Orders.Sum(o => EF.Property<int>(o, "Hidden") * 2)));
     }
 
     [Fact]
@@ -221,20 +220,20 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     public void A_whole_result_that_is_not_there_throws()
     {
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Read(MongoQueryProvider.NativeOnly, customers => customers.Select(c => c.Orders.Max(o => o.Total)).ToList()));
+            () => Read(customers => customers.Select(c => c.Orders.Max(o => o.Total)).ToList()));
         Assert.ThrowsAny<InvalidOperationException>(
-            () => Read(MongoQueryProvider.NativeOnly, customers => customers.Select(c => c.Orders.Max(o => o.PlacedAt).Year).ToList()));
+            () => Read(customers => customers.Select(c => c.Orders.Max(o => o.PlacedAt).Year).ToList()));
     }
 
     // The value beside another one, for every customer.
     private void AssertValues<T>(Expression<Func<Customer, T>> value)
     {
         var expected = Data().AsQueryable().Select(PairedWithId(value)).AsEnumerable().Select(Text).ToList();
-        Assert.Equal(expected, Values(MongoQueryProvider.NativeOnly, value));
+        Assert.Equal(expected, Values(value));
     }
 
-    private List<string> Values<T>(MongoQueryProvider mode, Expression<Func<Customer, T>> value)
-        => Read(mode, customers => customers.OrderBy(c => c.Id).Select(PairedWithId(value)).AsEnumerable().Select(Text).ToList());
+    private List<string> Values<T>(Expression<Func<Customer, T>> value)
+        => Read(customers => customers.OrderBy(c => c.Id).Select(PairedWithId(value)).AsEnumerable().Select(Text).ToList());
 
     private static Expression<Func<Customer, Row<T>>> PairedWithId<T>(Expression<Func<Customer, T>> value)
         => Expression.Lambda<Func<Customer, Row<T>>>(
@@ -253,21 +252,20 @@ public class ReferencedComputedAggregateTests(TemporaryDatabaseFixture database)
     private void AssertResult<T>(Func<IQueryable<Customer>, T> query)
     {
         var expected = query(Data().AsQueryable());
-        Assert.Equal(expected, Read(MongoQueryProvider.NativeOnly, query));
+        Assert.Equal(expected, Read(query));
     }
 
-    private T Read<T>(MongoQueryProvider mode, Func<IQueryable<Customer>, T> query)
+    private T Read<T>(Func<IQueryable<Customer>, T> query)
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         return query(db.Set<Customer>());
     }
 
-    private Db CreateContext(MongoQueryProvider mode)
+    private Db CreateContext()
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options);
         lock (SeedLock)

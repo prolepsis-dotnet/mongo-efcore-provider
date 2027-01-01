@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -85,12 +84,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // sort client-side, never sending the sort to the server.
 
         // NativeOnly: TryTranslateField declines the order-changing cast and TryTranslateValue renders $toInt.
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(IntDOrder, nativeOnlyLabels);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(IntDOrder, inMemoryLabels);
@@ -102,11 +101,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Unsigned_reinterpreting_cast_sort_key_declines));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().OrderBy(x => (uint)x.I).ToList());
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .OrderBy(x => (uint)x.I).Select(x => x.Label).ToList();
         Assert.Equal(UIntIOrder, inMemoryLabels);
@@ -118,11 +117,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Narrowing_integral_cast_sort_key_declines));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().OrderBy(x => (short)x.I).ToList());
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .OrderBy(x => (short)x.I).Select(x => x.Label).ToList();
         Assert.Equal(ShortIOrder, inMemoryLabels);
@@ -133,7 +132,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Widening_cast_sort_keys_are_unchanged_and_native()
     {
         var collection = Seed(nameof(Widening_cast_sort_keys_are_unchanged_and_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Widening/boxing conversions are order-preserving, so they resolve to the raw field and stay native.
         Assert.Equal(
@@ -157,7 +156,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         // TryTranslateField declines the cast (UnwrapOrderPreserving leaves it), then TryTranslateComputedSortKey
         // succeeds via TryTranslateValue, rendering an explicit MongoConvertExpression ($toInt).
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var nativeOnly = CreateContext(collection, logs);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
 
@@ -195,12 +194,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertCastComparisonGoesNative(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate, string[] expectedLabels)
     {
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, nativeOnlyLabels);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, inMemoryLabels);
@@ -221,7 +220,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertCastComparisonDeclinesLoudly(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().Where(predicate).ToList());
     }
@@ -260,7 +259,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             }
         ]);
 
-        using var nativeOnly = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateQuantContext(collection);
         var titles = nativeOnly.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => (int)p.Weight > p.Rank)).Select(b => b.Title).ToList();
 
@@ -291,7 +290,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
 
         // A second server-side Select after the SelectMany is a different shape; Heading is extracted client-side.
-        using var nativeOnly = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateQuantContext(collection);
         var results = nativeOnly.Entities.AsNoTracking()
             .SelectMany(b => b.Posts.Where(p => (int)p.Weight > p.Rank), (b, p) => new { p.Heading })
             .ToList();
@@ -340,7 +339,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             }
         ]);
 
-        using var nativeOnlyPredicate = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnlyPredicate = CreateQuantContext(collection);
         var matchingTitles = nativeOnlyPredicate.Entities.AsNoTracking()
             .Where(b => b.Posts.Count(p => (int)p.Weight > p.Rank) > 1)
             .Select(b => b.Title)
@@ -348,7 +347,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             .ToList();
         Assert.Equal(["b2"], matchingTitles);
 
-        using var nativeOnlyProjection = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnlyProjection = CreateQuantContext(collection);
         var counts = nativeOnlyProjection.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count(p => (int)p.Weight > p.Rank) })
             .OrderBy(x => x.Title)
@@ -388,13 +387,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     private void AssertFractionalConstantRows(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(FractionalCorrect, nativeOnlyLabels);
         Assert.NotEqual(FractionalTruncated, nativeOnlyLabels);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(FractionalCorrect, inMemoryLabels);
@@ -407,7 +406,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         // Stage-shape pin (case 9 is the routing proof): the constant is 2.5, not the property-coerced 2.
         var nativeLogs = new List<string>();
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, nativeLogs);
+        using var nativeOnly = CreateContext(collection, nativeLogs);
         _ = nativeOnly.Entities.AsNoTracking().Where(x => (double)x.I >= 2.5).ToList();
         var nativeMql = MqlPipeline(nativeLogs);
 
@@ -429,7 +428,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     private void AssertNativeMatchesInMemory(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeLabels = nativeOnly.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
@@ -472,27 +471,27 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Equality: the constant renders as the string "2" (property serializer), not the number 2, which MongoDB would
         // type-bracket against the string field and match nothing.
         var logs = new List<string>();
-        using var nativeOnly = CreateConvContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var nativeOnly = CreateConvContext(collection, logs);
         var nativeLabels = nativeOnly.Entities.AsNoTracking()
             .Where(x => (long)x.Coded == 2L).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Contains("\"Coded\" : { \"$eq\" : \"2\" }", MqlPipeline(logs));
         Assert.Equal(["q"], nativeLabels);
 
         var uncastLogs = new List<string>();
-        using var uncast = CreateConvContext(collection, MongoQueryProvider.NativeOnly, uncastLogs);
+        using var uncast = CreateConvContext(collection, uncastLogs);
         var uncastLabels = uncast.Entities.AsNoTracking()
             .Where(x => x.Coded == 2).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Contains("\"Coded\" : { \"$eq\" : \"2\" }", MqlPipeline(uncastLogs));
         Assert.Equal(nativeLabels, uncastLabels);
 
         // A relational comparison would compare the stored strings ("10" < "2"), so they are converted to numbers.
-        using var relational = CreateConvContext(collection, MongoQueryProvider.NativeOnly);
+        using var relational = CreateConvContext(collection);
         Assert.Equal(["q", "r"], relational.Entities.AsNoTracking()
             .Where(x => x.Coded >= 2).OrderBy(x => x.Label).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<ConvRow> CreateConvContext(
-        TestCollection<ConvRow> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<ConvRow> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: ConvRowModel,
@@ -501,7 +500,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -537,26 +535,26 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Equality: the constant goes through the converter (model 2 -> stored 4); the wrong rule would emit 2 and
         // select p (stored 2).
         var logs = new List<string>();
-        using var nativeOnly = CreateScaledContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var nativeOnly = CreateScaledContext(collection, logs);
         var nativeLabels = nativeOnly.Entities.AsNoTracking()
             .Where(x => (long)x.Scaled == 2L).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Contains("\"Scaled\" : { \"$eq\" : 4 }", MqlPipeline(logs));
         Assert.Equal(["q"], nativeLabels);
 
-        using var oracle = CreateScaledContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateScaledContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .Where(x => (long)x.Scaled == 2L).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(inMemoryLabels, nativeLabels);
 
         // A relational comparison over a custom converter is refused (EF-337): this one happens to be monotone, but
         // a converter can't be proven so, and the old answer was only right by that accident.
-        using var refused = CreateScaledContext(collection, MongoQueryProvider.NativeOnly);
+        using var refused = CreateScaledContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(() => refused.Entities.AsNoTracking()
             .Where(x => (long)x.Scaled > 2L).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<ScaledRow> CreateScaledContext(
-        TestCollection<ScaledRow> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<ScaledRow> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: ScaledRowModel,
@@ -565,7 +563,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -595,7 +592,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         Assert.Equal(rounded, (double)justAbove);
 
-        using var nativeOnly = CreateLongContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateLongContext(collection);
         var nativeLabels = nativeOnly.Entities.AsNoTracking()
             .Where(x => (double)x.L == rounded).OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
@@ -603,26 +600,25 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.Empty(nativeLabels);
 
         // The CLR differs because it rounds the operand before comparing.
-        using var oracle = CreateLongContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateLongContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .Where(x => (double)x.L == rounded).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(["big"], inMemoryLabels);
         Assert.NotEqual(inMemoryLabels, nativeLabels);
 
-        using var control = CreateLongContext(collection, MongoQueryProvider.NativeOnly);
+        using var control = CreateLongContext(collection);
         Assert.Equal(
             ["small"],
             control.Entities.AsNoTracking().Where(x => (double)x.L == 1.0).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<LongRow> CreateLongContext(
-        TestCollection<LongRow> collection, MongoQueryProvider mode)
+        TestCollection<LongRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // EF emits `(int)e.Status == (int)Status.Active`. HasNumericConvert treats this as identity-like: the field ref
@@ -658,7 +654,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = database.OpenCollection<EnumRow>(name);
 
         var logs = new List<string>();
-        using var nativeOnly = CreateEnumContext(collection, MongoQueryProvider.NativeOnly, logs);
+        using var nativeOnly = CreateEnumContext(collection, logs);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(x => x.Status == Status.Active).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(["p", "r"], nativeOnlyLabels);
@@ -666,14 +662,14 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Discriminator: the constant renders as the string "Active", not the underlying int.
         Assert.Contains("\"Status\" : { \"$eq\" : \"Active\" }", MqlPipeline(logs));
 
-        using var oracle = CreateEnumContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateEnumContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .Where(x => x.Status == Status.Active).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(["p", "r"], inMemoryLabels);
     }
 
     private static SingleEntityDbContext<EnumRow> CreateEnumContext(
-        TestCollection<EnumRow> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<EnumRow> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: EnumRowModel,
@@ -682,7 +678,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -725,7 +720,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             .AsQueryable().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Empty(clrLabels);
 
-        using var nativeOnly = CreateCharBoxContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateCharBoxContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, nativeOnlyLabels);
@@ -734,12 +729,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertCharBoxComparisonGoesNative(
         TestCollection<CharBoxRow> collection, Expression<Func<CharBoxRow, bool>> predicate, string[] expectedLabels)
     {
-        using var nativeOnly = CreateCharBoxContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateCharBoxContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, nativeOnlyLabels);
 
-        using var oracle = CreateCharBoxContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateCharBoxContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, inMemoryLabels);
@@ -753,13 +748,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<CharBoxRow> CreateCharBoxContext(
-        TestCollection<CharBoxRow> collection, MongoQueryProvider mode)
+        TestCollection<CharBoxRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -788,20 +782,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             new ShortEnumRow { Label = "r", Status = ShortStatus.Suspended }
         ]);
 
-        using var nativeOnly = CreateShortEnumContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateShortEnumContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
             .Where(x => x.Status == ShortStatus.Suspended).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(["q", "r"], nativeOnlyLabels);
     }
 
     private static SingleEntityDbContext<ShortEnumRow> CreateShortEnumContext(
-        TestCollection<ShortEnumRow> collection, MongoQueryProvider mode)
+        TestCollection<ShortEnumRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // IsWideningNumericConvert(Int32, Double) is true, so without restriction (double)x.Level >= n would be admitted
@@ -843,20 +836,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertEnumToFloatingIsNativeAndCorrect(
         TestCollection<RankRow> collection, Expression<Func<RankRow, bool>> predicate, string[] expectedLabels)
     {
-        using var native = CreateRankContext(collection, MongoQueryProvider.NativeOnly);
+        using var native = CreateRankContext(collection);
         var nativeLabels = native.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(expectedLabels, nativeLabels);
     }
 
     private static SingleEntityDbContext<RankRow> CreateRankContext(
-        TestCollection<RankRow> collection, MongoQueryProvider mode)
+        TestCollection<RankRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // MongoExpressionTranslatorTests.Boxing_over_a_widening_cast_lets_the_widening_arm_win_precedence pins the node
@@ -877,7 +869,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertBoxingOverWideningPrecedenceReturnsNoRows(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList();
 
         // If boxing won, the constant would render as 2 and match "b"; widening wins, so it stays 2.5.
@@ -885,7 +877,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<QuantBlog> CreateQuantContext(
-        TestCollection<QuantBlog> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<QuantBlog> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: QuantBlogModel,
@@ -894,7 +886,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -911,7 +902,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Wrapped_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = (int)x.D }).ToList();
         Assert.Equal(
@@ -930,7 +921,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = Seed(nameof(Wrapped_cast_projection_leaf_behind_a_parameterized_predicate_returns_correct_values));
         var prefix = "a";
 
-        using var native = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var native = CreateContext(collection);
         var result = native.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix)).OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = (int)x.D }).ToList();
@@ -955,7 +946,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         // NativeOnly success is the routing proof. The `_v` alias is reserved because the
         // driver's own push-down uses it too, so one shaper reads either pipeline.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal([1, 1, 2, -1, 0], db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => (int)x.D).ToList());
     }
 
@@ -998,7 +989,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var prefix = "a"; // a captured local, not a constant — a genuine query parameter
 
         // Goes fully native: a parameterized StartsWith is natively representable (placeholder sentinel).
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix)).Select(x => (int)x.D).ToList();
         Assert.Equal([1], nativeOnlyResult);
@@ -1014,7 +1005,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = Seed(nameof(Constant_leaf_now_goes_native_via_the_project_literal_wrap));
         var captured = 0;
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = captured }).ToList();
         Assert.All(nativeOnlyResult, r => Assert.Equal(0, r.X));
@@ -1048,7 +1039,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<ConvertedWeightRow>(name);
 
-        using var nativeOnly = CreateConvertedWeightContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateConvertedWeightContext(collection);
         var outcome = DescribeOutcome(
             () => nativeOnly.Entities.AsNoTracking()
                 .Select(x => new { x.Label, X = (int)x.Weight }).AsEnumerable()
@@ -1074,14 +1065,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<ConvertedWeightRow> CreateConvertedWeightContext(
-        TestCollection<ConvertedWeightRow> collection, MongoQueryProvider mode)
+        TestCollection<ConvertedWeightRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: ConvertedWeightRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -1094,7 +1084,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Widening_cast_projection_leaf_now_goes_native));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = (long)x.I }).ToList();
         Assert.Equal(
@@ -1110,7 +1100,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Widening_cast_bare_projection_leaf_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal([1, 2, 3, -1, 50000], db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => (long)x.I).ToList());
     }
 
@@ -1127,13 +1117,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // d (-1.5 -> -1) and e (0.5 -> 0).
         string[] clrLabels = ["a", "b", "c"];
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(
             clrLabels,
             nativeOnly.Entities.AsNoTracking().Where(x => (int)x.D > 0)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().Where(x => (int)x.D > 0)
             .OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(clrLabels, inMemoryLabels);
@@ -1150,13 +1140,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         string[] clrLabels = ["a", "b", "c"];
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(
             clrLabels,
             nativeOnly.Entities.AsNoTracking().Where(x => 0 < (int)x.D)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         Assert.Equal(
             clrLabels,
             oracle.Entities.AsNoTracking().ToList().Where(x => 0 < (int)x.D)
@@ -1179,7 +1169,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<ConvertedWeightRow>(name);
 
-        using var nativeOnly = CreateConvertedWeightContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateConvertedWeightContext(collection);
         var outcome = DescribeOutcome(
             () => nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > 3).Select(x => x.Label).ToList(),
             label => label);
@@ -1213,7 +1203,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = database.OpenCollection<ConvertedWeightPairRow>(name);
 
         // Outcome string, as in case 29.
-        using var nativeOnly = CreatePairContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreatePairContext(collection);
         var outcome = DescribeOutcome(
             () => nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
@@ -1233,7 +1223,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<PlainWeightPairRow>(name);
 
-        using var nativeOnly = CreatePlainPairContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreatePlainPairContext(collection);
         Assert.Equal(
             ["p"],
             nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other)
@@ -1249,24 +1239,22 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<ConvertedWeightPairRow> CreatePairContext(
-        TestCollection<ConvertedWeightPairRow> collection, MongoQueryProvider mode)
+        TestCollection<ConvertedWeightPairRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: ConvertedWeightPairRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<PlainWeightPairRow> CreatePlainPairContext(
-        TestCollection<PlainWeightPairRow> collection, MongoQueryProvider mode)
+        TestCollection<PlainWeightPairRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -1318,7 +1306,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         AssertRelationalCastGoesNative(collection, x => (double?)x.Amount < 100, ["p1_50"]);
         AssertRelationalCastGoesNative(collection, x => (double?)x.Amount > 100, ["p2_150"]);
 
-        using (var eqNativeOnly = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly))
+        using (var eqNativeOnly = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["p1_50"],
@@ -1326,7 +1314,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                     .OrderBy(x => x.Label).Select(x => x.Label).ToList());
         }
 
-        using (var relNativeOnly = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly))
+        using (var relNativeOnly = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["p1_50", "p3_null"],
@@ -1368,11 +1356,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         AssertRelationalCastGoesNative(collection, x => !((int)x.Weight < 2), ["p3_null", "p4_missing"]);
 
         // Count never materializes the entity, so it would have counted p4_missing.
-        using (var nativeOnly = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateNullablePriceContext(collection))
             Assert.Equal(2, nativeOnly.Entities.Count(x => (int)x.Weight < 2));
 
         // A ternary projection renders the bracket in the aggregation dialect ($isNumber) and agrees with Where.
-        using (var nativeOnly = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["y", "y", "n", "n"],
@@ -1380,7 +1368,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                     .Select(x => (int)x.Weight < 2 ? "y" : "n").ToList());
         }
 
-        using var oracle = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateNullablePriceContext(collection);
         Assert.Throws<InvalidOperationException>(() => oracle.Entities.AsNoTracking().ToList());
     }
 
@@ -1405,7 +1393,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         // Legs project labels, not entities: materializing p4_missing (no required Weight) throws and would hide the
         // rows (see case 34b).
-        using var nativeOnly = CreateNullablePriceContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateNullablePriceContext(collection);
         Assert.Equal(
             expectedLabels,
             nativeOnly.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList());
@@ -1443,13 +1431,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<NullablePriceRow> CreateNullablePriceContext(
-        TestCollection<NullablePriceRow> collection, MongoQueryProvider mode)
+        TestCollection<NullablePriceRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -1470,7 +1457,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
 
         var logs = new List<string>();
-        using (var native = CreateQuantContext(collection, MongoQueryProvider.NativeOnly, logs))
+        using (var native = CreateQuantContext(collection, logs))
         {
             Assert.Equal(
                 ["b3"],
@@ -1484,7 +1471,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Not the array-index tier: {"Posts.2": {$exists: true}} answers Count > 2.
         Assert.DoesNotContain("Posts.2", mql);
 
-        using var oracle = CreateQuantContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateQuantContext(collection);
         Assert.Equal(
             ["b3"],
             oracle.Entities.AsNoTracking().ToList().Where(b => b.Posts.Count > 2.5)
@@ -1508,7 +1495,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Cast_truncates_toward_zero_rather_than_flooring_or_rounding));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
 
         Assert.Equal(
             ["a", "b", "c", "d", "e"],
@@ -1520,7 +1507,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             nativeOnly.Entities.AsNoTracking().Where(x => (int)x.D == 2)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         var materialized = oracle.Entities.AsNoTracking().ToList();
         Assert.Equal(
             ["a", "b", "c", "d", "e"],
@@ -1552,7 +1539,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             new BigRow { Label = "big", D = 1e30 }
         ]);
 
-        using var db = CreateBigContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateBigContext(collection);
 
         var ex = Assert.Throws<MongoCommandException>(
             () => db.Entities.AsNoTracking().Where(x => (int)x.D > 0)
@@ -1567,13 +1554,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<BigRow> CreateBigContext(
-        TestCollection<BigRow> collection, MongoQueryProvider mode)
+        TestCollection<BigRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // The cast-free counterpart of case 30: `x.Weight > x.Other` goes to TranslateComparison's general $expr path,
@@ -1602,7 +1588,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<OneSideTransformRow>(name);
 
-        using var nativeOnly = CreateOneSideTransformContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateOneSideTransformContext(collection);
         var outcome = DescribeOutcome(
             () => nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
@@ -1610,14 +1596,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<OneSideTransformRow> CreateOneSideTransformContext(
-        TestCollection<OneSideTransformRow> collection, MongoQueryProvider mode)
+        TestCollection<OneSideTransformRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: OneSideTransformRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class BothSideTransformRow
@@ -1645,7 +1630,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<BothSideTransformRow>(name);
 
-        using var nativeOnly = CreateBothSideTransformContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateBothSideTransformContext(collection);
         var outcome = DescribeOutcome(
             () => nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
@@ -1653,14 +1638,13 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     private static SingleEntityDbContext<BothSideTransformRow> CreateBothSideTransformContext(
-        TestCollection<BothSideTransformRow> collection, MongoQueryProvider mode)
+        TestCollection<BothSideTransformRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BothSideTransformRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class OneSideReencodeRow
@@ -1685,20 +1669,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<OneSideReencodeRow>(name);
 
-        using var nativeOnly = CreateOneSideReencodeContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateOneSideReencodeContext(collection);
         Assert.Empty(nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
         Assert.Equal(["p"], nativeOnly.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<OneSideReencodeRow> CreateOneSideReencodeContext(
-        TestCollection<OneSideReencodeRow> collection, MongoQueryProvider mode)
+        TestCollection<OneSideReencodeRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: OneSideReencodeRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class BothSideReencodeRow
@@ -1726,20 +1709,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<BothSideReencodeRow>(name);
 
-        using var nativeOnly = CreateBothSideReencodeContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateBothSideReencodeContext(collection);
         Assert.Empty(nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
         Assert.Equal(["p"], nativeOnly.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<BothSideReencodeRow> CreateBothSideReencodeContext(
-        TestCollection<BothSideReencodeRow> collection, MongoQueryProvider mode)
+        TestCollection<BothSideReencodeRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BothSideReencodeRowModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // Case 38's control (default-serialized fields go native) is
@@ -1755,7 +1737,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = Seed(nameof(Object_list_Contains_with_a_fractional_element_is_rejected_not_rounded));
         var values = new List<object> { 2.5 };
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var context = CreateContext(collection);
 
         Assert.Throws<InvalidCastException>(
             () => context.Entities.AsNoTracking().Where(x => values.Contains(x.I)).Select(x => x.Label).ToList());
@@ -1769,7 +1751,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Object_list_Contains_with_an_exactly_convertible_element_still_matches));
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var context = CreateContext(collection);
 
         var doubles = new List<object> { 2.0 };
         Assert.Equal(["b"],
@@ -1798,7 +1780,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
     private static SingleEntityDbContext<Row> CreateContext(
-        TestCollection<Row> collection, MongoQueryProvider mode, List<string>? logs = null)
+        TestCollection<Row> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
@@ -1806,7 +1788,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
                 if (logs is not null)
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Mql(List<string> logs)
