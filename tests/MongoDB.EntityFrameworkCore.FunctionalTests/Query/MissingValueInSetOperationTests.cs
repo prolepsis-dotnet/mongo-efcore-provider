@@ -190,6 +190,12 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
 
         AssertOneNull(orders.Select(o => new { o.Group, X = new { V = (int?)o.Customer!.Rank } }), new { Group = 1, X = new { V = (int?)1 } }, new { Group = 1, X = new { V = (int?)2 } }, new { Group = 1, X = new { V = (int?)null } });
         AssertOneNull(orders.Select(o => new { o.Group, X = new { V = (bool?)o.Customer!.Active } }), new { Group = 1, X = new { V = (bool?)true } }, new { Group = 1, X = new { V = (bool?)false } }, new { Group = 1, X = new { V = (bool?)null } });
+        AssertOneNull(orders.Select(o => new { o.Group, X = new { V = o.Box!.Name } }), new { Group = 1, X = new { V = "1" } }, new { Group = 1, X = new { V = "2" } }, new { Group = 1, X = new { V = (string)null! } });
+
+        // The Distinct alone can't be read (#632).
+        var names = orders.Select(o => new { o.Group, X = new { V = o.Customer!.Name } });
+        AssertRows([new { Group = 1, X = new { V = "1" } }, new { Group = 1, X = new { V = "2" } }, new { Group = 1, X = new { V = (string)null! } }], names.Union(names.Distinct()));
+        AssertRows([new { Group = 1, X = new { V = "1" } }, new { Group = 1, X = new { V = "2" } }, new { Group = 1, X = new { V = (string)null! } }], names.Distinct().Union(names));
         AssertOneNull(orders.Select(o => new { o.Group, X = new { V = (int?)o.Box!.Rank } }), new { Group = 1, X = new { V = (int?)1 } }, new { Group = 1, X = new { V = (int?)2 } }, new { Group = 1, X = new { V = (int?)null } });
     }
 
@@ -249,9 +255,12 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         using var db = fixture.CreateContext();
         var active = db.Orders.Select(o => new { o.Group, V = o.Customer!.Active });
         var rank = db.Orders.Select(o => new { o.Group, V = o.Box!.Rank });
+        var nested = db.Orders.Select(o => new { o.Group, X = new { V = o.Customer!.Rank } });
 
         Assert.Throws<InvalidOperationException>(() => active.Union(active.Distinct()).ToList());
         Assert.Throws<InvalidOperationException>(() => rank.Union(rank.Distinct()).ToList());
+        Assert.Throws<InvalidOperationException>(() => nested.Union(nested.Distinct()).ToList());
+        Assert.Throws<InvalidOperationException>(() => nested.Distinct().Union(nested).ToList());
     }
 
     // A null must be the same value to every operand.
