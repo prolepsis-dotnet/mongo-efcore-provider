@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 {
     // Native Union/Concat/Intersect/Except, over whole entities a query of its own, over projected values appended to source1's select. When
-    // inadmissible, Union/Concat return source1, marked non-native for a graceful fallback, and Intersect/Except return null (see below).
+    // inadmissible, Union/Concat return source1, marked as not translated, and Intersect/Except return null (see below).
     private ShapedQueryExpression? TryTranslateSetOperation(
         ShapedQueryExpression source1, ShapedQueryExpression source2, MongoSetOperationKind kind)
     {
@@ -135,14 +135,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var (select, stored) in storedNumbers)
             select.RestoreProjection(stored);
 
-        // Out of scope. Union/Concat fall back gracefully. Intersect/Except have no driver-LINQ fallback, so
-        // return null to hard-fail cleanly in every mode.
+        // Out of scope. Union/Concat are marked as not translated, with a reason; Intersect/Except return null, which refuses the query.
         if (kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
         {
             return null;
         }
 
-        // The driver's rows would be the joined entities themselves, where the shaper looks for them under their joins.
+        // A refusal of the query names joined entities in an operand.
         mongo1.Select.HasUnreadableSetOperands |=
             mongo1.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasUnreadableSetOperands;
         mongo1.Select.InheritDeclineReasonFrom(mongo2.Select);
@@ -235,8 +234,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // HasArrayProjectionLeaf: an owned-collection array leaf (Select(b => new { b.Title, b.Posts })) makes NativeProjectionBinder
     // emit the owner key into the projected document. Projected-operand dedup ($group{_id:"$$ROOT"}) and source-tagging compare
     // the whole document, so that key would turn value dedup into identity dedup (pinned by
-    // Projected_operand_union_dedups_over_projected_values_not_whole_entities). Declining lets Union/Concat fall back;
-    // Intersect/Except (no oracle) hard-fail. Bare projected operands are admitted (pinned by NativeBareProjectionTests).
+    // Projected_operand_union_dedups_over_projected_values_not_whole_entities), so it declines.
+    // Bare projected operands are admitted (pinned by NativeBareProjectionTests).
     private static bool IsPlainProjectedSelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.Projection
            && mongo.Select.Projection.Count > 0
@@ -260,7 +259,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // The lookups that the lowerer emits ahead of an operand's $group or $project, with what follows them (PostJoinOps, PostLookupPagingOps):
     // those of its joins and of its SelectMany (UnwindOps), and the ones that a collection's Count, Any or aggregate reads (InjectAfterRoot).
     // HasConfirmedJoinLookup is set on a projected or grouped select only behind NativeJoinScopeGate, so this reuses that decision rather than
-    // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route Fallback.
+    // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route NotTranslated.
     private static bool HasOnlyPreCombineLookups(MongoQueryExpression mongo)
         => (!mongo.IsJoinQuery || mongo.Select is { HasConfirmedJoinLookup: true, JoinScope: { } scope } && scope.Levels.Count == mongo.Joins.Count)
            && mongo.Lookups.All(
@@ -302,7 +301,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorStage == null
-           // Under DriverLinq the set operation of entities below the grouping isn't one that can be moved aside (CombinesEntities).
+           // A set operation of entities below the grouping must be one that can be moved aside (CombinesEntities).
            && (mongo.Select.SetOperation is not { OperandsProjected: false } || mongo.Select.CombinesEntities)
            && mongo.Select.Cardinality == null
            && HasOnlyPreCombineLookups(mongo)

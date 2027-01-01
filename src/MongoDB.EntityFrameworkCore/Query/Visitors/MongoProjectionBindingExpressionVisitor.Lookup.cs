@@ -30,9 +30,8 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
-// Cross-collection $lookup Include machinery. The driver's LINQ provider has no native LeftJoin and cannot express
-// collection or multi-hop joins, so collection navigations (Include / projected collections / ThenInclude / filtered
-// Include) become manual $lookup + $unwind stages. Entry points: TryBindProjectedCollectionNavigation and
+// Cross-collection $lookup Include machinery: collection navigations (Include / projected collections / ThenInclude / filtered
+// Include) become $lookup + $unwind stages. Entry points: TryBindProjectedCollectionNavigation and
 // TryBindProjectedCollectionNavigationCount, called from VisitMethodCall.
 internal sealed partial class MongoProjectionBindingExpressionVisitor : ExpressionVisitor
 {
@@ -182,9 +181,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// Detects and binds a projected cross-collection collection-navigation Count such as
     /// <c>select new { ..., TotalOrders = c.Orders.Count }</c>. EF Core lowers the count to
     /// <c>Queryable.Count(Queryable.Where(DbSet&lt;Target&gt;(), joinPredicate))</c> (no predicate on the
-    /// Count). This registers a dedicated <c>_lookup_&lt;Nav&gt;</c> $lookup (flagged to be injected right
-    /// after the root collection source) and binds the count as a scalar projection. The EF-to-driver
-    /// translator rewrites the same subtree into a server-side <c>{ $size: "$_lookup_&lt;Nav&gt;" }</c>.
+    /// Count). This registers a dedicated <c>_lookup_&lt;Nav&gt;</c> $lookup (flagged to run ahead of the stages that
+    /// read it) and binds the count as a scalar projection.
     /// </summary>
     private bool TryBindProjectedCollectionNavigationCount(
         MethodCallExpression methodCallExpression,
@@ -231,14 +229,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return false;
         }
 
-        // Flagged so the EF-to-driver translator injects it right after the root source, before downstream stages that
-        // read the _lookup_<Nav> array.
-        // A bare Count reads only the count, which the native renderer may bring back instead of the array (the bridge always reads the plain array).
+        // Flagged so that it runs ahead of the stages that read the _lookup_<Nav> array.
+        // A bare Count reads only the count, which the renderer may bring back instead of the array.
         var lookup = new LookupExpression(navigation) { InjectAfterRoot = true, IsCountConsumerLookup = true, HasCountConsumer = true };
         QueryExpression.AddLookup(lookup);
 
-        // Keeping a plain MethodCallExpression in the mapping leaves the projection push-down-able
-        // (ProjectionAnalyzer.CanPushDown stays true); the EF-to-driver translator rewrites it to $size.
+        // The call is kept whole in the mapping.
         result = BindWholeLeaf(methodCallExpression);
         return true;
     }
@@ -464,7 +460,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// <summary>
     /// For cross-collection collection Include (e.g., Customer.Include(c => c.Orders)),
     /// build an IncludeExpression with a CollectionShaperExpression that reads from the $lookup array.
-    /// The $lookup stage is appended via AppendLookupStages in the LINQ translator.
+    /// The $lookup stage is appended by <c>MongoSelectLowerer</c>.
     /// </summary>
     private Expression RewriteCollectionIncludeForLookup(
         IncludeExpression includeExpression,

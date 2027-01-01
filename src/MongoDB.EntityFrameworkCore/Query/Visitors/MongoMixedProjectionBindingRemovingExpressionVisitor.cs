@@ -35,8 +35,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
 /// Extends <see cref="MongoProjectionBindingRemovingExpressionVisitor"/> to handle mixed projections
-/// (containing both entity references and scalar properties). In this path, the LINQ V3 query
-/// returns full BsonDocuments (Select is stripped), and scalars are read from the document that
+/// (containing both entity references and scalar properties). In this path, the pipeline has no <c>$project</c> and
+/// returns full BsonDocuments, and scalars are read from the document that
 /// owns the mapped property using the property's actual serialization info.
 /// </summary>
 internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
@@ -161,7 +161,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 // An unfiltered embedded-collection Count/LongCount (e.g. select new { b, N = b.Posts.Count })
-                // mixed alongside a whole entity reference: the driver-LINQ Select was stripped, so count the
+                // mixed alongside a whole entity reference: there is no $project, so count the
                 // stored array client-side from the materialized document.
                 if (TryBindEmbeddedCollectionCountLeaf(sourceExpression, projectionBindingExpression.Type, out var countRead))
                 {
@@ -185,13 +185,13 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 // A computed-arithmetic leaf beside a whole entity, registered as one raw binary leaf: resolve each operand
-                // against the materialized document and rebuild the arithmetic client-side (the driver Select was stripped).
+                // against the materialized document and rebuild the arithmetic client-side.
                 if (TryBindArithmeticLeaf(sourceExpression, projectionBindingExpression.Type, out var arithmeticRead))
                 {
                     return arithmeticRead;
                 }
 
-                // A string-to-char-sequence leaf mixed with an owned reference: the Select was stripped, so re-apply the
+                // A string-to-char-sequence leaf mixed with an owned reference: there is no $project, so re-apply the
                 // operator over a whole-document read; the alias read below would throw "Document element 'P' is missing".
                 if (TryBindStringSequenceLeaf(sourceExpression, projectionBindingExpression.Type,
                         out var stringSequenceRead))
@@ -256,7 +256,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     }
 
     // Nor for a member of an object that the query makes (`new Row(o.Id).Year`). A whole document has no element for the Length of a string or a part of a date (`(int?)o.Customer.Name.Length`), and reading one that isn't there
-    // as a nullable type gives null (#248). The documents of a driver Join are whole too.
+    // as a nullable type gives null (#248).
     private void ThrowIfComputedMember(Expression? source)
     {
         if (source.RemoveConvert() is MemberExpression { Member.DeclaringType: { } declaringType } member

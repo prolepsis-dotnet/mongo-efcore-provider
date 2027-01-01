@@ -55,7 +55,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     private IReadOnlyCollection<string>? _memberInitBindingNames;
 
     // Selector body of this Translate() call: lets the bare filtered-count arm tell a bare Count(pred) from one nested
-    // in a wrapped projection that declined to Fallback.
+    // in a wrapped projection that declined.
     private Expression? _translatedRootExpression;
 
     /// <summary>
@@ -220,9 +220,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
             // Already bound by index while still native: a native SelectMany's element shaper reached again through
             // `.Select(ti => ti.Inner)` over EF's TransparentIdentifier. The Route == Projection guard is load-bearing: a
-            // Select after GroupBy/Distinct is also bound by index but already set Route = Fallback, and must be reported
-            // unsupported rather than read a stale projection
-            // (NativeGroupByTests.Select_after_GroupBy_is_unsupported_and_never_returns_silent_null_data).
+            // Select after GroupBy/Distinct is also bound by index but already set Route = NotTranslated, and must be refused
+            // rather than read a stale projection
+            // (NativeGroupByTests.Select_after_GroupBy_never_returns_silent_null_data).
             case ProjectionBindingExpression { Index: not null } projectionBindingExpression
                 when projectionBindingExpression.QueryExpression == QueryExpression
                      && QueryExpression.Select.Route == NativeRoute.Projection:
@@ -263,8 +263,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return BindWholeLeaf(memberExpression);
 
             // Arithmetic leaf: register the whole node as one member (the default walk maps both operands to the same
-            // member: (A*B)^2). Route == Projection confines this to projections the binder accepted in full; a mixed
-            // shape stays Fallback and goes to the mixed shaper, which can't read a raw BinaryExpression.
+            // member: (A*B)^2). Route == Projection confines this to projections the binder accepted in full.
             case BinaryExpression binaryExpression
                 when NativeProjectionBinder.IsArithmeticLeafShape(binaryExpression)
                      && QueryExpression.Select.Route == NativeRoute.Projection
@@ -339,8 +338,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return BindWholeLeaf(dateAddCandidate);
 
             // ToLower/ToUpper over a string: $toLower/$toUpper are ASCII-only, so the call always runs client-side over
-            // the bound receiver (the binder stages only the receiver), null-propagated; also kept off driver-LINQ
-            // push-down (ProjectionAnalyzer.HasCaseMappingProjectedValue).
+            // the bound receiver (the binder stages only the receiver), null-propagated.
             case MethodCallExpression caseMappingCall
                 when NativeCaseMapping.IsCaseMappingCall(caseMappingCall) || NativeCaseMapping.IsClientStringChainStep(caseMappingCall):
                 return NullPropagatingStringCall(caseMappingCall, NullPropagatingReceiver(Visit(caseMappingCall.Object)!));
@@ -351,7 +349,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return NullPropagatingStringConcat(
                     Visit(concatChain)!, concatConstant, concatChainIsLeft, stringConcat.Method!);
 
-            // DateTimeOffset.ToString(...): the driver would render the stored sub-document as BSON JSON (EF-217). Bind
+            // DateTimeOffset.ToString(...): the server would render the stored sub-document as BSON JSON (EF-217). Bind
             // the receiver and re-apply the call client-side.
             case MethodCallExpression dateTimeOffsetToString when IsDateTimeOffsetToString(dateTimeOffsetToString):
                 return Expression.Call(
@@ -359,7 +357,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     dateTimeOffsetToString.Arguments.Select(a => Visit(a)!));
 
             // DateTime.ToString(...) leaf: the binder staged only the receiver; re-apply the call client-side (D-TOSTRING).
-            // Projection route only; the driver-LINQ fallback still sees the original call.
+            // Projection route only.
             case MethodCallExpression dateTimeToString
                 when QueryExpression.Select.Route == NativeRoute.Projection
                      && NativeCaseMapping.IsDateTimeToString(dateTimeToString):
@@ -374,8 +372,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                 return BindWholeLeaf(expression);
 
             // A computed string/math/predicate leaf (`x.S.Substring(1, 2)`, `x.S == null`) that native $project computes
-            // whole. Bind it as usual (receiver to the alias, call re-applied client-side) so the mixed shaper and
-            // driver-LINQ push-down keep working, and wrap it so the native alias reader can read the computed value
+            // whole. Bind it as usual (receiver to the alias, call re-applied client-side), which is what the mixed shaper
+            // reads, and wrap it so the native alias reader can read the computed value
             // instead (NativeComputedLeafExpression). Matched structurally against the leaf the emit side staged.
             //
             // Numeric Negate/widening-cast leaves (`-x.A`) join via the emit side's IsNumericComputedLeafShape: the
@@ -415,7 +413,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
             // A computed scalar leaf outside a native projection (`S.IndexOf(T)`, `string.Compare(S, T)`), read only by the
             // mixed reader, which re-evaluates it client-side (TryBindClientComputedLeaf): register whole, else every
-            // operand writes to this member and reads as the last one visited. Driver-LINQ push-down is unaffected.
+            // operand writes to this member and reads as the last one visited.
             case BinaryExpression or ConditionalExpression or UnaryExpression or MethodCallExpression
                 when QueryExpression.Select.Route != NativeRoute.Projection
                      && IsClientComputedLeaf(expression, QueryExpression.Select.EvaluatesProjectionOnClient):
@@ -538,7 +536,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// True for <c>ToString(...)</c> on a <see cref="DateTimeOffset"/> (or nullable), also through a boxing conversion;
-    /// evaluated client-side (see <see cref="Visit"/>) and refused by the EF-to-driver bridge.
+    /// evaluated client-side (see <see cref="Visit"/>), and named in a refusal (<see cref="QueryLimitations"/>).
     /// </summary>
     internal static bool IsDateTimeOffsetToString(Expression expression)
         => expression is MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver }
@@ -546,8 +544,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// True for a string concatenation (<c>+</c> or <c>string.Concat</c>, whose object overloads box each operand) with a
-    /// <see cref="DateTimeOffset"/> operand. Native and driver both render it as <c>$toString</c> over the stored
-    /// sub-document, yielding BSON JSON (EF-217): the native translator declines and the EF-to-driver bridge throws.
+    /// <see cref="DateTimeOffset"/> operand. The server's <c>$toString</c> over the stored
+    /// sub-document yields BSON JSON (EF-217), so the translator declines.
     /// </summary>
     internal static bool IsDateTimeOffsetConcatenation(Expression expression)
         => expression switch
@@ -636,7 +634,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// and nothing outside <see cref="ClientLeafChecker"/>'s set. A property read itself (or its
     /// <c>Nullable&lt;T&gt;.Value</c>) is not computed: the read side resolves those as field accesses.
     /// <paramref name="acceptsConsumedToString"/> admits a ToString() that another step consumes. Only the reader of the
-    /// native client path asks for that: the driver's Select and its Join read such a leaf operand by operand.
+    /// native client path (<see cref="MongoSelectDefinition.EvaluatesProjectionOnClient"/>) asks for that.
     /// </summary>
     internal static bool IsClientComputedLeaf(Expression expression, bool acceptsConsumedToString)
         => expression switch
@@ -1078,7 +1076,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// EF's "could not be translated" for a node this visitor cannot bind. Inside a declined element leaf it names the leaf and the reason
-    /// the native binder recorded (R7), since an element leaf has no driver-LINQ fallback; otherwise it names <paramref name="expression"/>.
+    /// the native binder recorded (R7); otherwise it names <paramref name="expression"/>.
     /// </summary>
     private InvalidOperationException CreateTranslationFailedException(Expression expression)
         => _declinedElementLeaf is { } declined
@@ -1154,7 +1152,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
         // A projected cross-collection collection-navigation Count (`c.Orders.Count`) is lowered by EF to
         // Count(Where(DbSet<Target>(), joinPred)) with no enclosing IncludeExpression. Register a "_lookup_<Nav>" $lookup
-        // and bind the count as a scalar projection; the EF-to-driver translator rewrites it to { $size: "$_lookup_<Nav>" }.
+        // and bind the count as a scalar projection.
         if (TryBindProjectedCollectionNavigationCount(methodCallExpression, out var boundCount))
         {
             return boundCount;
@@ -1324,7 +1322,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                         lambda);
 
                 // Count/LongCount over a materialized List<T> CollectionShaperExpression: MatchTypes leaves it as-is for an
-                // IQueryable<T> parameter, so the fall-through's Update(...) would throw in every mode. Rebuild against the
+                // IQueryable<T> parameter, so the fall-through's Update(...) would throw. Rebuild against the
                 // Enumerable equivalent. The decline branches use `break`, not `return null`, which would fold to
                 // Expression.Default(int) and silently return 0; `break` re-Visits Arguments[0] (not side-effect-free, see
                 // the structural guard below), but no known shape reaches it.
@@ -1360,11 +1358,11 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     return Expression.Call(enumerableMethod.MakeGenericMethod(method.GetGenericArguments()), elementSource);
 
                 // The same rebuild for predicated Count/LongCount (optionally behind an arithmetic/cast spine). A native
-                // filtered count is claimed earlier, so only non-native shapes get here. The predicate is deliberately not
+                // filtered count is claimed earlier, so only shapes that were declined get here. The predicate is deliberately not
                 // re-Visited: it runs client-side over materialized instances. Guards, all needed:
                 // - ContainsQueryParameter: a captured local stays an unresolved EF query-parameter node and would throw
                 //   "must be reducible node" at compile time instead of a clean decline.
-                // - IsReachableThroughArithmeticSpine: wrapped projections whose element predicate declined to Fallback
+                // - IsReachableThroughArithmeticSpine: wrapped projections whose element predicate declined
                 //   for other reasons (see NativeOwnedCollectionFilteredCountTests) also reach here with a genuine
                 //   CollectionShaperExpression; only reachability distinguishes them.
                 // - ContainsShaperReference: a bare correlated predicate passes reachability but references the outer
@@ -1395,7 +1393,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                         filteredCountLambda);
             }
 
-            // No case above claimed this Queryable operator. The generic fall-through would crash in every mode once the
+            // No case above claimed this Queryable operator. The generic fall-through would crash once the
             // source is a materialized collection (Update(...) needs an IQueryable<T>, and re-Visiting Arguments[0]
             // re-runs the non-idempotent _collectionShaperMapping.Add). Decline before anything mutates;
             // `return null` would fold to Expression.Default (silent null/empty collection). Keyed on assignability so
@@ -1449,7 +1447,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
         // Without a member per argument, every argument registers under the enclosing member, so two different
         // registrations there would read back as the last one (see AliasedConstructionMembers). Recorded rather than
-        // thrown: only the mixed reader reads these, and a pushed-down projection never does.
+        // thrown: only the mixed reader reads these.
         var ambientMember = !hasMembers && newExpression.Arguments.Count > 1
                             && QueryExpression.Select.Route != NativeRoute.Projection
             ? GetCurrentProjectionMember()
@@ -1734,7 +1732,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// after which <c>ApplyProjection</c> returns early and sibling leaves fail in <c>GetProjectionIndex</c>.
     /// </para>
     /// <para>
-    /// Route == Projection is load-bearing: a mixed/fallback shape fetches whole documents and must read the array at
+    /// Route == Projection is load-bearing: any other route fetches whole documents and must read the array at
     /// its document path via the <c>ObjectArrayProjectionExpression</c> arm.
     /// </para>
     /// <para>

@@ -208,7 +208,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             throw new NotSupportedException($" Unhandled expression node type '{nameof(shapedQueryExpression.QueryExpression)}'");
         }
 
-        // A non-deterministic call (Random.Next, Guid.NewGuid) would be evaluated once and baked into the pipeline: refuse in every mode.
+        // A non-deterministic call (Random.Next, Guid.NewGuid) would be evaluated once and baked into the pipeline: refuse.
         NonDeterministicCalls.ThrowIfAnyNonDeterministic(mongoQueryExpression.CapturedExpression);
 
         if (ClassifyNativeDisposition(mongoQueryExpression) == NativeDisposition.HardDecline)
@@ -389,7 +389,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// </summary>
     /// <remarks>
     /// The method-call and general arms share the emit side's shape rule (<see cref="NativeClientWholeEntityShape"/>). The general arm needs
-    /// HasClientWrappedWholeEntityShaper so a plain translatable tree keeps falling through to push-down
+    /// HasClientWrappedWholeEntityShaper so that a plain translatable tree isn't taken for one
     /// (Ternary_Null_Equals_Non_Numeric_First_Part).
     /// </remarks>
     private static bool IsCtorWrappedEntityShaper(Expression shaperExpression, bool hasClientWrappedWholeEntityShaper)
@@ -902,7 +902,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 NativeAggregateReadBack.ThrowIfNullRow(cardinality, doc);
 
                 // A non-nullable Min/Max reduced {_v: operand} documents: a MISSING winner reads default and a null one
-                // throws, as on driver-LINQ; a value reads like a bare reduction's.
+                // throws; a value reads like a bare reduction's.
                 var wrapped = NativeAggregateReadBack.ReducesWrappedValue(cardinality);
                 var wrappedValue = wrapped ? NativeAggregateReadBack.ReadWrappedValue(doc[BsonValueSerializer.ScalarField], typeof(TResult)) : null;
 
@@ -1058,7 +1058,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     }
 
     // A non-empty aggregate's BSON null: null for a nullable/reference TResult. For a non-nullable value type it is an Average with no numeric
-    // row (malformed document), which driver-LINQ rejected (FormatException): throw EF's "Nullable object must have a value.", not read 0.
+    // row (malformed document): throw EF's "Nullable object must have a value.", not read 0.
     private static TResult ReadNullScalar<TResult>()
         => typeof(TResult).IsValueType && Nullable.GetUnderlyingType(typeof(TResult)) is null
             ? throw new InvalidOperationException(RuntimeNullableValueMessage.Text)
@@ -1137,8 +1137,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// (<see cref="IsUnreadLookup"/>). A lookup that is neither stays on DOM.
     /// <para>
     /// Also not streamable when the looked-up target has an eager-loaded (e.g. owned) navigation of its own:
-    /// <c>MongoStreamingEntityMaterializerRewriter</c> would throw, whereas DOM handles it and lets the shape
-    /// succeed under NativeOnly.
+    /// <c>MongoStreamingEntityMaterializerRewriter</c> would throw, whereas DOM handles it.
     /// </para>
     /// </summary>
     private bool AllPendingLookupsAreStreamable(MongoQueryExpression mongoQueryExpression)
@@ -1382,7 +1381,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 mongoQueryContext.QueryLogger,
                 additionalState));
 
-            // No driver LINQ provider: a native pipeline runs through Aggregate, so nothing here may need one.
+            // A native pipeline runs through Aggregate, so there is no query expression or LINQ provider.
             var nativeExecutable = new MongoExecutableQuery(
                 Expression.Empty(),
                 resultCardinality,

@@ -33,8 +33,8 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
-/// Captures the final query expression for the driver-LINQ fallback while following the transformation's shape so the
-/// shaper can be adjusted; early-terminates unsupported operations.
+/// Translates the operators of a query into the native IR of its <see cref="MongoQueryExpression"/>, follows their shape with the
+/// shaper, and captures the query expression; early-terminates unsupported operations.
 /// </summary>
 internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor : QueryableMethodTranslatingExpressionVisitor
 {
@@ -105,8 +105,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
     /// <summary>
     /// Drops a <c>ThenBy</c>/<c>ThenByDescending</c> whose key matches an earlier key in the same chain (see
-    /// <see cref="KeySelectorsMatch"/>); the driver would render both into one <c>$sort</c> and MongoDB rejects the
-    /// duplicate field (EF-253 / CSHARP-5690). Orderings with an explicit <see cref="IComparer{T}"/> are left alone.
+    /// <see cref="KeySelectorsMatch"/>); both would go into one <c>$sort</c>, and MongoDB rejects the
+    /// duplicate field (EF-253). Orderings with an explicit <see cref="IComparer{T}"/> are left alone.
     /// </summary>
     internal static Expression ElideRedundantOrderings(Expression expression)
     {
@@ -184,7 +184,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
     /// <summary>
     /// Whether both key selectors are a direct single-hop access to the same member (<c>x =&gt; x.CustomerId</c>). Only
-    /// those collide in the driver's <c>$sort</c>; computed keys get their own projected field and must not be elided.
+    /// those collide in one <c>$sort</c>; computed keys get their own projected field and must not be elided.
     /// </summary>
     internal static bool KeySelectorsMatch(LambdaExpression a, LambdaExpression b)
     {
@@ -402,11 +402,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
            || methodDefinition == QueryableMethods.AnyWithoutPredicate;
 
     /// <summary>
-    /// Refuses, in every query provider, a value-reading operator (<c>Distinct</c>, a set operation, <c>GroupBy</c>, a later
-    /// <c>Select</c>, ...) over a source whose shaper reads a whole complex value (<see cref="MongoSelectDefinition.HasComplexValueShaperLeaf"/>).
-    /// No path answers it correctly: natively the operator would dedupe/combine the STORED subdocuments, and
-    /// the driver-LINQ push-down can't read a complex value back (<c>ComplexTypeSerializer</c> can't deserialize; the
-    /// shaper would see a missing element and read null/empty for an optional property or a collection). Paging and
+    /// Refuses a value-reading operator (<c>Distinct</c>, a set operation, <c>GroupBy</c>, a later
+    /// <c>Select</c>, ...) over a source whose shaper reads a whole complex value (<see cref="MongoSelectDefinition.HasComplexValueShaperLeaf"/>):
+    /// the operator would dedupe/combine the STORED subdocuments. Paging and
     /// predicate-less cardinality/count terminals don't read the values (<see cref="IsProjectedValueFreeOperator"/>).
     /// </summary>
     private static void ThrowIfComplexValueOperand(ShapedQueryExpression source, MethodInfo methodDefinition)
@@ -419,7 +417,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     /// <summary>
-    /// Refuses (in every mode) a projection holding a conditional whose BOTH branches read a whole complex value
+    /// Refuses a projection holding a conditional whose BOTH branches read a whole complex value
     /// (<c>e.Flag ? e.Home : e.Work</c>, <c>a is Dog ? ((Dog)a).Kennel : a.Base</c>): the staged test and the two complex
     /// reads collide, so the plain form fails with a deserialization error and the TPH form silently returns the same
     /// branch for every row. A single complex branch against null, a coalesce, and conditionals over leaves are unaffected.
@@ -505,7 +503,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         => new(ComplexTypeRefusals.WholeValueOperand(operatorName));
 
     /// <summary>
-    /// Refuses (in every mode) a GroupBy whose source projection or key selector reads a whole complex value
+    /// Refuses a GroupBy whose source projection or key selector reads a whole complex value
     /// (<c>GroupBy(c =&gt; c.Address)</c>, an anonymous key holding one, a projected complex value upstream). A complex
     /// LEAF key (<c>GroupBy(c =&gt; c.Address.City)</c>) is a scalar and is unaffected. Selectors are checked with the
     /// source shaper substituted for their parameter, through the same predicate the projection binder uses
@@ -871,8 +869,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         // An identity re-projection over an already-bound construction shaper, appended by nav-expansion after
         // Distinct/Union/Concat/Intersect/Except when the projection holds an entity reference. Substituting the shaper folds
-        // member accesses back to the bound nodes; re-running projection binding over them would throw in every mode.
-        // Not for a whole-entity leaf (`new { Customer = c, ... }`), which driver-LINQ can't shape under a set op either.
+        // member accesses back to the bound nodes; re-running projection binding over them would throw.
+        // Not for a whole-entity leaf (`new { Customer = c, ... }`).
         if (source.ShaperExpression is NewExpression or MemberInitExpression
             && !ContainsBoundEntityShaper(source.ShaperExpression)
             && ExpressionEqualityComparer.Instance.Equals(
@@ -901,7 +899,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (source.ShaperExpression is GroupByShaperExpression grouped)
         {
             // Bind the accumulators and finalize Grouping for a supported shape, else mark non-native. Either way the
-            // rewritten shaper reads top-level aliases with no entity reference, so driver-LINQ can still push GroupBy down.
+            // rewritten shaper reads top-level aliases with no entity reference.
             if (!NativeGroupByBinder.TryBindGroupProjection(mongoQueryExpression, selector, out var bareGroupLeafAlias)
                 || ReadsWholeKeyWithLocalTime(selector, grouped.KeySelector))
             {
@@ -938,7 +936,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         if (TryGetJoinedIncludes(selector, mongoQueryExpression.Joins.Count) is { } joinedIncludes)
         {
-            // Declined joins stay unconfirmed, so Route is Fallback in any case (HasUnconfirmedCandidateJoin). The $lookup of an included
+            // Declined joins stay unconfirmed, so Route is NotTranslated in any case (HasUnconfirmedCandidateJoin). The $lookup of an included
             // collection is registered later, when the projection is bound (MongoProjectionBindingExpressionVisitor's IncludeExpression case).
             if (!TryConfirmJoinedIncludes(mongoQueryExpression, joinedIncludes))
             {
@@ -967,8 +965,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             // Without confirmation, a later operator could record a native op that lowers before the $lookup and resolves against
             // the outer entity type (MongoSelectDefinition.HasConfirmedJoinLookup).
             NativeJoinScopeProjectionBinder.ConfirmEntireChain(mongoQueryExpression, bareLeafScope);
-            // The Inner spelling is read off the join's _lookup_<Nav> field of a whole document, which the driver-LINQ
-            // fallback's pushed-down `_v` projection doesn't provide — see HasBareJoinInnerEntityLeaf.
+            // The Inner spelling is read off the join's _lookup_<Nav> field of a whole document: see
+            // HasBareJoinInnerEntityLeaf.
             var isInnerLeaf = IsInnerLeaf(selector);
             if (isInnerLeaf)
             {
@@ -1111,7 +1109,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             // (the terminal already replaced the shaper), bypassing the guards in NativeSlotPopulator/NativeCardinalityBinder.
             // Appending field refs would reference fields that no longer exist after $group (silent nulls). Mirrors
             // TranslateGroupBy. A set-op-only terminal is exempt (the lowerer emits the $project after the set-op stage);
-            // IsSetOpTerminalOnly requires Projection.Count == 0, so a second projection still falls back.
+            // IsSetOpTerminalOnly requires Projection.Count == 0, so a second projection still declines.
             // A group of whole documents is exempt: its rows are plain entities (GroupsToWholeDocument), so the projection binds against the entity.
             if (mongoQueryExpression.Select.HasTerminalOperator && !mongoQueryExpression.Select.IsSetOpTerminalOnly
                 && !mongoQueryExpression.Select.GroupsToWholeDocument)
@@ -1131,7 +1129,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                 mongoQueryExpression.Select.EvaluatesProjectionOnClient = true;
             }
             // Native $project pushdown. Tuple.Create(a, b, ..) is a static call, not a construction: normalize it to
-            // `new Tuple<..>(a, b, ..)` for the positional-ctor arm; the original selector is kept for the fallback.
+            // `new Tuple<..>(a, b, ..)` for the positional-ctor arm; the shaper is built from the original selector.
             else if (!NativeProjectionBinder.TryPopulateNativeProjection(
                          mongoQueryExpression, nativeSelector = NativeProjectionBinder.NormalizeTupleFactory(selector)))
             {
@@ -1160,7 +1158,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
                     BuildPositionalCtorProjectionShaper(mongoQueryExpression, nativeSelector.Body));
             }
             // A wrapped client-method call over a join scope (`ti => ti.Inner != null ? "..." + ClientMethod(ti.Outer) : ""`)
-            // needs the same confirm/register step as the bare pass-through arm, else Route stays Fallback.
+            // needs the same confirm/register step as the bare pass-through arm, else Route stays NotTranslated.
             else if (mongoQueryExpression.Select.HasClientWrappedWholeEntityShaper
                      && mongoQueryExpression.Select.JoinScope is { Levels.Count: 1 } clientMethodScope
                      && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQueryExpression, out _))
@@ -1172,7 +1170,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // A bare-nav owned/reference SelectMany whose trailing selector is a whole-inner-entity `ti => ti.Inner` bypasses both
         // the projection branch and the post-terminal guard above. UnwindSource.WholeElement makes the lowerer emit $unwind +
         // $replaceRoot and roots the DOM shaper at the element type; without it the gate would go native for an element never
-        // materialized and crash with KeyNotFoundException. A computed-leaf selector falls back; a whole-outer or
+        // materialized and crash with KeyNotFoundException. A computed-leaf selector declines; a whole-outer or
         // unrepresentable element throws NotSupportedException (not the Native* one: this runs before the compile-time gate).
         if (mongoQueryExpression.Select.UnwindSources is { Count: > 0 } unwindSources
             && mongoQueryExpression.Select.Projection.Count == 0)
@@ -1228,7 +1226,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var newShaper = _projectionBindingExpressionVisitor.Translate(mongoQueryExpression, newSelectorBody);
 
         // A selector node the binder couldn't bind became a default(T) stand-in; running that natively would silently
-        // read default (null rows). Decline so the query takes the driver-LINQ path (NativeOnly throws).
+        // read default (null rows). Decline, so that the query is refused.
         if (_projectionBindingExpressionVisitor.TranslationFailed)
         {
             mongoQueryExpression.Select.MarkNotNativelyRepresentable(
@@ -1636,13 +1634,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     /// <summary>
-    /// For a positional-ctor projection holding a client case mapping whose arguments the mixed reader can bind per member,
-    /// declines the native projection so the generic fold binds it that way; <see langword="true"/> when it declined.
+    /// Declines a positional-ctor projection that holds a client case mapping and whose arguments can be bound per member;
+    /// <see langword="true"/> when it declined.
     /// </summary>
     /// <remarks>
-    /// A whole-document read can't find the synthetic <c>_ctorArg&lt;N&gt;</c> alias, so on driver-LINQ this shape would
-    /// push down ASCII-only <c>$toUpper</c>. Bound per argument, the mixed reader applies the .NET call in every mode. When
-    /// arguments can't be bound per member, the native shaper stays and re-applies the call itself. Uses the binder's own
+    /// When arguments can't be bound per member, the native shaper stays and re-applies the call itself. Uses the binder's own
     /// peel and the binding visitor's own member match so neither drifts from this gate.
     /// </remarks>
     private static bool DeclinePositionalCtorCaseMappingForMemberBinding(
@@ -1932,7 +1928,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     /// <summary>
     /// A projected <c>Select(new {...}).Distinct()</c> becomes a zero-accumulator <c>$group</c>
     /// (<see cref="NativeGroupByBinder.TryBindDistinctFromProjection"/>); a whole-entity source records a plain
-    /// <see cref="MongoDistinctOp"/>. Anything else falls back.
+    /// <see cref="MongoDistinctOp"/>. Anything else declines.
     /// </summary>
     protected override ShapedQueryExpression? TranslateDistinct(ShapedQueryExpression source)
     {
@@ -1940,7 +1936,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             return null;
 
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
-        // OwnedDistinctRewriter left it: the driver would return null for the objects.
+        // OwnedDistinctRewriter left it: a refusal of the query names it.
         mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
         if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
             || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
@@ -2049,8 +2045,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             : values;
     }
 
-    // The shaper chooses the entity (`x.Parent ?? x.Node`), so the rows on the server still hold all of them. `Distinct` or a set operation there, or
-    // in the driver, would compare the joined documents together and count one entity several times.
+    // The shaper chooses the entity (`x.Parent ?? x.Node`), so the rows on the server still hold all of them. `Distinct` or a set operation there
+    // would compare the joined documents together and count one entity several times.
     private bool RefusesChosenEntity(Expression shaper, string method)
     {
         if (!SelectsChosenEntity(shaper))
@@ -2391,7 +2387,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             }
         }
 
-        // The driver would compare what is stored.
+        // The server would compare what is stored.
         if (select.HasUnsupportedOperator && ReadsWholeComplexValue(source, keySelector))
             throw ComplexValueOperandRefusal(nameof(Queryable.GroupBy));
 
@@ -2438,8 +2434,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         // ReplacingExpressionVisitor member fold resolves ti.Inner back to our projected shaper).
         var mongoQueryExpression = (MongoQueryExpression)source.QueryExpression;
 
-        // A source already destined for the driver-LINQ fallback (e.g. an OrderBy/Where over a client method) cannot take a
-        // native SelectMany either: the by-index wrapped shaper built below has no fallback reading, so the compile would
+        // Over a source that is already declined (e.g. an OrderBy/Where over a client method), the by-index wrapped shaper built
+        // below can't be bound, so the compile would
         // later fail with an opaque projection-mapping error. Decline here for the standard translation-failed error.
         if (mongoQueryExpression.Select.HasUnsupportedOperator)
             return null;
@@ -2453,10 +2449,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         }
 
         // Post-terminal guard: after a set op, GroupBy, Distinct or prior SelectMany, the lowerer picks one terminal by fixed
-        // precedence and silently drops the other (`Union(a,b).SelectMany(...)` emits only $unionWith, even under NativeOnly).
+        // precedence and silently drops the other (`Union(a,b).SelectMany(...)` emits only $unionWith).
         // SelectManyWithCollectionSelector is allowed in NativeSlotPopulator, so the catch-all doesn't back this up.
-        // Return null (a hard fail in every mode) rather than MarkNotNativelyRepresentable: the native by-index shaper can't be
-        // re-read by the driver-LINQ fallback. See NativeSelectManyTests.
+        // Return null, which refuses the query. See NativeSelectManyTests.
         if (mongoQueryExpression.Select.HasTerminalOperator)
             return null;
 
@@ -2465,8 +2460,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
         // Query-syntax / explicit-result-selector form: a bare owned nav collection selector (o => o.Items.AsQueryable()), with
         // the real projection in the trailing Select (NativeSelectManyBinder.TryBindTransparentIdentifierProjection). The Inner
-        // item shaper only type-checks as the TransparentIdentifier and lets an unsupported trailing projection fold during
-        // fallback shaper construction; it isn't read when the trailing Select binds natively.
+        // item shaper only type-checks as the TransparentIdentifier and lets an unsupported trailing projection fold;
+        // it isn't read when the trailing Select binds natively.
         if (NativeSelectManyBinder.TryBindBareNavUnwind(mongoQueryExpression, collectionSelector))
             return BuildBareNavWrappedShaper(source, mongoQueryExpression, resultSelector);
 
