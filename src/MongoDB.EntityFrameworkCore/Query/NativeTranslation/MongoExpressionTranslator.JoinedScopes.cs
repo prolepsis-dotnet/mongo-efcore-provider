@@ -224,7 +224,8 @@ internal sealed partial class MongoExpressionTranslator
     private bool IsCastDocument(Expression node)
         => MemberOwnerType.IsDowncast(node, out var document, out _) && FindJoinedScope(document) is not null;
 
-    // `customers.Contains(o.Customer)`: a null in the list matches a document that is not there, as in C#.
+    // `customers.Contains(o.Customer)`: a null in the list matches a document that is not there, as in C#. The list can also be one of object, an
+    // interface or an unmapped base class: its other items are equal to no document.
     private bool TryTranslateJoinedEntityContains(Expression collection, Expression item, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
@@ -232,7 +233,7 @@ internal sealed partial class MongoExpressionTranslator
         if (IsCastDocument(item) && !TryTranslateDocumentCast(item, negated: false, out castTest)
             || FindJoinedScope(Unwrap(item)) is not { Path: not null } scope
             || Unwrap(collection).Type.TryGetEnumerableElementType() is not { } elementType
-            || !IsOfHierarchy(elementType, scope.EntityType)
+            || !IsOfHierarchy(elementType, scope.EntityType) && !elementType.IsAssignableFrom(scope.EntityType.ClrType)
             || scope.EntityType.FindPrimaryKey()?.Properties is not [var key]
             || key.IsShadowProperty()
             || TranslateEntityKeyInValues(collection, key) is not { } values)

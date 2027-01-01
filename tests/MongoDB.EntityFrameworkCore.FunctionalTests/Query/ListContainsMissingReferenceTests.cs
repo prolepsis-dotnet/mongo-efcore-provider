@@ -33,9 +33,26 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests.Fixture fixture) : IClassFixture<ListContainsMissingReferenceTests.Fixture>
 {
-    public class Pet
+    public interface IHasId
+    {
+        int Id { get; }
+    }
+
+    // Not mapped.
+    public abstract class Being : IHasId
     {
         public int Id { get; set; }
+    }
+
+    public class Pet : Being;
+
+    private class Stranger : Being;
+
+    // The principal of this one-to-one is the visit.
+    public class Chip
+    {
+        public int Id { get; set; }
+        public int? VisitId { get; set; }
     }
 
     public class Dog : Pet;
@@ -61,6 +78,16 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
         public Owner? Owner { get; set; }
         public int MustId { get; set; }
         public Pet Must { get; set; } = null!;
+        public int? HiddenId { get; set; }
+        public Hidden? Hidden { get; set; }
+        public Chip? Chip { get; set; }
+    }
+
+    // Has a query filter.
+    public class Hidden
+    {
+        public int Id { get; set; }
+        public bool Gone { get; set; }
     }
 
     // Dog 1, cat 2 and dog 3 are there, 9 was deleted. Owner 1 is there, 9 isn't.
@@ -68,9 +95,9 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
 
     private static readonly Visit[] Stored =
     [
-        new() { Id = 1, PetId = 1, GuideId = 1, OwnerId = 1, MustId = 1 },
-        new() { Id = 2, PetId = 2, GuideId = 2, OwnerId = 2, MustId = 2 }, // the guide is a cat
-        new() { Id = 3, PetId = 9, GuideId = 9, OwnerId = 9, MustId = 3 }, // all deleted
+        new() { Id = 1, PetId = 1, GuideId = 1, OwnerId = 1, MustId = 1, HiddenId = 1 },
+        new() { Id = 2, PetId = 2, GuideId = 2, OwnerId = 2, MustId = 2, HiddenId = 2 }, // the guide is a cat
+        new() { Id = 3, PetId = 9, GuideId = 9, OwnerId = 9, MustId = 9, HiddenId = 9 }, // all deleted
         new() { Id = 4, PetId = null, GuideId = null, OwnerId = null, MustId = 1 },
         new() { Id = 5, PetId = 3, GuideId = 3, OwnerId = 1, MustId = 2 }
     ];
@@ -124,8 +151,9 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
     {
         var pets = Keys[list].Select(k => k is { } id ? new Pet { Id = id } : null).ToList();
 
-        Check(v => pets.Contains(v.Must), v => Contains(list, v.MustId));
-        Check(v => !pets.Contains(v.Must), v => !Contains(list, v.MustId));
+        // EF Core joins a required reference with an inner join, so a visit without the document is in neither result.
+        Check(v => pets.Contains(v.Must), v => v.MustId != 9 && Contains(list, v.MustId));
+        Check(v => !pets.Contains(v.Must), v => v.MustId != 9 && !Contains(list, v.MustId));
     }
 
     [Theory, MemberData(nameof(Lists))]
@@ -159,6 +187,62 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
             db.Visits.Where(v => pets.Contains(v.Pet)).Where(v => v.Guide!.Id == 1).Select(v => v.Id).ToList().Order());
     }
 
+    [Theory, MemberData(nameof(Lists))]
+    public void A_list_of_a_type_outside_the_model(string list)
+    {
+        // The stranger and the text are equal to no pet, whatever their keys are.
+        var beings = Keys[list].Select(k => k is { } id ? new Pet { Id = id } : null).Append<Being?>(new Stranger { Id = 3 }).ToList();
+        var withIds = beings.ToList<IHasId?>();
+        var objects = beings.Append<object?>("3").Append(3).ToList();
+        IEnumerable<object?> sequence = objects;
+        var array = objects.ToArray();
+
+        foreach (var filter in new Expression<Func<Visit, bool>>[]
+                 {
+                     v => beings.Contains(v.Pet), v => withIds.Contains(v.Pet), v => objects.Contains(v.Pet), v => sequence.Contains(v.Pet),
+                     v => array.Contains(v.Pet)
+                 })
+        {
+            Check(filter, v => Contains(list, PetOf(v.PetId)));
+            Check(Expression.Lambda<Func<Visit, bool>>(Expression.Not(filter.Body), filter.Parameters), v => !Contains(list, PetOf(v.PetId)));
+        }
+
+        Check(v => objects.Contains(v.Guide), v => Contains(list, DogOf(v.GuideId)));
+    }
+
+    [Fact]
+    public void A_constant_list_of_a_type_outside_the_model()
+    {
+        // EF.Constant makes the list a constant of the query.
+        var objects = new List<object?> { new Pet { Id = 1 }, new Stranger { Id = 3 }, "3", new Pet { Id = 9 } };
+        Check(v => EF.Constant(objects).Contains(v.Pet), v => PetOf(v.PetId) == 1);
+
+        objects.Add(null);
+        Check(v => EF.Constant(objects).Contains(v.Pet), v => PetOf(v.PetId) is 1 or null);
+    }
+
+    [Theory, MemberData(nameof(Lists))]
+    public void A_reference_to_a_type_with_a_query_filter(string list)
+    {
+        var hidden = Keys[list].Select(k => k is { } id ? new Hidden { Id = id } : null).ToList();
+
+        // 2 is filtered out, 9 was deleted.
+        Check(v => hidden.Contains(v.Hidden), v => Contains(list, v.HiddenId == 1 ? 1 : null));
+        Check(v => !hidden.Contains(v.Hidden), v => !Contains(list, v.HiddenId == 1 ? 1 : null));
+    }
+
+    [Theory, MemberData(nameof(Lists))]
+    public void A_one_to_one_from_the_principal(string list)
+    {
+        var chips = Keys[list].Select(k => k is { } id ? new Chip { Id = id } : null).ToList();
+
+        // Chip 1 belongs to visit 2, and chip 2 to visit 1.
+        Check(v => chips.Contains(v.Chip), v => Contains(list, ChipOf(v.Id)));
+        Check(v => !chips.Contains(v.Chip), v => !Contains(list, ChipOf(v.Id)));
+    }
+
+    private static int? ChipOf(int visit) => visit switch { 1 => 2, 2 => 1, _ => null };
+
     private static int? PetOf(int? key) => StoredPets.FirstOrDefault(p => p.Id == key)?.Id;
 
     private static int? DogOf(int? key) => StoredPets.OfType<Dog>().FirstOrDefault(p => p.Id == key)?.Id;
@@ -180,6 +264,8 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
             modelBuilder.Entity<Pet>().ToCollection("pets");
             modelBuilder.Entity<Dog>();
             modelBuilder.Entity<Cat>();
+            modelBuilder.Entity<Hidden>().ToCollection("hidden").HasQueryFilter(h => !h.Gone);
+            modelBuilder.Entity<Chip>().ToCollection("chips");
             modelBuilder.Entity<Owner>(b =>
             {
                 b.ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
@@ -189,6 +275,8 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
             {
                 b.ToCollection("visits");
                 b.HasOne(v => v.Pet).WithMany().HasForeignKey(v => v.PetId);
+                b.HasOne(v => v.Hidden).WithMany().HasForeignKey(v => v.HiddenId);
+                b.HasOne(v => v.Chip).WithOne().HasForeignKey<Chip>(c => c.VisitId);
                 b.HasOne(v => v.Guide).WithMany().HasForeignKey(v => v.GuideId);
                 b.HasOne(v => v.Must).WithMany().HasForeignKey(v => v.MustId).IsRequired();
                 b.HasOne(v => v.Owner).WithMany().HasForeignKey(v => v.OwnerId);
@@ -205,9 +293,11 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
 
             string Key(int? key, string prefix = "") => key is null ? "null" : prefix == "" ? $"{key}" : $"'{prefix}{key}'";
             Insert("pets", StoredPets.Select(p => $"{{ _id: {p.Id}, _t: '{p.GetType().Name}' }}"));
+            Insert("hidden", ["{ _id: 1, Gone: false }", "{ _id: 2, Gone: true }"]);
+            Insert("chips", ["{ _id: 1, VisitId: 2 }", "{ _id: 2, VisitId: 1 }"]);
             Insert("owners", ["{ _id: 'o1', PetId: 9 }"]);
             Insert("visits", Stored.Select(v =>
-                $"{{ _id: {v.Id}, PetId: {Key(v.PetId)}, GuideId: {Key(v.GuideId)}, OwnerId: {Key(v.OwnerId, "o")}, MustId: {v.MustId} }}"));
+                $"{{ _id: {v.Id}, PetId: {Key(v.PetId)}, GuideId: {Key(v.GuideId)}, OwnerId: {Key(v.OwnerId, "o")}, MustId: {v.MustId}, HiddenId: {Key(v.HiddenId)} }}"));
         }
 
         private void Insert(string collection, IEnumerable<string> documents)
