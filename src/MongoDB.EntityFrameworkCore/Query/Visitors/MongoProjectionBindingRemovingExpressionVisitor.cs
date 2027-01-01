@@ -1636,7 +1636,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             // Not boxed, but `object` can't be read from binary data at all.
             case { } when expression.Type == typeof(byte[]):
                 return expression.Type;
-            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert:
+            // Not a cast of the user's own, `(string)x.Code`.
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert:
                 return FindBoxedType(convert.Operand);
             case ConditionalExpression conditional:
                 return FindCommonType(conditional.IfTrue, conditional.IfFalse);

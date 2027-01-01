@@ -105,7 +105,7 @@ internal static class StoredSerialization
         switch (value)
         {
             case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
-                when !convert.Type.IsValueType || convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType():
+                when !convert.Type.IsValueType && convert.Method is null || convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType():
                 return IsReadAsItsTypeWithoutSerializer(convert.Operand);
             case ConstantExpression { Value: null }:
                 return true;
@@ -147,13 +147,18 @@ internal static class StoredSerialization
                 case MethodCallExpression { Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max) } aggregate
                     when aggregate.Arguments.Count == 2 && aggregate.Arguments[1].UnwrapLambdaFromQuote() is { } selector:
                     return IsComputedAsItsType(selector.Body);
-                // `g.Select(o => (long)o.Count).Sum()`
-                case MethodCallExpression
-                {
-                    Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max),
-                    Arguments: [MethodCallExpression { Method.Name: nameof(Enumerable.Select), Arguments: [_, var selected] }]
-                }:
-                    return IsComputedAsItsType(selected.UnwrapLambdaFromQuote().Body);
+                case MethodCallExpression { Method.Name: nameof(Enumerable.Average) or nameof(Enumerable.Count) }:
+                    return true;
+                // `g.Select(o => (long)o.Count).Distinct().Sum()`, `g.Select(o => (long)o.Count).First()`
+                case MethodCallExpression { Method.DeclaringType: var declaringType } call
+                    when declaringType == typeof(Enumerable) || declaringType == typeof(Queryable):
+                    for (var source = call.Arguments[0]; source is MethodCallExpression { Arguments.Count: > 0 } inner; source = inner.Arguments[0])
+                    {
+                        if (inner is { Method.Name: nameof(Enumerable.Select), Arguments: [_, var selected] })
+                            return IsComputedAsItsType(selected.UnwrapLambdaFromQuote().Body);
+                    }
+
+                    return true;
                 default:
                     return true;
             }

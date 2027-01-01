@@ -78,6 +78,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         // Stored in cents, and as its name.
         public decimal Cents { get; set; } = 7.5m;
         public Level Named { get; set; } = Level.High;
+        public Code Code { get; set; } = new() { Value = "code" };
         public byte[] Bytes { get; set; } = [1, 2];
         public ObjectId ObjectId { get; set; } = new("0102030405060708090a0b0c");
         public Decimal128 Decimal128 { get; set; } = new(3.5m);
@@ -87,6 +88,14 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     {
         public int Id { get; set; }
         public List<Order> Orders { get; set; } = [];
+    }
+
+    public struct Code
+    {
+        public string Value;
+
+        public static implicit operator string(Code code)
+            => code.Value;
     }
 
     public class Cell
@@ -157,6 +166,11 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([7.5m, 7.5m], orders.Select(o => (object)o.Cents));
         Assert.Equal([Level.High, Level.High], orders.Select(o => new { V = (object)o.Named }).ToList().Select(r => r.V));
         Assert.Equal([7.5m], db.Orders.GroupBy(o => o.Cents).Select(g => (object)g.Key));
+
+        // A cast of the user's own gives the text, not the struct.
+        Assert.Equal(["code", "code"], orders.Select(o => (object)(string)o.Code));
+        Assert.Equal(["code", 16], db.Orders.Where(o => o.Id == 1).Select(o => new { V = (object)(string)o.Code })
+            .Concat(db.Orders.Where(o => o.Id == 1).Select(o => new { V = (object)o.Int })).ToList().Select(r => r.V));
     }
 
     public static TheoryData<string, string> PropertiesOfDifferentTypes
@@ -319,6 +333,10 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     [InlineData("group average", true)]
     [InlineData("group count", true)]
     [InlineData("UTC date", true)]
+    [InlineData("key long", true)]
+    [InlineData("key int", true)]
+    [InlineData("key int from enum", true)]
+    [InlineData("member of key long", true)]
     // A set operation takes no object that is calculated or captured.
     [InlineData("long sum", false)]
     [InlineData("double product", false)]
@@ -335,6 +353,11 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     [InlineData("conditional cast", false)]
     [InlineData("group long count", false)]
     [InlineData("group sum of casts", false)]
+    [InlineData("key long from int", false)]
+    [InlineData("key quotient", false)]
+    [InlineData("member of key long from int", false)]
+    [InlineData("group first of casts", false)]
+    [InlineData("group sum of distinct casts", false)]
     [InlineData("clock time", false)]
     [InlineData("local date", false)]
     public void A_computed_value_beside_another_type(string name, bool isAnswered)
@@ -375,6 +398,15 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             "group sum of casts" => (groups.Select(g => new Cell { Value = g.Sum(o => (long)o.Int) }), (long)full.Int),
             "clock time" => (orders.Select(o => new Cell { Value = o.Offset.DateTime }), full.Offset.DateTime),
             "local date" => (orders.Select(o => new Cell { Value = o.Local }), full.Local),
+            "key long" => (orders.GroupBy(o => o.Long).Select(g => new Cell { Value = g.Key }), full.Long),
+            "key int" => (orders.GroupBy(o => o.Int).Select(g => new Cell { Value = g.Key }), full.Int),
+            "key int from enum" => (orders.GroupBy(o => (int)o.Level).Select(g => new Cell { Value = g.Key }), (int)full.Level),
+            "member of key long" => (orders.GroupBy(o => new { o.Long, o.Id }).Select(g => new Cell { Value = g.Key.Long }), full.Long),
+            "key long from int" => (orders.GroupBy(o => (long)o.Int).Select(g => new Cell { Value = g.Key }), (long)full.Int),
+            "key quotient" => (orders.GroupBy(o => o.Int / 2).Select(g => new Cell { Value = g.Key }), full.Int / 2),
+            "member of key long from int" => (orders.GroupBy(o => new { A = (long)o.Int, o.Id }).Select(g => new Cell { Value = g.Key.A }), (long)full.Int),
+            "group first of casts" => (groups.Select(g => new Cell { Value = g.Select(o => (long)o.Int).First() }), (long)full.Int),
+            "group sum of distinct casts" => (groups.Select(g => new Cell { Value = g.Select(o => (long)o.Int).Distinct().Sum() }), (long)full.Int),
             _ => throw new ArgumentOutOfRangeException(nameof(name))
         };
         var text = orders.Select(o => new Cell { Value = (object)o.Text });
@@ -561,6 +593,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
                 b.Property(o => o.Local).HasDateTimeKind(DateTimeKind.Local);
                 b.Property(o => o.Cents).HasConversion(v => (long)(v * 100), v => v / 100m);
                 b.Property(o => o.Named).HasConversion<string>();
+                b.Property(o => o.Code).HasConversion(c => c.Value, v => new Code { Value = v });
                 b.HasOne(o => o.Customer).WithMany(c => c.Orders).HasForeignKey(o => o.CustomerId);
                 b.OwnsOne(o => o.Box, x => x.Property(v => v.Local).HasDateTimeKind(DateTimeKind.Local));
             });

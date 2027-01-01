@@ -633,12 +633,33 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         static Type TypeOf(Expression value)
             => MongoProjectionBindingRemovingExpressionVisitor.FindBoxedType(value) ?? value.RemoveConvert().Type;
 
+        // `g.Key` doesn't tell what the key is: `(long)o.Count` is an int, and a quotient a long. A stored number is itself.
+        static bool IsNumberOfKey(Expression value)
+        {
+            if (TypeOf(value) is var type && type != typeof(int) && type != typeof(long) && type != typeof(double))
+                return false;
+
+            var source = value.RemoveConvert();
+            while (source is MemberExpression { Expression: { } target } member)
+            {
+                if (member.Member is { Name: nameof(IGrouping<int, int>.Key), DeclaringType: { IsGenericType: true } type1 }
+                    && type1.GetGenericTypeDefinition() == typeof(IGrouping<,>))
+                    return true;
+                source = target.RemoveConvert();
+            }
+
+            return false;
+        }
+
         bool IsStoredAsItself(Expression value, MongoQueryExpression mongo)
             => !mongo.ObjectsStoredAsOtherType.Contains(value)
                && StoredSerialization.IsReadAsItsTypeWithoutSerializer(value)
                // All of them if the nested object is projected as one.
                && mongo.Select.Projection.Where(p => p.Alias == alias || !mongo.Select.Projection.Any(other => other.Alias == alias)).All(
-                   p => (StoredField(mongo.Select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
+                   p => (StoredField(mongo.Select, p.Expression) is var field && field is null
+                            ? !IsNumberOfKey(value)
+                            : StoredSerialization.HasDefaultKeySerialization(field.Property)
+                              && (!IsNumberOfKey(value) || TypeOf(value) == typeof(int) || TypeOf(value) == field.Property.ClrType.UnwrapNullableType()))
                         // A DateTime of another kind than UTC is stored like any other.
                         && (TypeOf(value) != typeof(DateTime)
                             || NativeDateTimeKindReadBack.FindForProjectionAlias(mongo.Select, p.Alias) is null
