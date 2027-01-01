@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -87,10 +86,10 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
         return names;
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
@@ -101,7 +100,7 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
     private void AssertAnswersOrRefuses(Func<Ctx, List<string>> query, List<string> expected, bool mustNotRefuse)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         List<string>? rows = null;
         try
         {

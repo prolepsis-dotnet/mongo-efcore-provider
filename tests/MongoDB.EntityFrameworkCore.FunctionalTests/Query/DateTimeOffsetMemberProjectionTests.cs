@@ -19,7 +19,6 @@ using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -37,9 +36,6 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         DateTimeOffset = TestValue,
         OptionalDateTimeOffset = TestValue
     };
-
-    private static void PinDefaultQueryProvider(DbContextOptionsBuilder optionsBuilder)
-        => new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(MongoQueryProvider.NativeOnly);
 
     private TestCollection<DateTimeOffsetEntity> CreateSeededCollection([System.Runtime.CompilerServices.CallerMemberName] string? name = null)
     {
@@ -65,7 +61,6 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         using var db = SingleEntityDbContext.Create(CreateSeededCollection(), optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
         var result = db.Entities.Select(e => new { e.Id, U = e.DateTimeOffset.UtcDateTime }).Single();
@@ -97,8 +92,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Where_DateTimeOffset_DateTime_component()
     {
-        // A wall-clock comparison is answered by the driver-LINQ bridge (EF-473), which NativeOnly forbids.
-        using var db = SingleEntityDbContext.Create(CreateSeededCollection(), optionsBuilderAction: PinDefaultQueryProvider);
+        using var db = SingleEntityDbContext.Create(CreateSeededCollection());
 
         var result = db.Entities.Where(e => e.DateTimeOffset.DateTime == TestValue.DateTime).Single();
 
@@ -200,17 +194,16 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Contains("\"amount\" : \"$DateTimeOffset.Offset\"", message);
     }
 
-    private SingleEntityDbContext<DateTimeOffsetEntity> CreateModeContext(MongoQueryProvider mode, string name) =>
+    private SingleEntityDbContext<DateTimeOffsetEntity> CreateModeContext(string name) =>
         SingleEntityDbContext.Create(CreateSeededCollection(name), optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Fact]
     public void Select_DateTimeOffset_ToString_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_DateTimeOffset_ToString_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_DateTimeOffset_ToString_matches_client_evaluation));
 
         var result = db.Entities.Select(e => e.DateTimeOffset.ToString()).Single();
 
@@ -220,7 +213,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Select_DateTimeOffset_ToString_format_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_DateTimeOffset_ToString_format_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_DateTimeOffset_ToString_format_matches_client_evaluation));
 
         var result = db.Entities.Select(e => e.DateTimeOffset.ToString("o")).Single();
 
@@ -230,7 +223,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Select_optional_DateTimeOffset_Value_ToString_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_optional_DateTimeOffset_Value_ToString_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_optional_DateTimeOffset_Value_ToString_matches_client_evaluation));
 
         var result = db.Entities.Select(e => e.OptionalDateTimeOffset!.Value.ToString()).Single();
 
@@ -240,7 +233,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Select_DateTimeOffset_ToString_in_anonymous_projection_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_DateTimeOffset_ToString_in_anonymous_projection_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_DateTimeOffset_ToString_in_anonymous_projection_matches_client_evaluation));
 
         var result = db.Entities.Select(e => new { e.Id, S = e.DateTimeOffset.ToString() }).Single();
 
@@ -248,19 +241,19 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(TestValue.ToString(), result.S);
     }
 
-    [Theory, InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_DateTimeOffset_ToString_throws_instead_of_matching_bson_json(MongoQueryProvider mode)
+    [Fact]
+    public void Where_DateTimeOffset_ToString_throws_instead_of_matching_bson_json()
     {
-        using var db = CreateModeContext(mode, $"{nameof(Where_DateTimeOffset_ToString_throws_instead_of_matching_bson_json)}_{mode}");
+        using var db = CreateModeContext($"{nameof(Where_DateTimeOffset_ToString_throws_instead_of_matching_bson_json)}");
         var expected = TestValue.ToString();
 
-        AssertLoud(mode, () => db.Entities.Where(e => e.DateTimeOffset.ToString() == expected).ToList());
+        AssertLoud(() => db.Entities.Where(e => e.DateTimeOffset.ToString() == expected).ToList());
     }
 
     [Fact]
     public void Select_length_of_DateTimeOffset_ToString_never_reads_bson_json()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_length_of_DateTimeOffset_ToString_never_reads_bson_json));
+        using var db = CreateModeContext(nameof(Select_length_of_DateTimeOffset_ToString_never_reads_bson_json));
 
         // The client evaluates a final Select over the typed read.
         Assert.Equal(TestValue.ToString().Length, db.Entities.Select(e => e.DateTimeOffset.ToString().Length).Single());
@@ -271,7 +264,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Select_boxed_DateTimeOffset_ToString_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_boxed_DateTimeOffset_ToString_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_boxed_DateTimeOffset_ToString_matches_client_evaluation));
 
         Assert.Equal(
             TestValue.ToString(), db.Entities.Select(e => ((object)e.DateTimeOffset).ToString()).Single()!);
@@ -282,13 +275,13 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
             TestValue.ToString(), db.Entities.Select(e => ((object?)e.OptionalDateTimeOffset)!.ToString()).Single()!);
     }
 
-    [Theory, InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_boxed_DateTimeOffset_ToString_throws_instead_of_matching_bson_json(MongoQueryProvider mode)
+    [Fact]
+    public void Where_boxed_DateTimeOffset_ToString_throws_instead_of_matching_bson_json()
     {
-        using var db = CreateModeContext(mode, $"{nameof(Where_boxed_DateTimeOffset_ToString_throws_instead_of_matching_bson_json)}_{mode}");
+        using var db = CreateModeContext($"{nameof(Where_boxed_DateTimeOffset_ToString_throws_instead_of_matching_bson_json)}");
         var expected = TestValue.ToString();
 
-        var exception = AssertLoud(mode, () => db.Entities.Where(e => ((object)e.DateTimeOffset).ToString() == expected).Count());
+        var exception = AssertLoud(() => db.Entities.Where(e => ((object)e.DateTimeOffset).ToString() == expected).Count());
         Assert.Contains("DateTimeOffset.ToString()", exception.Message);
     }
 
@@ -313,7 +306,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Theory, MemberData(nameof(ConcatenationShapes))]
     public void Concatenating_DateTimeOffset_never_gives_bson_json(string shape)
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, $"Concatenating_DateTimeOffset_{shape}");
+        using var db = CreateModeContext($"Concatenating_DateTimeOffset_{shape}");
 
         if (shape is not ("where" or "order_by"))
         {
@@ -323,7 +316,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
             return;
         }
 
-        var exception = AssertLoud(MongoQueryProvider.NativeOnly, () => ConcatenationQueries[shape](db.Entities));
+        var exception = AssertLoud(() => ConcatenationQueries[shape](db.Entities));
         Assert.Contains("Concatenating a DateTimeOffset", exception.Message);
     }
 
@@ -331,7 +324,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Select_entity_and_concatenated_DateTimeOffset_matches_client_evaluation()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Select_entity_and_concatenated_DateTimeOffset_matches_client_evaluation));
+        using var db = CreateModeContext(nameof(Select_entity_and_concatenated_DateTimeOffset_matches_client_evaluation));
 
         Assert.Equal(
             "a" + TestValue, db.Entities.Select(e => new { e, S = "a" + e.DateTimeOffset }).Single().S);
@@ -340,7 +333,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
     [Fact]
     public void Formatting_DateTimeOffset_is_evaluated_on_the_client()
     {
-        using var db = CreateModeContext(MongoQueryProvider.NativeOnly, nameof(Formatting_DateTimeOffset_is_evaluated_on_the_client));
+        using var db = CreateModeContext(nameof(Formatting_DateTimeOffset_is_evaluated_on_the_client));
 
         foreach (var query in new Expression<Func<DateTimeOffsetEntity, string>>[]
                  {
@@ -353,10 +346,8 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         }
     }
 
-    private static Exception AssertLoud(MongoQueryProvider mode, Func<object> query)
-        => mode == MongoQueryProvider.NativeOnly
-            ? Assert.Throws<NativeTranslationNotSupportedException>(query)
-            : Assert.Throws<InvalidOperationException>(query);
+    private static Exception AssertLoud(Func<object> query)
+        => Assert.Throws<NativeTranslationNotSupportedException>(query);
 
     [Fact]
     public void Select_DateTimeOffset_remaining_components()
@@ -408,7 +399,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         var value = new DateTimeOffset(2024, 7, 15, 13, 45, 30, 250, TimeSpan.FromHours(1));
         var collection = database.NewCollection<DateTimeOffsetEntity>();
         collection.Seed(new DateTimeOffsetEntity { Id = ObjectId.GenerateNewId(), DateTimeOffset = value });
-        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: PinDefaultQueryProvider);
+        using var db = SingleEntityDbContext.Create(collection);
 
         Assert.Single(db.Entities.Where(e => e.DateTimeOffset.DateTime == value.DateTime));
         Assert.Single(db.Entities.Where(e => value.DateTime == e.DateTimeOffset.DateTime));

@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -54,19 +53,18 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("agg") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<AggDoc>(name);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.Entities.AddRange(docs);
         db.SaveChanges();
         return collection;
     }
 
-    private static SingleEntityDbContext<AggDoc> Create(TestCollection<AggDoc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<AggDoc> Create(TestCollection<AggDoc> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static AggDoc Doc(Level level, TimeSpan span, DateOnly day, char letter)
@@ -103,9 +101,9 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     {
         var collection = SeedValues();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return new List<string> { Run(db, shape) };
             },
             [expected]);
@@ -118,7 +116,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void MinMax_over_default_TimeSpan_is_refused(string shape)
     {
         var collection = SeedValues();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         var exception = Assert.ThrowsAny<Exception>(() => shape switch
         {
@@ -140,7 +138,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Count));
     }
 
@@ -148,7 +146,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void Sum_nullable_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.NCount));
     }
 
@@ -156,7 +154,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void Select_Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Select(e => e.Count).Sum());
     }
 
@@ -164,7 +162,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void Sum_long_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Big));
     }
 }

@@ -97,14 +97,13 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
     private static void ConfigureOrder(ModelBuilder mb) => mb.Entity<KOrder>().OwnsMany(o => o.Lines);
 
     private static SingleEntityDbContext<T> Context<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder> configure,
+        TestCollection<T> collection, Action<ModelBuilder> configure,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.NoTracking)
         where T : class
         => SingleEntityDbContext.Create(collection, configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.UseQueryTrackingBehavior(tracking);
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static IMongoCollection<BsonDocument> Raw<T>(TestCollection<T> collection)
@@ -136,7 +135,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             {
                 var ex = Assert.ThrowsAny<Exception>(() =>
                 {
-                    using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCart, tracking);
+                    using var db = Context(collection, ConfigureCart, tracking);
                     return db.Entities.ToList();
                 });
                 Assert.True(ex is FormatException, $"{tag} [{tracking}]: expected FormatException, got {ex.GetType().Name}: {ex.Message}");
@@ -166,7 +165,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             }
         });
 
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureOrder))
+        using (var db = Context(collection, ConfigureOrder))
         {
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(KOrder))!), "the one-pass shaper must be the one under test");
         }
@@ -174,7 +173,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureOrder, tracking);
+                using var db = Context(collection, ConfigureOrder, tracking);
                 var lines = db.Entities.ToList().SelectMany(o => o.Lines).Select(l => $"{l.Sku}:{l.Origin?.Label ?? "<null>"}").ToList();
                 Assert.Equal(["a:o1", "b:<null>", "c:<null>", "d:o4"], lines);
             }
@@ -201,7 +200,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
         var collection = SeedDoc(nameof(Bulk_set_of_a_whole_complex_value_with_a_null_required_member_below_the_first_level_is_refused_and_writes_nothing));
         var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
 
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureDoc))
+        using (var db = Context(collection, ConfigureDoc))
         {
             var nested = new KOuter { N = 2, Inner = new KTag { Label = null! } };
             var ex = Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(d => d.Outer, nested)));
@@ -225,7 +224,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
         var collection = SeedDoc(nameof(Bulk_setter_reading_the_Count_of_an_optional_complex_collection_is_refused_and_writes_nothing));
         var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
 
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureDoc))
+        using (var db = Context(collection, ConfigureDoc))
         {
             var ex = Assert.Throws<InvalidOperationException>(
                 () => db.Entities.ExecuteUpdate(s => s.SetProperty(d => d.Rank, d => d.Opt!.Count)));

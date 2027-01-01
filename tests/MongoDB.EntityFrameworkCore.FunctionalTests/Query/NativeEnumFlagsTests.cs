@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -275,7 +274,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
 
         var expected = Run(Rows.AsQueryable());
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Equal(expected, Run(db.Entities.AsNoTracking()));
     }
 
@@ -299,7 +298,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
         void AssertSame<T>(Func<IQueryable<Row>, IQueryable<T>> query)
         {
             var expected = query(Rows.AsQueryable().OrderBy(r => r.Id)).ToList();
-            using var db = Create(collection, MongoQueryProvider.NativeOnly);
+            using var db = Create(collection);
             Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(r => r.Id)).ToList());
         }
     }
@@ -312,7 +311,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
             return;
         }
 
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
         var rows = Rows.AsQueryable();
         var entities = db.Entities.AsNoTracking();
 
@@ -344,7 +343,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
             return;
         }
 
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
         var entities = db.Entities.AsNoTracking();
         F? nothing = null;
 
@@ -371,7 +370,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
     public void A_flag_parameter_is_read_on_every_execution()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         foreach (var flag in new[] { F.B, F.High, F.None, F.A | F.B, F.B })
         {
@@ -405,7 +404,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
     public void An_enum_stored_as_a_string_is_refused_on_the_server()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         var messages = new List<string>
         {
             Assert.ThrowsAny<Exception>(() => db.Entities.Where(r => r.Text.HasFlag(F.B)).ToList()).Message,
@@ -427,16 +426,16 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
     {
         var expected = Rows.AsQueryable().Where(predicate).Select(r => r.Id).Order().ToList();
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).AsEnumerable().Select(r => r.Id).Order());
 
         var logs = new List<string>();
-        using var logged = Create(collection, MongoQueryProvider.NativeOnly, logs);
+        using var logged = Create(collection, logs);
         _ = logged.Entities.AsNoTracking().Where(predicate).ToList();
         return Assert.Single(logs, l => l.Contains("$match"));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode, List<string>? logs = null)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, List<string>? logs = null)
         => SingleEntityDbContext.Create(
             collection,
             mb =>
@@ -451,15 +450,13 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
                 {
                     b.LogTo(logs.Add).EnableSensitiveDataLogging();
                 }
-
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("enumflags") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using (var db = Create(collection, MongoQueryProvider.NativeOnly))
+        using (var db = Create(collection))
         {
             db.Entities.AddRange(Rows);
             db.SaveChanges();

@@ -24,7 +24,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -164,7 +163,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_over_a_whole_entity_streams()
     {
         var collection = Seed(nameof(Computed_sort_over_a_whole_entity_streams));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // The one-pass materializer's forward name-dispatch must SkipValue() the synthetic sort field.
         var entityType = db.Model.FindEntityType(typeof(SortItem))!;
@@ -179,7 +178,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_over_a_DOM_entity()
     {
         var collection = SeedDom(nameof(Computed_sort_over_a_DOM_entity));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, b => b.Entity<SortDomItemDerived>());
+        using var db = CreateContext(collection, b => b.Entity<SortDomItemDerived>());
 
         // A derived sibling makes the base type ineligible for streaming, so this exercises the DOM shaper.
         var entityType = db.Model.FindEntityType(typeof(SortDomItem))!;
@@ -195,7 +194,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_then_projection()
     {
         var collection = Seed(nameof(Computed_sort_then_projection));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
 
         var result = db.Entities.AsNoTracking()
             .OrderBy(x => x.A + x.B)
@@ -218,7 +217,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_then_paging()
     {
         var collection = Seed(nameof(Computed_sort_then_paging));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .OrderBy(x => x.A + x.B)
@@ -237,7 +236,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_tracking_round_trip()
     {
         var collection = Seed(nameof(Computed_sort_tracking_round_trip));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var first = db.Entities.OrderBy(x => x.A + x.B).ToList();
         Assert.Equal(MainSumOrderLabels, first.Select(x => x.Label));
@@ -268,7 +267,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Mixed_sort_keeps_the_field_key_as_a_plain_path()
     {
         var collection = SeedTies(nameof(Mixed_sort_keeps_the_field_key_as_a_plain_path));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .OrderBy(x => x.A)
@@ -283,7 +282,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_primary_then_field_secondary()
     {
         var collection = SeedTies(nameof(Computed_primary_then_field_secondary));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .OrderBy(x => x.A + x.B)
@@ -302,7 +301,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Two_computed_keys()
     {
         var collection = SeedTies(nameof(Two_computed_keys));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .OrderBy(x => x.A + x.B)
@@ -317,7 +316,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Constant_sort_key_goes_native()
     {
         var collection = Seed(nameof(Constant_sort_key_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // The .ThenBy(Label) is load-bearing: every row ties on the constant key, so without a secondary a
         // dropped $sort is indistinguishable (a fresh collection returns insertion order). With it, rows come back
@@ -331,7 +330,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Parameterized_sort_key_goes_native()
     {
         var collection = Seed(nameof(Parameterized_sort_key_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // As in case 9, the .ThenBy(Label) makes a dropped $sort observable.
         var capturedLocal = 7;
@@ -344,7 +343,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Field_sort_emits_no_set()
     {
         var collection = Seed(nameof(Field_sort_emits_no_set));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
 
         _ = db.Entities.AsNoTracking().OrderBy(x => x.A).ToList();
 
@@ -357,7 +356,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Unsupported_computed_key_declines));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList());
     }
@@ -370,7 +369,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         // A captured local in StartsWith is natively representable (placeholder sentinel resolved at Build
         // time), so this goes fully native.
         var prefix = "p";
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix))
@@ -388,7 +387,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Dollar_prefixed_string_sort_key_does_not_get_interpreted_as_a_field_path()
     {
         var collection = Seed(nameof(Dollar_prefixed_string_sort_key_does_not_get_interpreted_as_a_field_path));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // "$Label" is a literal string, so every row ties and A decides the order. Unwrapped, MongoDB would read it
         // as a field path and sort by Label, a different sequence over this fixture.
@@ -411,7 +410,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             Expression.Constant(new UnrenderableSortKey { X = 5 }), param);
 
         // A clean decline, never BsonValue.Create's raw ArgumentException at pipeline-build time.
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => Queryable.OrderBy(nativeOnly.Entities.AsNoTracking(), keySelector).ToList());
     }
@@ -422,7 +421,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Parameterized_computed_sort_key_value_is_correctly_substituted()
     {
         var collection = Seed(nameof(Parameterized_computed_sort_key_value_is_correctly_substituted));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // factor = -1 gives A-descending. An unsubstituted sentinel would make every row tie, yielding insertion
         // order instead, which differs from both A orders here.
@@ -444,7 +443,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
         // Seeded via SaveChanges: the owned collection's shadow owner-key element is written by the provider's
         // serializer, which a raw driver InsertMany bypasses.
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.NativeOnly, PostOwnerModel))
+        using (var seedDb = CreateContext(collection, PostOwnerModel))
         {
             seedDb.Entities.AddRange(
                 new PostOwner { Label = "pB", Posts = [new PostItem { PostId = 1 }, new PostItem { PostId = 2 }] },
@@ -453,7 +452,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             seedDb.SaveChanges();
         }
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PostOwnerModel);
+        using var db = CreateContext(collection, PostOwnerModel);
 
         // Insertion order [pB, pA, pC] differs from Count-ascending [pA, pC, pB].
         var result = db.Entities.AsNoTracking().OrderBy(x => x.Posts.Count).ToList();
@@ -469,7 +468,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Parameterized_where_leg_for_computed_sort_then_projection));
         var prefix = "p";
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix))
@@ -493,7 +492,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var uri = new Uri("http://example.com/");
 
         // A clean decline, never the raw ArgumentException.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
                 () => nativeOnly.Entities.AsNoTracking()
@@ -502,7 +501,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         }
 
         var label = "zz";
-        using (var stringNativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var stringNativeOnly = CreateContext(collection))
         {
             var labels = stringNativeOnly.Entities.AsNoTracking()
                 .OrderBy(x => label).ThenBy(x => x.Label)
@@ -517,7 +516,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_descending_primary_key()
     {
         var collection = Seed(nameof(Computed_sort_descending_primary_key));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.AsNoTracking().OrderByDescending(x => x.A + x.B).ToList();
 
@@ -551,7 +550,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         //
         // Seeded via SaveChanges (like case 17) so the provider's serializer writes the owner key and string
         // representation.
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel))
+        using (var seedDb = CreateContext(collection, CodeOwnerModel))
         {
             seedDb.Entities.AddRange(
                 new CodeOwner
@@ -577,12 +576,12 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             .SelectMany(d => d["Posts"].AsBsonArray.Select(p => p["Code"])).ToList();
         Assert.All(storedCodes, c => Assert.Equal(BsonType.String, c.BsonType));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel);
+        using var db = CreateContext(collection, CodeOwnerModel);
         Assert.Equal(["cB", "cC", "cA"], db.Entities.AsNoTracking()
             .OrderBy(x => x.Posts.Count(p => p.Code > 5))
             .Select(x => x.Label).ToList());
 
-        using (var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly, CodeOwnerModel))
+        using (var oracleDb = CreateContext(collection, CodeOwnerModel))
         {
             var inMemory = oracleDb.Entities.AsNoTracking().ToList()
                 .OrderBy(x => x.Posts.Count(p => p.Code > 5))
@@ -599,7 +598,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Computed_sort_key_using_client_collection_Contains_goes_native()
     {
         var collection = Seed(nameof(Computed_sort_key_using_client_collection_Contains_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var favored = new[] { "pA", "pD" };
 
@@ -617,7 +616,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     public void Negated_computed_sort_key_using_Contains_goes_native()
     {
         var collection = Seed(nameof(Negated_computed_sort_key_using_Contains_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var favored = new[] { "pA", "pD" };
 
@@ -643,7 +642,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             new SortItem { A = 3, B = 3, Label = "pZ", Flag = true },
             new SortItem { A = 4, B = 4, Label = "pW", Flag = false }
         ]);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // !x.Flag over a bool field is a genuine MongoUnaryExpression{Not} (not the $in collapse above).
         // Ascending on !Flag puts Flag==true rows first; ThenBy(Label) makes a dropped $sort observable.
@@ -687,7 +686,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var collection = database.OpenCollection<ConvertedFlagItem>(name);
 
         // A clean decline, never silently-wrong data.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagModel))
+        using (var nativeOnly = CreateContext(collection, ConvertedFlagModel))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() =>
                 nativeOnly.Entities.AsNoTracking()
@@ -696,7 +695,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         }
 
         // The C# answer, which an order over the stored form would contradict.
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedFlagModel);
+        using var oracleDb = CreateContext(collection, ConvertedFlagModel);
         Assert.Equal(
             ["p2", "p3", "p1", "p4"],
             oracleDb.Entities.AsNoTracking().ToList().OrderBy(x => !x.Flag).ThenBy(x => x.Label).Select(x => x.Label));
@@ -768,7 +767,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         ]);
 
         using var db = CreateContextWithLogging(
-            database.OpenCollection<ClashItem>(name), MongoQueryProvider.NativeOnly, out var spy,
+            database.OpenCollection<ClashItem>(name), out var spy,
             mb => mb.Entity<ClashItemDerived>().Property(x => x.Special).HasElementName("__sort0"));
 
         // NativeOnly: a fallback would throw here.
@@ -822,7 +821,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             new BsonDocument {{"_id", ObjectId.GenerateNewId()}, {"X", 5}, {"Y", 1}, {"__sort0", "o2"}},
         ]);
 
-        using var db = new SetOpElementNameContext(database, mains, others, MongoQueryProvider.NativeOnly);
+        using var db = new SetOpElementNameContext(database, mains, others);
 
         // NativeOnly: a fallback would throw rather than mask the collision.
         var rows = db.Mains.AsNoTracking().Select(m => new {N = m.Name})
@@ -840,9 +839,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         private readonly string _mains;
         private readonly string _others;
 
-        public SetOpElementNameContext(TemporaryDatabaseFixture db, string mains, string others, MongoQueryProvider mode)
+        public SetOpElementNameContext(TemporaryDatabaseFixture db, string mains, string others)
             : base(new DbContextOptionsBuilder<SetOpElementNameContext>()
-                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)
@@ -872,7 +871,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -880,12 +879,11 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no TestMqlLoggerFactory/AssertMql, so MQL is captured through SpyLoggerProvider.
     private static SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger,
+        TestCollection<T> collection, out SpyLoggerProvider spyLogger,
         Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
     {
@@ -900,7 +898,6 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 }

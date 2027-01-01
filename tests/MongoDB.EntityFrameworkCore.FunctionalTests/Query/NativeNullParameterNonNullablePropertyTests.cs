@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -75,22 +74,21 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void Check(string name, Func<IQueryable<Row>, IQueryable<Row>> where, params string[] expected)
     {
         var collection = Seed(name);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
             },
             [.. expected]);
@@ -226,7 +224,6 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(
@@ -249,7 +246,6 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(

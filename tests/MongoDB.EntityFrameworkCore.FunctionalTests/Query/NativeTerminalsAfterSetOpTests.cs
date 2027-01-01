@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -205,7 +204,7 @@ public class NativeTerminalsAfterSetOpTests(NativeTerminalsAfterSetOpTests.Fixtu
         {
             optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .EnableSensitiveDataLogging()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             if (log is not null)

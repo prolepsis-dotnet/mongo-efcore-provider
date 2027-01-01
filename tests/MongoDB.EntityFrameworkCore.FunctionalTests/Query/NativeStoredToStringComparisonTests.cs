@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -56,9 +55,9 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var guid = FirstGuid.ToString();
                 var number = "2.5";
                 var color = "Green";
@@ -80,7 +79,7 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
     public void ToString_with_a_format_declines()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Where(x => x.G.ToString("N") == "380bb5defb714f6da3492b83908ab43b").Select(x => x.Id).ToList());
     }
@@ -94,7 +93,7 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
         }
 
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         var guid = FirstGuid.ToString();
 
         // The default Guid representation is binary, so comparing the stored value with the text would match nothing: the server
@@ -102,7 +101,7 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
         Assert.Single(db.Entities.Where(x => x.Plain.ToString() == guid).Select(x => x.Id).ToList());
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb =>
@@ -114,14 +113,13 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("tostring") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         db.Entities.AddRange(
             new Row { Id = 1, G = FirstGuid, D = 1.5, E = Color.Red, Plain = FirstGuid },
             new Row { Id = 2, G = SecondGuid, D = 2.5, E = Color.Green, Plain = SecondGuid });

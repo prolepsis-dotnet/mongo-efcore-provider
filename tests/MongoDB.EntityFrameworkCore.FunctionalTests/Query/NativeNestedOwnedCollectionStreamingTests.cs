@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -82,14 +81,13 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
             });
         });
 
-    private static SingleEntityDbContext<Order> CreateContext(TestCollection<Order> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Order> CreateContext(TestCollection<Order> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: OrderModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -176,19 +174,18 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(nameof(Nested_owned_collection_elements_read_every_level));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         AssertStreamingEligible(db);
 
         Assert.Equal(Expected, db.Entities.AsNoTracking().OrderBy(o => o.Name).ToList().Select(Describe).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Nested_owned_collection_elements_read_when_tracked(MongoQueryProvider mode)
+    [Fact]
+    public void Nested_owned_collection_elements_read_when_tracked()
     {
-        var collection = Seed(nameof(Nested_owned_collection_elements_read_when_tracked) + mode);
+        var collection = Seed(nameof(Nested_owned_collection_elements_read_when_tracked));
 
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
         Assert.Equal(Expected, db.Entities.OrderBy(o => o.Name).ToList().Select(Describe).ToArray());
     }
@@ -198,7 +195,7 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(nameof(Nested_owned_collection_elements_read_with_identity_resolution));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             Expected,
@@ -219,7 +216,7 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(nameof(Nested_owned_entities_get_the_synthesized_ordinal_keys_of_every_enclosing_collection));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         _ = db.Entities.Where(o => o.Name == "a-full").ToList();
 
         // s1 owns discounts 1 and 2, s2 owns discount 1, s3 owns none: a discount's key carries its line's ordinal.
@@ -238,19 +235,18 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
     {
         var collection = Seed(nameof(Nested_owned_collection_elements_read_with_a_filter_and_ordering));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var rows = db.Entities.AsNoTracking().Where(o => o.Name.CompareTo("e") >= 0).OrderByDescending(o => o.Name).ToList();
 
         Assert.Equal([Expected[5], Expected[4]], rows.Select(Describe).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void A_required_owned_reference_missing_from_a_collection_element_throws(MongoQueryProvider mode)
+    [Fact]
+    public void A_required_owned_reference_missing_from_a_collection_element_throws()
     {
         // The default model has Meta required.
-        var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(nameof(A_required_owned_reference_missing_from_a_collection_element_throws) + mode));
+        var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(nameof(A_required_owned_reference_missing_from_a_collection_element_throws)));
         coll.InsertOne(Row("req", new BsonArray { Line("r1", 1, meta: null, discounts: new BsonArray()) }));
 
         using var db = SingleEntityDbContext.Create(
@@ -263,19 +259,17 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().ToList());
         Assert.Contains("Field 'Meta' required but not present", ex.Message);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void An_element_does_not_inherit_the_previous_elements_owned_reference_or_scalar(MongoQueryProvider mode)
+    [Fact]
+    public void An_element_does_not_inherit_the_previous_elements_owned_reference_or_scalar()
     {
         // Element state is reused across iterations: a later element without Meta/Sku must not read the earlier element's values.
-        var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(nameof(An_element_does_not_inherit_the_previous_elements_owned_reference_or_scalar) + mode));
+        var coll = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(nameof(An_element_does_not_inherit_the_previous_elements_owned_reference_or_scalar)));
         coll.InsertOne(Row("stale", new BsonArray
         {
             Line("s1", 1, new BsonDocument("Note", "n1"), new BsonArray { Disc("x", 5) }),
@@ -283,7 +277,7 @@ public class NativeNestedOwnedCollectionStreamingTests(TemporaryDatabaseFixture 
             Line("s3", 3, BsonNull.Value, discounts: null)
         }));
 
-        using var db = CreateContext(database.OpenCollection<Order>(coll.CollectionNamespace.CollectionName), mode);
+        using var db = CreateContext(database.OpenCollection<Order>(coll.CollectionNamespace.CollectionName));
 
         Assert.Equal(["stale|c-stale|s1:1:n1:x/5;:2:-:;s3:3:-:"], db.Entities.AsNoTracking().ToList().Select(Describe).ToArray());
     }

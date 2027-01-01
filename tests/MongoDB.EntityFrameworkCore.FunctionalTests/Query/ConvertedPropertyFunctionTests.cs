@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -35,9 +34,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// keeps working (the stored value goes through the property's serializer, which is injective).
 /// </summary>
 /// <remarks>
-/// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is run under
-/// <see cref="MongoQueryProvider.NativeOnly"/>
-/// against an oracle computed in memory over the materialized entities.
+/// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is compared
+/// with an oracle computed in memory over the materialized entities.
 /// </remarks>
 public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -153,7 +151,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     [MemberData(nameof(RefusedCases))]
     public void Function_over_converted_property_is_refused_on_the_server(string query)
     {
-        var (oracle, run) = Arrange(query, RefusedQueries[query], MongoQueryProvider.NativeOnly);
+        var (oracle, run) = Arrange(query, RefusedQueries[query]);
 
         if (query.StartsWith("Select", StringComparison.Ordinal))
         {
@@ -175,7 +173,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     [MemberData(nameof(AllowedCases))]
     public void Reading_or_comparing_converted_property_keeps_working(string query)
     {
-        var (oracle, run) = Arrange(query, AllowedQueries[query], MongoQueryProvider.NativeOnly);
+        var (oracle, run) = Arrange(query, AllowedQueries[query]);
 
         Assert.Equal(oracle, run());
     }
@@ -184,7 +182,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     [MemberData(nameof(NotRefusedCases))]
     public void Function_over_exactly_stored_property_is_not_refused(string query)
     {
-        var (oracle, run) = Arrange(query, NotRefusedQueries[query], MongoQueryProvider.NativeOnly);
+        var (oracle, run) = Arrange(query, NotRefusedQueries[query]);
 
         Assert.Equal(oracle, run());
     }
@@ -194,7 +192,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     public void Length_of_the_text_of_an_exactly_stored_enum_is_refused()
     {
         var (_, run) = Arrange(
-            "Where_ToString_Length", q => q.Where(x => x.Color.ToString().Length == 3).Select(x => x.Seq).ToList(), MongoQueryProvider.NativeOnly);
+            "Where_ToString_Length", q => q.Where(x => x.Color.ToString().Length == 3).Select(x => x.Seq).ToList());
 
         Assert.Throws<NativeTranslationNotSupportedException>(run);
     }
@@ -205,17 +203,17 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     {
         var name = Seed(nameof(ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing));
 
-        using var db = CreateContext(database.OpenCollection<Item>(name), MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(database.OpenCollection<Item>(name));
         Assert.NotNull(Record.Exception(() => db.Entities.Where(x => x.Sent.UtcDateTime < Cutoff).ExecuteDelete()));
         Assert.Equal(Rows.Length, db.Entities.Count());
     }
 #endif
 
-    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Item>, object> shape, MongoQueryProvider mode)
+    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Item>, object> shape)
     {
-        var collection = database.OpenCollection<Item>(Seed(query, mode));
+        var collection = database.OpenCollection<Item>(Seed(query));
 
-        using var materializing = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var materializing = CreateContext(collection);
         var entities = materializing.Entities.AsNoTracking().ToList();
         Assert.Equal(Rows.Select(r => r.Name), entities.OrderBy(e => e.Seq).Select(e => e.Name));
         Assert.Equal(Rows.Select(r => r.Num), entities.OrderBy(e => e.Seq).Select(e => e.Num));
@@ -223,7 +221,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
 
         return (oracle, () =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return Normalize(shape(db.Entities.AsNoTracking()));
         });
     }
@@ -252,7 +250,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         return name;
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -268,7 +266,6 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Normalize(object? value)

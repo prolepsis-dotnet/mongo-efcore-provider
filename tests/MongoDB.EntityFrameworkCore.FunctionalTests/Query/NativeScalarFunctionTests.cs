@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -56,9 +55,9 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
 
         var collection = Seed();
         var results = NativeModeAssert.NativeRows(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var q = db.Entities.AsNoTracking().OrderBy(r => r.Id);
                 var values = op switch
                 {
@@ -84,9 +83,9 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
 
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return db.Entities.AsNoTracking()
                     .Where(r => (r.Id & 2) == 2 || (r.L & 4L) == 4L && (r.Id ^ 1) == 5 || ~r.Id == -4)
                     .Select(r => r.Id).OrderBy(i => i).ToList();
@@ -102,9 +101,9 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var q = db.Entities.AsNoTracking();
                 q = comparison == StringComparison.CurrentCulture
                     ? q.Where(r => r.Name.StartsWith("ab", StringComparison.CurrentCulture))
@@ -119,7 +118,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
     public void Invariant_culture_string_matching_is_still_refused_natively()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Where(r => r.Name.StartsWith("ab", StringComparison.InvariantCulture)).ToList());
@@ -137,9 +136,9 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
             : [.. expectedTimes.Select(t => t.ToString("yyyy-MM-dd HH:mm"))];
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var q = db.Entities.AsNoTracking().OrderBy(r => r.Id);
                 return shape == "default"
                     ? q.Select(r => r.When.ToString()).ToList()
@@ -148,13 +147,12 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
             [.. expected]);
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()

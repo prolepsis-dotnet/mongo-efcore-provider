@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -182,7 +181,6 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
         Assert.Equal([1], db.Entities.Where(e => e.Dates["k"] == probe).Select(e => e.Id).ToList());
@@ -303,7 +301,6 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
             }
 
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         }, modelBuilderAction: mb => mb.Entity<Entity>().OwnsMany(e => e.Parts));
 
     public record Result(int Id, bool Found, bool NotFound, bool Later, int Count);

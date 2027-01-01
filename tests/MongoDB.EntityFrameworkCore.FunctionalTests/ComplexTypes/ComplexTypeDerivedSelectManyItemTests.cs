@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -130,34 +129,33 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         return collectionName;
     }
 
-    private DbContextOptions Options<TContext>(MongoQueryProvider mode) where TContext : DbContext
+    private DbContextOptions Options<TContext>() where TContext : DbContext
     {
         var builder = new DbContextOptionsBuilder<TContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return builder.Options;
     }
 
-    private PeopleContext People(string collection, MongoQueryProvider mode, bool withTags = false)
-        => new(Options<PeopleContext>(mode), collection, withTags);
+    private PeopleContext People(string collection, bool withTags = false)
+        => new(Options<PeopleContext>(), collection, withTags);
 
     private static void AssertNative<TContext>(
-        Func<MongoQueryProvider, TContext> create, Func<TContext, IEnumerable<string>> query, string[] expected)
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query, string[] expected)
         where TContext : DbContext
-        => CompositionAssert.Native(mode => Rows(create, query, mode), expected);
+        => CompositionAssert.Native(() => Rows(create, query), expected);
 
     private static void AssertRefused<TContext>(
-        Func<MongoQueryProvider, TContext> create, Func<TContext, IEnumerable<string>> query)
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query)
         where TContext : DbContext
-        => CompositionAssert.Refuses(mode => Rows(create, query, mode));
+        => CompositionAssert.Refuses(() => Rows(create, query));
 
     private static List<string> Rows<TContext>(
-        Func<MongoQueryProvider, TContext> create, Func<TContext, IEnumerable<string>> query, MongoQueryProvider mode)
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query)
         where TContext : DbContext
     {
-        using var db = create(mode);
+        using var db = create();
         return query(db).ToList();
     }
 
@@ -169,13 +167,13 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         // The trailing projection is bound by scope depth (ti.Outer / ti.Inner) and read by alias; the item's Name
         // and Level are Dev's, not Boss's.
         var collection = Seed(nameof(Derived_item_scalar_projection_is_native_and_reads_the_item_document));
-        AssertNative(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
             ["Boss|Dev|2"]);
         // The explicitly written correlated subquery over the derived set. DerivedEntityRootNarrower turns its root into
         // OfType<Employee>(root), and DerivedNavigationSubqueryRootRestorer turns it back after nav-expansion, so it is the
         // `p.Reports` query above (#359).
-        AssertNative(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => db.Set<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
             ["Boss|Dev|2"]);
@@ -185,7 +183,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     public void Derived_item_whole_element_is_native_and_is_the_item()
     {
         var collection = Seed(nameof(Derived_item_whole_element_is_native_and_is_the_item));
-        AssertNative(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Reports).ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
             ["Dev|2|2|B-dev"]);
     }
@@ -196,7 +194,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         // These are the shapes where IsRootProjectionShaper is true for the item shaper (the item type is assignable to the
         // root). Only the leaves are served.
         var collection = Seed(nameof(Derived_item_serves_leaves_and_never_whole_values_beside_them));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
+        var q = (Func<PeopleContext>)(() => People(collection));
 
         // Whole outer and whole item beside an item member.
         AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"));
@@ -225,7 +223,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         // `db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id)` as the collection selector is the correlation of
         // p.Reports, so it is translated as that is (#359).
         var collection = Seed(nameof(OfType_narrowed_correlated_subquery_is_the_navigation));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
+        var q = (Func<PeopleContext>)(() => People(collection));
         AssertNative(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
             ["Boss|Dev|2"]);
@@ -241,10 +239,10 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     public void Same_type_item_scalar_projection_is_native_and_reads_the_item_document()
     {
         var collection = Seed(nameof(Same_type_item_scalar_projection_is_native_and_reads_the_item_document));
-        AssertNative(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, F = f.Name }).ToList().Select(x => $"{x.Name}|{x.F}"),
             ["Boss|Dev", "Boss|Guest"]);
-        AssertNative(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Followers).ToList().Select(f => $"{f.Name}|{f.Badge.Code}"),
             ["Dev|B-dev", "Guest|B-guest"]);
     }
@@ -255,7 +253,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         // The item shaper has the ROOT's type, so both the binding check and the pre-existing CLR-type checks
         // (`shaperEntityType == _rootEntityType`, `shaper.StructuralType == _rootEntityType`) classify it as the root.
         var collection = Seed(nameof(Same_type_item_serves_leaves_and_never_whole_values_beside_them));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
+        var q = (Func<PeopleContext>)(() => People(collection));
         AssertNative(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, F = f.Name, C = f.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.F}|{x.C}"),
             ["Boss|Dev|B-dev", "Boss|Guest|B-guest"]);
         AssertRefused(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, f.Badge }).ToList().Select(x => $"{x.Name}|{x.Badge.Code}"));
@@ -269,7 +267,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     {
         // `ti.Outer.Level` is read off a scope of the narrowed type, not of the COLLECTION root (Person), which has no Level.
         var collection = Seed(nameof(Derived_outer_root_SelectMany_serves_derived_members));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m, withTags: true));
+        var q = (Func<PeopleContext>)(() => People(collection, withTags: true));
         AssertNative(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, e.Level, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.T}"),
             ["Dev|2|t-dev1", "Dev|2|t-dev2"]);
         // Base-declared members only: native, and the derived root's own values.
@@ -353,8 +351,8 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
             => mb.Entity<CtlRoot>(b => { b.ToCollection(collection); b.OwnsMany(p => p.Reports); });
     }
 
-    private OwnedDerivedContext Owned(string collection, MongoQueryProvider mode) => new(Options<OwnedDerivedContext>(mode), collection);
-    private CtlContext Ctl(string collection, MongoQueryProvider mode) => new(Options<CtlContext>(mode), collection);
+    private OwnedDerivedContext Owned(string collection) => new(Options<OwnedDerivedContext>(), collection);
+    private CtlContext Ctl(string collection) => new(Options<CtlContext>(), collection);
 
     // Boss (B-boss) with elements Dev (2, B-dev, Desk 2) and Ops (3, B-ops, Desk 3); Guest with none.
     private string SeedOwned(string name)
@@ -383,7 +381,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     [Fact]
     public void Owned_element_type_derived_from_the_root_is_modelled_as_an_owned_type_without_a_base_type()
     {
-        using var db = Owned("x", MongoQueryProvider.NativeOnly);
+        using var db = Owned("x");
         var element = db.Model.FindEntityType(typeof(OwnedEmp))!;
         Assert.True(element.IsOwned());
         Assert.Null(element.BaseType);
@@ -395,8 +393,8 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     public void Owned_derived_element_SelectMany_serves_the_element_values_or_is_refused_like_the_control()
     {
         var collection = SeedOwned(nameof(Owned_derived_element_SelectMany_serves_the_element_values_or_is_refused_like_the_control));
-        var owned = (Func<MongoQueryProvider, OwnedDerivedContext>)(m => Owned(collection, m));
-        var ctl = (Func<MongoQueryProvider, CtlContext>)(m => Ctl(collection, m));
+        var owned = (Func<OwnedDerivedContext>)(() => Owned(collection));
+        var ctl = (Func<CtlContext>)(() => Ctl(collection));
 
         // Scalar.
         AssertNative(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),

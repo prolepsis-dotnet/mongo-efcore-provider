@@ -24,7 +24,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -370,6 +369,6 @@ public class ConvertedValueUnderCastTests(ConvertedValueUnderCastTests.Fixture f
         public Context CreateContext()
             => new(new DbContextOptionsBuilder()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(MongoQueryProvider.NativeOnly)).Options);
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName).Options);
     }
 }

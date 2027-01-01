@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -76,7 +75,7 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     /// Score 7, A null, B 7, Label "abcdefgh". n: Flag, every nullable BSON null. f: as n but Flag false. m: Flag, every nullable
     /// MISSING. Rank is 2 and Date is May on every row.
     /// </summary>
-    private Func<MongoQueryProvider, List<string>> Readings(Expression<Func<Reading, bool>> predicate, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
+    private Func<List<string>> Readings(Expression<Func<Reading, bool>> predicate, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = database.NewCollection<Reading>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
         collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertMany(
@@ -87,12 +86,11 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
             Doc("f", false, BsonNull.Value, BsonNull.Value, BsonNull.Value, BsonNull.Value, BsonNull.Value, BsonNull.Value),
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "m" }, { "Flag", true }, { "Rank", 2 }, { "Date", May } }
         ]);
-        return mode =>
+        return () =>
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             return db.Entities.AsNoTracking().Where(predicate).Select(x => x.Name).ToList().Order(StringComparer.Ordinal).ToList();
         };
@@ -103,11 +101,11 @@ public class NativeRootNullPropagatingOperandGuardTests(TemporaryDatabaseFixture
     /// answered at b4ddcf95, before the structural rule (a comment-level record made assertable: it must differ from
     /// <paramref name="expected"/> exactly by null-operand rows).
     /// </summary>
-    private static void Guarded(Func<MongoQueryProvider, List<string>> run, string[] expected, string[] baseRows)
+    private static void Guarded(Func<List<string>> run, string[] expected, string[] baseRows)
     {
         Assert.True(expected.All(baseRows.Contains), "the guard can only remove rows");
         Assert.True(baseRows.Except(expected).All(r => r is "n" or "f" or "m"), "only null-operand rows may be removed");
-        var rows = run(MongoQueryProvider.NativeOnly);
+        var rows = run();
         Assert.True(expected.SequenceEqual(rows), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
     }
 

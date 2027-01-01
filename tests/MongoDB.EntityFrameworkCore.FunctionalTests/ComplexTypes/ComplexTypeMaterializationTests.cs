@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Metadata.Conventions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -29,8 +28,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
 /// Materializing entities that have complex properties, and whole complex values (bare, inside anonymous types, beside
-/// the entity), with the one-pass streaming materializer and the DOM shaper. Each query shape runs under
-/// <see cref="MongoQueryProvider.NativeOnly"/> against a hand-written answer.
+/// the entity), with the one-pass streaming materializer and the DOM shaper. Each query shape is compared
+/// with a hand-written answer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -148,7 +147,6 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
     private List<T> Run<TEntity, T>(
         TestCollection<TEntity> collection,
-        MongoQueryProvider mode,
         Func<IQueryable<TEntity>, IEnumerable<T>> query,
         Action<ModelBuilder> configure,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.NoTracking,
@@ -156,7 +154,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         Action<DbContext>? inspect = null)
         where TEntity : class
     {
-        using var db = Context(collection, mode, configure, tracking, conventions);
+        using var db = Context(collection, configure, tracking, conventions);
         var result = query(db.Entities).ToList();
         inspect?.Invoke(db);
         return result;
@@ -164,7 +162,6 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
     private static SingleEntityDbContext<TEntity> Context<TEntity>(
         TestCollection<TEntity> collection,
-        MongoQueryProvider mode,
         Action<ModelBuilder> configure,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.TrackAll,
         Action<ModelConfigurationBuilder>? conventions = null)
@@ -173,13 +170,12 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.UseQueryTrackingBehavior(tracking);
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private List<T> Customers<T>(
-        TestCollection<MCustomer> collection, MongoQueryProvider mode, Func<IQueryable<MCustomer>, IEnumerable<T>> query,
+        TestCollection<MCustomer> collection, Func<IQueryable<MCustomer>, IEnumerable<T>> query,
         QueryTrackingBehavior tracking = QueryTrackingBehavior.NoTracking, Action<DbContext>? inspect = null)
-        => Run(collection, mode, query, ConfigureCustomer, tracking, inspect: inspect);
+        => Run(collection, query, ConfigureCustomer, tracking, inspect: inspect);
 
     // ── Whole entities ──────────────────────────────────────────────────────────────────────────────────────────
 
@@ -193,7 +189,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Entity_query_materializes_class_struct_and_nested_complex_values) + tracking);
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).ToList().Select(Fmt), tracking,
+            () => Customers(collection, q => q.OrderBy(c => c.Name).ToList().Select(Fmt), tracking,
                 db => Assert.Equal(tracking == QueryTrackingBehavior.TrackAll ? 3 : 0, db.ChangeTracker.Entries().Count())),
             [.. AllCustomers]);
     }
@@ -205,16 +201,16 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         // The plain whole-entity ToList is streaming-eligible, so NativeOnly runs the one-pass materializer (an
         // un-streamable shape would throw under NativeOnly instead of falling back to DOM).
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCustomer))
+        using (var db = Context(collection, ConfigureCustomer))
         {
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(MCustomer))!));
         }
 
         // One pass (ToList) and DOM (First and the $$ROOT leaf of an anonymous projection).
-        var onePass = Customers(collection, MongoQueryProvider.NativeOnly, q => q.ToList().Select(Fmt).Order());
-        var domFirst = Customers(collection, MongoQueryProvider.NativeOnly,
+        var onePass = Customers(collection, q => q.ToList().Select(Fmt).Order());
+        var domFirst = Customers(collection,
             q => new[] { "Ann", "Bob", "Cid" }.Select(n => Fmt(q.First(c => c.Name == n))));
-        var domRoot = Customers(collection, MongoQueryProvider.NativeOnly,
+        var domRoot = Customers(collection,
             q => q.Select(c => new { c, c.Rank }).ToList().Select(x => Fmt(x.c)).Order());
 
         Assert.Equal(AllCustomers, onePass);
@@ -227,13 +223,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     {
         var collection = SeedCustomers(nameof(Cardinality_and_paging_return_materialized_entities));
 
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => new[] { Fmt(q.OrderBy(c => c.Name).First()) }), [AllCustomers[0]]);
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => new[] { Fmt(q.Single(c => c.Address.City == "Rome")) }), [AllCustomers[2]]);
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => new[] { Fmt(q.FirstOrDefault(c => c.Address.Location.Lat > 2)!) }), [AllCustomers[2]]);
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => new[] { Fmt(q.OrderBy(c => c.Name).First()) }), [AllCustomers[0]]);
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => new[] { Fmt(q.Single(c => c.Address.City == "Rome")) }), [AllCustomers[2]]);
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => new[] { Fmt(q.FirstOrDefault(c => c.Address.Location.Lat > 2)!) }), [AllCustomers[2]]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderByDescending(c => c.Rank).Take(2).ToList().Select(Fmt)), [AllCustomers[0], AllCustomers[2]]);
+            () => Customers(collection, q => q.OrderByDescending(c => c.Rank).Take(2).ToList().Select(Fmt)), [AllCustomers[0], AllCustomers[2]]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Address.Floor).Skip(1).ToList().Select(Fmt)), [AllCustomers[0], AllCustomers[1]]);
+            () => Customers(collection, q => q.OrderBy(c => c.Address.Floor).Skip(1).ToList().Select(Fmt)), [AllCustomers[0], AllCustomers[1]]);
     }
 
     // ── Whole complex values ────────────────────────────────────────────────────────────────────────────────────
@@ -244,7 +240,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Whole_complex_value_projection_is_not_tracked));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => c.Address).ToList().Select(Fmt),
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => c.Address).ToList().Select(Fmt),
                 QueryTrackingBehavior.TrackAll, db => Assert.Empty(db.ChangeTracker.Entries())),
             ["Main|Paris|1.5,10|2|7|Gold", "High|London|0.5,20|5|-|Bronze", "Low|Rome|2.5,30|1|-|Silver"]);
     }
@@ -255,7 +251,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Anonymous_projection_with_a_complex_value));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, c.Address, c.Pin }).ToList()
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, c.Address, c.Pin }).ToList()
                 .Select(x => x.Name + "|" + Fmt(x.Address) + "|" + Fmt(x.Pin))),
             ["Ann|Main|Paris|1.5,10|2|7|Gold|0.25,0.5", "Bob|High|London|0.5,20|5|-|Bronze|1,2", "Cid|Low|Rome|2.5,30|1|-|Silver|3,4"]);
     }
@@ -266,13 +262,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Struct_complex_value_projection));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => c.Address.Location).ToList().Select(Fmt)),
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => c.Address.Location).ToList().Select(Fmt)),
             ["1.5,10", "0.5,20", "2.5,30"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => c.Pin).ToList().Select(Fmt)),
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => c.Pin).ToList().Select(Fmt)),
             ["0.25,0.5", "1,2", "3,4"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => new { c.Address.Location }).ToList().Select(x => Fmt(x.Location))),
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Address.Location }).ToList().Select(x => Fmt(x.Location))),
             ["1.5,10", "0.5,20", "2.5,30"]);
     }
 
@@ -282,14 +278,14 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(EF_Property_spellings_of_whole_complex_values));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => EF.Property<MAddress>(c, "Address")).ToList().Select(a => a.City)),
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => EF.Property<MAddress>(c, "Address")).ToList().Select(a => a.City)),
             ["Paris", "London", "Rome"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name)
+            () => Customers(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { A = EF.Property<MAddress>(c, "Address") }).ToList().Select(x => x.A.Street)),
             ["Main", "High", "Low"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name)
+            () => Customers(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => EF.Property<GeoPoint>(EF.Property<MAddress>(c, "Address"), "Location")).ToList().Select(Fmt)),
             ["1.5,10", "0.5,20", "2.5,30"]);
     }
@@ -300,13 +296,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Paging_and_cardinality_over_a_complex_value_projection));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => new[] { Fmt(q.OrderBy(c => c.Name).Select(c => c.Address).First()) }),
+            () => Customers(collection, q => new[] { Fmt(q.OrderBy(c => c.Name).Select(c => c.Address).First()) }),
             ["Main|Paris|1.5,10|2|7|Gold"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => new[] { Fmt(q.Where(c => c.Rank == 2).Select(c => c.Address.Location).Single()) }),
+            () => Customers(collection, q => new[] { Fmt(q.Where(c => c.Rank == 2).Select(c => c.Address.Location).Single()) }),
             ["2.5,30"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderByDescending(c => c.Rank).Select(c => c.Address).Take(2).ToList().Select(a => a.City)),
+            () => Customers(collection, q => q.OrderByDescending(c => c.Rank).Select(c => c.Address).Take(2).ToList().Select(a => a.City)),
             ["Paris", "Rome"]);
     }
 
@@ -316,11 +312,11 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         "concat_bare", "union_bare", "union_anon", "intersect_bare", "except_bare", "concat_struct"
     ];
 
-    private static string Outcome(Func<MongoQueryProvider, List<string>> run)
+    private static string Outcome(Func<List<string>> run)
     {
         try
         {
-            return $"rows [{string.Join("; ", run(MongoQueryProvider.NativeOnly))}]";
+            return $"rows [{string.Join("; ", run())}]";
         }
         catch (Exception e)
         {
@@ -330,7 +326,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
     private const string ComplexOperandRefusal = "cannot be the operand of";
 
-    private static void AssertOperandRefused(Func<MongoQueryProvider, List<string>> run, string operatorName)
+    private static void AssertOperandRefused(Func<List<string>> run, string operatorName)
     {
         var outcome = Outcome(run);
         Assert.True(
@@ -383,7 +379,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // Every construction arm of the projection binder (positional ctor, record, member-init, anonymous, nested) must
         // set the refusal flag (the positional-ctor arm used to bypass it and fall back unguarded).
         var collection = SeedCustomers(nameof(Operators_over_a_construction_holding_a_complex_value_are_refused) + construction + op);
-        AssertOperandRefused(m => Customers(collection, m, q => construction switch
+        AssertOperandRefused(() => Customers(collection, q => construction switch
         {
             "ctor" => ApplyOperator(q.Select(c => new PairCtor(c.Name, c.Address)), q.Select(c => new PairCtor(c.Name, c.Address)), op),
             "record" => ApplyOperator(q.Select(c => new PairRecord(c.Name, c.Address)), q.Select(c => new PairRecord(c.Name, c.Address)), op),
@@ -398,12 +394,12 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void Member_init_and_anonymous_constructions_holding_a_complex_value_materialize()
     {
         var collection = SeedCustomers(nameof(Member_init_and_anonymous_constructions_holding_a_complex_value_materialize));
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.OrderBy(c => c.Name)
             .Select(c => new PairDto { Name = c.Name, Address = c.Address }).ToList().Select(x => x.Name + "|" + Fmt(x.Address))),
             ["Ann|Main|Paris|1.5,10|2|7|Gold", "Bob|High|London|0.5,20|5|-|Bronze", "Cid|Low|Rome|2.5,30|1|-|Silver"]);
         // A nested construction holding a complex value is native too (the EF-322c nested-construction support composes
         // with the whole-complex-value read).
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.OrderBy(c => c.Name)
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.OrderBy(c => c.Name)
             .Select(c => new { c.Name, Inner = new { c.Address } }).ToList().Select(x => x.Name + "|" + x.Inner.Address.City)),
             ["Ann|Paris", "Bob|London", "Cid|Rome"]);
     }
@@ -416,13 +412,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // a complex argument (NativeProjectionBinder.IsScalarPositionalConstruction). The client then reads each argument from the whole
         // document.
         var collection = SeedCustomers(nameof(Positional_constructor_with_a_complex_argument_is_built_on_the_client));
-        foreach (var run in new Func<MongoQueryProvider, List<string>>[]
+        foreach (var run in new Func<List<string>>[]
                  {
-                     m => Customers(collection, m, q => q.Select(c => new PairCtor(c.Name, c.Address)).ToList().Select(x => x.Name + "|" + x.Address.City).Order()),
-                     m => Customers(collection, m, q => q.Select(c => new PairRecord(c.Name, c.Address)).ToList().Select(x => x.Name + "|" + x.Address.City).Order())
+                     () => Customers(collection, q => q.Select(c => new PairCtor(c.Name, c.Address)).ToList().Select(x => x.Name + "|" + x.Address.City).Order()),
+                     () => Customers(collection, q => q.Select(c => new PairRecord(c.Name, c.Address)).ToList().Select(x => x.Name + "|" + x.Address.City).Order())
                  })
         {
-            Assert.Equal(["Ann|Paris", "Bob|London", "Cid|Rome"], run(MongoQueryProvider.NativeOnly));
+            Assert.Equal(["Ann|Paris", "Bob|London", "Cid|Rome"], run());
         }
     }
 
@@ -434,7 +430,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     {
         // Outcomes measured and pinned (clear and loud; never rows built from a missing element).
         var collection = SeedCustomers(nameof(Other_value_reading_operators_over_a_complex_value_never_return_wrong_rows) + shape);
-        var outcome = Outcome(m => Customers(collection, m, q => shape switch
+        var outcome = Outcome(() => Customers(collection, q => shape switch
         {
             "contains" => new[] { q.Select(c => c.Address).Contains(new MAddress()).ToString() },
             "all" => new[] { q.Select(c => c.Address).All(a => a.Floor > 0).ToString() },
@@ -484,7 +480,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             _ => throw new ArgumentOutOfRangeException(nameof(shape))
         };
 
-        AssertOperandRefused(m => Customers(collection, m, q => query(q).ToList()), op);
+        AssertOperandRefused(() => Customers(collection, q => query(q).ToList()), op);
     }
 
     public static TheoryData<string> GroupByOverComplexValueShapes
@@ -497,7 +493,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // A whole complex value read off the grouped elements in the result is refused with the whole-value message naming
         // GroupBy. A key is grouped by its contents (GroupByWholeObjectTests).
         var collection = SeedCustomers(nameof(GroupBy_over_a_whole_complex_value_is_refused) + shape);
-        AssertOperandRefused(m => Customers(collection, m, q => shape switch
+        AssertOperandRefused(() => Customers(collection, q => shape switch
         {
             "grouped_select_complex" => q.GroupBy(c => c.Name).Select(g => new { g.Key, A = g.Select(x => x.Address) }).Distinct().ToList().Select(x => x.Key),
             _ => q.GroupBy(c => c.Name).Select(g => new { g.Key, A = g.First().Address }).ToList().Select(x => x.Key)
@@ -511,17 +507,17 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // the ENTITY (a complex LEAF key) and reads only the key, so no complex value reaches translation.
         // And an element selector that is never read is dropped by EF: Count answers correctly.
         var collection = SeedCustomers(nameof(GroupBy_whose_complex_value_EF_erases_behaves_like_its_scalar_analogue));
-        Assert.Equal(["London", "Paris", "Rome"], Customers(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["London", "Paris", "Rome"], Customers(collection,
             q => q.Select(c => c.Address).GroupBy(a => a.City).Select(g => g.Key).ToList()).Order());
-        Assert.Equal(["Ann", "Bob", "Cid"], Customers(collection, MongoQueryProvider.NativeOnly,
+        Assert.Equal(["Ann", "Bob", "Cid"], Customers(collection,
             q => q.Select(c => new { c.Name, c.Rank }).GroupBy(a => a.Name).Select(g => g.Key).ToList()).Order());
 
         // The GroupBy(key, resultSelector) overload is a Select over the groups: a complex value in it is refused as there.
-        AssertOperandRefused(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Address) })
+        AssertOperandRefused(() => Customers(collection, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Address) })
             .ToList().Select(x => x.k.ToString())), "GroupBy");
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Name) })
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.GroupBy(c => c.Rank, (k, g) => new { k, A = g.Select(x => x.Name) })
             .ToList().Select(x => x.k.ToString()).Order()), ["1", "2", "3"]);
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Rank, c => c.Address).Select(g => g.Count()).ToList()
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.GroupBy(c => c.Rank, c => c.Address).Select(g => g.Count()).ToList()
             .Select(x => x.ToString())), ["1", "1", "1"]);
     }
 
@@ -529,9 +525,9 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void GroupBy_by_a_complex_leaf_stays_native()
     {
         var collection = SeedCustomers(nameof(GroupBy_by_a_complex_leaf_stays_native));
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Address.City)
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.GroupBy(c => c.Address.City)
             .Select(g => new { g.Key, C = g.Count() }).ToList().Select(x => x.Key + ":" + x.C).Order()), ["London:1", "Paris:1", "Rome:1"]);
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => q.GroupBy(c => c.Address.Location.Lat)
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => q.GroupBy(c => c.Address.Location.Lat)
             .Select(g => g.Count()).ToList().Select(x => x.ToString())), ["1", "1", "1"]);
     }
 
@@ -539,10 +535,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void Projected_value_free_operators_over_a_complex_value_stay_native()
     {
         var collection = SeedCustomers(nameof(Projected_value_free_operators_over_a_complex_value_stay_native));
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => new[] { q.Select(c => c.Address).Count().ToString() }), ["3"]);
-        NativeModeAssert.NativeAndExpected(m => Customers(collection, m, q => new[] { q.Select(c => c.Address).Any().ToString() }), ["True"]);
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => new[] { q.Select(c => c.Address).Count().ToString() }), ["3"]);
+        NativeModeAssert.NativeAndExpected(() => Customers(collection, q => new[] { q.Select(c => c.Address).Any().ToString() }), ["True"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => c.Address).Skip(1).Take(1).ToList().Select(a => a.City)), ["London"]);
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => c.Address).Skip(1).Take(1).ToList().Select(a => a.City)), ["London"]);
     }
 
     [Fact]
@@ -552,10 +548,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // sees it, so these stay native and correct.
         var collection = SeedCustomers(nameof(Where_and_OrderBy_after_a_complex_value_projection_fold_onto_the_source));
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Select(c => c.Address).Where(a => a.City == "Rome").ToList().Select(Fmt)),
+            () => Customers(collection, q => q.Select(c => c.Address).Where(a => a.City == "Rome").ToList().Select(Fmt)),
             ["Low|Rome|2.5,30|1|-|Silver"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Select(c => c.Address).OrderBy(a => a.Floor).ToList().Select(a => a.City)),
+            () => Customers(collection, q => q.Select(c => c.Address).OrderBy(a => a.Floor).ToList().Select(a => a.City)),
             ["Rome", "Paris", "London"]);
     }
 
@@ -566,17 +562,17 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var prefix = "R";
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Where(c => c.Address.City.StartsWith(prefix)).Select(c => c.Address).ToList().Select(Fmt)),
+            () => Customers(collection, q => q.Where(c => c.Address.City.StartsWith(prefix)).Select(c => c.Address).ToList().Select(Fmt)),
             ["Low|Rome|2.5,30|1|-|Silver"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Where(c => c.Address.City.StartsWith(prefix)).Select(c => c.Address.Location).ToList().Select(Fmt)),
+            () => Customers(collection, q => q.Where(c => c.Address.City.StartsWith(prefix)).Select(c => c.Address.Location).ToList().Select(Fmt)),
             ["2.5,30"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Where(c => c.Address.City.StartsWith(prefix))
+            () => Customers(collection, q => q.Where(c => c.Address.City.StartsWith(prefix))
                 .Select(c => new { c.Name, c.Address }).ToList().Select(x => x.Name + "|" + Fmt(x.Address))),
             ["Cid|Low|Rome|2.5,30|1|-|Silver"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.Where(c => c.Address.City.StartsWith(prefix)).ToList().Select(Fmt)),
+            () => Customers(collection, q => q.Where(c => c.Address.City.StartsWith(prefix)).ToList().Select(Fmt)),
             [AllCustomers[2]]);
     }
 
@@ -588,16 +584,16 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = SeedCustomers(nameof(Entity_beside_a_complex_leaf_in_member_and_EF_Property_spellings));
 
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => new { c, c.Address.City }).ToList()
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => new { c, c.Address.City }).ToList()
                 .Select(x => Fmt(x.c) + "#" + x.City)),
             [AllCustomers[0] + "#Paris", AllCustomers[1] + "#London", AllCustomers[2] + "#Rome"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name)
+            () => Customers(collection, q => q.OrderBy(c => c.Name)
                 .Select(c => new { c, City = EF.Property<string>(EF.Property<MAddress>(c, "Address"), "City") }).ToList()
                 .Select(x => Fmt(x.c) + "#" + x.City)),
             [AllCustomers[0] + "#Paris", AllCustomers[1] + "#London", AllCustomers[2] + "#Rome"]);
         NativeModeAssert.NativeAndExpected(
-            m => Customers(collection, m, q => q.OrderBy(c => c.Name).Select(c => new { c, c.Address }).ToList()
+            () => Customers(collection, q => q.OrderBy(c => c.Name).Select(c => new { c, c.Address }).ToList()
                 .Select(x => x.c.Name + "#" + Fmt(x.Address))),
             ["Ann#Main|Paris|1.5,10|2|7|Gold", "Bob#High|London|0.5,20|5|-|Bronze", "Cid#Low|Rome|2.5,30|1|-|Silver"]);
     }
@@ -641,14 +637,14 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         // A client method beside the entity: the pipeline returns whole documents, and the mixed shaper reads the complex leaf and the
         // entity's complex values off them by element name.
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(c => new { c, T = Tag(c.Address.City) }).ToList().Select(x => x.T + "|" + Fmt(x.c)), Configure),
+            () => Run(collection, q => q.Select(c => new { c, T = Tag(c.Address.City) }).ToList().Select(x => x.T + "|" + Fmt(x.c)), Configure),
             ["<Paris>|Ann|Main|Paris|1,2|2|-|Bronze|pin:5,6"]);
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(c => c.Address).ToList().Select(Fmt), Configure),
+            () => Run(collection, q => q.Select(c => c.Address).ToList().Select(Fmt), Configure),
             ["Main|Paris|1,2|2|-|Bronze"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(c => new { c.Name, c.Address.Location }).ToList().Select(x => Fmt(x.Location)), Configure),
+            () => Run(collection, q => q.Select(c => new { c.Name, c.Address.Location }).ToList().Select(x => Fmt(x.Location)), Configure),
             ["1,2"]);
     }
 
@@ -685,22 +681,22 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     private void AssertEveryReadThrows<TException>(TestCollection<MCustomer> collection, string message, bool includeAddressProjection = true)
         where TException : Exception
     {
-        var reads = new List<(string, Func<MongoQueryProvider, object>)>
+        var reads = new List<(string, Func<object>)>
         {
-            ("ToList", m => Customers(collection, m, q => q.ToList().Select(Fmt))),
-            ("First", m => Customers(collection, m, q => new[] { Fmt(q.First()) })),
-            ("Tracked", m => Customers(collection, m, q => q.ToList().Select(Fmt), QueryTrackingBehavior.TrackAll)),
-            ("Root leaf", m => Customers(collection, m, q => q.Select(c => new { c, c.Rank }).ToList().Select(x => Fmt(x.c))))
+            ("ToList", () => Customers(collection, q => q.ToList().Select(Fmt))),
+            ("First", () => Customers(collection, q => new[] { Fmt(q.First()) })),
+            ("Tracked", () => Customers(collection, q => q.ToList().Select(Fmt), QueryTrackingBehavior.TrackAll)),
+            ("Root leaf", () => Customers(collection, q => q.Select(c => new { c, c.Rank }).ToList().Select(x => Fmt(x.c))))
         };
         if (includeAddressProjection)
         {
-            reads.Add(("Address", m => Customers(collection, m, q => q.Select(c => c.Address).ToList().Select(Fmt))));
-            reads.Add(("Anon Address", m => Customers(collection, m, q => q.Select(c => new { c.Name, c.Address }).ToList().Select(x => Fmt(x.Address)))));
+            reads.Add(("Address", () => Customers(collection, q => q.Select(c => c.Address).ToList().Select(Fmt))));
+            reads.Add(("Anon Address", () => Customers(collection, q => q.Select(c => new { c.Name, c.Address }).ToList().Select(x => Fmt(x.Address)))));
         }
 
         foreach (var (name, read) in reads)
         {
-            var ex = Assert.ThrowsAny<Exception>(() => read(MongoQueryProvider.NativeOnly));
+            var ex = Assert.ThrowsAny<Exception>(() => read());
             Assert.True(ex is TException, $"{name}: expected {typeof(TException).Name}, got {ex.GetType().Name}: {ex.Message}");
             Assert.True(ex.Message.Contains(message), $"{name}: '{ex.Message}' does not contain '{message}'");
         }
@@ -732,7 +728,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         var collection = SeedOne(nameof(Required_struct_complex_property_missing_or_null_throws_instead_of_reading_a_default_struct) + "p",
             Customer(GoodAddress(), null));
-        var ex = Assert.Throws<InvalidOperationException>(() => Customers(collection, MongoQueryProvider.NativeOnly, q => q.Select(c => c.Pin).ToList().Select(Fmt)));
+        var ex = Assert.Throws<InvalidOperationException>(() => Customers(collection, q => q.Select(c => c.Pin).ToList().Select(Fmt)));
         Assert.Contains("Document element 'Pin' is missing for required complex property 'MCustomer.Pin'", ex.Message);
     }
 
@@ -827,10 +823,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         }
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.ToList().Select(c => Fmt(c.Billing) + "/" + Fmt(c.Shipping)), Configure),
+            () => Run(collection, q => q.ToList().Select(c => Fmt(c.Billing) + "/" + Fmt(c.Shipping)), Configure),
             ["s|BillCity2|1,2|1|-|Bronze/s|ShipCity|7,8|1|-|Bronze"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(c => new { c.Billing, c.Shipping.Location }).ToList()
+            () => Run(collection, q => q.Select(c => new { c.Billing, c.Shipping.Location }).ToList()
                 .Select(x => Fmt(x.Billing) + "/" + Fmt(x.Location)), Configure),
             ["s|BillCity2|1,2|1|-|Bronze/7,8"]);
     }
@@ -855,10 +851,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         static void Conventions(ModelConfigurationBuilder cb) => cb.Conventions.Add(_ => new CamelCaseElementNameConvention());
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.ToList().Select(Fmt), ConfigureCustomer, conventions: Conventions),
+            () => Run(collection, q => q.ToList().Select(Fmt), ConfigureCustomer, conventions: Conventions),
             ["Ann|s|Paris|1,2|3|9|Gold|pin:5,6"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(c => c.Address).ToList().Select(Fmt), ConfigureCustomer, conventions: Conventions),
+            () => Run(collection, q => q.Select(c => c.Address).ToList().Select(Fmt), ConfigureCustomer, conventions: Conventions),
             ["s|Paris|1,2|3|9|Gold"]);
     }
 
@@ -896,7 +892,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         var tag = Guid.NewGuid();
         var seen = new DateTime(2024, 5, 6, 7, 8, 9, DateTimeKind.Local);
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
+        using (var db = Context(collection, Configure))
         {
             db.Entities.Add(new TypedHolder
             {
@@ -914,9 +910,9 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         var expected = $"42|7|Silver|{tag}|{seen:O}|Local|12.34|-";
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.ToList().Select(h => FmtLeaves(h.Leaves)), Configure), [expected]);
+            () => Run(collection, q => q.ToList().Select(h => FmtLeaves(h.Leaves)), Configure), [expected]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(h => h.Leaves).ToList().Select(FmtLeaves), Configure), [expected]);
+            () => Run(collection, q => q.Select(h => h.Leaves).ToList().Select(FmtLeaves), Configure), [expected]);
 
         static string FmtLeaves(TypedLeaves l)
             => $"{l.Converted}|{l.Represented}|{l.Tier}|{l.Tag}|{l.Seen:O}|{l.Seen.Kind}|{l.Price}|{l.Note ?? "-"}";
@@ -948,10 +944,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         static void Configure(ModelBuilder mb) => mb.Entity<CtorHolder>().ComplexProperty(h => h.Address);
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.ToList().Select(h => $"{h.Address.City}|{h.Address.Floor}|{h.Address.Note}"), Configure),
+            () => Run(collection, q => q.ToList().Select(h => $"{h.Address.City}|{h.Address.Floor}|{h.Address.Note}"), Configure),
             ["Oslo|4|n"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(h => h.Address).ToList().Select(a => $"{a.City}|{a.Floor}|{a.Note}"), Configure),
+            () => Run(collection, q => q.Select(h => h.Address).ToList().Select(a => $"{a.City}|{a.Floor}|{a.Note}"), Configure),
             ["Oslo|4|n"]);
     }
 
@@ -1004,7 +1000,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             mb.Entity<OwnerWithBoth>().ComplexProperty(o => o.Address, a => a.ComplexProperty(x => x.Location));
         }
 
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
+        using (var db = Context(collection, Configure))
         {
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(OwnerWithBoth))!));
         }
@@ -1012,13 +1008,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
             NativeModeAssert.NativeAndExpected(
-                m => Run(collection, m, q => q.OrderBy(o => o.Name).ToList()
+                () => Run(collection, q => q.OrderBy(o => o.Name).ToList()
                     .Select(o => $"{o.Name}|{o.Home.City}|{o.Home.Spot.Label}:{o.Home.Spot.Row}|{Fmt(o.Address)}"), Configure, tracking),
                 ["Ann|Paris|A1:1|s|c|1,2|1|-|Bronze", "Bob|Rome|B2:2|s|c|1,2|1|-|Bronze"]);
         }
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(o => o.Name).Select(o => new { o.Name, o.Home }).ToList()
+            () => Run(collection, q => q.OrderBy(o => o.Name).Select(o => new { o.Name, o.Home }).ToList()
                 .Select(x => $"{x.Name}|{x.Home.Spot.Label}"), Configure),
             ["Ann|A1", "Bob|B2"]);
     }
@@ -1045,9 +1041,9 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         }
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(o => o.Home.Spot).ToList().Select(x => $"{x.Label}:{x.Row}"), Configure), ["A1:1"]);
+            () => Run(collection, q => q.Select(o => o.Home.Spot).ToList().Select(x => $"{x.Label}:{x.Row}"), Configure), ["A1:1"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(o => new { o.Name, o.Home.Spot }).ToList().Select(x => $"{x.Name}|{x.Spot.Label}"), Configure),
+            () => Run(collection, q => q.Select(o => new { o.Name, o.Home.Spot }).ToList().Select(x => $"{x.Name}|{x.Spot.Label}"), Configure),
             ["Ann|A1"]);
     }
 
@@ -1088,7 +1084,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         static BsonDocument Spot(int row, string label) => new() { { "Row", row }, { "Label", label } };
 
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, Configure))
+        using (var db = Context(collection, Configure))
         {
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(Order))!));
         }
@@ -1096,7 +1092,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
             NativeModeAssert.NativeAndExpected(
-                m => Run(collection, m, q => q.ToList().SelectMany(o => o.Lines).Select(l => $"{l.Sku}|{l.Origin.Label}|{l.Bin.Label}:{l.Bin.Row}"),
+                () => Run(collection, q => q.ToList().SelectMany(o => o.Lines).Select(l => $"{l.Sku}|{l.Origin.Label}|{l.Bin.Label}:{l.Bin.Row}"),
                     Configure, tracking),
                 ["a|o1|x:1", "b|o2|y:2"]);
         }
@@ -1114,7 +1110,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
                 }
             }
         });
-        var ex = Assert.Throws<InvalidOperationException>(() => Run(broken, MongoQueryProvider.NativeOnly, q => q.ToList().Select(o => o.Name), Configure));
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(broken, q => q.ToList().Select(o => o.Name), Configure));
         Assert.Contains("Document element 'Origin' is missing for required complex property", ex.Message);
     }
 
@@ -1155,19 +1151,19 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         static string FmtPerson(Person p) => p is Employee e ? $"E:{p.Name}|{p.Address.City}|{Fmt(e.Desk)}" : $"P:{p.Name}|{p.Address.City}";
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(p => p.Name).ToList().Select(FmtPerson), Configure, QueryTrackingBehavior.TrackAll),
+            () => Run(collection, q => q.OrderBy(p => p.Name).ToList().Select(FmtPerson), Configure, QueryTrackingBehavior.TrackAll),
             ["P:Ann|c", "E:Bob|c|9,8"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OfType<Employee>().ToList().Select(FmtPerson), Configure),
+            () => Run(collection, q => q.OfType<Employee>().ToList().Select(FmtPerson), Configure),
             ["E:Bob|c|9,8"]);
         // Members only the derived type declares, after OfType.
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OfType<Employee>().Select(e => e.Level), Configure), [4]);
+            () => Run(collection, q => q.OfType<Employee>().Select(e => e.Level), Configure), [4]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OfType<Employee>().Select(e => e.Desk).ToList().Select(Fmt), Configure), ["9,8"]);
+            () => Run(collection, q => q.OfType<Employee>().Select(e => e.Desk).ToList().Select(Fmt), Configure), ["9,8"]);
         // A complex value declared on the base type projects natively over the hierarchy.
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(p => p.Name).Select(p => p.Address.City), Configure), ["c", "c"]);
+            () => Run(collection, q => q.OrderBy(p => p.Name).Select(p => p.Address.City), Configure), ["c", "c"]);
     }
 
     public class Shop
@@ -1221,26 +1217,25 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "ShopId", shopId }, { "Where", Geo(2, 2) } }
         ]);
 
-        ShopContext Create(MongoQueryProvider mode)
+        ShopContext Create()
         {
             var builder = new DbContextOptionsBuilder<ShopContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
             return new ShopContext(builder.Options, shops, sales);
         }
 
-        NativeModeAssert.NativeAndExpected(m =>
+        NativeModeAssert.NativeAndExpected(() =>
         {
-            using var db = Create(m);
+            using var db = Create();
             return db.Sales.Include(s => s.Shop).OrderBy(s => s.Where.Lat).ToList()
                 .Select(s => $"{Fmt(s.Where)}|{s.Shop!.Name}|{s.Shop.Address.City}|{Fmt(s.Shop.Address.Location)}").ToList();
         }, ["1,1|S1|c|1,2", "2,2|S1|c|1,2"]);
 
-        NativeModeAssert.NativeAndExpected(m =>
+        NativeModeAssert.NativeAndExpected(() =>
         {
-            using var db = Create(m);
+            using var db = Create();
             return db.Shops.Include(s => s.Sales).ToList()
                 .Select(s => $"{s.Name}|{s.Address.City}|{string.Join(",", s.Sales.Select(x => x.Where.Lat).Order())}").ToList();
         }, ["S1|c|1,2"]);
@@ -1254,7 +1249,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var name = nameof(Query_loaded_entity_leaf_change_is_detected_and_saved_as_a_whole_subdocument);
         using var capture = new CommandCapture(database);
         var collection = capture.Collection(SeedCustomers(name));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCustomer);
+        using var db = Context(collection, ConfigureCustomer);
 
         var bob = db.Entities.Single(c => c.Name == "Bob");
         Assert.Equal(EntityState.Unchanged, db.Entry(bob).State);
@@ -1297,7 +1292,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void Query_loaded_entity_with_complex_values_can_be_deleted()
     {
         var collection = SeedCustomers(nameof(Query_loaded_entity_with_complex_values_can_be_deleted));
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCustomer))
+        using (var db = Context(collection, ConfigureCustomer))
         {
             db.Entities.Remove(db.Entities.Single(c => c.Name == "Ann"));
             Assert.Equal(1, db.SaveChanges());
@@ -1352,15 +1347,15 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
             NativeModeAssert.NativeAndExpected(
-                m => Run(collection, m, q => q.OrderBy(h => h.Name).ToList().Select(FmtHolder), ConfigureOptional, tracking), [.. expected]);
+                () => Run(collection, q => q.OrderBy(h => h.Name).ToList().Select(FmtHolder), ConfigureOptional, tracking), [.. expected]);
         }
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(h => h.Name).Select(h => h.Bits).ToList()
+            () => Run(collection, q => q.OrderBy(h => h.Name).Select(h => h.Bits).ToList()
                 .Select(b => b == null ? "<null>" : $"{b.Note ?? "-"}:{b.Count?.ToString() ?? "-"}"), ConfigureOptional),
             ["<null>", "<null>", "-:-", "n:3"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(h => h.Name).Select(h => new { h.Name, h.Address }).ToList()
+            () => Run(collection, q => q.OrderBy(h => h.Name).Select(h => new { h.Name, h.Address }).ToList()
                 .Select(x => x.Name + "|" + Fmt(x.Address)), ConfigureOptional),
             ["a-missing|<null>", "b-null|<null>", "c-empty|<null>", "d-value|s|c|1,2|1|-|Bronze"]);
     }
@@ -1389,14 +1384,14 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
 
         static string FmtBits(Bits? b) => b == null ? "<null>" : b.Note ?? "-";
 
-        Func<MongoQueryProvider, List<string>> run = shape switch
+        Func<List<string>> run = shape switch
         {
-            "optional_distinct" => m => Run(optional, m, q => q.Select(h => h.Bits).Distinct().ToList().Select(FmtBits), ConfigureOptional),
-            "optional_union" => m => Run(optional, m, q => q.Select(h => h.Address).Union(q.Select(h => h.Address)).ToList().Select(Fmt), ConfigureOptional),
-            "optional_concat" => m => Run(optional, m, q => q.Select(h => h.Bits).Concat(q.Select(h => h.Bits)).ToList().Select(FmtBits), ConfigureOptional),
-            "collection_concat" => m => Run(carts, m, q => q.Select(c => c.Lines).Concat(q.Select(c => c.Lines)).ToList().Select(FmtLines), ConfigureCart),
-            "collection_distinct" => m => Run(carts, m, q => q.Select(c => c.Lines).Distinct().ToList().Select(FmtLines), ConfigureCart),
-            "collection_union" => m => Run(carts, m, q => q.Select(c => new { c.Name, c.Lines }).Union(q.Select(c => new { c.Name, c.Lines })).ToList().Select(x => FmtLines(x.Lines)), ConfigureCart),
+            "optional_distinct" => () => Run(optional, q => q.Select(h => h.Bits).Distinct().ToList().Select(FmtBits), ConfigureOptional),
+            "optional_union" => () => Run(optional, q => q.Select(h => h.Address).Union(q.Select(h => h.Address)).ToList().Select(Fmt), ConfigureOptional),
+            "optional_concat" => () => Run(optional, q => q.Select(h => h.Bits).Concat(q.Select(h => h.Bits)).ToList().Select(FmtBits), ConfigureOptional),
+            "collection_concat" => () => Run(carts, q => q.Select(c => c.Lines).Concat(q.Select(c => c.Lines)).ToList().Select(FmtLines), ConfigureCart),
+            "collection_distinct" => () => Run(carts, q => q.Select(c => c.Lines).Distinct().ToList().Select(FmtLines), ConfigureCart),
+            "collection_union" => () => Run(carts, q => q.Select(c => new { c.Name, c.Lines }).Union(q.Select(c => new { c.Name, c.Lines })).ToList().Select(x => FmtLines(x.Lines)), ConfigureCart),
             _ => throw new ArgumentOutOfRangeException(nameof(shape))
         };
         var op = shape.EndsWith("distinct") ? "Distinct" : shape.EndsWith("union") ? "Union" : "Concat";
@@ -1442,13 +1437,13 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "b" }, { "Lines", new BsonArray { new BsonDocument { { "Sku", "s2" }, { "Qty", 2 } } } }, { "Watch", new BsonArray() } }
         ]);
 
-        Func<MongoQueryProvider, List<string>> run = construction switch
+        Func<List<string>> run = construction switch
         {
-            "optional_record" => m => Run(optional, m, q => ApplyOperator(q.Select(h => new OptionalPair(h.Name, h.Bits)), q.Select(h => new OptionalPair(h.Name, h.Bits)), op), ConfigureOptional),
-            "optional_anon" => m => Run(optional, m, q => ApplyOperator(q.Select(h => new { h.Name, h.Bits }), q.Select(h => new { h.Name, h.Bits }), op), ConfigureOptional),
-            "collection_memberinit" => m => Run(carts, m, q => ApplyOperator(q.Select(c => new CartDto { Name = c.Name, Lines = c.Lines }),
+            "optional_record" => () => Run(optional, q => ApplyOperator(q.Select(h => new OptionalPair(h.Name, h.Bits)), q.Select(h => new OptionalPair(h.Name, h.Bits)), op), ConfigureOptional),
+            "optional_anon" => () => Run(optional, q => ApplyOperator(q.Select(h => new { h.Name, h.Bits }), q.Select(h => new { h.Name, h.Bits }), op), ConfigureOptional),
+            "collection_memberinit" => () => Run(carts, q => ApplyOperator(q.Select(c => new CartDto { Name = c.Name, Lines = c.Lines }),
                 q.Select(c => new CartDto { Name = c.Name, Lines = c.Lines }), op), ConfigureCart),
-            _ => m => Run(carts, m, q => ApplyOperator(q.Select(c => new { c.Name, c.Lines }), q.Select(c => new { c.Name, c.Lines }), op), ConfigureCart)
+            _ => () => Run(carts, q => ApplyOperator(q.Select(c => new { c.Name, c.Lines }), q.Select(c => new { c.Name, c.Lines }), op), ConfigureCart)
         };
 
         // optional_record: a positional ctor with a complex argument declines natively (IsScalarPositionalConstruction), so
@@ -1463,7 +1458,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var collection = database.NewCollection<OptionalHolder>(Unique(nameof(Optional_complex_property_present_but_missing_required_leaves_throws)));
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "x" }, { "Address", new BsonDocument() } });
 
-        var ex = Assert.Throws<InvalidOperationException>(() => Run(collection, MongoQueryProvider.NativeOnly, q => q.ToList().Select(h => h.Name), ConfigureOptional));
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(collection, q => q.ToList().Select(h => h.Name), ConfigureOptional));
         Assert.Contains("Document element is missing for required non-nullable property", ex.Message);
     }
 
@@ -1476,7 +1471,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         Raw(collection).InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "x" } });
 
         var ex = Assert.Throws<InvalidOperationException>(
-            () => Run(collection, MongoQueryProvider.NativeOnly, q => q.Select(h => h.Address!.Location).ToList().Select(Fmt), ConfigureOptional));
+            () => Run(collection, q => q.Select(h => h.Address!.Location).ToList().Select(Fmt), ConfigureOptional));
         Assert.Contains("Document element 'Location' is missing for required complex property", ex.Message);
     }
 
@@ -1522,10 +1517,10 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         ]);
 
         Assert.Equal(["<null>", "<null>", "i"],
-            Run(collection, MongoQueryProvider.NativeOnly, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Inner).ToList()
+            Run(collection, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Inner).ToList()
                 .Select(i => i == null ? "<null>" : i.Label), ConfigureOptParent));
         Assert.Equal(["<null>", "<null>", "a"],
-            Run(collection, MongoQueryProvider.NativeOnly, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Items).ToList()
+            Run(collection, q => q.OrderBy(p => p.Name).Select(p => p.Outer!.Items).ToList()
                 .Select(l => l == null ? "<null>" : string.Join(",", l.Select(x => x.Label))), ConfigureOptParent));
     }
 #endif
@@ -1605,14 +1600,14 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
             NativeModeAssert.NativeAndExpected(
-                m => Run(collection, m, q => q.OrderBy(c => c.Name).ToList().Select(FmtCart), ConfigureCart, tracking), [.. expected]);
+                () => Run(collection, q => q.OrderBy(c => c.Name).ToList().Select(FmtCart), ConfigureCart, tracking), [.. expected]);
         }
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(c => c.Name).Select(c => c.Lines).ToList().Select(FmtLines), ConfigureCart),
+            () => Run(collection, q => q.OrderBy(c => c.Name).Select(c => c.Lines).ToList().Select(FmtLines), ConfigureCart),
             ["[s1x2(n1,n2);s2x1()]", "[]", "[]", "[s3x3()]"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, c.Tags }).ToList()
+            () => Run(collection, q => q.OrderBy(c => c.Name).Select(c => new { c.Name, c.Tags }).ToList()
                 .Select(x => x.Name + ":" + (x.Tags == null ? "<null>" : x.Tags.Count.ToString())), ConfigureCart),
             ["a:2", "b:<null>", "c:<null>", "d:<null>"]);
     }
@@ -1636,7 +1631,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             { "Watch", new BsonArray() }
         });
 
-        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureCart);
+        using var db = Context(collection, ConfigureCart);
         var cart = db.Entities.Single();
         cart.Lines[1].Qty = 20;
         db.ChangeTracker.DetectChanges();
@@ -1685,14 +1680,14 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             => mb.Entity<ShadowHolder>().ComplexProperty(e => e.Details, d => d.Property<string>("Hidden"));
 
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.ToList().Select(h => h.Details.Value), Configure), ["v"]);
+            () => Run(collection, q => q.ToList().Select(h => h.Details.Value), Configure), ["v"]);
         NativeModeAssert.NativeAndExpected(
-            m => Run(collection, m, q => q.Select(h => h.Details).ToList().Select(d => d.Value), Configure), ["v"]);
+            () => Run(collection, q => q.Select(h => h.Details).ToList().Select(d => d.Value), Configure), ["v"]);
 
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTrackingWithIdentityResolution })
         {
             var ex = Assert.ThrowsAny<SystemException>(
-                () => Run(collection, MongoQueryProvider.NativeOnly, q => q.ToList().Select(h => h.Details.Value), Configure, tracking));
+                () => Run(collection, q => q.ToList().Select(h => h.Details.Value), Configure, tracking));
             Assert.True(ex is IndexOutOfRangeException or ArgumentOutOfRangeException, ex.ToString());
         }
     }

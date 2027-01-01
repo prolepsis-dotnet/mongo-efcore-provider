@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -69,20 +68,20 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private BlogContext Context(MongoQueryProvider mode, string suffix)
+    private BlogContext Context(string suffix)
         => new(
             new DbContextOptionsBuilder<BlogContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
             suffix);
 
     // Categories 1-3; twelve articles with ragged ratings (several null) so a nullable key has a null group.
-    private BlogContext Seed(MongoQueryProvider mode)
+    private BlogContext Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.NativeOnly, suffix))
+        using (var seed = Context(suffix))
         {
             seed.Categories.AddRange(
                 new Category { Id = 1, Name = "news" }, new Category { Id = 2, Name = "tech" }, new Category { Id = 3, Name = "misc" });
@@ -103,7 +102,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        return Context(mode, suffix);
+        return Context(suffix);
     }
 
     private static Type CursorRowType<T>(IQueryable<T> query)
@@ -134,7 +133,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     private List<string> NativeRows<T>(
         Func<BlogContext, IQueryable<T>> query, Func<T, string> format, bool streams = true)
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly);
+        using var db = Seed();
         var q = query(db);
         var rowType = CursorRowType(q);
         var rows = q.AsEnumerable().Select(format).ToList();
@@ -235,7 +234,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Empty_grouping_yields_no_rows_and_a_scalar_count_of_groups_still_works()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly);
+        using var db = Seed();
 
         Assert.Empty(db.Articles.AsNoTracking().Where(a => a.Views > 1000).GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).ToList());
         Assert.Equal(3, db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Count());
@@ -244,7 +243,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     [Fact]
     public async Task Async_read_of_a_streaming_grouping_matches_and_first_works()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly);
+        using var db = Seed();
 
         var grouped = db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key);
         Assert.Equal(["1:4", "2:4", "3:4"], (await grouped.ToListAsync()).Select(r => $"{r.Key}:{r.N}"));
@@ -256,14 +255,14 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     public void Malformed_accumulator_input_fails_only_its_own_group_row_when_it_is_reached()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.NativeOnly, suffix))
+        using (var seed = Context(suffix))
         {
             seed.Articles.AddRange(
                 new Article { Id = 1, Views = 1, CategoryId = 1 }, new Article { Id = 2, Views = 2, CategoryId = 2 }, new Article { Id = 3, Views = 3, CategoryId = 3 });
             seed.SaveChanges();
         }
 
-        using var db = Context(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Context(suffix);
         var articles = db.Database.GetService<MongoDB.EntityFrameworkCore.Storage.IMongoClientWrapper>().GetCollection<BsonDocument>("Articles" + suffix);
         articles.UpdateOne(new BsonDocument("_id", 3), new BsonDocument("$set", new BsonDocument("CategoryId", "not an int")));
 

@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -33,8 +32,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// operator and navigation (<c>DefaultIfEmpty</c>, <c>Concat</c>), in every mode.
 /// </summary>
 /// <remarks>
-/// The failure fires during projection binding, before the gate reads <see cref="MongoQueryProvider"/>, so
-/// <c>NativeOnly</c> gets the same <see cref="InvalidOperationException"/>, not
+/// The failure fires during projection binding, so it is an
+/// <see cref="InvalidOperationException"/>, not
 /// <see cref="NativeTranslationNotSupportedException"/>. <c>Concat</c> already failed cleanly and is the control.
 /// </remarks>
 public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture database)
@@ -55,14 +54,13 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
     private static readonly Action<ModelBuilder> BlogModel = mb => mb.Entity<Blog>().OwnsMany(b => b.Posts);
 
-    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -104,7 +102,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         string operatorName,
         Func<IQueryable<Blog>, IQueryable<object>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
 
@@ -121,7 +119,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         string[] expected,
         bool ordered = true)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(
             expected,
             query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
@@ -180,7 +178,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     public void Interposed_DefaultIfEmpty_is_served_natively()
     {
         var collection = Seed(nameof(Interposed_DefaultIfEmpty_is_served_natively));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // An empty collection has one item, null.
         var headings = db.Entities.AsNoTracking().Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).ToList();
@@ -207,7 +205,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // fix would pass this while the shapes above silently returned wrong data. Native as a bare body (#122).
         var collection = Seed(nameof(Owned_collection_Select_with_no_interposed_operator_still_works));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var rows = db.Entities.AsNoTracking()
             .OrderBy(b => b.Title)

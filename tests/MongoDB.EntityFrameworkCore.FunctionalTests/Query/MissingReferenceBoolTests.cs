@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -169,7 +168,7 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     [Theory, MemberData(nameof(Cases))]
     public void Matches_the_query_over_objects(string shape)
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         var (query, expected) = Shapes[shape];
         Assert.Equal(expected(Objects()), query(db).ToList());
     }
@@ -177,7 +176,7 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     [Fact]
     public void A_condition_that_is_null_throws_when_read_as_a_bool()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Throws(() => db.Orders.Select(o => !o.Customer!.Active || o.Total > 3).ToList());
         Throws(() => db.Orders.Select(o => new { V = !o.Customer!.Active || o.Total > 3 }).ToList());
         Throws(() => db.Orders.Select(o => new { o.Id, W = new { V = !(o.Customer!.Active && o.Total > 3) } }).ToList());
@@ -211,19 +210,19 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
     private static readonly Lock SeedLock = new();
     private static readonly HashSet<string> Seeded = [];
 
-    private Db Setup(MongoQueryProvider mode)
+    private Db Setup()
     {
         lock (SeedLock)
         {
             if (Seeded.Add(database.MongoDatabase.DatabaseNamespace.DatabaseName))
             {
-                using var seed = new Db(database, MongoQueryProvider.NativeOnly);
+                using var seed = new Db(database);
                 seed.AddRange(Objects());
                 seed.SaveChanges();
             }
         }
 
-        return new Db(database, mode);
+        return new Db(database);
     }
 
     private static List<Order> Objects()
@@ -299,14 +298,14 @@ public class MissingReferenceBoolTests(TemporaryDatabaseFixture database) : ICla
         public List<Item> Items { get; set; } = [];
     }
 
-    public class Db(TemporaryDatabaseFixture fixture, MongoQueryProvider mode) : DbContext
+    public class Db(TemporaryDatabaseFixture fixture) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
 
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
-                .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)

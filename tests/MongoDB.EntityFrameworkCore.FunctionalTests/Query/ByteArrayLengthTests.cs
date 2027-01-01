@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -96,7 +95,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void The_length_of_null_is_null()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         int? none = null;
         // Document 2 has null, and 4 doesn't have the field. LINQ to objects throws.
         Assert.Equal([1], db.Items.Where(x => x.Optional!.Length < 3).Select(x => x.Id).ToList());
@@ -130,7 +129,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void The_length_of_a_binary_vector_is_only_read_on_the_client()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Vector.Length).ToList());
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => new { x.Id, V = x.Vector.Count() }).ToList().Select(r => r.V).ToList());
         Refused(() => db.Items.Where(x => x.Vector.Length == 2).ToList());
@@ -144,7 +143,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     public void Bulk_operations()
     {
         const int First = 100;
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "bulkByteItems");
+        using var db = CreateContext("bulkByteItems");
         foreach (var item in Data())
         {
             item.Id += First;
@@ -170,7 +169,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact]
     public void The_length_of_a_value_that_is_stored_as_text_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length == 2).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length > 0).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Count() == 2).ToList()));
@@ -189,7 +188,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     private void Run(Action<Action<string, Func<IQueryable<Item>, IQueryable<object>>>> checks)
     {
         var failures = new List<string>();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         checks((name, query) =>
         {
             var expected = Text(query(Data().AsQueryable()));
@@ -215,14 +214,13 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
             => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
     }
 
-    private Db CreateContext(MongoQueryProvider mode, string collection = "byteItems")
+    private Db CreateContext(string collection = "byteItems")
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             // The model depends on the name of the collection.
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options, collection);
         lock (SeedLock)

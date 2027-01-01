@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -65,20 +64,19 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
         return collection;
     }
 
-    private FilterContext Context(string collection, MongoQueryProvider mode)
+    private FilterContext Context(string collection)
     {
         var builder = new DbContextOptionsBuilder<FilterContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return new FilterContext(builder.Options, collection);
     }
 
     [Fact]
     public void Unset_list_is_harmless_when_its_branch_is_not_taken()
     {
-        using var db = Context(Seed(nameof(Unset_list_is_harmless_when_its_branch_is_not_taken)), MongoQueryProvider.NativeOnly);
+        using var db = Context(Seed(nameof(Unset_list_is_harmless_when_its_branch_is_not_taken)));
         db.Foo = 0;
         db.Bar = 2;
         db.Baz = null;
@@ -89,7 +87,7 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void List_is_used_when_its_branch_is_taken()
     {
-        using var db = Context(Seed(nameof(List_is_used_when_its_branch_is_taken)), MongoQueryProvider.NativeOnly);
+        using var db = Context(Seed(nameof(List_is_used_when_its_branch_is_taken)));
         db.Foo = 1;
         db.Bar = 2;
         db.Baz = [1, 3];
@@ -100,7 +98,7 @@ public class QueryFilterContextMemberTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void Unset_list_matches_nothing_when_its_branch_is_taken()
     {
-        using var db = Context(Seed(nameof(Unset_list_matches_nothing_when_its_branch_is_taken)), MongoQueryProvider.NativeOnly);
+        using var db = Context(Seed(nameof(Unset_list_matches_nothing_when_its_branch_is_taken)));
         db.Foo = 1;
         db.Baz = null;
 

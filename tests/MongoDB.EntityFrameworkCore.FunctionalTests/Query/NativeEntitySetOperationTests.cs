@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Context = MongoDB.EntityFrameworkCore.FunctionalTests.Query.NativeSetOperationOperandTests.Context;
 using Order = MongoDB.EntityFrameworkCore.FunctionalTests.Query.NativeSetOperationOperandTests.Order;
@@ -297,14 +296,14 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     [Fact]
     public void OfType_after_a_join()
     {
-        var animals = fixture.NewCollection(values: [MongoQueryProvider.NativeOnly]);
+        var animals = fixture.NewCollection();
         animals.Insert(
             new BsonDocument { { "_id", 1 }, { "_t", "Cat" }, { "KennelId", 1 }, { "Lives", 9 } },
             new BsonDocument { { "_id", 2 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wuff" } },
             new BsonDocument { { "_id", 3 }, { "_t", "Dog" }, { "KennelId", 1 }, { "Bark", "wau" } });
         var kennels = fixture.NewCollection("Kennels" + nameof(OfType_after_a_join));
         kennels.Insert(new BsonDocument { { "_id", 1 }, { "Name", "North" } });
-        using var db = new AnimalContext(fixture, animals.Name, kennels.Name, MongoQueryProvider.NativeOnly);
+        using var db = new AnimalContext(fixture, animals.Name, kennels.Name);
 
         var page = db.Animals.Join(db.Set<Kennel>(), a => a.KennelId, k => k.Id, (a, k) => a).OrderBy(a => a.Id).Take(2);
 
@@ -339,7 +338,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     [Fact]
     public void A_reference_as_an_operand_is_refused()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         // The driver's rows would be read as nulls.
         AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Concat(db.Owners).ToList());
@@ -448,7 +447,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     [Fact]
     public void DriverLinq_reads_references_and_collections_of_combined_entities()
     {
-        using var db = CreateContext(MongoQueryProvider.DriverLinq);
+        using var db = CreateContext();
         var orders = db.Orders.Where(o => o.Id > 2).Concat(db.Orders.Where(o => o.Id < 3));
 
         Assert.Equal(3, orders.Count(o => o.Owner!.Name == "Alice"));
@@ -465,7 +464,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     [Fact]
     public void An_untranslated_operator_over_operands_with_joins_names_the_joins()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         var message = AssertNotTranslated(
             () => db.Orders.Where(o => o.Owner!.Name == "Alice").Concat(db.Orders.Where(o => o.Id == 3))
@@ -485,9 +484,9 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
             => (Name, Number).CompareTo((other!.Name, other.Number));
     }
 
-    private Context CreateContext(MongoQueryProvider mode)
+    private Context CreateContext()
         => new(new DbContextOptionsBuilder()
-            .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options);
 
@@ -605,11 +604,10 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         public int Lives { get; set; }
     }
 
-    private class AnimalContext(NativeSetOperationOperandTests.Fixture fixture, string animals, string kennels,
-        MongoQueryProvider mode = MongoQueryProvider.NativeOnly) : DbContext(
+    private class AnimalContext(NativeSetOperationOperandTests.Fixture fixture, string animals, string kennels) : DbContext(
         new DbContextOptionsBuilder()
             .UseMongoDB(
-                fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

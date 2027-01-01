@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -123,9 +122,9 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
         var (owners, ords, lines) = CreateCollectionNames(nameof(Paging_after_both_joins_following_a_first_level_filter_goes_native));
         SeedData(owners, ords, lines);
 
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var ctx = new PagingDbContext(database, owners, ords, lines, mode);
+            using var ctx = new PagingDbContext(database, owners, ords, lines);
             return ctx.Owners.Join(ctx.Ords, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
                 .Join(ctx.Lines, e => e.r.Id, l => l.OrdId, (e, l) => new { e.o, e.r, l })
                 .Where(x => x.l.Sku == "A").OrderBy(x => x.o.Id).Take(2)
@@ -170,7 +169,7 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
     public void Paging_around_joins_matches_LINQ_to_Objects(string shape)
     {
         var (owners, ords, lines) = CreateCollectionNames(nameof(Paging_around_joins_matches_LINQ_to_Objects));
-        using (var seed = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.NativeOnly))
+        using (var seed = new PagingDbContext(database, owners, ords, lines))
         {
             seed.Owners.AddRange(Enumerable.Range(1, 5).Select(i => new Owner { Id = i, Name = "O" + i }));
             // Owner 1 has no orders, owner 2 has one, and so on. Orders 4 and 8 have no lines, and some lines have no order.
@@ -182,14 +181,14 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        using var all = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.NativeOnly);
+        using var all = new PagingDbContext(database, owners, ords, lines);
         all.Lines.Load();
         all.Ords.Load();
         all.Owners.Load();
         var expected = PagingAroundJoins(all.Owners.Local.AsQueryable(), all.Ords.Local.AsQueryable(), all.Lines.Local.AsQueryable(), shape);
         Assert.NotEmpty(expected);
 
-        using var db = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.NativeOnly);
+        using var db = new PagingDbContext(database, owners, ords, lines);
         Assert.Equal(expected, PagingAroundJoins(db.Owners, db.Ords, db.Lines, shape));
     }
 
@@ -279,16 +278,16 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
         var (owners, ords, lines) = CreateCollectionNames(testName);
         SeedData(owners, ords, lines);
 
-        return NativeModeAssert.NativeRows(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var ctx = new PagingDbContext(database, owners, ords, lines, mode);
+            using var ctx = new PagingDbContext(database, owners, ords, lines);
             return query(ctx);
         });
     }
 
     private void SeedData(string owners, string ords, string lines)
     {
-        using var seed = new PagingDbContext(database, owners, ords, lines, MongoQueryProvider.NativeOnly);
+        using var seed = new PagingDbContext(database, owners, ords, lines);
         seed.Owners.AddRange(new Owner { Id = 1, Name = "Ann" }, new Owner { Id = 2, Name = "Bob" });
         seed.Ords.AddRange(
             new Ord { Id = 10, OwnerId = 1, Total = 5 },
@@ -315,10 +314,9 @@ public class NativeChainedJoinPagingTests(TemporaryDatabaseFixture database)
         private readonly string _lines;
 
         public PagingDbContext(
-            TemporaryDatabaseFixture database, string owners, string ords, string lines, MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string owners, string ords, string lines)
             : base(new DbContextOptionsBuilder<PagingDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

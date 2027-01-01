@@ -22,7 +22,6 @@ using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -127,7 +126,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
 
         foreach (var tracking in new[] { false, true })
         {
-            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = data.CreateContext();
             db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
             var actual = Dump(Include(Apply(db.Trips, db.Bags), pathList).ToList(), pathList);
@@ -174,7 +173,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
 
         foreach (var tracking in new[] { false, true })
         {
-            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = data.CreateContext();
             db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
             var actual = Dump(Apply(source, Include(db.Nodes, pathList), db.Items).ToList(), pathList);
@@ -186,7 +185,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     [Fact]
     public void Comparing_one_of_two_joined_entities_is_refused()
     {
-        using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = data.CreateContext();
         foreach (var source in new[] { "coalesce", "conditional" })
         {
             var nodes = Apply(source, db.Nodes, db.Items);
@@ -211,12 +210,11 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     }
 
     // The sort is ahead of a join that gives several rows for a node: the last row is the last match of the last node.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Last_of_a_join_after_a_sort_and_Reverse_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void Last_of_a_join_after_a_sort_and_Reverse_is_refused()
     {
         var graph = Data.CreateGraph();
-        using var db = data.CreateContext(mode);
+        using var db = data.CreateContext();
         foreach (var descending in new[] { false, true })
         {
             var expected = Join(graph.Nodes.AsQueryable(), graph.Items.AsQueryable());
@@ -246,7 +244,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     public void Last_entity_of_a_join_after_a_sort()
     {
         var graph = Data.CreateGraph();
-        using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = data.CreateContext();
         Assert.Equal(
             graph.Nodes.OrderByDescending(n => n.Id).Join(graph.Items, n => n.Id, i => i.NodeId, (n, i) => new { n, i }).Select(x => x.i).Last().Id,
             db.Nodes.OrderByDescending(n => n.Id).Join(db.Items, n => n.Id, i => i.NodeId, (n, i) => new { n, i }).Select(x => x.i).Last().Id);
@@ -282,7 +280,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
         foreach (var paths in new string[][] { [], ["Items", "Tags"], ["Home.Shops", "Items", "Tags", "Marks"] })
         {
             var expected = Run(Apply(source, graph.Nodes.AsQueryable(), graph.Items.AsQueryable()), paths);
-            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = data.CreateContext();
             Assert.Equal(expected, Run(Include(Apply(source, db.Nodes, db.Items).AsNoTracking(), paths), paths));
         }
 
@@ -321,7 +319,7 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
 
         foreach (var tracking in new[] { false, true })
         {
-            using var db = data.CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = data.CreateContext();
             db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
 
             IReadOnlyList<Node> actual = isSpecial
@@ -690,13 +688,13 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
     {
         private bool _seeded;
 
-        public ShapeContext CreateContext(MongoQueryProvider mode)
+        public ShapeContext CreateContext()
         {
             lock (this)
             {
                 if (!_seeded)
                 {
-                    using var seed = Create(MongoQueryProvider.NativeOnly);
+                    using var seed = Create();
                     var graph = CreateGraph();
                     seed.AddRange(graph.Nodes);
                     seed.AddRange(graph.Items);
@@ -716,12 +714,12 @@ public class IncludeShapeTests(IncludeShapeTests.Data data) : IClassFixture<Incl
                 }
             }
 
-            return Create(mode);
+            return Create();
         }
 
-        private ShapeContext Create(MongoQueryProvider mode)
+        private ShapeContext Create()
             => new(new DbContextOptionsBuilder<ShapeContext>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
 

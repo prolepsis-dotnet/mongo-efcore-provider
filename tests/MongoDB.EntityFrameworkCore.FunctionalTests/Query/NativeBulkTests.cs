@@ -30,7 +30,7 @@ using Xunit;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// ExecuteUpdate/ExecuteDelete rendered by the provider's own translator (<see cref="MongoQueryProvider.NativeOnly"/>): the
+/// ExecuteUpdate/ExecuteDelete rendered by the provider's own translator: the
 /// filter, the self-referencing values and the phase-1 id query are BSON built from the native IR, with each execution's parameter values, and never from the driver's LINQ.
 /// </summary>
 public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -62,11 +62,10 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
         return (collection, collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName));
     }
 
-    private static SingleEntityDbContext<Item> Context(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> Context(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(collection, ConfigureModel, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static Dictionary<string, int> Quantities(IMongoCollection<BsonDocument> raw)
@@ -78,7 +77,7 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Filter_and_self_referencing_value_are_read_per_execution()
     {
         var (collection, raw) = Seed(nameof(Filter_and_self_referencing_value_are_read_per_execution));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        using var db = Context(collection);
 
         int Run(string status, int add)
             => db.Entities.Where(i => i.Status == status).ExecuteUpdate(s => s.SetProperty(i => i.Quantity, i => i.Quantity + add));
@@ -95,7 +94,7 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     public async Task A_string_value_that_looks_like_a_field_path_is_stored_as_data()
     {
         var (collection, raw) = Seed(nameof(A_string_value_that_looks_like_a_field_path_is_stored_as_data));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        using var db = Context(collection);
         var label = "$Quantity";
 
         // One self-referencing setter makes the update a pipeline, where a "$"-prefixed string would be read as a field path.
@@ -112,7 +111,7 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct()
     {
         var (collection, raw) = Seed(nameof(Delete_filters_on_the_stored_element_name_and_ignores_ordering_and_Distinct));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        using var db = Context(collection);
 
         var deleted = db.Entities.Where(i => i.Status == "closed").OrderBy(i => i.Quantity).Distinct().Where(i => i.Quantity > 30).ExecuteDelete();
 
@@ -125,7 +124,7 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
     public async Task Two_phase_update_and_delete_use_the_paged_native_pipeline()
     {
         var (collection, raw) = Seed(nameof(Two_phase_update_and_delete_use_the_paged_native_pipeline));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly);
+        using var db = Context(collection);
         var skip = 1;
         var take = 2;
 

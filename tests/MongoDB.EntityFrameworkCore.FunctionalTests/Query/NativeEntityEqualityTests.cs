@@ -23,7 +23,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -36,7 +35,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction,
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction,
         out SpyLoggerProvider spyLogger)
         where T : class
     {
@@ -51,7 +50,6 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -78,7 +76,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Entity_equality_self_goes_native()
     {
         var collection = SeedCustomers(nameof(Entity_equality_self_goes_native));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
 
 #pragma warning disable CS1718 // Comparison made to same variable — deliberate: this is the shape under test.
         var results = db.Entities.AsNoTracking().Where(c => c == c).ToList();
@@ -92,7 +90,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Entity_equality_self_negated_returns_no_rows()
     {
         var collection = SeedCustomers(nameof(Entity_equality_self_negated_returns_no_rows));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
 
 #pragma warning disable CS1718 // Comparison made to same variable — deliberate: this is the shape under test.
         var results = db.Entities.AsNoTracking().Where(c => c != c).ToList();
@@ -138,7 +136,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Owned_reference_navigation_null_check_goes_native()
     {
         var collection = SeedBlogs(nameof(Owned_reference_navigation_null_check_goes_native));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         var results = db.Entities.AsNoTracking().Where(b => b.Address == null).ToList();
 
@@ -151,7 +149,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Owned_reference_navigation_not_null_check_goes_native()
     {
         var collection = SeedBlogs(nameof(Owned_reference_navigation_not_null_check_goes_native));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         var results = db.Entities.AsNoTracking().Where(b => b.Address != null).ToList();
 
@@ -168,7 +166,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
         // Fetched via the raw driver, not EF, so the logger captured below sees only the query under test.
         var existingId = collection.FindAll().Single(c => c["Name"] == "Alpha")["_id"].AsObjectId;
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
         var other = new Customer { Id = existingId, Name = "Ignored — only the key is compared" };
 
         var results = db.Entities.AsNoTracking().Where(c => c == other).ToList();
@@ -183,7 +181,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Entity_equality_against_a_captured_local_with_no_match_returns_empty()
     {
         var collection = SeedCustomers(nameof(Entity_equality_against_a_captured_local_with_no_match_returns_empty));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out _);
+        using var db = CreateContextWithLogging(collection, null, out _);
 
         var other = new Customer { Id = ObjectId.GenerateNewId(), Name = "Other" };
 
@@ -198,7 +196,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedCustomers(nameof(Entity_list_contains_with_null_and_other_goes_native));
         var existingId = collection.FindAll().Single(c => c["Name"] == "Alpha")["_id"].AsObjectId;
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
         var customers = new List<Customer?> { null, new Customer { Id = existingId, Name = "Ignored — only the key is compared" } };
 
         var results = db.Entities.AsNoTracking().Where(c => customers.Contains(c)).ToList();
@@ -212,7 +210,7 @@ public class NativeEntityEqualityTests(TemporaryDatabaseFixture database) : ICla
     public void Entity_list_contains_with_no_match_returns_empty()
     {
         var collection = SeedCustomers(nameof(Entity_list_contains_with_no_match_returns_empty));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out _);
+        using var db = CreateContextWithLogging(collection, null, out _);
 
         var customers = new List<Customer?> { null, new Customer { Id = ObjectId.GenerateNewId(), Name = "Other" } };
 

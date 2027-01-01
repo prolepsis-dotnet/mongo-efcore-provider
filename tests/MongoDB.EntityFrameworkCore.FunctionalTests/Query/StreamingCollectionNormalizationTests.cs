@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -58,14 +57,13 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
     private static readonly Action<ModelBuilder> FlatBlogModel = mb => mb.Entity<FlatBlog>().OwnsMany(b => b.Posts);
 
     private static SingleEntityDbContext<FlatBlog> CreateContext(
-        TestCollection<FlatBlog> collection, MongoQueryProvider mode)
+        TestCollection<FlatBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: FlatBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -114,7 +112,7 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
         // throws rather than silently using the DOM shaper.
         var collection = Seed(nameof(Streamed_whole_entity_normalizes_a_missing_or_null_array_to_an_empty_collection));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         AssertStreamingEligible(db);
 
         var blogs = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
@@ -129,7 +127,7 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
     {
         var collection = Seed(nameof(Streamed_whole_entity_counts_every_array_state));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         AssertStreamingEligible(db);
 
         var counts = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList()
@@ -145,7 +143,7 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
         // materialization paths agree on the same document.
         var collection = Seed(nameof(Streamed_and_reduced_paths_agree_for_a_missing_or_null_array));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         AssertStreamingEligible(db);
 
         foreach (var title in new[] { "missing", "null", "empty", "two" })

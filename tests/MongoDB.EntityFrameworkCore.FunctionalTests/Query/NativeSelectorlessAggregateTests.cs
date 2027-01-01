@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -55,11 +54,10 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static readonly (int, int?)[] OneTwoThree = [(1, 10), (2, null), (3, 30)];
@@ -67,9 +65,9 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private List<T> Run<T>(string name, (int, int?)[] rows, Func<IQueryable<Row>, T> query)
     {
         var collection = Seed(name, rows);
-        return NativeModeAssert.NativeRows<T>(mode =>
+        return NativeModeAssert.NativeRows<T>(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return [query(db.Entities)];
         });
     }
@@ -116,7 +114,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     public void Max_over_empty_nullable_select_returns_null()
     {
         var collection = Seed(nameof(Max_over_empty_nullable_select_returns_null));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Null(db.Entities.Select(e => e.NullableValue).Max());
     }
 
@@ -124,7 +122,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     public void Min_over_empty_non_nullable_select_throws_under_NativeOnly()
     {
         var collection = Seed(nameof(Min_over_empty_non_nullable_select_throws_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<InvalidOperationException>(() => db.Entities.Select(e => e.Value).Min());
     }
 
@@ -135,7 +133,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     public void Aggregate_over_client_method_projection_is_refused()
     {
         var collection = Seed(nameof(Aggregate_over_client_method_projection_is_refused), OneTwoThree);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(e => TimesTen(e)).Sum());
     }
 
@@ -157,7 +155,6 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         Assert.Equal(19, db.Entities.Select(e => e.Value).Sum());
@@ -215,7 +212,6 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
         Assert.Equal(Run(rows.AsQueryable()), Run(db.Entities));
@@ -232,7 +228,6 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
         Assert.Throws<NativeTranslationNotSupportedException>(

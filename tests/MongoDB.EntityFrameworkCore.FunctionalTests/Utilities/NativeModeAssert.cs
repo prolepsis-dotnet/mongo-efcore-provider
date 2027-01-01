@@ -15,7 +15,6 @@
 
 using System;
 using System.Collections.Generic;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -24,24 +23,22 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 /// Shared assertions for a query that must be translated natively, or refused.
 /// </summary>
 /// <remarks>
-/// Each test class supplies a <c>run</c> delegate that creates its own context for a <see cref="MongoQueryProvider"/> and
-/// reduces the query to a comparable list.
+/// Each test class supplies a <c>run</c> delegate that creates its own context and reduces the query to a comparable list.
 /// </remarks>
 internal static class NativeModeAssert
 {
     /// <summary>
-    /// Asserts the query is translated natively (doesn't throw under <see cref="MongoQueryProvider.NativeOnly"/>) and returns its
-    /// rows. This says nothing about whether the rows are right: the caller must compare all of them with a hand-written answer,
+    /// Asserts the query is translated (doesn't throw) and returns its rows. This says nothing about whether the rows are right: the caller must compare all of them with a hand-written answer,
     /// or use <see cref="NativeAndExpected{T}"/>.
     /// </summary>
-    /// <param name="run">Creates a context for the mode and reduces the query to a comparable list.</param>
+    /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="allowEmpty">
     /// By default an empty result fails the assertion, because a filter that wrongly matches nothing looks the same. Set only when
     /// the query legitimately returns no rows.
     /// </param>
-    internal static List<T> NativeRows<T>(Func<MongoQueryProvider, List<T>> run, bool allowEmpty = false)
+    internal static List<T> NativeRows<T>(Func<List<T>> run, bool allowEmpty = false)
     {
-        var rows = run(MongoQueryProvider.NativeOnly);
+        var rows = run();
         if (!allowEmpty)
         {
             Assert.True(rows.Count > 0,
@@ -53,35 +50,30 @@ internal static class NativeModeAssert
     }
 
     /// <summary>
-    /// Asserts the query has no native translation and is refused: <see cref="NativeTranslationNotSupportedException"/> under
-    /// <see cref="MongoQueryProvider.NativeOnly"/>.
+    /// Asserts the query has no native translation and is refused: <see cref="NativeTranslationNotSupportedException"/>.
     /// </summary>
-    internal static void Refused<T>(Func<MongoQueryProvider, List<T>> run)
-        => Assert.Throws<NativeTranslationNotSupportedException>(() => run(MongoQueryProvider.NativeOnly));
+    internal static void Refused<T>(Func<List<T>> run)
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => run());
 
     /// <summary>
-    /// Asserts the query is translated natively and that <see cref="MongoQueryProvider.NativeOnly"/> and
-    /// <see cref="MongoQueryProvider.Native"/> both return the hand-written <paramref name="expected"/> rows. Returns the rows.
+    /// Asserts the query is translated and returns the hand-written <paramref name="expected"/> rows. Returns the rows.
     /// </summary>
-    /// <param name="run">Creates a context for the mode and reduces the query to a comparable list.</param>
+    /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="expected">The correct answer, written by hand (an independent oracle).</param>
-    internal static List<T> NativeAndExpected<T>(Func<MongoQueryProvider, List<T>> run, List<T> expected)
+    internal static List<T> NativeAndExpected<T>(Func<List<T>> run, List<T> expected)
     {
-        var nativeOnly = run(MongoQueryProvider.NativeOnly);
-        var native = run(MongoQueryProvider.Native);
+        var rows = run();
+        Assert.Equal(expected, rows);
 
-        AssertLabeled("NativeOnly", () => Assert.Equal(expected, nativeOnly));
-        AssertLabeled("Native", () => Assert.Equal(expected, native));
-
-        return nativeOnly;
+        return rows;
     }
 
     /// <summary>
     /// Runs the same query twice with different parameter values and asserts each result, catching a parameter value
-    /// baked into a cached query plan. Covers one mode per call: call it once per mode, each with its own context.
+    /// baked into a cached query plan.
     /// </summary>
     /// <param name="runWithParam">
-    /// Builds the context (the caller chooses the mode) and runs the query with the given value.
+    /// Runs the query with the given value.
     /// </param>
     /// <remarks>
     /// <paramref name="runWithParam"/> must use ONE query shape: a single lambda capturing the parameter, not a

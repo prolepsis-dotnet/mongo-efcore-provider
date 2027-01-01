@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -229,7 +228,6 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var expected = CollectionShapes[name](rows.AsQueryable());
@@ -255,7 +253,7 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     public void The_refusal_names_the_property_and_the_numeric_storage()
     {
         var collection = database.NewCollection<Row<TimeSpan>>("Message");
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var exception = Assert.ThrowsAny<Exception>(() => db.Entities.OrderBy(x => x.Value).ToList());
 
@@ -270,7 +268,7 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     public void The_refusal_of_a_computation_offers_only_client_evaluation(string name)
     {
         var collection = database.NewCollection<Row<TimeSpan>>("Computed" + name);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var exception = Assert.ThrowsAny<Exception>(() => name == "Sum"
             ? db.Entities.Sum(x => x.Value.Ticks).ToString()
@@ -300,7 +298,6 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         Func<IQueryable<Row<TimeSpan>>, string> shape = name switch
@@ -371,14 +368,12 @@ public class DefaultStorageOrderingTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static SingleEntityDbContext<Row<T>> CreateContext<T>(
-        TestCollection<Row<T>> collection,
-        MongoQueryProvider provider = MongoQueryProvider.NativeOnly)
+        TestCollection<Row<T>> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
             });
 
     private static string Keys<T>(IQueryable<Row<T>> query)

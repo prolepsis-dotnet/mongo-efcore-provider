@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -139,7 +138,7 @@ public class SameNamedSiblingNavigationIncludeTests(SameNamedSiblingNavigationIn
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            await using var db = CreateContext();
             db.AddRange(
                 new Shelf { Id = "S1" }, new Shelf { Id = "S2" }, new Owner { Id = "O1" },
                 new Red { Id = "B1", ShelfId = "S1", MainId = "i4", OwnerId = "O1" }, new DarkRed { Id = "B2", ShelfId = "S2" },
@@ -154,18 +153,18 @@ public class SameNamedSiblingNavigationIncludeTests(SameNamedSiblingNavigationIn
             await db.SaveChangesAsync();
         }
 
-        internal DbContext CreateContext(MongoQueryProvider mode)
+        internal DbContext CreateContext()
             => new Ctx(new DbContextOptionsBuilder<Ctx>()
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options);
     }
 
     private void AssertRows(bool tracking, Func<DbContext, IEnumerable<string>> query, params string[] expected)
         => NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = fixture.CreateContext(mode);
+                using var db = fixture.CreateContext();
                 db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
                 return query(db).ToList();
             },

@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -273,7 +272,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     [Theory, MemberData(nameof(CombinationCases))]
     public void Set_operations_combine_with_other_operators(string name)
     {
-        using var db = Create(MongoQueryProvider.NativeOnly);
+        using var db = Create();
         var query = Combinations[name];
 
         Assert.Equal(
@@ -359,7 +358,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     [Theory, MemberData(nameof(GroupingCases))]
     public void Rows_with_owned_objects_are_grouped(string rows, string grouping)
     {
-        using var db = Create(MongoQueryProvider.NativeOnly);
+        using var db = Create();
 
         Assert.Equal(
             Show(Groupings[grouping](GroupedRows[rows](db.Orders.Include(o => o.Customer).AsNoTracking().ToList().AsQueryable(), new Sets(inMemory: true)))),
@@ -370,7 +369,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     [Fact]
     public void An_object_of_the_owner_beside_the_elements_of_its_list_is_refused_in_a_set_operation()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Refused(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku }).Concat(orders.SelectMany(o => o.Lines, (o, l) => new { o.Address, l.Sku })));
@@ -534,7 +533,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
     [Fact]
     public void What_cannot_be_translated_is_refused()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly);
+        using var db = Create();
         var orders = db.Orders.AsNoTracking();
 
         Refuses(orders.Select(o => new { o.Home, Skus = o.Lines.Select(l => l.Sku).ToList() }).Distinct());
@@ -597,7 +596,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         Assert.Throws<InvalidOperationException>(() => db.Orders.Select(o => o.Home).Distinct().ToList());
     }
 
-    private Db Create(MongoQueryProvider provider = MongoQueryProvider.NativeOnly, [CallerMemberName] string name = "")
+    private Db Create([CallerMemberName] string name = "")
     {
         name += Guid.NewGuid().ToString("N");
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -612,7 +611,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         ]);
         database.MongoDatabase.GetCollection<BsonDocument>(name + "r").InsertMany(
             [BsonDocument.Parse("{ _id: 1, Name: 'r' }"), BsonDocument.Parse("{ _id: 2, Name: 'q' }")]);
-        return new Db(database, name, provider);
+        return new Db(database, name);
     }
 
     public class Order
@@ -679,7 +678,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         public Address? Home { get; set; }
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string collection, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string collection) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -688,7 +687,7 @@ public class OwnedObjectDistinctTests(TemporaryDatabaseFixture database) : IClas
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

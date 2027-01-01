@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -36,7 +35,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -44,7 +43,6 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private class Order
@@ -125,7 +123,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     public void Owned_reference_in_a_projection_streams()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         AssertStreams(db.Entities.AsNoTracking().Select(o => new { o.Code, o.Shipping }));
     }
@@ -135,9 +133,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { o.Code, o.Shipping })
                 .AsEnumerable()
@@ -156,7 +154,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     public void Whole_entity_beside_a_scalar_streams()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         AssertStreams(db.Entities.AsNoTracking().Select(o => new { Item = o, o.Code.Length }));
     }
@@ -166,9 +164,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { Item = o, o.Code.Length })
                 .AsEnumerable()
@@ -197,7 +195,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     public void Constructor_wrapped_entity_streams()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         // The cursor yields the entity (untracked) or the entity with its deferred tracking (tracked), never a BsonDocument.
         AssertCursorIsNotDocument(db.Entities.AsNoTracking().Select(o => new OrderDto(o)));
@@ -210,9 +208,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var wrapped = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => new OrderDto(o)).ToList()
                 .Select(d => d.Summary + "|" + Describe(d.Entity)).ToList();
             var described = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => Describe(o)).ToList();
@@ -232,9 +230,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var tracked = db.Entities.Single(o => o.Id == 4);
             var dtos = db.Entities.Select(o => new OrderDto(o)).AsEnumerable().OrderBy(d => d.Entity.Id).ToList();
             return new List<string>
@@ -254,7 +252,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     public void Tracked_whole_entity_beside_a_scalar_streams_and_tracks_each_entity()
     {
         var collection = SeedOrders();
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var db = CreateContext(collection, OrderModel);
 
         AssertStreams(db.Entities.Select(o => new { Item = o, o.Code.Length }));
 
@@ -269,9 +267,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var tracked = db.Entities.Single(o => o.Id == 3);
             var rows = db.Entities.Select(o => new { Item = o, o.Code.Length }).AsEnumerable().OrderBy(r => r.Item.Id).ToList();
             return new List<string>
@@ -290,9 +288,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
                 .Select(o => new { Pick = o.Code == "one" ? -1 : o.Id, Carrier = o.Shipping!.Carrier ?? "none" })
                 .ToList().Select(r => $"{r.Pick}:{r.Carrier}").ToList();
@@ -300,7 +298,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
 
         Assert.Equal(["-1:air", "2:none", "3:none", "4:sea", "5:rail"], results);
 
-        using var streaming = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var streaming = CreateContext(collection, OrderModel);
         AssertStreams(streaming.Entities.AsNoTracking().Select(o => o.Code == "one" ? -1 : o.Id));
     }
 
@@ -317,9 +315,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders("Wrapped" + tracked);
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var first = tracked ? db.Entities.AsTracking().Single(o => o.Id == 2) : null;
             var query = tracked ? db.Entities.AsTracking() : db.Entities.AsNoTracking();
             var rows = query.OrderBy(o => o.Id).Select(o => new Wrapped(o) { Code = o.Code }).ToList();
@@ -335,7 +333,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
         Assert.Equal(tracked ? "entries=5" : "entries=0", results[1]);
         Assert.Equal("1one,2two,3three,4four,5five", results[2]);
 
-        using var streaming = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var streaming = CreateContext(collection, OrderModel);
         AssertCursorIsNotDocument(streaming.Entities.AsNoTracking().Select(o => new Wrapped(o) { Code = o.Code }));
     }
 
@@ -346,9 +344,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders("Constructed" + tracked);
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var query = tracked ? db.Entities.AsTracking() : db.Entities.AsNoTracking();
             var rows = query.OrderBy(o => o.Id).Select(o => new Order { Code = o.Code + "!" }).ToList();
             return new List<string>
@@ -361,7 +359,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
         Assert.Equal("one!-,two!-,three!-,four!-,five!-", results[0]);
         Assert.Equal("entries=0", results[1]);
 
-        using var streaming = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var streaming = CreateContext(collection, OrderModel);
         AssertStreams(streaming.Entities.AsNoTracking().Select(o => new Order { Code = o.Code + "!" }));
     }
 
@@ -375,9 +373,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             return new List<string>
             {
                 string.Join(",", db.Entities.AsNoTracking().Select(o => new Marker()).ToList().Select(m => m.Tag)),
@@ -390,7 +388,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
         Assert.Equal("1,1", results[1]);
         Assert.Equal("7", results[2]);
 
-        using var streaming = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
+        using var streaming = CreateContext(collection, OrderModel);
         AssertStreams(streaming.Entities.AsNoTracking().Select(o => new Marker()));
     }
 
@@ -399,9 +397,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode, OrderModel);
+            using var db = CreateContext(collection, OrderModel);
             var first = db.Entities.AsTracking().Single(o => o.Id == 1);
             var rows = db.Entities.AsTracking().OrderBy(o => o.Id).Select(o => new { Item = o, o.Code.Length }).ToList();
             return new List<string>
@@ -422,9 +420,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var suffix = SeedBlog();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = BlogDb(mode, suffix);
+            using var db = BlogDb(suffix);
             var rows = db.Articles.AsNoTrackingWithIdentityResolution().OrderBy(a => a.Id)
                 .Select(a => new { a.Title, a.Author })
                 .ToList();
@@ -444,14 +442,14 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var suffix = SeedBlog();
 
-        using (var db = BlogDb(MongoQueryProvider.NativeOnly, suffix))
+        using (var db = BlogDb(suffix))
         {
             AssertStreams(db.Articles.Select(a => new { a.Title, a.Author }));
         }
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = BlogDb(mode, suffix);
+            using var db = BlogDb(suffix);
             var rows = db.Articles.OrderBy(a => a.Id).Select(a => new { a.Title, a.Author }).ToList();
             return new List<string>
             {
@@ -497,10 +495,10 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
         }
     }
 
-    private BlogContext BlogDb(MongoQueryProvider mode, string suffix)
+    private BlogContext BlogDb(string suffix)
         => new(
             new DbContextOptionsBuilder<BlogContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -510,7 +508,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     private string SeedBlog()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = BlogDb(MongoQueryProvider.NativeOnly, suffix);
+        using var seed = BlogDb(suffix);
         seed.Authors.AddRange(new Author { Id = 1, Name = "ann", Bio = "bio" }, new Author { Id = 2, Name = "bob" });
         seed.SaveChanges();
         seed.Articles.AddRange(
@@ -527,7 +525,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     public void Joined_entity_in_a_projection_streams()
     {
         var suffix = SeedBlog();
-        using var db = BlogDb(MongoQueryProvider.NativeOnly, suffix);
+        using var db = BlogDb(suffix);
 
         AssertStreams(db.Articles.AsNoTracking().Select(a => new { a.Title, a.Author }));
     }
@@ -537,9 +535,9 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var suffix = SeedBlog();
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = BlogDb(mode, suffix);
+            using var db = BlogDb(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id)
                 .Select(a => new { a.Title, a.Author })
                 .AsEnumerable()

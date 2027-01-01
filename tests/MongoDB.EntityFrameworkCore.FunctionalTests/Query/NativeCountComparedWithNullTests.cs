@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -102,7 +101,7 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
     {
         var predicate = Predicates[name];
         var (collection, data) = Seed(name);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var actual = db.Entities.AsNoTracking().Where(predicate).Select(d => d.Id).ToList();
 
@@ -113,7 +112,7 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
     public void All_over_the_query_with_a_count_compared_with_null()
     {
         var (collection, _) = Seed(nameof(All_over_the_query_with_a_count_compared_with_null));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.False(db.Entities.All(d => d.Items.Count > NoLimit));
         Assert.True(db.Entities.All(d => !(d.Items.Count > NoLimit)));
@@ -135,12 +134,12 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
         var predicate = Predicates[name];
         var (collection, data) = Seed(name);
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             db.Entities.Where(predicate).ExecuteDelete();
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             var remaining = db.Entities.AsNoTracking().Select(d => d.Id).ToList();
             var matches = predicate.Compile();
@@ -166,19 +165,18 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
                     .ToList()
             });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         db.Entities.AddRange(data);
         db.SaveChanges();
         return (collection, data);
     }
 
-    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> CreateContext(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: b => b.Entity<Doc>().OwnsMany(x => x.Items, i => i.OwnsMany(x => x.Subs)),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -28,8 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native <c>Reverse</c>/<c>Last</c>/<c>LastOrDefault</c>. MQL has no "reverse row order" stage, so
 /// <c>Reverse</c> is native only by flipping an explicit trailing sort; otherwise it is refused. <c>Last</c> over a trailing sort
-/// flips it; otherwise it uses <c>$group</c>/<c>$last</c>. <see cref="MongoQueryProvider.NativeOnly"/> is the
-/// "went native" signal, since the MQL can't tell the paths apart.
+/// flips it; otherwise it uses <c>$group</c>/<c>$last</c>.
 /// </summary>
 public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -49,20 +47,19 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
         return collection;
     }
 
-    private static SingleEntityDbContext<ValueEntity> CreateContext(TestCollection<ValueEntity> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<ValueEntity> CreateContext(TestCollection<ValueEntity> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
     public void Reverse_over_explicit_order_goes_native_and_reverses_the_rows()
     {
         var collection = Seed([1, 2, 3], nameof(Reverse_over_explicit_order_goes_native_and_reverses_the_rows));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.OrderBy(e => e.Value).Reverse().Select(e => e.Value).ToList();
 
@@ -73,7 +70,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Reverse_over_descending_order_flips_to_ascending_in_the_emitted_sort()
     {
         var collection = Seed([1, 2, 3], nameof(Reverse_over_descending_order_flips_to_ascending_in_the_emitted_sort));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.OrderByDescending(e => e.Value).Reverse().Select(e => e.Value).ToList();
 
@@ -84,7 +81,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Reverse_over_a_ThenBy_chain_flips_every_ordering()
     {
         var collection = Seed([1, 1, 2], nameof(Reverse_over_a_ThenBy_chain_flips_every_ordering));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var result = db.Entities.OrderBy(e => e.Value).ThenBy(e => e.Name).Reverse().Select(e => e.Name).ToList();
 
@@ -96,7 +93,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed([1, 2, 3], nameof(Reverse_without_an_explicit_order_is_refused));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Reverse().ToList());
     }
 
@@ -105,7 +102,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed([1, 2, 3], nameof(Reverse_after_a_composed_operator_following_the_sort_is_refused));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.OrderBy(e => e.Value).Where(e => e.Value > 0).Reverse().ToList());
     }
@@ -114,7 +111,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Last_over_ordered_source_goes_native_and_returns_the_max()
     {
         var collection = Seed([1, 3, 2], nameof(Last_over_ordered_source_goes_native_and_returns_the_max));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var last = db.Entities.OrderBy(e => e.Value).Last();
 
@@ -125,7 +122,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void LastOrDefault_over_ordered_source_goes_native_and_returns_the_max()
     {
         var collection = Seed([1, 3, 2], nameof(LastOrDefault_over_ordered_source_goes_native_and_returns_the_max));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var last = db.Entities.OrderBy(e => e.Value).LastOrDefault();
 
@@ -137,7 +134,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void LastOrDefault_over_an_empty_ordered_source_returns_null_and_goes_native()
     {
         var collection = Seed([], nameof(LastOrDefault_over_an_empty_ordered_source_returns_null_and_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var last = db.Entities.OrderBy(e => e.Value).LastOrDefault();
 
@@ -148,7 +145,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Last_over_an_empty_ordered_source_throws_the_BCL_empty_sequence_contract()
     {
         var collection = Seed([], nameof(Last_over_an_empty_ordered_source_throws_the_BCL_empty_sequence_contract));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Throws<InvalidOperationException>(() => db.Entities.OrderBy(e => e.Value).Last());
     }
@@ -157,7 +154,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Last_over_a_descending_order_flips_to_ascending_and_returns_the_minimum()
     {
         var collection = Seed([1, 3, 2], nameof(Last_over_a_descending_order_flips_to_ascending_and_returns_the_minimum));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var last = db.Entities.OrderByDescending(e => e.Value).Last();
 
@@ -168,7 +165,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Last_over_a_ThenBy_chain_flips_every_ordering()
     {
         var collection = Seed([2, 1, 3], nameof(Last_over_a_ThenBy_chain_flips_every_ordering));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Every ordering in the ThenBy chain must be flipped together, or ties could return a different row.
         var last = db.Entities.OrderBy(e => e.Value).ThenBy(e => e.Name).Last();
@@ -183,7 +180,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed([1, 2, 3], nameof(Last_without_an_explicit_order_goes_native_and_returns_the_last_row));
 
-        using var nativeOnlyDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnlyDb = CreateContext(collection);
         var nativeValue = nativeOnlyDb.Entities.Last().Value;
 
         // Row order is undefined for an unordered source, so take the last row of the server's own order.
@@ -198,7 +195,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
         var collection = Seed([], nameof(LastOrDefault_without_an_explicit_order_goes_native_and_returns_null_when_empty));
 
         // $group{_id:null} over no input emits no document at all; the reducer must still yield null.
-        using var nativeOnlyDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnlyDb = CreateContext(collection);
         Assert.Null(nativeOnlyDb.Entities.LastOrDefault());
     }
 
@@ -206,7 +203,7 @@ public class NativeReverseLastTests(TemporaryDatabaseFixture database) : IClassF
     public void Last_after_Take_over_an_ordered_source_goes_native_and_respects_the_Take()
     {
         var collection = Seed([1, 2, 3], nameof(Last_after_Take_over_an_ordered_source_goes_native_and_respects_the_Take));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // The $group must run after $sort/$limit (answer 2). Flipping the sort instead, or dropping the Take,
         // would both answer 3.

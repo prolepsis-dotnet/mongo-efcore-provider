@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -45,13 +44,13 @@ public class ComplexValueConstructorProjectionTests(TemporaryDatabaseFixture dat
         public string? N { get; set; }
     }
 
-    private Func<MongoQueryProvider, List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
+    private Func<List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collections = Composition.Seed(database, name);
-        return mode =>
+        return () =>
         {
-            using var db = Composition.Create(database, collections, mode);
+            using var db = Composition.Create(database, collections);
             return query(db).ToList();
         };
     }
@@ -103,14 +102,14 @@ public class ComplexValueConstructorProjectionTests(TemporaryDatabaseFixture dat
 
     public record PTwo(PA A, PA B);
 
-    private Func<MongoQueryProvider, List<string>> Pair(bool owned, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
+    private Func<List<string>> Pair(bool owned, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = database.NewCollection<PP>(TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
         collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).InsertOne(new BsonDocument
         {
             { "_id", ObjectId.GenerateNewId() }, { "Home", new BsonDocument("City", "H") }, { "Work", new BsonDocument("City", "W") }
         });
-        return mode =>
+        return () =>
         {
             using var db = SingleEntityDbContext.Create(collection, mb =>
                 {
@@ -128,7 +127,6 @@ public class ComplexValueConstructorProjectionTests(TemporaryDatabaseFixture dat
                 b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
                 });
             return db.Entities.AsNoTracking().Select(x => new PTwo(x.Home, x.Work)).ToList().Select(t => t.A.City + "|" + t.B.City).ToList();
         };

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -59,7 +58,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Wrapped_AsEnumerable_over_string_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Property = x.City.AsEnumerable() }).ToList();
 
@@ -73,7 +72,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Wrapped_ToList_over_string_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Property = x.City.ToList() }).ToList();
 
@@ -87,7 +86,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Wrapped_ToArray_over_string_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Property = x.City.ToArray() }).ToList();
 
@@ -101,7 +100,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Bare_AsEnumerable_over_string_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => x.City.AsEnumerable()).ToList();
 
@@ -145,7 +144,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(String_sequence_leaf_beside_an_owned_array_leaf_reads_correctly));
 
-        using var db = CreateBlogContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateBlogContext(collection);
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new { Property = b.City.AsEnumerable(), b.Posts }).ToList();
 
@@ -159,7 +158,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(String_sequence_leaf_beside_an_owned_reference_nav_leaf_reads_correctly));
 
-        using var db = CreateBlogContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateBlogContext(collection);
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new { Property = b.City.ToList(), b.Address }).ToList();
 
@@ -175,7 +174,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_nested_string_field_sequence_reads_correctly));
 
-        using var db = CreateBlogContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateBlogContext(collection);
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new { b.Title, Property = b.Address.City.AsEnumerable() }).ToList();
 
@@ -219,7 +218,6 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var rows = db.Entities.AsNoTracking().OrderBy(x => x.Label)
@@ -259,23 +257,21 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    private static SingleEntityDbContext<Blog> CreateBlogContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateBlogContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -284,7 +280,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         var collection = Seed(nameof(FirstOrDefault_over_string_projection_goes_native));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "" });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var bare = db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.City.FirstOrDefault()).ToList();
         Assert.Equal(['L', 'B', '\0'], bare);
 
@@ -301,7 +297,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         var collection = Seed(nameof(Distinct_over_FirstOrDefault_projection_dedupes_the_characters));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "Lisbon" });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(['B', 'L'], db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray().Order());
     }
 }
