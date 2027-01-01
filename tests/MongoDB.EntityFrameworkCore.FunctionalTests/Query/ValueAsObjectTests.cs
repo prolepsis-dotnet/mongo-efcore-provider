@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -51,6 +50,9 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         public TimeSpan TimeSpan { get; set; }
         public DateTimeOffset Offset { get; set; }
         public int Int { get; set; }
+        public long Long { get; set; } = 17;
+        public double Double { get; set; } = 1.25;
+        public bool Bool { get; set; } = true;
         public DateTime DateTime { get; set; }
         public DateTime Local { get; set; }
         public Guid Guid { get; set; }
@@ -123,6 +125,9 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([2.5m, null], orders.Select(o => (object?)(o.MaybeDecimal + 1)));
         Assert.Equal([11.5m, null], orders.Select(o => o.Box == null ? null : (object)o.Box.Decimal));
         Assert.Equal([11.5m, 0m], orders.Select(o => o.Id == 1 ? (object)o.Decimal : 0m));
+        Assert.Equal([1.5m, 2m], orders.Select(o => (object)(o.MaybeDecimal ?? 2m)));
+        Assert.Equal([1.5m, 2m], orders.Select(o => (object?)o.MaybeDecimal ?? 2m));
+        Assert.Equal([1.5m, 1.5m], orders.Select(o => (object?)o.MaybeDecimal ?? o.Decimal));
         Assert.Equal([13m], db.Orders.GroupBy(o => o.Level).Select(g => (object)g.Sum(o => o.Decimal)));
         Assert.Equal([11.5m], db.Orders.GroupBy(o => o.Level).Select(g => new { V = (object)g.Max(o => o.Decimal) }).ToList().Select(r => r.V));
     }
@@ -137,6 +142,136 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([Level.High, Level.High], orders.Select(o => new { V = (object)o.Named }).ToList().Select(r => r.V));
         Assert.Equal([7.5m], db.Orders.GroupBy(o => o.Cents).Select(g => (object)g.Key));
     }
+
+    public static TheoryData<string, string> PropertiesOfDifferentTypes
+    {
+        get
+        {
+            string[] names = ["Int", "Text", "DateTime", "Guid", "Long", "Double", "Bool", "Local", "Decimal", "Float", "Short", "UInt", "Level", "TimeSpan", "MaybeDecimal", "MaybeLevel"];
+            var data = new TheoryData<string, string>();
+            foreach (var first in names)
+            {
+                foreach (var second in names.Where(n => n != first))
+                {
+                    data.Add(first, second);
+                }
+            }
+
+            return data;
+        }
+    }
+
+    // All rows of a set operation are read alike.
+    [Theory]
+    [MemberData(nameof(PropertiesOfDifferentTypes))]
+    public void Values_of_different_types_in_a_set_operation(string first, string second)
+    {
+        using var db = fixture.CreateContext();
+        var full = Fixture.Full(new Values());
+        string[] expected = [Describe(typeof(Values).GetProperty(first)!.GetValue(full)), Describe(typeof(Values).GetProperty(second)!.GetValue(full))];
+        var orders = db.Orders.Where(o => o.Id == 1);
+        var failures = new List<string>();
+
+        Check("Concat of values", () => orders.Select(Value(first)).Concat(orders.Select(Value(second))).ToList());
+        Check("Concat of rows", () => orders.Select(Row(first)).Concat(orders.Select(Row(second))).ToList().Select(r => r.Value));
+        if (expected[0] != expected[1])
+        {
+            Check("Union of rows", () => orders.Select(Row(first)).Union(orders.Select(Row(second))).ToList().Select(r => r.Value));
+        }
+
+        Check("Concat of Distinct", () => orders.Select(Row(first)).Distinct().Concat(orders.Select(Row(second)).Distinct()).ToList().Select(r => r.Value));
+        Check("third operand", () => orders.Select(Row(first)).Concat(orders.Select(Row(first))).Concat(orders.Select(Row(second))).ToList()
+            .Select(r => r.Value).Skip(1));
+        Check("nested operand", () => orders.Select(Row(first)).Concat(orders.Select(Row(first)).Concat(orders.Select(Row(second)))).ToList()
+            .Select(r => r.Value).Skip(1));
+        Check("Select after", () => orders.Select(Row(first)).Concat(orders.Select(Row(second))).Select(r => new { W = r.Value }).ToList().Select(r => r.W));
+
+        Assert.True(failures.Count == 0, string.Join(Environment.NewLine, failures));
+
+        static Expression<Func<Order, object?>> Value(string name)
+        {
+            var order = Expression.Parameter(typeof(Order), "o");
+            return Expression.Lambda<Func<Order, object?>>(Expression.Convert(Expression.Property(order, name), typeof(object)), order);
+        }
+
+        static Expression<Func<Order, Cell>> Row(string name)
+        {
+            var value = Value(name);
+            return Expression.Lambda<Func<Order, Cell>>(
+                Expression.MemberInit(
+                    Expression.New(typeof(Cell)), Expression.Bind(typeof(Cell).GetProperty(nameof(Cell.Value))!, value.Body)), value.Parameters);
+        }
+
+        static bool IsStoredAsItself(string name)
+            => name is "Int" or "Text" or "DateTime" or "Guid" or "Long" or "Double" or "Bool";
+
+        static string Describe(object? value)
+            => $"{value?.GetType().Name} {(value is DateTime d ? d.ToString("O") : value)}";
+
+        void Check(string shape, Func<IEnumerable<object?>> query)
+        {
+            string actual;
+            try
+            {
+                actual = string.Join(" | ", query().Select(Describe).Order(StringComparer.Ordinal));
+            }
+            catch (Exception e)
+            {
+                // Only what is stored tells the type of a row, so each type must be stored as itself.
+                if (IsRefusal(e) && !(IsStoredAsItself(first) && IsStoredAsItself(second))
+                    && (first == "Local" || second == "Local" || expected[0].Split(' ')[0] != expected[1].Split(' ')[0]))
+                {
+                    return;
+                }
+
+                actual = e.GetType().Name + ": " + e.Message.Split('\n')[0];
+            }
+
+            var wanted = string.Join(" | ", expected.Order(StringComparer.Ordinal));
+            if (actual != wanted)
+            {
+                failures.Add($"{first},{second} {shape}: {wanted} expected, but {actual}");
+            }
+        }
+    }
+
+    [Fact]
+    public void Other_values_in_a_set_operation()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([16, "none"], orders.Select(o => new { V = (object)o.Int }).Concat(orders.Select(o => new { V = (object)"none" })).ToList().Select(r => r.V));
+        Assert.Equal([11.5m, null], orders.Select(o => new { V = (object?)o.Decimal }).Concat(orders.Select(o => new { V = (object?)null })).ToList().Select(r => r.V));
+        Assert.Equal([1, 16], orders.Select(o => new { V = (object)(int)o.Level }).Concat(orders.Select(o => new { V = (object)o.Int })).ToList().Select(r => r.V));
+        Assert.Equal([11.5m, 1.5m], orders.Select(o => new object[] { o.Decimal }).Concat(db.Orders.Where(o => o.Id == 2).Select(o => new object[] { o.Decimal }))
+            .ToList().Select(r => r[0]));
+        Assert.Equal([16, "text"], orders.Select(o => new Pair(o.Id, o.Int)).Concat(orders.Select(o => new Pair(o.Id, o.Text))).ToList().Select(r => r.Value));
+        Assert.Equal([16, "text"], orders.Select(o => new { X = new { V = (object)o.Int } }).Concat(orders.Select(o => new { X = new { V = (object)o.Text } }))
+            .ToList().Select(r => r.X.V));
+
+        // One value of the rows has two types, and the other one.
+        var rows = orders.Select(o => new { V = (object)o.Int, W = (object)o.Decimal }).Concat(orders.Select(o => new { V = (object)o.Text, W = (object)o.Decimal })).ToList();
+        Assert.Equal([16, 11.5m, "text", 11.5m], rows.SelectMany(r => new[] { r.V, r.W }));
+
+        AssertRefused(() => orders.Select(o => new { V = (object)o.Level }).Concat(orders.Select(o => new { V = (object)"none" })).ToList());
+        AssertRefused(() => orders.Select(o => new { V = (object)(long)o.Int }).Concat(orders.Select(o => new { V = (object)o.Text })).ToList());
+        AssertRefused(() => orders.Select(o => new { V = (object)o.Text }).Concat(orders.Select(o => new { V = (object)(long)o.Int })).ToList());
+        // The values of an array are read as the first operand's types.
+        AssertRefused(() => orders.Select(o => new object[] { o.Int }).Concat(orders.Select(o => new object[] { o.Text })).ToList());
+        AssertRefused(() => orders.Select(o => new object[] { o.Text }).Concat(orders.Select(o => new object[] { o.Int })).ToList());
+        AssertRefused(() => orders.Select(o => new object[] { o.Level }).Concat(orders.Select(o => new object[] { o.Int })).ToList());
+        AssertRefused(() => orders.Select(o => new Pair(o.Id, o.Level)).Concat(orders.Select(o => new Pair(o.Id, o.Int))).ToList());
+
+        static void AssertRefused(Action query)
+        {
+            var exception = Record.Exception(query);
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
+    }
+
+    private static bool IsRefusal(Exception exception)
+        => exception is InvalidOperationException && exception.Message.Contains("could not be translated");
 
     private void AssertValues(Expression<Func<Order, Values>> owner, string name, bool hasOwner)
     {

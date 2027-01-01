@@ -33,6 +33,12 @@ internal sealed partial class MongoQueryExpression : Expression
     private readonly List<ProjectionExpression> _projection = [];
 
     /// <summary>
+    /// The projected values of type <see cref="object"/> that have another type in another operand of a set operation, so that they can't be read as
+    /// the type that this query boxes. All of their types are read from what is stored.
+    /// </summary>
+    internal HashSet<Expression> ObjectsReadAsStored { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
     /// Create a <see cref="MongoQueryExpression"/> for the given entity type.
     /// </summary>
     /// <param name="entityType">The <see cref="IEntityType"/> this collection relates to.</param>

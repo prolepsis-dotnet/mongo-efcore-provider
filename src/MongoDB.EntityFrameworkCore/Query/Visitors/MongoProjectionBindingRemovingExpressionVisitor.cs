@@ -1680,7 +1680,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             CreateStrictAliasRead(alias, type));
 
     // The type of the value that `expression` boxes, if it is the same for every row.
-    private static Type? FindBoxedType(Expression expression)
+    internal static Type? FindBoxedType(Expression expression)
     {
         switch (expression)
         {
@@ -1715,6 +1715,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)o.Price`: read as what it is, and boxed. `object` has no serializer that knows the type, only what is stored (a Decimal128).
         if (type == typeof(object)
             && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
+            && !_queryExpression.ObjectsReadAsStored.Contains(boxed.Expression)
             && FindBoxedType(boxed.Expression) is { } boxedType)
         {
             return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);

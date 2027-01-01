@@ -869,6 +869,8 @@ Rendering (null/missing/dialect semantics):
   type is lenient, and right by chance for a number or an enum that is stored as text.
 - **A value selected as `object` is read by the type that the query boxes** (`(object)o.Price`, `(object)g.Key`; `CreateAliasRead`, `FindBoxedType`), or the reader returns what is stored, without
   an error: a `Decimal128`, or an `int` for an enum (#624). The type comes from the C# expression, not from the staged field, which has lost a cast such as `(object)(int)o.Level`.
+  All rows of a set operation are read through the first operand's expression: where another operand boxes another type, both types must be stored as themselves, and are then read from
+  what is stored (`TryReadObjectsAlike`, `ObjectsReadAsStored`). Otherwise the query is refused.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
