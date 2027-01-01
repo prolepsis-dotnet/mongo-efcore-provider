@@ -56,7 +56,6 @@ public class NativeRefusalReasonTests(TemporaryDatabaseFixture database) : IClas
         var exception = Assert.ThrowsAny<InvalidOperationException>(() => query(db));
 
         Assert.Contains("could not be translated", exception.Message);
-        Assert.Contains("not natively representable", exception.Message);
         return exception.Message;
     }
 

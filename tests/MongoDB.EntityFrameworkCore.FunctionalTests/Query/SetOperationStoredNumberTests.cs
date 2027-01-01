@@ -211,17 +211,6 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
         Assert.Throws<NativeTranslationNotSupportedException>(() => RefusedQueries[name](db.Entities.AsNoTracking()));
     }
 
-    // The first number was replaced before the second one declined the query, which the driver then has to answer as it was written.
-    [Fact]
-    public void A_declined_query_still_works_through_the_fallback()
-    {
-        using var db = fixture.CreateContext(MongoQueryProvider.Native);
-
-        Assert.Equal(
-            Rows(RefusedQueries["one of two members"](Readings().AsQueryable())),
-            Rows(RefusedQueries["one of two members"](db.Entities.AsNoTracking())));
-    }
-
     [Fact]
     public void Only_a_number_that_is_not_stored_as_itself_is_converted()
     {

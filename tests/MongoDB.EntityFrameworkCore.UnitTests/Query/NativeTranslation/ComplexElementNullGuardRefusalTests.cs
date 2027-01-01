@@ -210,20 +210,6 @@ public class ComplexElementNullGuardRefusalTests
         yield return ["relational over a nested Where(...).Count() reading the element inside its lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Where(s2 => s2.City == s.City).Count() > 1)))];
     }
 
-    [Fact]
-    public void Explicit_DriverLinq_is_never_refused()
-    {
-        var captured = Query(q => q.Where(r => r.Stops.Any(s => s.Floor < 1)));
-        ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.DriverLinq);
-        var native = Assert.Throws<NativeTranslationNotSupportedException>(
-            () => ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.Native));
-        Assert.Contains("'Route.Stops'", native.Message);
-        Assert.Contains("a relational comparison", native.Message);
-        Assert.Contains("MongoQueryProvider.DriverLinq", native.Message);
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(captured, Model, MongoQueryProvider.NativeOnly));
-    }
-
     // ── Strict (bulk ExecuteUpdate/ExecuteDelete) allow-list ──────────────────────────────────────────────────────
 
     [Theory]

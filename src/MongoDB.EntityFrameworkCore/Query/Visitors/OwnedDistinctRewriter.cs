@@ -124,7 +124,7 @@ internal sealed partial class OwnedDistinctRewriter(MongoQueryCompilationContext
                || call.Arguments.Any(argument => typeof(IQueryable).IsAssignableFrom(argument.Type) && HasDistinct(argument)));
 
     private NativeTranslationNotSupportedException Refuse(string reason)
-        => QueryRefusal.Create(compilationContext.OriginalExpression, reason, compilationContext.QueryProvider);
+        => QueryRefusal.Create(compilationContext.OriginalExpression, reason);
 
     // An operator with a lambda over the rows, over the documents that give them.
     private static MethodCallExpression ApplyComposed(MethodCallExpression call, Expression source, LambdaExpression selector)

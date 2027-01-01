@@ -288,7 +288,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // #320: `a as Dog` is null for an animal that is not a dog, also if it has the key of the dog.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_entity_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
         Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
@@ -317,7 +316,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_list_that_contains_a_cast_entity_compares_the_type(MongoQueryProvider mode)
     {
         Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
@@ -335,7 +333,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
         Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
@@ -356,7 +353,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
     {
         var other = new Car { Id = 9 };
@@ -371,7 +367,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // The native translator doesn't look for a dog in a list of animals yet, with or without the cast.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_list_of_the_base_type_can_contain_a_cast_entity(MongoQueryProvider mode)
     {
         Animal[] animals = [new Dog { Id = 1 }, new Dog { Id = 2 }];
@@ -381,7 +376,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void The_type_is_compared_however_the_cast_and_the_value_are_written(MongoQueryProvider mode)
     {
         Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
@@ -405,7 +399,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // Navigation expansion puts these casts into the condition.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_cast_in_an_earlier_select_compares_the_type(MongoQueryProvider mode)
     {
         Dog dog = new() { Id = 1 }, notADog = new() { Id = 2 };
@@ -419,7 +412,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_cast_in_a_query_filter_compares_the_type(MongoQueryProvider mode)
     {
         Assert.Equal("Dog1", RunFor(new Dog { Id = 1 }));

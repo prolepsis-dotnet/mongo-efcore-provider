@@ -67,14 +67,14 @@ internal sealed class LeftJoinedRowNullChecks(IModel model)
     public bool StopMarking()
         => _stopped = _rows.Count > 0;
 
-    /// <summary>After navigation expansion. With <paramref name="addMissingRows"/>, a row in the result is null where there is no document; the driver can't translate that.</summary>
-    public Expression Resolve(Expression query, bool addMissingRows)
+    /// <summary>After navigation expansion. A row in the result is null where there is no document.</summary>
+    public Expression Resolve(Expression query)
     {
         if (_rows.Count == 0 && _unmarked.Count == 0)
             return query;
 
         var resolver = new Resolver(_rows, _unmarked);
-        return resolver.Visit(addMissingRows ? resolver.AddMissingRows(query) : query);
+        return resolver.Visit(resolver.AddMissingRows(query));
     }
 
     private sealed class Marker(LeftJoinedRowNullChecks owner) : ExpressionVisitor

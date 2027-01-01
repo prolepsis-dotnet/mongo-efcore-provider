@@ -425,7 +425,7 @@ internal sealed partial class MongoQueryLanguageRenderer
 
             default:
                 throw new NativeTranslationNotSupportedException(
-                    "Only constant or parameterized string regex terms are natively representable.");
+                    "Only constant or parameterized string regex terms can be translated.");
         }
 
         var fieldPath = GetRegexFieldPath(regex.Field);

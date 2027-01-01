@@ -420,7 +420,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal(rows.AsEnumerable().Select(r => r.Text & F.B), rows.Select(r => new { V = r.Text & F.B }).ToList().Select(r => r.V));
         Assert.Equal(rows.AsEnumerable().Select(r => r.Text.HasFlag(F.B)), rows.Select(r => new { V = r.Text.HasFlag(F.B) }).ToList().Select(r => r.V));
 
-        Assert.All(messages, m => Assert.Contains("NativeOnly", m));
+        Assert.All(messages, m => Assert.Contains("could not be translated", m));
     }
 
     private string AssertSameRows(Expression<Func<Row, bool>> predicate)

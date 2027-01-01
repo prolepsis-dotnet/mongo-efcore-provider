@@ -49,26 +49,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         if (kind == MongoSetOperationKind.Concat && HaveSameUnwoundRows(mongo1, mongo2))
         {
             mongo1.Select.AppendUnwoundConcat(mongo2);
-            // There is no fallback: the driver's rows don't have the form that the shaper reads, and an object of the owner would be null.
             mongo1.Select.HasDistinctOfOwnedValues = true;
             return source1;
         }
-
-        var isDriverLinq = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider == Infrastructure.MongoQueryProvider.DriverLinq;
 
         // Whole entities. The combined ones are the rows of a new query, on which operators and joins go as on those of a collection. An operand may be
         // such a query itself, so they nest on either side and to any depth.
         if (IsEntityOperand(source1, out var entityType1)
             && IsEntityOperand(source2, out var entityType2)
-            && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType
-            && (!isDriverLinq || IsOperandForDriver(mongo1, kind) && IsOperandForDriver(mongo2, kind)))
+            && mongo1.CollectionExpression.EntityType == mongo2.CollectionExpression.EntityType)
         {
-            if (isDriverLinq)
-            {
-                AppendSetOperationLink(mongo1, mongo2, kind, renamedFrom: null, operandsProjected: false);
-                return source1;
-            }
-
             // `dogs.Union<Animal>(cats)`: the rows are those of the type that both derive from.
             var entityType = entityType1;
             while (!entityType.IsAssignableFrom(entityType2))
@@ -216,15 +206,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                && HasOnlyPreCombineLookups(mongo)
                && !mongo.CapturedExpression.ContainsVectorSearch();
     }
-
-    // Under DriverLinq a set operation is only noted on its first operand (MongoSelectDefinition.CombinesEntities). The driver has no Intersect or Except
-    // of its own with another set operation in it, and it translates the operands' joins from the query as written.
-    private static bool IsOperandForDriver(MongoQueryExpression mongo, MongoSetOperationKind kind)
-        => !mongo.IsJoinQuery
-           && mongo.Lookups.Count == 0
-           && (mongo.Select.SetOperation is null
-               || kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union
-               && mongo.Select.SetOperations.All(link => link.Kind is MongoSetOperationKind.Concat or MongoSetOperationKind.Union));
 
     private static ShapedQueryExpression CombineEntities(
         MongoQueryExpression mongo1, MongoQueryExpression mongo2, IEntityType entityType, MongoSetOperationKind kind)

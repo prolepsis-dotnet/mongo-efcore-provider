@@ -927,15 +927,12 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Leaves_a_method_of_the_driver_to_the_driver()
+    public void Refuses_a_method_of_the_driver()
     {
         using var db = CreateContext();
-        using var withFallback = CreateContext(MongoQueryProvider.Native);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList());
-        Assert.All(
-            withFallback.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Driver.Linq.DateTimeUnit.Month)).ToList(), d => Assert.Equal(new(2024, 1, 1), d));
     }
 
     [Fact]

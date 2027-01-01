@@ -139,33 +139,12 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Refused(() => db.Items.GroupBy(x => x.Vector.Length).Select(g => new { g.Key }).ToList());
     }
 
-    // The driver's $size matches no binary value, and its negation matches every one. Only the driver translates Truncate.
-    [Fact]
-    public void The_length_is_refused_in_a_query_that_only_the_driver_translates()
-    {
-        using var db = CreateContext(MongoQueryProvider.Native);
-        var hour = new DateTime(2024, 1, 1, 5, 0, 0, DateTimeKind.Utc);
-        var rows = db.Items.Where(x => x.When.Truncate(DateTimeUnit.Hour) == hour);
-        Assert.Equal(4, rows.Count());
-        Check(() => rows.Where(x => x.Bytes.Length == 2).ToList());
-        Check(() => rows.Where(x => x.Bytes.Length != 2).ToList());
-        Check(() => rows.Where(x => x.Bytes.Length > 0).ToList());
-        Check(() => rows.Where(x => !x.Bytes.Any()).ToList());
-        Check(() => rows.Where(x => x.Bytes.Count() == 2).ToList());
-        Check(() => db.Items.Where(x => x.Bytes.Length == 2).OrderBy(x => x.When.Truncate(DateTimeUnit.Hour)).ToList());
-        Assert.Equal([0, 1, 2, 3], rows.Select(x => new { x, V = x.Bytes.Length }).ToList().Select(r => r.V).Order());
-
-        static void Check(Action query)
-            => Assert.Contains("The length of a byte[] can't be used in this query", Refused(query));
-    }
-
 #if !EF8
     [Fact]
     public void Bulk_operations()
     {
         const int First = 100;
         using var db = CreateContext(MongoQueryProvider.NativeOnly, "bulkByteItems");
-        using var driver = CreateContext(MongoQueryProvider.DriverLinq, "bulkByteItems");
         foreach (var item in Data())
         {
             item.Id += First;
@@ -175,9 +154,6 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         db.SaveChanges();
         db.ChangeTracker.Clear();
 
-        // With `$size`, or as an array with a first element, the filter would match every document.
-        Refused(() => driver.Items.Where(x => !x.Bytes.Any()).ExecuteDelete());
-        Refused(() => driver.Items.Where(x => x.Bytes.Length != 2).ExecuteDelete());
         Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Vector.Length)));
         Refused(() => db.Items.ExecuteUpdate(s => s.SetProperty(x => x.Size, x => x.Text.Length)));
         Assert.Equal(8, db.Items.Count());

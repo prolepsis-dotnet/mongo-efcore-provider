@@ -166,14 +166,6 @@ public class LeftJoinedRowNullCheckTests(TemporaryDatabaseFixture database) : IC
         Check(MongoQueryProvider.NativeOnly, (o, c) => from x in o join y in c.Select(c => new { c.Id, T = new ValueTuple<int, string?>(c.Id, c.Name) }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where y == null orderby x.Id select x.Id);
     }
 
-    // The driver translates the filter here, in Native mode. It takes a missing field for a value, but not a missing document.
-    [Fact]
-    public void In_a_query_for_the_driver()
-    {
-        Check(MongoQueryProvider.Native, (o, c) => from x in o join y in c.Select(c => new RecordRow(c.Id, c.Name)) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where new KeyValuePair<int, int>(x.Id, 1).Key > 0 orderby x.Id select new { x.Id, None = y == null });
-        Check(MongoQueryProvider.Native, (o, c) => from x in o join y in c.Select(c => new { c.Id, c.Name }) on x.CustomerId equals y.Id into ys from y in ys.DefaultIfEmpty() where new KeyValuePair<int, int>(x.Id, 1).Key > 0 orderby x.Id select new { x.Id, N = y != null ? y.Name : "none" });
-    }
-
 #if EF10 || EF11
     [Fact]
     public void Of_the_join_operators()
