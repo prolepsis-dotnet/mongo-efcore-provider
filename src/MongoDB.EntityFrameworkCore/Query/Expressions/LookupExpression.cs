@@ -499,14 +499,6 @@ internal sealed class LookupExpression
     /// </summary>
     public List<string> ElementLeafAliases { get; } = [];
 
-    /// <summary>
-    /// Whether this lookup is an array that is not the plain, whole group: one a projected element leaf is read from
-    /// (<see cref="ElementLeafAliases"/>, whose sub-pipeline may also sort, limit or filter it). The driver-LINQ bridge cannot read
-    /// it as a plain array for an aggregate; it renders an element leaf's lookup natively and copies it to the leaf's alias, and refuses a
-    /// lookup with element stages but no leaf, so it never returns an empty or unfiltered list. Evaluated after the projection binder's commit.
-    /// </summary>
-    public bool IsNativeOnlyArray => HasInnerPredicate || HasElementStages || HasOuterConditions || ElementLeafAliases.Count > 0;
-
     /// <summary>The <c>let</c> of the null-excluding form: the local key, null-normalized.</summary>
     internal BsonDocument NullExcludingLet()
         => HasInstantKey
@@ -853,13 +845,9 @@ internal sealed class LookupExpression
     /// a parent lookup's sub-pipeline must always preserve, or it would drop collection elements.
     /// </remarks>
     public BsonDocument ToUnwindStageDocument(bool preserveNullAndEmptyArrays)
-        => UnwindStageDocument(As, preserveNullAndEmptyArrays);
-
-    /// <summary>Builds an <c>$unwind</c> stage for an arbitrary path (the bridge's fixed <c>_inner</c> shape).</summary>
-    public static BsonDocument UnwindStageDocument(string path, bool preserveNullAndEmptyArrays)
         => new("$unwind", new BsonDocument
         {
-            { "path", "$" + path },
+            { "path", "$" + As },
             { "preserveNullAndEmptyArrays", preserveNullAndEmptyArrays }
         });
 }

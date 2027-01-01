@@ -97,108 +97,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         => false;
 #endif
 
-    private static readonly HashSet<string> OrderingMethodNames =
-    [
-        nameof(Queryable.OrderBy), nameof(Queryable.OrderByDescending),
-        nameof(Queryable.ThenBy), nameof(Queryable.ThenByDescending)
-    ];
-
-    /// <summary>
-    /// Drops a <c>ThenBy</c>/<c>ThenByDescending</c> whose key matches an earlier key in the same chain (see
-    /// <see cref="KeySelectorsMatch"/>); both would go into one <c>$sort</c>, and MongoDB rejects the
-    /// duplicate field (EF-253). Orderings with an explicit <see cref="IComparer{T}"/> are left alone.
-    /// </summary>
-    internal static Expression ElideRedundantOrderings(Expression expression)
-    {
-        if (expression is not MethodCallExpression { Arguments.Count: > 0 } methodCall
-            || !AllowedQueryableExtensions.Contains(methodCall.Method.DeclaringType))
-        {
-            return expression;
-        }
-
-        if (!OrderingMethodNames.Contains(methodCall.Method.Name))
-        {
-            var visitedSource = ElideRedundantOrderings(methodCall.Arguments[0]);
-            if (ReferenceEquals(visitedSource, methodCall.Arguments[0]))
-            {
-                return methodCall;
-            }
-
-            var updatedArgs = methodCall.Arguments.ToArray();
-            updatedArgs[0] = visitedSource;
-            return methodCall.Update(methodCall.Object, updatedArgs);
-        }
-
-        // Collect the contiguous ordering chain outer-to-inner, then reverse it to replay chronologically.
-        var chain = new List<MethodCallExpression>();
-        var node = methodCall;
-        while (AllowedQueryableExtensions.Contains(node.Method.DeclaringType) && OrderingMethodNames.Contains(node.Method.Name))
-        {
-            chain.Add(node);
-            if (node.Arguments[0] is not MethodCallExpression next)
-            {
-                break;
-            }
-
-            node = next;
-        }
-
-        chain.Reverse();
-
-        Expression current = ElideRedundantOrderings(chain[0].Arguments[0]);
-        var seenKeys = new List<LambdaExpression>();
-        foreach (var call in chain)
-        {
-            // OrderBy/OrderByDescending start a new ordering even mid-chain, superseding what came before.
-            if (call.Method.Name is nameof(Queryable.OrderBy) or nameof(Queryable.OrderByDescending))
-            {
-                seenKeys.Clear();
-            }
-
-            var keySelector = call.Arguments.Count == 2 ? call.Arguments[1].UnwrapLambdaFromQuote() : null;
-            var isDuplicate = keySelector is not null && seenKeys.Any(seen => KeySelectorsMatch(seen, keySelector));
-
-            if (keySelector is not null)
-            {
-                seenKeys.Add(keySelector);
-            }
-
-            if (isDuplicate)
-            {
-                continue;
-            }
-
-            if (ReferenceEquals(current, call.Arguments[0]))
-            {
-                current = call;
-                continue;
-            }
-
-            var newArgs = call.Arguments.ToArray();
-            newArgs[0] = current;
-            current = call.Update(call.Object, newArgs);
-        }
-
-        return current;
-    }
-
-    /// <summary>
-    /// Whether both key selectors are a direct single-hop access to the same member (<c>x =&gt; x.CustomerId</c>). Only
-    /// those collide in one <c>$sort</c>; computed keys get their own projected field and must not be elided.
-    /// </summary>
-    internal static bool KeySelectorsMatch(LambdaExpression a, LambdaExpression b)
-    {
-        if (a.Parameters.Count != 1 || b.Parameters.Count != 1)
-        {
-            return false;
-        }
-
-        var membersA = a.Parameters[0].MatchMemberAccess<MemberInfo>(a.Body);
-        var membersB = b.Parameters[0].MatchMemberAccess<MemberInfo>(b.Body);
-
-        return membersA is [var memberA] && membersB is [var memberB] && memberA == memberB;
-    }
-
     /// <summary>
     /// Visit the <see cref="MethodCallExpression"/> to capture the cardinality and final expression
     /// when found on a <see cref="Queryable"/> method.
@@ -210,7 +108,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     {
         if (_finalExpression == null)
         {
-            _finalExpression = ElideRedundantOrderings(methodCallExpression);
+            _finalExpression = methodCallExpression;
             if (((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault)
                 _skipOfElementAtOrDefault = FindLastSkip(methodCallExpression);
         }
@@ -359,12 +257,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             if (newCardinality != shapedQueryExpression.ResultCardinality)
                 shapedQueryExpression = shapedQueryExpression.UpdateResultCardinality(newCardinality);
 
-            // Null-coalesce a pushed-down bare collection-navigation Count body (ProjectionAliasTier.Synthetic). Must be
-            // here, not in the projection binder: _finalExpression is re-captured after every translated call.
-            var capturingQueryExpression = (MongoQueryExpression)shapedQueryExpression.QueryExpression;
-            capturingQueryExpression.CapturedExpression =
-                NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(
-                    _finalExpression, capturingQueryExpression.Select);
+            ((MongoQueryExpression)shapedQueryExpression.QueryExpression).CapturedExpression = _finalExpression;
             return shapedQueryExpression;
         }
 
@@ -2281,7 +2174,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
 
     #endregion
 
-    #region Never called by visit as translation is handled by C# Driver LINQ (with some minor tweaks)
+    #region Operators
 
     protected override QueryableMethodTranslatingExpressionVisitor CreateSubqueryVisitor()
         => throw new NotSupportedException("Subqueries are not supported by MongoDB.");

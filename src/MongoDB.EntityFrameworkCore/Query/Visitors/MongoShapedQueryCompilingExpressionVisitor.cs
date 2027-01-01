@@ -373,7 +373,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
                 (bsonDoc, behavior) => new MongoMixedProjectionBindingRemovingExpressionVisitor(
-                    rootEntityType, mongoQueryExpression, bsonDoc, behavior, refusesUnresolvedLeaves: true),
+                    rootEntityType, mongoQueryExpression, bsonDoc, behavior),
                 allowStreaming: false);
         }
 

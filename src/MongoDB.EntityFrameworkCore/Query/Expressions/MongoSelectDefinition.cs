@@ -224,7 +224,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// ThenBy: extends the tail sort; if the preceding key failed to translate (the select is already not translated) the tail isn't
     /// a sort, so start a fresh one rather than throw. A bare-field key already in the sort is dropped, since it would
-    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>), and so is a value of
+    /// render a duplicate <c>$sort</c> field name (CSHARP-5690), and so is a value of
     /// a group (<c>OrderBy(g =&gt; g.Key).ThenBy(g =&gt; g.Key)</c>). Computed keys are never elided.
     /// </summary>
     public void AppendThenBy(MongoOrdering next)
@@ -463,7 +463,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>Override-table key for a bare selector body; a sentinel since dictionaries reject null keys, and the leading space can't collide with a member name.</summary>
     internal const string BareProjectionMemberKey = " bare";
 
-    private Dictionary<string, (string Alias, ProjectionAliasTier Tier)>? _projectionAliasOverrides;
+    private Dictionary<string, string>? _projectionAliasOverrides;
 
     /// <summary>
     /// Overrides the <c>$project</c> output element name (and the shaper's read name) for a projection member
@@ -472,20 +472,17 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     /// <remarks>
     /// Write-once: two aliases for one member would let the emitted <c>$project</c> key and the shaper's read name
-    /// disagree, silently yielding null/empty values. The tier is carried as data because the late-fallback strip is
-    /// tier-conditional and must not re-derive it from the alias string.
+    /// disagree, silently yielding null/empty values.
     /// </remarks>
-    internal void AddProjectionAliasOverride(string memberName, string alias, ProjectionAliasTier tier)
-        => (_projectionAliasOverrides ??= new Dictionary<string, (string, ProjectionAliasTier)>()).Add(
-            memberName, (alias, tier));
+    internal void AddProjectionAliasOverride(string memberName, string alias)
+        => (_projectionAliasOverrides ??= []).Add(memberName, alias);
 
     /// <summary>Looks up the override; a null <paramref name="memberName"/> (bare body) maps to <see cref="BareProjectionMemberKey"/>.</summary>
     internal bool TryGetProjectionAlias(string? memberName, [NotNullWhen(true)] out string? alias)
     {
         if (_projectionAliasOverrides != null
-            && _projectionAliasOverrides.TryGetValue(memberName ?? BareProjectionMemberKey, out var entry))
+            && _projectionAliasOverrides.TryGetValue(memberName ?? BareProjectionMemberKey, out alias))
         {
-            alias = entry.Alias;
             return true;
         }
 
@@ -634,39 +631,6 @@ internal sealed class MongoSelectDefinition
     /// <summary><see langword="true"/> when a bare selector body populated <see cref="Projection"/>.</summary>
     internal bool IsBareProjection
         => _projectionAliasOverrides?.ContainsKey(BareProjectionMemberKey) == true;
-
-    /// <summary>The bare-body override's tier, or null; the late native-factory fallback can read a <see cref="ProjectionAliasTier.DocumentPath"/> alias off a whole document, not a <see cref="ProjectionAliasTier.Synthetic"/> one.</summary>
-    internal ProjectionAliasTier? BareProjectionTier
-        => _projectionAliasOverrides != null
-           && _projectionAliasOverrides.TryGetValue(BareProjectionMemberKey, out var entry)
-            ? entry.Tier
-            : null;
-
-    /// <summary>
-    /// <see langword="true"/> when any override is a <see cref="ProjectionAliasTier.DocumentPath"/> alias, i.e. the shaper
-    /// reads a leaf by a name the driver-LINQ bridge would not emit. Read by the late native-factory-failure strip in
-    /// <c>MongoShapedQueryCompilingExpressionVisitor</c>, which removes the pushed-down <c>Select</c> so the fallback read hits.
-    /// </summary>
-    internal bool HasDocumentPathAliasOverride
-    {
-        get
-        {
-            if (_projectionAliasOverrides == null)
-            {
-                return false;
-            }
-
-            foreach (var entry in _projectionAliasOverrides.Values)
-            {
-                if (entry.Tier == ProjectionAliasTier.DocumentPath)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
 
     private MongoCardinality? _cardinality;
     private MongoGrouping? _grouping;
@@ -925,9 +889,6 @@ internal sealed class MongoSelectDefinition
     /// Whether the rows are the entities that <see cref="SetOperations"/> combine.
     /// </summary>
     internal bool CombinesEntities => FirstOperand is not null && SetOperation is { OperandsProjected: false };
-
-    // A set operation of whole entities with no query of its own (see CombinesEntities).
-    private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
 
     /// <summary>The first set operation; the canonical "is this a set-op query?" test. Anything walking operands must iterate <see cref="SetOperations"/>.</summary>
     internal MongoSetOperation? SetOperation => _setOperations.Count > 0 ? _setOperations[0] : null;
@@ -1434,7 +1395,7 @@ internal sealed class MongoSelectDefinition
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
-               : _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || Grouping != null || _unwindSources.Count > 0)
+               : _referenceCollectionCountPredicateConfirmed && (Grouping != null || _unwindSources.Count > 0)
                    ? "A filter on a collection navigation can't be combined with a GroupBy or SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
@@ -1546,7 +1507,7 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
-            || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
+            || _referenceCollectionCountPredicateConfirmed && _unwindSources.Count > 0
             ? NativeRoute.NotTranslated
             // A GroupBy key was bound but no aggregate Select finalized it: refuse the query rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.NotTranslated
@@ -1554,20 +1515,6 @@ internal sealed class MongoSelectDefinition
             : Grouping != null && !GroupsToWholeDocument ? NativeRoute.GroupBy
             : _projections.Count > 0 ? NativeRoute.Projection
             : NativeRoute.WholeEntity;
-}
-
-/// <summary>Which alias family a projection-alias override belongs to; read by the late-fallback strip instead of inspecting the alias string.</summary>
-internal enum ProjectionAliasTier
-{
-    /// <summary>
-    /// The alias is the leaf's root-relative document path, so it reads the same off a whole document.
-    /// </summary>
-    DocumentPath,
-
-    /// <summary>
-    /// A computed leaf with a synthetic alias; not readable off a whole document.
-    /// </summary>
-    Synthetic
 }
 
 /// <summary>The native-execution route the compile-time gate takes, derived from <see cref="MongoSelectDefinition.Route"/>.</summary>

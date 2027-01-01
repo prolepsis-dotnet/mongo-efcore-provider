@@ -152,11 +152,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // Appends mongo2 as the next set-op link of mongo1's select, which projects values, and marks mongo1 a set op.
     private static void AppendSetOperationLink(
-        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom,
-        bool operandsProjected = true)
+        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom)
     {
         mongo1.Select.HasUnreadableSetOperands |= mongo2.Select.HasUnreadableSetOperands;
-        mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
+        mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: true) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
 
@@ -301,8 +300,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorStage == null
-           // A set operation of entities below the grouping must be one that can be moved aside (CombinesEntities).
-           && (mongo.Select.SetOperation is not { OperandsProjected: false } || mongo.Select.CombinesEntities)
            && mongo.Select.Cardinality == null
            && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();

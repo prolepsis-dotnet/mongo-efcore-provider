@@ -46,28 +46,20 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     private readonly IEntityType _rootEntityType;
     private readonly ParameterExpression _docParameter;
 
-    private readonly bool _refusesUnresolvedLeaves;
-
     /// <param name="rootEntityType">The root entity type being materialized.</param>
     /// <param name="queryExpression">The query being materialized.</param>
     /// <param name="docParameter">The parameter holding the current document.</param>
     /// <param name="trackingBehavior">The query tracking behavior.</param>
-    /// <param name="refusesUnresolvedLeaves">
-    /// <see langword="true"/> to throw <see cref="NativeTranslationNotSupportedException"/> for a value that can't be found in a whole document. Otherwise it is
-    /// read from an element with the name of the result member, which only projected documents have.
-    /// </param>
     public MongoMixedProjectionBindingRemovingExpressionVisitor(
         IEntityType rootEntityType,
         MongoQueryExpression queryExpression,
         ParameterExpression docParameter,
-        QueryTrackingBehavior trackingBehavior,
-        bool refusesUnresolvedLeaves = false)
+        QueryTrackingBehavior trackingBehavior)
         : base(rootEntityType, queryExpression, docParameter, trackingBehavior)
     {
         _queryExpression = queryExpression;
         _rootEntityType = rootEntityType;
         _docParameter = docParameter;
-        _refusesUnresolvedLeaves = refusesUnresolvedLeaves;
     }
 
     /// <inheritdoc />
@@ -200,7 +192,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 var fieldAccess = TryResolveFieldAccess(sourceExpression);
-                if (_refusesUnresolvedLeaves && fieldAccess.Property == null)
+                if (fieldAccess.Property == null)
                 {
                     throw new NativeTranslationNotSupportedException(
                         $"The projected value '{(sourceExpression is null ? null : ExpressionShapePrinter.Print(sourceExpression))}' can't be read from a whole document.");

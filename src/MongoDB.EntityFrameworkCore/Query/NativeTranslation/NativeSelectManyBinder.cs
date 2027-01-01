@@ -329,8 +329,7 @@ internal static class NativeSelectManyBinder
                     selector.Body, ti, MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count, out _))
                 return false;
 
-            // EF folds `SelectMany(o => o.Items).Select(i => i.Price * 2)` into `ti => ti.Inner.Price * 2`; with no member name it takes the reserved `_v` alias
-            // (ProjectionAliasTier.Synthetic).
+            // EF folds `SelectMany(o => o.Items).Select(i => i.Price * 2)` into `ti => ti.Inner.Price * 2`; with no member name it takes the reserved `_v` alias.
             members = [(NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body)];
         }
 

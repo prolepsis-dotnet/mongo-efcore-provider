@@ -94,7 +94,6 @@ internal static class NativeProjectionBinder
         // A row-independent leaf evaluated client-side instead of projected (IsRowIndependentLeaf); committed to HasClientEvaluatedProjectionLeaf.
         private bool _hasClientEvaluatedLeaf;
         private string? _bareProjectionAlias;
-        private ProjectionAliasTier _bareProjectionTier = ProjectionAliasTier.DocumentPath;
         // (memberName, alias) overrides for wrapped-body leaves whose alias differs from the member name, plus owned-nav-entity leaves.
         private readonly List<(string MemberName, string Alias)> _namedAliasOverrides = [];
 
@@ -321,8 +320,8 @@ internal static class NativeProjectionBinder
         }
 
         // Bare body (`b => b.Title`, `b => b.Posts.Count`): with no member name the alias is derived from the translated leaf and registered as an override
-        // (AddProjectionAliasOverride), in two tiers. Tier 1 (TryDeriveDocumentPathAlias): the leaf has a root-relative document path, used as the alias.
-        // Tier 2 (TryDeriveSyntheticAlias): a computed leaf under the alias `_v`.
+        // (AddProjectionAliasOverride), in two ways. TryDeriveDocumentPathAlias: the leaf has a root-relative document path, used as the alias.
+        // TryDeriveSyntheticAlias: a computed leaf under the alias `_v`.
         private bool TryBindBareBody()
         {
             // Declined when a prior Select already populated Projection: the single bare ProjectionMember names one alias and the override is write-once.
@@ -398,18 +397,15 @@ internal static class NativeProjectionBinder
             {
                 // Matched under its document path, which may be dotted.
                 derivedAlias = provisionalAlias;
-                _bareProjectionTier = ProjectionAliasTier.DocumentPath;
             }
             else if (TryDeriveDocumentPathAlias(bareLeaf, out var documentPathAlias))
             {
                 derivedAlias = documentPathAlias;
-                _bareProjectionTier = ProjectionAliasTier.DocumentPath;
             }
             else if (TryDeriveSyntheticAlias(
                          bareLeaf, _selector, _staged, _mongoQ.AllowsComputedLeafBesideDocument, out var syntheticAlias))
             {
                 derivedAlias = syntheticAlias;
-                _bareProjectionTier = ProjectionAliasTier.Synthetic;
             }
             else
             {
@@ -679,14 +675,12 @@ internal static class NativeProjectionBinder
             // Registered after every `return false`, so a declined body leaves no override behind.
             if (_bareProjectionAlias != null)
             {
-                _mongoQ.Select.AddProjectionAliasOverride(
-                    MongoSelectDefinition.BareProjectionMemberKey, _bareProjectionAlias, _bareProjectionTier);
+                _mongoQ.Select.AddProjectionAliasOverride(MongoSelectDefinition.BareProjectionMemberKey, _bareProjectionAlias);
             }
 
-            // DocumentPath by construction: DeriveWrappedLeafAlias returns a non-member alias only when it is the document path; owned-nav-entity leaves register unconditionally.
             foreach (var (memberName, alias) in _namedAliasOverrides)
             {
-                _mongoQ.Select.AddProjectionAliasOverride(memberName, alias, ProjectionAliasTier.DocumentPath);
+                _mongoQ.Select.AddProjectionAliasOverride(memberName, alias);
             }
 
             // Provenance for IsPlainProjectedSelect's set-op decline (leaked owner _id); this and the flags below are set only on a successful commit.
@@ -2253,89 +2247,10 @@ internal static class NativeProjectionBinder
     }
 
     /// <summary>
-    /// Null-coalesces a pushed-down bare collection-navigation <c>Count</c> in <c>CapturedExpression</c> (<c>b.Posts.Count</c> becomes <c>(b.Posts ?? new List&lt;Post&gt;()).Count</c>) for a bare projection
-    /// committed under <see cref="ProjectionAliasTier.Synthetic"/>; <paramref name="captured"/> unchanged otherwise.
+    /// <see langword="true"/> when <paramref name="selector"/>'s body is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c>, rooted at its own
+    /// parameter, over a type that an empty collection can be made of.
     /// </summary>
-    /// <remarks>
-    /// A Synthetic bare leaf keeps the driver's <c>_v</c> push-down on fallback, but the driver renders a bare <c>{"$size": "$Posts"}</c>, a hard server error on a missing/null array (late decline and explicit
-    /// <c>DriverLinq</c> alike). The <c>??</c> spelling renders <c>$ifNull</c> as native does; <c>?:</c> renders <c>$cond</c> and still aborts (MongoDB evaluates the untaken branch). Applied where
-    /// <c>MongoQueryableMethodTranslatingExpressionVisitor.VisitMethodCall</c> assigns <c>CapturedExpression</c>, not in the commit block: that assignment follows every translated call and would overwrite a
-    /// write made from <see cref="TryPopulateNativeProjection"/>. Only the unfiltered owned-collection <c>Count</c> as the body of the bare <c>Select</c> itself is rewritten (filtered counts, arithmetic and casts
-    /// don't abort; reference-collection counts read a <c>$lookup</c> output that always exists). A primitive-collection bare count (<c>b.Tags.Count</c>) never gets here and still aborts on a ragged array
-    /// (<c>NativeComputedBareProjectionTests</c>). Mutually exclusive with <c>StripPushedDownSelect</c>, which never fires for a Synthetic bare leaf.
-    /// </remarks>
-    internal static Expression? NullCoalesceSyntheticBareCountBody(
-        Expression? captured, MongoSelectDefinition select)
-    {
-        if (captured is null || select.BareProjectionTier != ProjectionAliasTier.Synthetic)
-        {
-            return captured;
-        }
-
-        // Navigates the same two chain shapes as StripPushedDownSelect (Select outermost, or under a no-arg cardinality terminator), deliberately not a tree walk (which would reach wrapped or subquery counts).
-        // Matches `Select` by name to stay in lockstep with StripPushedDownSelect; move both to QueryableMethods together.
-        if (captured is not MethodCallExpression {Method.DeclaringType: var declaring} call
-            || declaring != typeof(Queryable))
-        {
-            return captured;
-        }
-
-        if (call.Method.Name == nameof(Queryable.Select) && call.Arguments.Count == 2)
-        {
-            return TryRewriteSelect(call, out var rewrittenSelect) ? rewrittenSelect : captured;
-        }
-
-        if (call.Method.IsGenericMethod
-            && call.Method.GetParameters().Length == 1
-            && call.Method.Name is nameof(Queryable.Single) or nameof(Queryable.SingleOrDefault)
-                or nameof(Queryable.First) or nameof(Queryable.FirstOrDefault)
-                or nameof(Queryable.Last) or nameof(Queryable.LastOrDefault)
-            && call.Arguments is [MethodCallExpression {Method: {Name: nameof(Queryable.Select), DeclaringType: var st}} innerSelect]
-            && st == typeof(Queryable)
-            && innerSelect.Arguments.Count == 2
-            && TryRewriteSelect(innerSelect, out var rewrittenInner))
-        {
-            // Unlike StripPushedDownSelect, the terminator keeps its generic argument: the Select stays and its body type is unchanged.
-            return call.Update(call.Object, [rewrittenInner]);
-        }
-
-        return captured;
-    }
-
-    /// <summary>Rewrites <paramref name="selectCall"/>'s selector body when it is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c> rooted at the selector's own parameter (EF lowers <c>Select(b =&gt; b.Posts.Count)</c> to <c>Queryable.Count(AsQueryable(EF.Property(b, "Posts")))</c>); a reference-collection count (an <c>EntityQueryRoot</c> subquery) needs no rewrite.</summary>
-    private static bool TryRewriteSelect(MethodCallExpression selectCall, out Expression rewritten)
-    {
-        rewritten = selectCall;
-
-        if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { } selector
-            || !TryMatchRewritableBareCountBody(selector, out var navigation, out var empty))
-        {
-            return false;
-        }
-
-        var countCall = (MethodCallExpression)selector.Body;
-        var asQueryableCall = (MethodCallExpression)countCall.Arguments[0];
-
-        var coalesced = Expression.Coalesce(navigation, empty);
-        var newBody = countCall.Update(null, [asQueryableCall.Update(null, [coalesced])]);
-
-        var newSelector = Expression.Lambda(selector.Type, newBody, selector.Parameters);
-        rewritten = selectCall.Update(
-            selectCall.Object,
-            [
-                selectCall.Arguments[0],
-                selectCall.Arguments[1] is UnaryExpression {NodeType: ExpressionType.Quote}
-                    ? Expression.Quote(newSelector)
-                    : newSelector
-            ]);
-        return true;
-    }
-
-    /// <summary>
-    /// <see langword="true"/> when <paramref name="selector"/>'s body is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c> that <see cref="NullCoalesceSyntheticBareCountBody"/> can null-coalesce.
-    /// The single definition shared by <see cref="TryRewriteSelect"/> and <see cref="IsFallbackSafeBareSizeLeaf"/>, which must agree; covers only the selector, not the captured-chain shape.
-    /// </summary>
-    private static bool TryMatchRewritableBareCountBody(
+    private static bool TryMatchBareCountBody(
         LambdaExpression selector,
         [NotNullWhen(true)] out Expression? navigation,
         [NotNullWhen(true)] out Expression? empty)
@@ -2466,7 +2381,7 @@ internal static class NativeProjectionBinder
     /// </summary>
     /// <remarks>
     /// Match on <see cref="MongoBinaryExpression.Operator"/>, not <c>NodeType</c>: every <see cref="MongoExpression"/> reports <see cref="ExpressionType.Extension"/>. Size nodes are admitted only as the top node
-    /// (gate 1a), where <see cref="NullCoalesceSyntheticBareCountBody"/> rewrites the fallback into <c>$ifNull</c>; the rewrite never reaches a nested count, so every other arm requires
+    /// (gate 1a); every other arm requires
     /// <see cref="IsArrayFreeComputedSubtree"/> over the whole subtree (<c>$multiply</c> over <c>$size</c> declines).
     /// </remarks>
     private static bool TryDeriveSyntheticAlias(
@@ -2488,9 +2403,9 @@ internal static class NativeProjectionBinder
 
         switch (leaf)
         {
-            // Gate 1a: a size node as the top node whose un-stripped fallback cannot abort (IsFallbackSafeBareSizeLeaf).
+            // Gate 1a: a size node as the top node (IsBareSizeLeafOfKnownArray, where the query doesn't allow every computed value).
             case MongoSizeExpression or MongoFilteredSizeExpression
-                when runsNatively || IsFallbackSafeBareSizeLeaf(leaf, selector, staged):
+                when runsNatively || IsBareSizeLeafOfKnownArray(leaf, selector, staged):
                 break;
 
             // Gate 1a2: a comparison of a reference-collection size (a $lookup output, always an array) against a constant: `c.Orders.Count > 0`.
@@ -2615,16 +2530,10 @@ internal static class NativeProjectionBinder
         => operand is not (MongoBinaryExpression or MongoUnaryExpression) || IsProjectablePredicate(operand);
 
     /// <summary>
-    /// Whether a bare size leaf's un-stripped driver fallback cannot abort on a missing or null array (gate 1a's precondition). The unfiltered arm asks the rewrite's own matcher
-    /// (<see cref="TryMatchRewritableBareCountBody"/>) rather than restating it (restatements have drifted before), which covers navigation rooting (non-dotted path) and empty-collection constructibility
-    /// (an <c>ISet&lt;Post&gt;</c> navigation declines: <c>NativeComputedBareProjectionTests.Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty</c>). The captured-chain shape can't be
-    /// checked at bind time, so read the result as "safe as far as the selector can tell".
+    /// Whether a bare size leaf is the count of a <c>$lookup</c> output, a filtered count at a path without dots, or the count of a collection
+    /// navigation that <see cref="TryMatchBareCountBody"/> recognizes. Only asked where the query doesn't allow every computed value.
     /// </summary>
-    /// <remarks>
-    /// Reference-collection counts read a <c>$lookup</c> output, always an array; filtered counts render <c>$sum</c>/<c>$map</c>, which tolerates a missing array (still held to non-dotted paths). A count under a
-    /// reducing operator (<c>.Distinct()</c>, <c>.Sum()</c>) escapes the rewrite but is coalesced by <c>MongoEFToLinqTranslatingExpressionVisitor.TryRewriteEmbeddedCollectionNavigationCount</c>. Every decline is fail-closed.
-    /// </remarks>
-    private static bool IsFallbackSafeBareSizeLeaf(
+    private static bool IsBareSizeLeafOfKnownArray(
         MongoExpression leaf, LambdaExpression selector, PendingProjectionStaging staged)
         => leaf switch
         {
@@ -2633,7 +2542,7 @@ internal static class NativeProjectionBinder
 
             MongoFilteredSizeExpression filtered => !filtered.ArrayPath.Contains('.'),
 
-            MongoSizeExpression => TryMatchRewritableBareCountBody(selector, out _, out _),
+            MongoSizeExpression => TryMatchBareCountBody(selector, out _, out _),
 
             _ => false
         };

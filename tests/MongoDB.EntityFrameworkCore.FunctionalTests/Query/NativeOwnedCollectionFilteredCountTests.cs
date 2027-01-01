@@ -839,7 +839,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
     // Arm 1a of TryDeriveSyntheticAlias admits a bare filtered count because its driver fallback cannot abort (the driver
     // renders {$sum: {$map: ...}}, which tolerates a missing array). Still declined through an owned-reference hop
-    // (b.Home.Notes.Count(pred)); see IsFallbackSafeBareSizeLeaf. Covers present, empty, absent and BSON-null arrays.
+    // (b.Home.Notes.Count(pred)); see IsBareSizeLeafOfKnownArray. Covers present, empty, absent and BSON-null arrays.
     [Fact]
     public void Bare_filtered_count_projection_goes_native_under_NativeOnly()
     {

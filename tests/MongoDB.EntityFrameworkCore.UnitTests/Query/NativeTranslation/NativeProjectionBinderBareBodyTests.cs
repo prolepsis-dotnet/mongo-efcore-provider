@@ -50,7 +50,7 @@ public class NativeProjectionBinderBareBodyTests
     {
         public string City { get; set; } = "";
 
-        // The only dotted array path in this fixture ("Address.Notes"), which IsFallbackSafeBareSizeLeaf declines.
+        // The only dotted array path in this fixture ("Address.Notes"), which IsBareSizeLeafOfKnownArray declines.
         public List<Note> Notes { get; set; } = null!;
     }
 
@@ -113,7 +113,6 @@ public class NativeProjectionBinderBareBodyTests
         Assert.True(mongoQ.Select.IsBareProjection);
         Assert.True(mongoQ.Select.TryGetProjectionAlias(null, out var alias));
         Assert.Equal("Country", alias);
-        Assert.Equal(ProjectionAliasTier.DocumentPath, mongoQ.Select.BareProjectionTier);
         Assert.Equal(NativeRoute.Projection, mongoQ.Select.Route);
     }
 
@@ -146,7 +145,6 @@ public class NativeProjectionBinderBareBodyTests
         var projection = Assert.Single(mongoQ.Select.Projection);
         Assert.Equal("Tags", projection.Alias);
         Assert.IsType<MongoFieldExpression>(projection.Expression);
-        Assert.Equal(ProjectionAliasTier.DocumentPath, mongoQ.Select.BareProjectionTier);
     }
 
     [Fact]
@@ -164,7 +162,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal("_v", projection.Alias);
         Assert.Equal("Address.City", Assert.IsType<MongoFieldExpression>(projection.Expression).ElementName);
         Assert.True(mongoQ.Select.IsBareProjection);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
     }
 
     // Tier 2: a computed bare leaf under the reserved `_v` alias. The tier is asserted, not just the alias: the
@@ -190,8 +188,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.True(mongoQ.Select.IsBareProjection);
         Assert.True(mongoQ.Select.TryGetProjectionAlias(null, out var alias));
         Assert.Equal("_v", alias);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
-        Assert.False(mongoQ.Select.HasDocumentPathAliasOverride);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
         Assert.Equal(NativeRoute.Projection, mongoQ.Select.Route);
     }
 
@@ -206,8 +203,7 @@ public class NativeProjectionBinderBareBodyTests
         var projection = Assert.Single(mongoQ.Select.Projection);
         Assert.Equal("_v", projection.Alias);
         Assert.IsType<MongoConvertExpression>(projection.Expression);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
-        Assert.False(mongoQ.Select.HasDocumentPathAliasOverride);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
     }
 
     [Fact]
@@ -224,7 +220,6 @@ public class NativeProjectionBinderBareBodyTests
         var projection = Assert.Single(mongoQ.Select.Projection);
         Assert.Equal("Amount", projection.Alias);
         Assert.IsType<MongoFieldExpression>(projection.Expression);
-        Assert.Equal(ProjectionAliasTier.DocumentPath, mongoQ.Select.BareProjectionTier);
     }
 
     [Fact]
@@ -239,7 +234,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
         var projection = Assert.Single(mongoQ.Select.Projection);
         Assert.IsType<MongoConstantExpression>(projection.Expression);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
     }
 
     [Fact]
@@ -256,7 +251,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal(
             MongoBinaryOperator.GreaterThan,
             Assert.IsType<MongoBinaryExpression>(projection.Expression).Operator);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
         Assert.Equal(NativeRoute.Projection, mongoQ.Select.Route);
     }
 
@@ -285,7 +280,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal(MongoRegexKind.StartsWith, Assert.IsType<MongoRegexExpression>(projection.Expression).Kind);
         Assert.True(mongoQ.Select.TryGetProjectionAlias(null, out var alias));
         Assert.Equal("_v", alias);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
         Assert.Equal(NativeRoute.Projection, mongoQ.Select.Route);
     }
 
@@ -317,7 +312,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.False(projection.ThrowsOnNull);
         Assert.True(mongoQ.Select.TryGetProjectionAlias(null, out var alias));
         Assert.Equal("_v", alias);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
         Assert.Equal(NativeRoute.Projection, mongoQ.Select.Route);
     }
 
@@ -379,10 +374,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.IsType<MongoSizeExpression>(projection.Expression);
 
         Assert.True(mongoQ.Select.IsBareProjection);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
-        // The late-fallback strip is tier-conditional and must not fire here, or the shaper gets whole documents
-        // while reading `_v`.
-        Assert.False(mongoQ.Select.HasDocumentPathAliasOverride);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
     }
 
     [Fact]
@@ -400,8 +392,7 @@ public class NativeProjectionBinderBareBodyTests
         var projection = Assert.Single(mongoQ.Select.Projection);
         Assert.Equal("_v", projection.Alias);
         Assert.IsType<MongoFilteredSizeExpression>(projection.Expression);
-        Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
-        Assert.False(mongoQ.Select.HasDocumentPathAliasOverride);
+        Assert.Equal("_v", mongoQ.Select.ResolveProjectionAlias(null));
     }
 
     [Fact]
@@ -415,7 +406,7 @@ public class NativeProjectionBinderBareBodyTests
         Expression<Func<Order, int>> selector =
             o => EF.Property<List<Note>>(o.Address, "Notes").AsQueryable().Count();
 
-        // Gate 1a's node-kind test admits this MongoSizeExpression; IsFallbackSafeBareSizeLeaf declines it via the
+        // Gate 1a's node-kind test admits this MongoSizeExpression; IsBareSizeLeafOfKnownArray declines it via the
         // rewrite's matcher, which accepts only a navigation on the selector parameter. Admitting it would commit
         // a projection the rewrite can't coalesce, and the driver's un-stripped push-down would abort on a
         // missing/null array. End-to-end:
@@ -430,7 +421,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(native, selector));
         Assert.Single(native.Select.Projection);
         Assert.True(native.Select.IsBareProjection);
-        Assert.Null(mongoQ.Select.BareProjectionTier);
+        Assert.False(mongoQ.Select.IsBareProjection);
     }
 
     [Fact]
@@ -459,7 +450,7 @@ public class NativeProjectionBinderBareBodyTests
     {
         // A non-dotted path ("Lines"), but List<Line> is not assignable to ISet<Line>, so the rewrite can't build
         // the `??` substitute and the driver's push-down would render a bare {"$size": "$Lines"} that aborts on a
-        // missing/null array. IsFallbackSafeBareSizeLeaf calls the rewrite's own matcher, so the gate knows every
+        // missing/null array. IsBareSizeLeafOfKnownArray calls the rewrite's own matcher, so the gate knows every
         // dimension the rewrite does. End-to-end:
         // NativeComputedBareProjectionTests.Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty.
         var mongoQ = TestSetQuery();
@@ -477,7 +468,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(native, selector));
         Assert.Single(native.Select.Projection);
         Assert.True(native.Select.IsBareProjection);
-        Assert.Null(mongoQ.Select.BareProjectionTier);
+        Assert.False(mongoQ.Select.IsBareProjection);
 
         // Control on the same model: a plain bare leaf still binds, so the decline isn't a broken fixture.
         var control = TestSetQuery();
@@ -624,270 +615,6 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal("Country", alias);
     }
 
-    // NullCoalesceSyntheticBareCountBody: the CapturedExpression null-coalescing rewrite. Tested directly, since it
-    // can't live in the binder's commit block (MongoQueryableMethodTranslatingExpressionVisitor.VisitMethodCall
-    // reassigns CapturedExpression after every translated Queryable call); it is applied at that assignment, keyed on
-    // the Synthetic-tier override, which these tests register by hand. EF's nav-expansion captures
-    // Select(b => b.Posts.Count) as Select(b => Queryable.Count(Queryable.AsQueryable(EF.Property<List<Post>>(b, "Posts")))).
-
-    private static MongoQueryExpression SyntheticBareQuery(Expression captured)
-    {
-        var mongoQ = TestQuery();
-        mongoQ.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "_v", ProjectionAliasTier.Synthetic);
-        mongoQ.CapturedExpression = captured;
-        return mongoQ;
-    }
-
-    private static Expression CapturedSelect<T>(Expression<Func<Order, T>> selector)
-        => Array.Empty<Order>().AsQueryable().Select(selector).Expression;
-
-    private static LambdaExpression SelectorOf(Expression captured)
-        => ((MethodCallExpression)captured).Arguments[1].UnwrapLambdaFromQuote();
-
-    private static readonly MethodInfo EfPropertyMethod =
-        typeof(EF).GetMethod(nameof(EF.Property), BindingFlags.Public | BindingFlags.Static)!;
-
-    private static MethodInfo QueryableMethod(string name, int parameterCount, Type elementType)
-        => typeof(Queryable).GetMethods()
-            .Single(m => m.Name == name && m.IsGenericMethod && m.GetParameters().Length == parameterCount)
-            .MakeGenericMethod(elementType);
-
-    // Hand-built: C# can't spell EF.Property<T> with a `Type` variable, and the navigation's declared CLR type is
-    // the axis under test.
-    private static Expression CapturedSelectOfType(Type navigationType)
-    {
-        var parameter = Expression.Parameter(typeof(Order), "o");
-        var navigation = Expression.Call(
-            EfPropertyMethod.MakeGenericMethod(navigationType), parameter, Expression.Constant("Lines"));
-        var body = Expression.Call(
-            QueryableMethod(nameof(Queryable.Count), 1, typeof(Line)),
-            Expression.Call(QueryableMethod(nameof(Queryable.AsQueryable), 1, typeof(Line)), navigation));
-
-        return Array.Empty<Order>().AsQueryable()
-            .Select(Expression.Lambda<Func<Order, int>>(body, parameter)).Expression;
-    }
-
-    private static Expression UnderTerminator(Expression select, string terminator)
-        => Expression.Call(QueryableMethod(terminator, 1, typeof(int)), select);
-
-    [Fact]
-    public void Bare_collection_navigation_Count_body_is_rewritten_to_its_null_coalesced_form()
-    {
-        // The driver renders a bare {"$size": "$Lines"}, which aborts on a missing/null array whenever a
-        // Synthetic bare count reaches the driver-LINQ bridge. (b.Lines ?? new List<Line>()).Count renders
-        // {"$size": {"$ifNull": ["$Lines", []]}}, identical to native.
-        var captured = CapturedSelect(o => EF.Property<List<Line>>(o, "Lines").AsQueryable().Count());
-        var mongoQ = SyntheticBareQuery(captured);
-
-        var rewritten = NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(
-            mongoQ.CapturedExpression, mongoQ.Select);
-
-        Assert.NotSame(captured, rewritten);
-
-        // Shape: Count over AsQueryable over a Coalesce of the untouched navigation and a new empty collection of
-        // the navigation's CLR type.
-        var count = Assert.IsAssignableFrom<MethodCallExpression>(SelectorOf(rewritten!).Body);
-        Assert.Equal(nameof(Queryable.Count), count.Method.Name);
-        var asQueryable = Assert.IsAssignableFrom<MethodCallExpression>(count.Arguments[0]);
-        Assert.Equal(nameof(Queryable.AsQueryable), asQueryable.Method.Name);
-        var coalesce = Assert.IsAssignableFrom<BinaryExpression>(asQueryable.Arguments[0]);
-        Assert.Equal(ExpressionType.Coalesce, coalesce.NodeType);
-
-        var originalNavigation =
-            ((MethodCallExpression)((MethodCallExpression)SelectorOf(captured).Body).Arguments[0]).Arguments[0];
-        Assert.Same(originalNavigation, coalesce.Left);
-        Assert.Equal(typeof(List<Line>), Assert.IsAssignableFrom<NewExpression>(coalesce.Right).Type);
-
-        // The lambda parameter must be reused; a rebuilt one would leave the body referencing an unbound parameter.
-        Assert.Same(SelectorOf(captured).Parameters[0], SelectorOf(rewritten!).Parameters[0]);
-    }
-
-    [Fact]
-    public void Bare_LongCount_body_is_rewritten_too()
-    {
-        // EF lowers `b.Lines.LongCount()` to this shape; it must be rewritten like Count.
-        var captured = CapturedSelect(o => EF.Property<List<Line>>(o, "Lines").AsQueryable().LongCount());
-        var mongoQ = SyntheticBareQuery(captured);
-
-        var rewritten = NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(
-            mongoQ.CapturedExpression, mongoQ.Select);
-
-        Assert.NotSame(captured, rewritten);
-        var count = Assert.IsAssignableFrom<MethodCallExpression>(SelectorOf(rewritten!).Body);
-        Assert.Equal(nameof(Queryable.LongCount), count.Method.Name);
-        var asQueryable = Assert.IsAssignableFrom<MethodCallExpression>(count.Arguments[0]);
-        Assert.Equal(ExpressionType.Coalesce,
-            Assert.IsAssignableFrom<BinaryExpression>(asQueryable.Arguments[0]).NodeType);
-    }
-
-    [Theory]
-    [InlineData(typeof(ICollection<Line>))]
-    [InlineData(typeof(IEnumerable<Line>))]
-    [InlineData(typeof(IList<Line>))]
-    [InlineData(typeof(HashSet<Line>))]
-    public void A_non_List_navigation_CLR_type_is_rewritten_against_an_assignable_empty_collection(Type navigationType)
-    {
-        // Nav-expansion uses the declared property type, so interface-typed navigations (ICollection<T>,
-        // IList<T>, IEnumerable<T>; see OwnedEntityTests.PersonWithIEnumerableLocations) reach this rewrite and
-        // must be coalesced against List<T>. HashSet<Line> is constructible, so it's coalesced against itself.
-        var captured = CapturedSelectOfType(navigationType);
-        var mongoQ = SyntheticBareQuery(captured);
-
-        var rewritten = NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(
-            mongoQ.CapturedExpression, mongoQ.Select);
-
-        Assert.NotSame(captured, rewritten);
-        var count = Assert.IsAssignableFrom<MethodCallExpression>(SelectorOf(rewritten!).Body);
-        var asQueryable = Assert.IsAssignableFrom<MethodCallExpression>(count.Arguments[0]);
-        var coalesce = Assert.IsAssignableFrom<BinaryExpression>(asQueryable.Arguments[0]);
-
-        // The Coalesce keeps the navigation's declared type (keeping AsQueryable valid); the substitute is a
-        // constructible type assignable to it.
-        Assert.Equal(navigationType, coalesce.Type);
-        var substitute = Assert.IsAssignableFrom<NewExpression>(coalesce.Right).Type;
-        Assert.True(navigationType.IsAssignableFrom(substitute));
-        Assert.Equal(navigationType.IsInterface ? typeof(List<Line>) : navigationType, substitute);
-    }
-
-    [Theory]
-    [InlineData(typeof(ISet<Line>))]
-    [InlineData(typeof(IReadOnlySet<Line>))]
-    public void A_navigation_CLR_type_no_substitute_is_assignable_to_is_left_untouched(Type navigationType)
-    {
-        // ISet<T>/IReadOnlySet<T> are EF-supported types List<T> isn't assignable to, so the rewrite declines —
-        // and so does IsFallbackSafeBareSizeLeaf, which keeps the un-rewritten bare $size from being committed
-        // (see Bare_collection_count_leaf_over_a_navigation_type_the_rewrite_cannot_build_an_empty_for_is_admitted_only_if_it_runs_natively).
-        var captured = CapturedSelectOfType(navigationType);
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Theory]
-    [InlineData(nameof(Queryable.First))]
-    [InlineData(nameof(Queryable.SingleOrDefault))]
-    [InlineData(nameof(Queryable.Last))]
-    public void A_bare_count_under_a_cardinality_terminator_is_rewritten_through_the_terminator(string terminator)
-    {
-        // `Select(b => b.Posts.Count).First()` captures as First(Select(…)), so the Select isn't outermost.
-        var select = CapturedSelect(o => EF.Property<List<Line>>(o, "Lines").AsQueryable().Count());
-        var captured = UnderTerminator(select, terminator);
-        var mongoQ = SyntheticBareQuery(captured);
-
-        var rewritten = NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(
-            mongoQ.CapturedExpression, mongoQ.Select);
-
-        Assert.NotSame(captured, rewritten);
-        var rebuiltTerminator = Assert.IsAssignableFrom<MethodCallExpression>(rewritten);
-
-        // The terminator's MethodInfo must be unchanged: unlike StripPushedDownSelect (which removes the Select
-        // and so must retarget), this rewrite keeps the Select's element type.
-        Assert.Same(((MethodCallExpression)captured).Method, rebuiltTerminator.Method);
-
-        var innerSelect = Assert.IsAssignableFrom<MethodCallExpression>(rebuiltTerminator.Arguments[0]);
-        var count = Assert.IsAssignableFrom<MethodCallExpression>(SelectorOf(innerSelect).Body);
-        var asQueryable = Assert.IsAssignableFrom<MethodCallExpression>(count.Arguments[0]);
-        Assert.Equal(ExpressionType.Coalesce,
-            Assert.IsAssignableFrom<BinaryExpression>(asQueryable.Arguments[0]).NodeType);
-    }
-
-    [Fact]
-    public void A_non_count_body_under_a_cardinality_terminator_is_left_untouched()
-    {
-        // The terminator branch shares the outermost-Select branch's body gate rather than a second copy.
-        var captured = UnderTerminator(CapturedSelect(o => o.Amount * 2), nameof(Queryable.First));
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Fact]
-    public void Bare_arithmetic_body_is_left_untouched()
-    {
-        // $multiply never touches an array, so arithmetic needs no rewrite. Arithmetic is also Synthetic-tier, so
-        // this keeps the rewrite keyed on body shape as well as tier.
-        var captured = CapturedSelect(o => o.Amount * 2);
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Fact]
-    public void Bare_cast_body_is_left_untouched()
-    {
-        // Same boundary: a narrowing cast renders $toInt.
-        var captured = CapturedSelect(o => (int)o.Weight);
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Fact]
-    public void A_count_body_with_no_synthetic_override_is_left_untouched()
-    {
-        // Without a Synthetic-tier override the rewrite must not fire: the gate is tier data, not a body-shape
-        // sniff.
-        var captured = CapturedSelect(o => EF.Property<List<Line>>(o, "Lines").AsQueryable().Count());
-        var mongoQ = TestQuery();
-        mongoQ.CapturedExpression = captured;
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-
-        // A DocumentPath-tier bare override is equally untouched.
-        var tier1 = TestQuery();
-        tier1.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Lines", ProjectionAliasTier.DocumentPath);
-        tier1.CapturedExpression = captured;
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(tier1.CapturedExpression, tier1.Select));
-    }
-
-    [Fact]
-    public void A_wrapped_count_body_is_left_untouched()
-    {
-        // The rewrite navigates only to the pushed-down bare Select's body (the same navigation
-        // StripPushedDownSelect uses), so it never reaches a wrapped leaf. Wrapped counts are coalesced elsewhere
-        // (MongoEFToLinqTranslatingExpressionVisitor); see
-        // NativeOwnedCollectionCountTests.Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike.
-        var captured = CapturedSelect(o => new {o.Country, N = EF.Property<List<Line>>(o, "Lines").AsQueryable().Count()});
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Fact]
-    public void A_count_over_something_other_than_the_selector_parameter_is_left_untouched()
-    {
-        // A reference-collection count is an EntityQueryRoot subquery over a $lookup output (always an array), so
-        // it needs no rewrite; the parameter-rooted requirement separates the two. Stood in for by a captured
-        // local. The full Count(AsQueryable(x)) spelling is kept so only the root varies — `other.Count()` would
-        // decline earlier and never exercise the parameter-rooted check.
-        var other = new List<Line>();
-        var captured = CapturedSelect(o => other.AsQueryable().Count());
-        var mongoQ = SyntheticBareQuery(captured);
-
-        Assert.Same(captured,
-            NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(mongoQ.CapturedExpression, mongoQ.Select));
-    }
-
-    [Fact]
-    public void A_null_captured_expression_is_returned_unchanged()
-    {
-        var mongoQ = TestQuery();
-        mongoQ.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "_v", ProjectionAliasTier.Synthetic);
-
-        Assert.Null(NativeProjectionBinder.NullCoalesceSyntheticBareCountBody(null, mongoQ.Select));
-    }
-
     [Fact]
     public void A_wrapped_body_still_registers_no_alias_override()
     {
@@ -895,13 +622,11 @@ public class NativeProjectionBinderBareBodyTests
         Expression<Func<Order, object>> selector = o => new {o.Country, o.Amount};
 
         // A wrapped projection's aliases come from member names, so it must register no override; otherwise
-        // IsBareProjection/BareProjectionTier would answer for a non-bare projection and wrongly trip the
-        // late-fallback strip.
+        // IsBareProjection would answer for a non-bare projection.
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
         Assert.Equal(2, mongoQ.Select.Projection.Count);
         Assert.False(mongoQ.Select.IsBareProjection);
-        Assert.Null(mongoQ.Select.BareProjectionTier);
         Assert.False(mongoQ.Select.TryGetProjectionAlias(null, out _));
     }
 }
