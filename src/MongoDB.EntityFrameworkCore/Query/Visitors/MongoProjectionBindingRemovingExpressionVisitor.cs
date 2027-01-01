@@ -1696,7 +1696,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         MongoDocumentConstructionExpression construction, string alias, string memberName, MongoFieldExpression field,
         Type memberType)
         => BsonBinding.CreateGetPropertyValueAtPath(
-            DocParameter, [alias, memberName], field.Property, memberType, ReadsNullOfAnOperand(alias + "." + memberName, memberType));
+            DocParameter, [alias, memberName], field.Property, memberType,
+            ReadsNullOfAnOperand(alias + "." + memberName, memberType) || ReadsNullOfADistinct(memberType));
+
+    // The key of a Distinct has null for a member of a nested object that is missing, such as a required text of a reference that isn't there.
+    // It can't be told from a stored null then, and a missing member reads as null without the Distinct.
+    private bool ReadsNullOfADistinct(Type type)
+        => type.IsNullableType()
+           && !ReadsUnprojectedDocuments
+           && _queryExpression.Select is { IsDistinct: true, IsGroupBy: false };
 
     /// <summary>
     /// Create a new compilable <see cref="Expression"/> the shaper can use to obtain the value from the <see cref="BsonDocument"/>.
