@@ -22,7 +22,7 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
-/// <summary>A cast of a key or an aggregate of a group to another type of number, which can lose the fraction (#522).</summary>
+/// <summary>A cast of a key or an aggregate of a group to another type of number, which can lose the fraction (#522), and a cast of an element to a wider one (#647).</summary>
 public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Queries = new()
@@ -49,6 +49,13 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Sum_decimal"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (long)g.Sum(d => d.Decimal) }),
         ["Sum_of_cast"] = q => q.GroupBy(d => d.Name).Select(g => new { V = g.Sum(d => (int)d.Double) }),
         ["List_of_cast"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => (int)d.Double).ToList() }),
+        ["List_object_int_to_long"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (long)d.Id, W = (long?)d.Id }).ToList() }),
+        ["List_object_int_to_double"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (double)d.Id, W = (decimal)d.Id }).ToList() }),
+        ["List_object_short_to_int"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (int)d.Short, W = (long?)d.Short }).ToList() }),
+        ["List_object_float_to_double"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (double)d.Float, W = (double?)d.Float }).ToList() }),
+        ["List_object_nullable_int_to_long"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (long?)d.OptionalInt }).ToList() }),
+        ["List_object_class"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new Wide { V = d.Id, W = d.Short }).ToList() }),
+        ["List_object_text"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (long)d.Text }).ToList() }),
         ["Key_as_nullable_int"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (int?)g.Key }),
         ["Nested_max"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int)g.Max(d => d.Double) } }),
         ["Nested_average"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, P = new { V = (int)g.Average(d => d.Long) } }),
@@ -109,6 +116,7 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Converted_cast_back"] = q => q.GroupBy(d => d.Converted).Select(g => new { V = (double)(int)g.Key }),
         ["Short_then_order"] = q => q.GroupBy(d => d.Positive).Select(g => new { V = (short)g.Key, g.Key }).OrderBy(r => r.V).ThenByDescending(r => r.Key).Take(1),
         ["Converted_then_order"] = q => q.GroupBy(d => d.ConvertedInt).Select(g => new { V = (long)g.Key }).OrderByDescending(r => r.V).Take(1),
+        ["List_object_converted"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.OrderBy(d => d.Id).Select(d => new { V = (long)d.ConvertedInt, W = (double?)d.ConvertedOptional }).ToList() }),
         ["Converted_max"] = q => q.GroupBy(d => d.Name).Select(g => new { V = (int)g.Max(d => d.Converted) }),
         ["Short_then_where"] = q => q.GroupBy(d => d.Positive).Select(g => new { V = (short)g.Key }).Where(r => r.V == 4),
         ["Converted_then_where"] = q => q.GroupBy(d => d.ConvertedInt).Select(g => new { V = (long)g.Key }).Where(r => r.V == 6),
@@ -124,6 +132,7 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Null_short_nested"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (short)g.Max(d => d.Empty)! } }),
         ["Null_key_nested"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = new { V = (int)g.Key!.Value } }),
         ["Null_conditional"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = g.Count() > 0 ? new { Id = (int)g.Key!.Value } : null }),
+        ["Null_list_object"] = q => q.GroupBy(d => d.Name).Select(g => new { V = g.Select(d => new { V = (long)d.OptionalInt!.Value }).ToList() }),
         ["Null_conditional_value"] = q => q.GroupBy(d => d.Empty).Select(g => new { P = g.Count() > 0 ? new { Id = g.Key!.Value } : null })
     };
 
@@ -177,10 +186,16 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
 
     private static List<Row> Rows =>
     [
-        new() { Id = 1, Name = "a", Info = new Info { W = 2.5 }, Double = 4.5, Optional = 4.5, Decimal = 4.5m, Long = 7, Float = 2.5f, Positive = 4.5, Converted = 4, ConvertedInt = 4, ConvertedOptional = 4, Day = DayOfWeek.Friday, Text = 10, Represented = 4 },
-        new() { Id = 2, Name = "a", Double = 4.7, Optional = 4.7, Decimal = 4.7m, Long = 8, Float = 3.5f, Positive = 4.7, Converted = 6, ConvertedInt = 6, ConvertedOptional = 6, Day = DayOfWeek.Friday, Text = 9, Represented = 6 },
-        new() { Id = 3, Name = "b", Double = -5.5, Optional = -5.5, Decimal = -5.5m, Long = 9, Float = -1.5f, Positive = 1.2, Converted = 8, ConvertedInt = 8, Text = 9, Represented = 8 }
+        new() { Id = 1, Short = 3, OptionalInt = 5, Name = "a", Info = new Info { W = 2.5 }, Double = 4.5, Optional = 4.5, Decimal = 4.5m, Long = 7, Float = 2.5f, Positive = 4.5, Converted = 4, ConvertedInt = 4, ConvertedOptional = 4, Day = DayOfWeek.Friday, Text = 10, Represented = 4 },
+        new() { Id = 2, Short = 4, Name = "a", Double = 4.7, Optional = 4.7, Decimal = 4.7m, Long = 8, Float = 3.5f, Positive = 4.7, Converted = 6, ConvertedInt = 6, ConvertedOptional = 6, Day = DayOfWeek.Friday, Text = 9, Represented = 6 },
+        new() { Id = 3, Short = 5, Name = "b", Double = -5.5, Optional = -5.5, Decimal = -5.5m, Long = 9, Float = -1.5f, Positive = 1.2, Converted = 8, ConvertedInt = 8, Text = 9, Represented = 8 }
     ];
+
+    public class Wide
+    {
+        public long V { get; set; }
+        public double? W { get; set; }
+    }
 
     public class Info
     {
@@ -199,6 +214,8 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         public long Long { get; set; }
         public float Float { get; set; }
         public double Positive { get; set; }
+        public short Short { get; set; }
+        public int? OptionalInt { get; set; }
         public double Converted { get; set; }
         public int ConvertedInt { get; set; }
         public int? ConvertedOptional { get; set; }

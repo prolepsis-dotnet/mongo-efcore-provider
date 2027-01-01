@@ -644,7 +644,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             .TryGetProjectionMembers(out members, allowPositionalConstructorArguments: true, allowContainerElements: true);
 
     private static IReadOnlySet<Type> TypesOf(Expression value, MongoQueryExpression mongo)
-        => mongo.ObjectsOfManyTypes.GetValueOrDefault(value) ?? StoredSerialization.TypesOfObject(value);
+        => mongo.ObjectsOfManyTypes.GetValueOrDefault(value) ?? TypesOfObject(value, mongo.Select);
+
+    /// <summary>
+    /// The types that <paramref name="value"/> of <paramref name="select"/>, an <see cref="object"/>, can have. <c>g.Key</c> of <c>GroupBy(o => (object)o.Price)</c>
+    /// has the one that the key selector casts.
+    /// </summary>
+    internal static IReadOnlySet<Type> TypesOfObject(Expression value, MongoSelectDefinition select)
+        => StoredSerialization.TypesOfObject(ReplaceGroupKey(value, select, out _));
 
     /// <summary>
     /// Whether <paramref name="value"/>, which <paramref name="select"/> projects as an <see cref="object"/> under <paramref name="alias"/> (null for a bare one),
@@ -652,17 +659,27 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </summary>
     internal static bool IsStoredAsItsType(Expression value, MongoSelectDefinition select, string? alias)
     {
-        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
-        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
-        return StoredSerialization.IsReadAsItsTypeWithoutSerializer(keys.Visit(value))
-               && !keys.HasUnknownKey
+        return StoredSerialization.IsReadAsItsTypeWithoutSerializer(ReplaceGroupKey(value, select, out var hasUnknownKey))
+               && !hasUnknownKey
                // All of them if the nested object is projected as one.
                && select.Projection.Where(p => p.Alias == alias || !select.Projection.Any(other => other.Alias == alias)).All(
                    p => (StoredField(select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
                         // A DateTime of another kind than UTC is stored like any other.
-                        && (!StoredSerialization.TypesOfObject(value).Contains(typeof(DateTime))
+                        && (!TypesOfObject(value, select).Contains(typeof(DateTime))
                             || NativeDateTimeKindReadBack.FindForProjectionAlias(select, p.Alias) is null
                             && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(select, p.Expression)));
+    }
+
+    /// <summary>
+    /// <paramref name="value"/> with what the rows are grouped by in the place of <c>g.Key</c>, which doesn't tell what its key selector casts.
+    /// </summary>
+    private static Expression ReplaceGroupKey(Expression value, MongoSelectDefinition select, out bool hasUnknownKey)
+    {
+        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
+        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
+        var replaced = keys.Visit(value);
+        hasUnknownKey = keys.HasUnknownKey;
+        return replaced;
     }
 
     // Puts what a group is grouped by in the place of `g.Key`, which doesn't tell that the key is `(long)o.Count`, which is an int, or a quotient, a long.
