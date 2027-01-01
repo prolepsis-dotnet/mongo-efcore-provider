@@ -15,6 +15,7 @@
 
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -79,7 +80,13 @@ public class NestedRequiredValueAfterDistinctTests(NestedRequiredValueAfterDisti
             x => x.Select(o => new { o.Grp, Y = new { V = o.Customer?.Name } }).Distinct()),
         ["Nested_after_a_first_Distinct"] = (
             db => db.Orders.Select(o => new { o.Grp, V = o.Customer!.Name }).Distinct().Select(r => new { X = new { r.V } }).Distinct(),
-            x => x.Select(o => new { X = new { V = o.Customer?.Name } }).Distinct())
+            x => x.Select(o => new { X = new { V = o.Customer?.Name } }).Distinct()),
+        ["Concat_of_entities"] = (
+            db => db.Orders.Where(o => o.Grp == 1).Concat(db.Orders.Where(o => o.Grp == 2)).Select(o => new { o.Grp, X = new { V = o.Customer!.Name } }).Distinct(),
+            x => x.Select(o => new { o.Grp, X = new { V = o.Customer?.Name } }).Distinct()),
+        ["Derived_type"] = (
+            db => db.Orders.Select(o => new { X = new { V = ((RushOrder)o).Courier } }).Distinct(),
+            x => x.Select(o => new { X = new { V = (o as RushOrder)?.Courier } }).Distinct())
     };
 
     public static TheoryData<string> Cases => new(Queries.Keys);
@@ -101,7 +108,7 @@ public class NestedRequiredValueAfterDistinctTests(NestedRequiredValueAfterDisti
         Assert.Null(rows.First().X.V);
     }
 
-    // A document that lacks the value, or has null for it, gives the same row, which the released versions read as null.
+    // The released versions read null for both documents too, but as two rows: here the key of the Distinct has null for both.
     [Fact]
     public void A_required_text_that_is_missing_or_null_in_a_document_is_null()
     {
@@ -143,6 +150,11 @@ public class NestedRequiredValueAfterDistinctTests(NestedRequiredValueAfterDisti
         public Customer? Customer { get; set; }
     }
 
+    public class RushOrder : Order
+    {
+        public string Courier { get; set; } = "";
+    }
+
     public class Incomplete
     {
         public int Id { get; set; }
@@ -164,7 +176,7 @@ public class NestedRequiredValueAfterDistinctTests(NestedRequiredValueAfterDisti
             new() { Id = 2, Grp = 1, CustomerId = 1, Customer = Customers[0] },
             new() { Id = 3, Grp = 1 },
             new() { Id = 4, Grp = 1 },
-            new() { Id = 5, Grp = 2, CustomerId = 2, Customer = Customers[1] }
+            new RushOrder { Id = 5, Grp = 2, CustomerId = 2, Customer = Customers[1], Courier = "dan" }
         ];
 
         public override async ValueTask InitializeAsync()
@@ -176,20 +188,23 @@ public class NestedRequiredValueAfterDistinctTests(NestedRequiredValueAfterDisti
             }));
             await MongoDatabase.GetCollection<BsonDocument>("Orders").InsertManyAsync(Orders.Select(o => new BsonDocument
             {
-                { "_id", o.Id }, { "Grp", o.Grp }, { "CustomerId", (BsonValue?)o.CustomerId ?? BsonNull.Value }
+                { "_id", o.Id }, { "_t", o.GetType().Name }, { "Grp", o.Grp }, { "CustomerId", (BsonValue?)o.CustomerId ?? BsonNull.Value },
+                { "Courier", (o as RushOrder)?.Courier, o is RushOrder }
             }));
             await MongoDatabase.GetCollection<BsonDocument>("Incomplete").InsertManyAsync(
                 [new BsonDocument("_id", 1), new BsonDocument { { "_id", 2 }, { "Name", BsonNull.Value } }]);
         }
 
         public Db Create()
-            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName).Options);
+            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
+                .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 
     public class Db(DbContextOptions<Db> options) : DbContext(options)
     {
         public DbSet<Customer> Customers { get; set; } = null!;
         public DbSet<Order> Orders { get; set; } = null!;
+        public DbSet<RushOrder> RushOrders { get; set; } = null!;
         public DbSet<Incomplete> Incomplete { get; set; } = null!;
     }
 }
