@@ -280,8 +280,15 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => visits.Select(v => new Box(Keep(v.Place == place))).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => visits.Select(v => new Box(Keep(Equals(v.Place, place)))).ToList());
-        Assert.Equal(4, visits.Select(v => new Box(Keep(v.Place == null))).ToList().Count(b => b.Value));
-        Assert.Equal(0, visits.Select(v => new { v.Place, v.Id }).AsEnumerable().Count(r => r.Place?.City == place.City));
+        Assert.Equal(3, visits.Select(v => new Box(Keep(v.Place == null))).ToList().Count(b => b.Value));
+
+        // What the message advises.
+        int? x = 1;
+        Assert.Equal(1, visits.Select(v => new Box(Keep(v.Place!.City == place.City && (int?)v.Place.Point!.X == x))).ToList().Count(b => b.Value));
+        Assert.Equal(
+            [1],
+            visits.Select(v => new { v.Id, v.Place }).AsEnumerable()
+                .Where(r => r.Place is { City: "A", Point.X: 1 } && r.Place.Tags.Select(t => t.Text).SequenceEqual(["x", "y"])).Select(r => r.Id));
     }
 
     [Fact]
@@ -360,6 +367,13 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Hidden.Select(h => new Box(h.Next == hidden)).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Hidden.Select(h => new Box(h.Next != h)).ToList());
         Assert.Equal([false, true], db.Hidden.OrderBy(h => h.Name).Select(h => new Box(h.Next == null)).ToList().Select(b => b.Value));
+
+        // What the message advises.
+        var key = 2;
+        Assert.Equal([true, false], db.Hidden.OrderBy(h => h.Name).Select(h => new Box(EF.Property<int?>(h, "NextKey") == key)).ToList().Select(b => b.Value));
+        Assert.Equal(
+            [false, true],
+            db.Hidden.Include(h => h.Next).OrderBy(h => h.Name).AsEnumerable().Select(h => h.Next == null || h.Next == h));
     }
 
     // In each kind of row, tracked and not, and with the entities beside it, so that both the server and the client evaluate the comparison.
@@ -449,7 +463,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             Insert("rooms", "{ _id: 1, Name: 'one' }", "{ _id: 2, Name: 'two' }");
             Insert("hidden", "{ _id: 1, Name: 'a', NextKey: 2 }", "{ _id: 2, Name: 'b', NextKey: null }");
             Insert("visits",
-                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }} }}",
+                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }} }}",
                 $"{{ _id: 2, PetId: 2, OtherId: 1, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }} }}",
                 $"{{ _id: 3, PetId: 9, OtherId: 8, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }} }}",
                 "{ _id: 4, PetId: null, Label: { Name: 'four' }, Size: { Width: 3 }, Limit: { Width: 2 } }");
