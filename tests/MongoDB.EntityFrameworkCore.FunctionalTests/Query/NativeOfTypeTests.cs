@@ -134,7 +134,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     [InlineData(true)]  // non-default BsonRepresentation on the discriminator
     public void OfType_value_converted_or_represented_discriminator_goes_native(bool useBsonRepresentation)
     {
-        // Both paths must serialize discriminator values through the property's serializer (as the write path
+        // Discriminator values must be serialized through the property's serializer (as the write path
         // does) so the filter matches the stored converted/represented value rather than the raw model value.
         Action<ModelBuilder> model = useBsonRepresentation
             ? IntDiscriminatorStringRepresentationModel

@@ -61,8 +61,8 @@ public class NativeProjectionBinderStringSequenceTests
         var field = Assert.IsType<MongoFieldExpression>(projection.Expression);
         Assert.Equal("City", field.ElementName);
 
-        // The server returns the string, and the shaper makes the sequence from it. A later operator (Distinct, a set
-        // operation, an aggregate) keys off this flag, since on the server it would compare the strings.
+        // The server returns the string, and the shaper makes the sequence from it. A later Distinct or
+        // aggregate keys off this flag, since on the server it would compare the strings.
         Assert.True(mongoQ.Select.HasStringSequenceProjectionLeaf);
     }
 

@@ -345,8 +345,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         using var db = CreateContext();
 
         // VectorSearchStageBuilder.BuildStage throws what released versions throw for a non-positive limit: a
-        // TargetInvocationException wrapping ArgumentOutOfRangeException('limit'). Don't teach
-        // MongoPipelineFactory.ValidatePagingStages to inspect $vectorSearch (yields a different 'count' exception).
+        // TargetInvocationException wrapping ArgumentOutOfRangeException('limit').
         var outer = Assert.Throws<TargetInvocationException>(
             () => db.Docs.VectorSearch(e => e.Embedding, QueryVector, limit: 0).ToList());
 

@@ -181,7 +181,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     [Fact]
     public void Exact_case_insensitive_match_does_not_match_before_a_trailing_newline()
     {
-        // A regex "$" also matches just before a trailing "\n", which .NET doesn't match.
+        // A regex "$" also matches just before a trailing "\n", but "seattle\n" isn't equal to "seattle".
         var collection = Seed(
             nameof(Exact_case_insensitive_match_does_not_match_before_a_trailing_newline),
             ("match", "Seattle", ""),

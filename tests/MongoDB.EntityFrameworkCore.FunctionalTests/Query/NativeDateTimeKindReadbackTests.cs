@@ -650,7 +650,8 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         ]);
 
     // The server extracts parts from the stored UTC instant, but the entity materializes as local time, so Hour/Date/
-    // Year... would disagree with the C# value. The query must be refused rather than answered wrongly.
+    // Year... would disagree with the C# value. In a final Select the client computes the part; a query that needs it on the server
+    // is refused rather than answered wrongly.
 
     private static readonly (string Name, Func<IQueryable<Order>, List<string>> Local, Func<IQueryable<Order>, List<string>> Utc)[]
         DatePartShapes =

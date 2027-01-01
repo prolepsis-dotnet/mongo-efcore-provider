@@ -2698,8 +2698,8 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Bare whole-inner-element owned SelectMany, three spellings: $unwind(includeArrayIndex) +
         // $replaceRoot($mergeObjects) with owner key and ordinal in sentinel fields, shaped at the owned Item type.
-        // Requires AsNoTracking. The trailing Select runs client-side, since an in-query Select would be post-terminal
-        // composition and throw.
+        // Requires AsNoTracking. The trailing Select runs client-side, so that the query returns the whole elements
+        // (an in-query Select would project only the name).
         var seed = SeedOwners();
 
         using var oneArg = CreateContext(seed,

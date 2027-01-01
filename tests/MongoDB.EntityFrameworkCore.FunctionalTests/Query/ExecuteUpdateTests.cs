@@ -463,7 +463,6 @@ public class ExecuteUpdateTests(TemporaryDatabaseFixture database)
     [Fact]
     public void ExecuteUpdate_unsupported_setter_method_reports_the_expression_not_a_reflection_wrapper()
     {
-        // With sensitive-data logging on, nothing in the failure message is masked.
         using var db = CreateSeededContext(sensitive: true);
 
         var ex = Assert.Throws<InvalidOperationException>(
@@ -477,7 +476,6 @@ public class ExecuteUpdateTests(TemporaryDatabaseFixture database)
     [Fact]
     public void ExecuteUpdate_unsupported_setter_GetHashCode_reports_the_expression_not_a_reflection_wrapper()
     {
-        // With sensitive-data logging on, nothing in the failure message is masked.
         using var db = CreateSeededContext(sensitive: true);
 
         var ex = Assert.Throws<InvalidOperationException>(

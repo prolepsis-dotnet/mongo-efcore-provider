@@ -29,9 +29,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Projections over an owned collection that must not crash:
 ///
-/// Bare <c>First</c>/<c>FirstOrDefault</c>/<c>Single</c>/<c>SingleOrDefault</c>/<c>Any</c> over a materialized
-/// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side,
-/// like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>.
+/// Bare <c>First</c>/<c>FirstOrDefault</c>/<c>Single</c>/<c>SingleOrDefault</c>/<c>Any</c> over an
+/// owned collection (e.g. <c>Select(b => b.Posts.First().Heading)</c>).
 ///
 /// A filtered <c>Count(pred)</c> under a pure arithmetic/cast spine (e.g.
 /// <c>Select(b => b.Posts.Count(p => p.Rank > 0) * 2)</c>) is one computed value,

@@ -426,7 +426,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 
-    // An operator over a member that a Select takes from the rows of a set operation.
+    // What is refused after a set operation over constructed rows; most are an operator over a member that a Select takes from them.
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> RefusedWithMembers = new()
     {
         ["Max"] = q => Places(q).Select(r => r.Year).Max(),

@@ -333,9 +333,8 @@ public class NativeProjectedCollectionListLeafTests
 
     /// <summary>
     /// F11: the recognizer resolves the navigation through <see cref="NativeCorrelationMatcher"/>, so a correlation
-    /// on a non-key outer member must decline rather than read the key-correlated <c>$lookup</c>. A user can't spell
-    /// that tree (an explicit <c>db.Orders.Where(o =&gt; o.CustomerId == c.Code).ToList()</c> fails EF
-    /// translation), so the nav-expanded tree's outer key accesses are rewritten. The string key makes
+    /// on a non-key outer member must decline rather than read the key-correlated <c>$lookup</c>. The
+    /// nav-expanded tree's outer key accesses are rewritten. The string key makes
     /// nav-expansion emit <c>Property(c, "Id") != null AndAlso Equals(Property(c, "Id"), Property(o, "CustomerId"))</c>:
     /// occurrence 0 is the null guard, occurrence 1 the compared key. Rewriting them back to <c>Id</c> is accepted,
     /// which shows each decline comes from the correlation, not the rewrite.

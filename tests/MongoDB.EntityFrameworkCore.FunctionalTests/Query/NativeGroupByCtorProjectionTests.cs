@@ -98,7 +98,7 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        // OrderBy is client-side because a server-side OrderBy over GroupBy().Select() is a separate gap.
+        // OrderBy is client-side, so only the projection is under test.
         var results = db.Entities
             .GroupBy(o => o.CustomerId)
             .Select(g => new CustomerOrderSummary(g.Key, g.Count()))
