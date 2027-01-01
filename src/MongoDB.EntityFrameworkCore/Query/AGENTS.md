@@ -47,7 +47,7 @@ Gate and refusals:
   for a slot operator or an aggregate, `CreateInnerAccess` for a `Select` or a `GroupBy`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them).
-- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` and the query is refused, instead of emitting a
+- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `NotTranslated` and the query is refused, instead of emitting a
   pipeline that drops the operator. The reason goes into the message of the refusal (`QueryRefusal`, the one place that writes
   it), so it names operators and members and never holds a constant or a parameter's value: print an expression with
   `ExpressionShapePrinter`. `NativeTranslationNotSupportedException` is an `InvalidOperationException`, so a `catch` for that
@@ -1393,6 +1393,6 @@ Shapers and projections:
 
 - A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
 - For result-affecting native shapes, write a `[Theory]` comparing native results to an in-memory LINQ oracle over
-  ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`).
+  ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeQueryAssert`).
 - MQL baselines are regenerated (see SpecificationTests `AGENTS.md`). Tests: `tests/…UnitTests/Query/` (native in
   `NativeTranslation/`), `tests/…FunctionalTests/Query/`; filter `FullyQualifiedName~Query`.
