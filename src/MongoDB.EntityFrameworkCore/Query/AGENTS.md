@@ -1228,8 +1228,11 @@ Shapers and projections:
   - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
     `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
     (`(Dog)a == dog`) is refused, unless the predicate also reads a reference. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
-  - What the client evaluates in a final `Select` compares instances, so it is false for a captured entity (#613). So an entity's key is compared on the server
-    also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values (`ComparesUnlikeClient`).
+  - What the client evaluates in a final `Select` compares as the server does (`ClientObjectComparisonRewriter`, #613): entities by key, also with an `==` of their
+    own, owned objects and complex values by contents. It rewrites the whole shaper in `CompileShapedQuery`, so a new kind of row needs nothing. Refused: an
+    entity whose class has no property for its key, and an owned type with other owned objects in it, which EF Core doesn't load for a comparison.
+  - An entity's key is compared on the server also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values
+    (`ComparesUnlikeClient`).
   - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
     single one is compared with `MinKey`, which no document has as its key (`MongoParameterExpression.IsEntityKey`). A null property of an owned object is a value.
   - After a `SelectMany` a reference is a join without a navigation (`TryTranslateJoinFromUnwoundRows`), which has to narrow its `$lookup` to a derived type itself.

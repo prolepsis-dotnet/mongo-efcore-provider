@@ -1527,6 +1527,11 @@ The last one, and `animals.Contains(v.Animal)` in a `Select`, compared the .NET 
 
 An entity whose key is `null` equals nothing, also as an item of a list. A `Select` compares the keys, as a `Where` does. A variable that is itself `null` still equals a missing reference.
 
+Owned objects and complex values are compared by their contents in a `Select` too, for example `new { v.Id, Same = v.Home == home }`. A `Select` with one of these comparisons can throw now:
+
+- of entities whose class has no property for the key (a shadow key)
+- of owned objects that have other owned objects in them: compare their members, or compare them after `AsEnumerable()`
+
 #### Why
 
 A new entity is not the same as no entity, and a `Select` and a `Where` should agree.

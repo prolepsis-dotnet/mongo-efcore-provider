@@ -493,7 +493,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             && !mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
             && AllPendingLookupsAreStreamable(mongoQueryExpression);
 
-        var shaperBody = shapedQueryExpression.ShaperExpression;
+        // The query makes new objects, so a comparison in the client's part has to go by keys and contents.
+        var shaperBody = new ClientObjectComparisonRewriter(
+            QueryCompilationContext.Model, ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression).Visit(shapedQueryExpression.ShaperExpression);
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9
