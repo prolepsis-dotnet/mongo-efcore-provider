@@ -139,9 +139,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Multiply_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
+            var results = db.Entities.Select(c => new { c.Name, P = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], results.Select(r => (r.Name, r.P)));
 
@@ -155,9 +155,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Subtract_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
+            var results = db.Entities.Select(c => new { c.Name, D = c.Age - c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 5), ("Bob", 0), ("Carol", -9)], results.Select(r => (r.Name, r.D)));
 
@@ -171,9 +171,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Add_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
+            var results = db.Entities.Select(c => new { c.Name, S = c.Age + c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 9), ("Bob", 40), ("Carol", -5)], results.Select(r => (r.Name, r.S)));
 
@@ -187,9 +187,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Modulo_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
+            var results = db.Entities.Select(c => new { c.Name, M = c.Age % c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 1), ("Bob", 0), ("Carol", -1)], results.Select(r => (r.Name, r.M)));
 
@@ -203,11 +203,11 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Floating_division_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
             // c.Weight / c.Score: the compiler inserts an implicit int->double widening Convert on Score,
             // which TryTranslateValue must unwrap (allowNumericWidening: true) to go native.
-            var results = nativeOnly.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
+            var results = db.Entities.Select(c => new { c.Name, R = c.Weight / c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 35.0), ("Bob", 10.0), ("Carol", 17.5)], results.Select(r => (r.Name, r.R)));
 
@@ -221,9 +221,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Mixed_member_and_arithmetic_projection_goes_native));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
+            var results = db.Entities.Select(c => new { c.Name, T = c.Age * c.Score })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal([("Alice", 14), ("Bob", 400), ("Carol", -14)], results.Select(r => (r.Name, r.T)));
 
@@ -237,9 +237,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
     {
         var (collection, logs) = SeedCustomers(nameof(Nullable_operand_arithmetic_propagates_null));
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
+            var results = db.Entities.Select(c => new { c.Name, X = c.MaybeAge * 2 })
                 .OrderBy(r => r.Name).ToList();
             Assert.Equal(["Alice", "Bob", "Carol"], results.Select(r => r.Name).ToArray());
             // Bob's MaybeAge is null → the product must be null, not 0 or thrown.
@@ -456,9 +456,9 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         var collection = database.OpenCollection<Customer>(collectionName);
         var logs = new List<string>();
 
-        using (var nativeOnly = CreateContext(collection, logs))
+        using (var db = CreateContext(collection, logs))
         {
-            var results = nativeOnly.Entities.Select(c => new { c.Name, X = c.Age / c.Score })
+            var results = db.Entities.Select(c => new { c.Name, X = c.Age / c.Score })
                 .ToList().OrderBy(r => r.Name).ToList();
 
             Assert.Equal([3, 6, -3], results.Select(r => r.X).ToArray());
@@ -534,16 +534,16 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
 
         var namePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(collection, []))
+        using (var context = CreateContext(collection, []))
         {
-            var nativeOnlyResults = nativeOnly.Entities
+            var nativeResults = context.Entities
                 .Where(c => c.Name.StartsWith(namePrefix))
                 .Select(c => new { c, Total = c.Age * c.Score })
                 .ToList();
 
-            var nativeOnlyRow = Assert.Single(nativeOnlyResults);
-            Assert.Equal("Alice", nativeOnlyRow.c.Name);
-            Assert.Equal(14, nativeOnlyRow.Total);
+            var nativeRow = Assert.Single(nativeResults);
+            Assert.Equal("Alice", nativeRow.c.Name);
+            Assert.Equal(14, nativeRow.Total);
         }
 
         using var db = CreateContext(collection, logs);

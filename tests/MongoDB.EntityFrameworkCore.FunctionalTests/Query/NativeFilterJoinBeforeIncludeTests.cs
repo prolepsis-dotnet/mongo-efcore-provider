@@ -72,7 +72,7 @@ public class NativeFilterJoinBeforeIncludeTests(TemporaryDatabaseFixture databas
     public void Paging_between_a_filter_join_and_an_optional_include_pages_the_filtered_rows(string shape, string[] expected)
     {
         var names = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(names, typeof(Line));
@@ -99,7 +99,7 @@ public class NativeFilterJoinBeforeIncludeTests(TemporaryDatabaseFixture databas
         var names = Seed();
         foreach (var tracking in new[] { true, false })
         {
-            NativeModeAssert.NativeAndExpected(
+            NativeQueryAssert.NativeRowsEqual(
                 () =>
                 {
                     using var db = Create(names, typeof(RequiredLine));

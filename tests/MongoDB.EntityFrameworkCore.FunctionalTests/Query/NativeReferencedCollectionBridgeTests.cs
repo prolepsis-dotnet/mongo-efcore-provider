@@ -215,7 +215,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     {
         var names = Seed();
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 

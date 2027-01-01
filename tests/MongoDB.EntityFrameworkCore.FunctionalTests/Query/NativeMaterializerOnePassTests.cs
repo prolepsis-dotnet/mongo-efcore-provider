@@ -82,7 +82,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             });
 
     [Fact]
-    public void Whole_entity_no_track_streamed_equals_seeded_values_and_succeeds_under_NativeOnly()
+    public void Whole_entity_no_track_streamed_equals_seeded_values_and_succeeds()
     {
         var collection = database.NewCollection<SimpleItem>();
         var seeded = Enumerable.Range(0, 25).Select(i => new SimpleItem
@@ -218,9 +218,9 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             AssertNesting(ctx.Entities.AsNoTracking().OrderBy(o => o.Customer).ToList(), id1);
         }
 
-        using (var nativeOnly = CreateContext(collection, model))
+        using (var db = CreateContext(collection, model))
         {
-            AssertNesting(nativeOnly.Entities.AsNoTracking().ToList(), id1);
+            AssertNesting(db.Entities.AsNoTracking().ToList(), id1);
         }
     }
 

@@ -880,14 +880,14 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_leaf_goes_native_bare_and_wrapped));
 
-        var bare = NativeModeAssert.NativeRows(() =>
+        var bare = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, bare);
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -b.Rank }).ToList();
@@ -895,7 +895,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         Assert.Equal(ExpectedNegatedRanks, wrapped.Select(r => r.N).ToArray());
 
         // A double operand, beside a plain member so the wrapped read is not the only leaf.
-        var doubles = NativeModeAssert.NativeRows(() =>
+        var doubles = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -910,7 +910,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_negate_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)-b.Rank).ToList();
@@ -923,7 +923,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_over_widening_cast_reads_the_server_value_once));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -(long)b.Rank).ToList();
@@ -931,7 +931,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         Assert.All(results, r => Assert.True(r < 0)); // double negation would make these positive
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -(long)b.Rank }).ToList();
@@ -944,7 +944,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_arithmetic_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)(b.Rank + b.Rank * 10)).ToList();
@@ -977,7 +977,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // $ifNull, so missing/null arrays read 0.
         var (collection, _) = Seed(nameof(Negate_over_a_collection_count_goes_native_wrapped_and_bare));
 
-        var wrapped = NativeModeAssert.NativeRows(() =>
+        var wrapped = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
@@ -988,7 +988,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             wrapped.Select(r => (r.Title, r.N)));
 
         // Bare, it is a computed `_v` whose $size is over $ifNull too.
-        var bare = NativeModeAssert.NativeRows(() =>
+        var bare = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Posts.Count).ToList();
@@ -1003,7 +1003,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Seed(nameof(Negate_leaf_answers_correctly_beside_a_whole_entity_and_behind_a_captured_filter));
         var prefix = "p";
 
-        var mixed = NativeModeAssert.NativeRows(() =>
+        var mixed = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { b, N = -b.Rank }).ToList()

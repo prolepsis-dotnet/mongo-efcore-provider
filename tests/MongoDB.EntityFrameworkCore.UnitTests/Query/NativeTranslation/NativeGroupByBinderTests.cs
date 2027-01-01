@@ -1557,7 +1557,7 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Pending_order_by_bare_key_over_composite_key_leaves_the_query_to_the_fallback()
+    public void Pending_order_by_bare_key_over_composite_key_declines()
     {
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { x.Country, x.Region };

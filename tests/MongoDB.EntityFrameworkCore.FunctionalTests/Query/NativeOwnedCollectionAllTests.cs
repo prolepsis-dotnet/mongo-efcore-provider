@@ -227,14 +227,14 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
 
     private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeRows(() => RunTitles(collection, query));
+        => NativeQueryAssert.NativeRows(() => RunTitles(collection, query));
 
     private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.Refused(() => RunTitles(collection, query));
+        => NativeQueryAssert.Refused(() => RunTitles(collection, query));
 
     // Unlike NativeTitles, permits an empty result.
-    private List<string> AssertNativeOnlyMatches(
+    private List<string> AssertMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query);
 
@@ -243,7 +243,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedMatrix(nameof(Owned_collection_All_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
 
         Assert.Equal(new[] { "allpass", "empty", "missing", "null" }, titles);
     }
@@ -274,7 +274,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     public void Negated_owned_collection_All_goes_native()
     {
         var collection = SeedMatrix(nameof(Negated_owned_collection_All_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => !b.Posts.All(p => p.Rank > 5)));
+        var titles = AssertMatches(collection, q => q.Where(b => !b.Posts.All(p => p.Rank > 5)));
         Assert.Equal(new[] { "missingfield", "nullfield", "onefails" }, titles);
     }
 
@@ -285,7 +285,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             nameof(Owned_collection_All_over_an_empty_or_absent_array_is_true),
             EmptyPostsRow(), MissingPostsRow(), NullPostsRow());
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5)));
         Assert.Equal(new[] { "empty", "missing", "null" }, titles);
     }
 
@@ -299,7 +299,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             Row("split", new BsonArray { PostDoc(rank: 9, heading: "no"), PostDoc(rank: 1, heading: "yes") }),
             Row("both", new BsonArray { PostDoc(rank: 9, heading: "yes") }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.All(p => p.Rank > 5 && p.Heading == "yes")));
         Assert.Equal(new[] { "both" }, titles);
     }
@@ -335,7 +335,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             Row("hasAllPassing", new BsonArray { PostWithComments("a", new BsonArray { CommentDoc(9), CommentDoc(7) }) }),
             Row("noneAllPassing", new BsonArray { PostWithComments("a", new BsonArray { CommentDoc(9), CommentDoc(1) }) }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.All(c => c.Age > 5))));
         Assert.Equal(new[] { "hasAllPassing" }, titles);
     }
@@ -351,7 +351,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
                 PostWithComments("b", new BsonArray { CommentDoc(1) })
             }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.All(p => p.Comments.Any(c => c.Age > 5))));
         Assert.Equal(new[] { "everyPostHasOne" }, titles);
     }
@@ -363,7 +363,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             Row("allGood", new BsonArray { PostWithComments("a", new BsonArray { CommentDoc(9), CommentDoc(7) }) }),
             Row("oneBad", new BsonArray { PostWithComments("a", new BsonArray { CommentDoc(9), CommentDoc(1) }) }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.All(p => p.Comments.All(c => c.Age > 5))));
         Assert.Equal(new[] { "allGood" }, titles);
     }
@@ -376,7 +376,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             RowWithNotes("allLong", new BsonArray { NoteDoc(9), NoteDoc(7) }),
             RowWithNotes("oneShort", new BsonArray { NoteDoc(9), NoteDoc(1) }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Home.Notes.All(n => n.Length > 5)));
         Assert.Equal(new[] { "allLong" }, titles);
     }
@@ -399,7 +399,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         // $elemMatch can't compare two fields, so this is $allElementsTrue over the array.
         var collection = SeedWellFormed(nameof(All_with_a_field_to_field_element_predicate_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank > p.Other)));
         Assert.Equal(new[] { "allpass", "empty", "onefails" }, titles);
     }
 
@@ -408,7 +408,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedWellFormed(nameof(All_with_an_arithmetic_element_predicate_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => p.Rank + 1 > 5)));
         Assert.Equal(new[] { "allpass", "empty" }, titles);
     }
 
@@ -422,7 +422,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             Row("match", new BsonArray { PostDoc(rank: 9, heading: "a", title: "other") }),
             Row("other", new BsonArray { PostDoc(rank: 9, heading: "a", title: "match") }));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => b.Title == "match")));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => b.Title == "match")));
         Assert.Equal(new[] { "match" }, titles);
     }
 
@@ -551,7 +551,7 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
         var collection = SeedMatrix(
             nameof(All_with_a_nullable_leaf_Contains_predicate_is_correct_for_missing_and_null_ARRAYS_too));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.All(p => new[] { 7, 9 }.Contains(p.Rank!.Value))));
 
         Assert.Equal(new[] { "allpass", "empty", "missing", "null" }, titles);

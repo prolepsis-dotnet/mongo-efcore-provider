@@ -79,7 +79,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
                 new BsonDocument { { "Heading", p.heading }, { "Rank", p.rank } })) }
         };
 
-    private List<Blog> RunNativeOnly(TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
+    private List<Blog> RunWithMql(TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
         using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList();
@@ -91,7 +91,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Populated_owned_collection_goes_native_and_preserves_order),
             BlogDoc("Alpha", ("intro", 1), ("body", 2), ("outro", 3)));
 
-        var blog = Assert.Single(RunNativeOnly(collection, q => q));
+        var blog = Assert.Single(RunWithMql(collection, q => q));
 
         Assert.Equal("Alpha", blog.Title);
         Assert.Equal(["intro", "body", "outro"], blog.Posts.Select(p => p.Heading));
@@ -104,7 +104,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Empty_owned_collection_materializes_empty_list),
             BlogDoc("Empty"));
 
-        var blog = Assert.Single(RunNativeOnly(collection, q => q));
+        var blog = Assert.Single(RunWithMql(collection, q => q));
 
         Assert.Equal("Empty", blog.Title);
         Assert.Empty(blog.Posts);
@@ -116,7 +116,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Owned_collection_with_root_where_goes_native),
             BlogDoc("Alpha", ("a", 1)), BlogDoc("Beta", ("b", 2)));
 
-        var blog = Assert.Single(RunNativeOnly(collection, q => q.Where(b => b.Title == "Beta")));
+        var blog = Assert.Single(RunWithMql(collection, q => q.Where(b => b.Title == "Beta")));
 
         Assert.Equal("Beta", blog.Title);
         Assert.Equal(["b"], blog.Posts.Select(p => p.Heading));

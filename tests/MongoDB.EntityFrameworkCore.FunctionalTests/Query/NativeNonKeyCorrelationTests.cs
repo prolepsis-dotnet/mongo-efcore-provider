@@ -131,7 +131,7 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     ];
 
     [Theory, MemberData(nameof(DecliningShapes))]
-    public void Non_key_correlation_declines_in_NativeOnly(string shape)
+    public void Non_key_correlation_declines(string shape)
     {
         using var db = CreateContext();
         if (IsCountPredicateShape(shape))

@@ -84,16 +84,16 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // sort client-side, never sending the sort to the server.
 
         // NativeOnly: TryTranslateField declines the order-changing cast and TryTranslateValue renders $toInt.
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(IntDOrder, nativeOnlyLabels);
+        Assert.Equal(IntDOrder, labels);
 
         using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Equal(IntDOrder, inMemoryLabels);
-        Assert.NotEqual(RawDOrder, nativeOnlyLabels);
+        Assert.NotEqual(RawDOrder, labels);
     }
 
     [Fact]
@@ -101,9 +101,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Unsigned_reinterpreting_cast_sort_key_declines));
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().OrderBy(x => (uint)x.I).ToList());
+            () => db.Entities.AsNoTracking().OrderBy(x => (uint)x.I).ToList());
 
         using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
@@ -117,9 +117,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Narrowing_integral_cast_sort_key_declines));
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().OrderBy(x => (short)x.I).ToList());
+            () => db.Entities.AsNoTracking().OrderBy(x => (short)x.I).ToList());
 
         using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList()
@@ -156,11 +156,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         // TryTranslateField declines the cast (UnwrapOrderPreserving leaves it), then TryTranslateComputedSortKey
         // succeeds via TryTranslateValue, rendering an explicit MongoConvertExpression ($toInt).
-        using var nativeOnly = CreateContext(collection, logs);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection, logs);
+        var labels = db.Entities.AsNoTracking()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
 
-        Assert.Equal(IntDOrder, nativeOnlyLabels);
+        Assert.Equal(IntDOrder, labels);
 
         // Stage-shape pin only (MQL shape can't prove routing; NativeOnly success does): $set → $sort → $unset with
         // an explicit $toInt body.
@@ -194,10 +194,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertCastComparisonGoesNative(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate, string[] expectedLabels)
     {
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(expectedLabels, nativeOnlyLabels);
+        Assert.Equal(expectedLabels, labels);
 
         using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
@@ -220,9 +220,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertCastComparisonDeclinesLoudly(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().Where(predicate).ToList());
+            () => db.Entities.AsNoTracking().Where(predicate).ToList());
     }
 
     private class QuantBlog
@@ -259,8 +259,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             }
         ]);
 
-        using var nativeOnly = CreateQuantContext(collection);
-        var titles = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateQuantContext(collection);
+        var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => (int)p.Weight > p.Rank)).Select(b => b.Title).ToList();
 
         Assert.Equal(["match"], titles);
@@ -290,8 +290,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
 
         // A second server-side Select after the SelectMany is a different shape; Heading is extracted client-side.
-        using var nativeOnly = CreateQuantContext(collection);
-        var results = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateQuantContext(collection);
+        var results = db.Entities.AsNoTracking()
             .SelectMany(b => b.Posts.Where(p => (int)p.Weight > p.Rank), (b, p) => new { p.Heading })
             .ToList();
 
@@ -339,16 +339,16 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             }
         ]);
 
-        using var nativeOnlyPredicate = CreateQuantContext(collection);
-        var matchingTitles = nativeOnlyPredicate.Entities.AsNoTracking()
+        using var predicate = CreateQuantContext(collection);
+        var matchingTitles = predicate.Entities.AsNoTracking()
             .Where(b => b.Posts.Count(p => (int)p.Weight > p.Rank) > 1)
             .Select(b => b.Title)
             .OrderBy(t => t)
             .ToList();
         Assert.Equal(["b2"], matchingTitles);
 
-        using var nativeOnlyProjection = CreateQuantContext(collection);
-        var counts = nativeOnlyProjection.Entities.AsNoTracking()
+        using var projection = CreateQuantContext(collection);
+        var counts = projection.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count(p => (int)p.Weight > p.Rank) })
             .OrderBy(x => x.Title)
             .ToList();
@@ -387,11 +387,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     private void AssertFractionalConstantRows(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(FractionalCorrect, nativeOnlyLabels);
-        Assert.NotEqual(FractionalTruncated, nativeOnlyLabels);
+        Assert.Equal(FractionalCorrect, labels);
+        Assert.NotEqual(FractionalTruncated, labels);
 
         using var oracle = CreateContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
@@ -406,8 +406,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         // Stage-shape pin (case 9 is the routing proof): the constant is 2.5, not the property-coerced 2.
         var nativeLogs = new List<string>();
-        using var nativeOnly = CreateContext(collection, nativeLogs);
-        _ = nativeOnly.Entities.AsNoTracking().Where(x => (double)x.I >= 2.5).ToList();
+        using var db = CreateContext(collection, nativeLogs);
+        _ = db.Entities.AsNoTracking().Where(x => (double)x.I >= 2.5).ToList();
         var nativeMql = MqlPipeline(nativeLogs);
 
         // The whole $match document. No negative "truncated form" assertion: `{ "$gte" : 2 }` can't be matched
@@ -428,11 +428,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     private void AssertNativeMatchesInMemory(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection);
-        var nativeLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var nativeLabels = db.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
-        var inMemoryLabels = nativeOnly.Entities.AsNoTracking().ToList().AsQueryable()
+        var inMemoryLabels = db.Entities.AsNoTracking().ToList().AsQueryable()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
         Assert.Equal(inMemoryLabels, nativeLabels);
@@ -471,8 +471,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Equality: the constant renders as the string "2" (property serializer), not the number 2, which MongoDB would
         // type-bracket against the string field and match nothing.
         var logs = new List<string>();
-        using var nativeOnly = CreateConvContext(collection, logs);
-        var nativeLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateConvContext(collection, logs);
+        var nativeLabels = db.Entities.AsNoTracking()
             .Where(x => (long)x.Coded == 2L).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Contains("\"Coded\" : { \"$eq\" : \"2\" }", MqlPipeline(logs));
         Assert.Equal(["q"], nativeLabels);
@@ -535,8 +535,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Equality: the constant goes through the converter (model 2 -> stored 4); the wrong rule would emit 2 and
         // select p (stored 2).
         var logs = new List<string>();
-        using var nativeOnly = CreateScaledContext(collection, logs);
-        var nativeLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateScaledContext(collection, logs);
+        var nativeLabels = db.Entities.AsNoTracking()
             .Where(x => (long)x.Scaled == 2L).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Contains("\"Scaled\" : { \"$eq\" : 4 }", MqlPipeline(logs));
         Assert.Equal(["q"], nativeLabels);
@@ -592,8 +592,8 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         Assert.Equal(rounded, (double)justAbove);
 
-        using var nativeOnly = CreateLongContext(collection);
-        var nativeLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateLongContext(collection);
+        var nativeLabels = db.Entities.AsNoTracking()
             .Where(x => (double)x.L == rounded).OrderBy(x => x.Label).Select(x => x.Label).ToList();
 
         // The server compares the stored long exactly, so 2^53 + 1 does not equal the double.
@@ -654,10 +654,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = database.OpenCollection<EnumRow>(name);
 
         var logs = new List<string>();
-        using var nativeOnly = CreateEnumContext(collection, logs);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateEnumContext(collection, logs);
+        var labels = db.Entities.AsNoTracking()
             .Where(x => x.Status == Status.Active).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(["p", "r"], nativeOnlyLabels);
+        Assert.Equal(["p", "r"], labels);
 
         // Discriminator: the constant renders as the string "Active", not the underlying int.
         Assert.Contains("\"Status\" : { \"$eq\" : \"Active\" }", MqlPipeline(logs));
@@ -720,19 +720,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             .AsQueryable().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
         Assert.Empty(clrLabels);
 
-        using var nativeOnly = CreateCharBoxContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateCharBoxContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(expectedLabels, nativeOnlyLabels);
+        Assert.Equal(expectedLabels, labels);
     }
 
     private void AssertCharBoxComparisonGoesNative(
         TestCollection<CharBoxRow> collection, Expression<Func<CharBoxRow, bool>> predicate, string[] expectedLabels)
     {
-        using var nativeOnly = CreateCharBoxContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateCharBoxContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(expectedLabels, nativeOnlyLabels);
+        Assert.Equal(expectedLabels, labels);
 
         using var oracle = CreateCharBoxContext(collection);
         var inMemoryLabels = oracle.Entities.AsNoTracking().ToList().AsQueryable()
@@ -782,10 +782,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
             new ShortEnumRow { Label = "r", Status = ShortStatus.Suspended }
         ]);
 
-        using var nativeOnly = CreateShortEnumContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateShortEnumContext(collection);
+        var labels = db.Entities.AsNoTracking()
             .Where(x => x.Status == ShortStatus.Suspended).OrderBy(x => x.Label).Select(x => x.Label).ToList();
-        Assert.Equal(["q", "r"], nativeOnlyLabels);
+        Assert.Equal(["q", "r"], labels);
     }
 
     private static SingleEntityDbContext<ShortEnumRow> CreateShortEnumContext(
@@ -869,11 +869,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     private void AssertBoxingOverWideningPrecedenceReturnsNoRows(
         TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList();
+        using var db = CreateContext(collection);
+        var labels = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList();
 
         // If boxing won, the constant would render as 2 and match "b"; widening wins, so it stays 2.5.
-        Assert.Empty(nativeOnlyLabels);
+        Assert.Empty(labels);
     }
 
     private static SingleEntityDbContext<QuantBlog> CreateQuantContext(
@@ -902,12 +902,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Wrapped_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = (int)x.D }).ToList();
         Assert.Equal(
             [("a", 1), ("b", 1), ("c", 2), ("d", -1), ("e", 0)],
-            nativeOnlyResult.Select(r => (r.Label, r.X)));
+            result.Select(r => (r.Label, r.X)));
     }
 
     //
@@ -989,10 +989,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var prefix = "a"; // a captured local, not a constant — a genuine query parameter
 
         // Goes fully native: a parameterized StartsWith is natively representable (placeholder sentinel).
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking()
             .Where(x => x.Label.StartsWith(prefix)).Select(x => (int)x.D).ToList();
-        Assert.Equal([1], nativeOnlyResult);
+        Assert.Equal([1], result);
     }
 
     // TryTranslateLeaf's cast-leaf branch gates on the resulting node kind, so a captured local reaches it as a
@@ -1005,11 +1005,11 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = Seed(nameof(Constant_leaf_now_goes_native_via_the_project_literal_wrap));
         var captured = 0;
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = captured }).ToList();
-        Assert.All(nativeOnlyResult, r => Assert.Equal(0, r.X));
-        Assert.Equal(Rows.Select(r => r.Label).ToList(), nativeOnlyResult.Select(r => r.Label).ToList());
+        Assert.All(result, r => Assert.Equal(0, r.X));
+        Assert.Equal(Rows.Select(r => r.Label).ToList(), result.Select(r => r.Label).ToList());
     }
 
     // TryTranslateValue's AllFieldsDefaultSerialized recurses through the MongoConvertExpression and
@@ -1039,9 +1039,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<ConvertedWeightRow>(name);
 
-        using var nativeOnly = CreateConvertedWeightContext(collection);
+        using var db = CreateConvertedWeightContext(collection);
         var outcome = DescribeOutcome(
-            () => nativeOnly.Entities.AsNoTracking()
+            () => db.Entities.AsNoTracking()
                 .Select(x => new { x.Label, X = (int)x.Weight }).AsEnumerable()
                 .Select(r => (r.Label, r.X)).ToList(),
             r => $"{r.Label}={r.X}");
@@ -1084,12 +1084,12 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Widening_cast_projection_leaf_now_goes_native));
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, X = (long)x.I }).ToList();
         Assert.Equal(
             Rows.OrderBy(r => r.Label).Select(r => (r.Label, (long)r.I)).ToList(),
-            nativeOnlyResult.Select(r => (r.Label, r.X)).ToList());
+            result.Select(r => (r.Label, r.X)).ToList());
     }
 
     //
@@ -1117,10 +1117,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // d (-1.5 -> -1) and e (0.5 -> 0).
         string[] clrLabels = ["a", "b", "c"];
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Equal(
             clrLabels,
-            nativeOnly.Entities.AsNoTracking().Where(x => (int)x.D > 0)
+            db.Entities.AsNoTracking().Where(x => (int)x.D > 0)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
         using var oracle = CreateContext(collection);
@@ -1140,10 +1140,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         string[] clrLabels = ["a", "b", "c"];
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Equal(
             clrLabels,
-            nativeOnly.Entities.AsNoTracking().Where(x => 0 < (int)x.D)
+            db.Entities.AsNoTracking().Where(x => 0 < (int)x.D)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
         using var oracle = CreateContext(collection);
@@ -1169,9 +1169,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<ConvertedWeightRow>(name);
 
-        using var nativeOnly = CreateConvertedWeightContext(collection);
+        using var db = CreateConvertedWeightContext(collection);
         var outcome = DescribeOutcome(
-            () => nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > 3).Select(x => x.Label).ToList(),
+            () => db.Entities.AsNoTracking().Where(x => (int)x.Weight > 3).Select(x => x.Label).ToList(),
             label => label);
         Assert.Equal("threw NativeTranslationNotSupportedException", outcome);
     }
@@ -1203,9 +1203,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = database.OpenCollection<ConvertedWeightPairRow>(name);
 
         // Outcome string, as in case 29.
-        using var nativeOnly = CreatePairContext(collection);
+        using var db = CreatePairContext(collection);
         var outcome = DescribeOutcome(
-            () => nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other).Select(x => x.Label).ToList(),
+            () => db.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
         Assert.Equal("threw NativeTranslationNotSupportedException", outcome);
     }
@@ -1223,10 +1223,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<PlainWeightPairRow>(name);
 
-        using var nativeOnly = CreatePlainPairContext(collection);
+        using var db = CreatePlainPairContext(collection);
         Assert.Equal(
             ["p"],
-            nativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other)
+            db.Entities.AsNoTracking().Where(x => (int)x.Weight > x.Other)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
     }
 
@@ -1306,19 +1306,19 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         AssertRelationalCastGoesNative(collection, x => (double?)x.Amount < 100, ["p1_50"]);
         AssertRelationalCastGoesNative(collection, x => (double?)x.Amount > 100, ["p2_150"]);
 
-        using (var eqNativeOnly = CreateNullablePriceContext(collection))
+        using (var eqDb = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["p1_50"],
-                eqNativeOnly.Entities.AsNoTracking().Where(x => (int?)x.Price == 50)
+                eqDb.Entities.AsNoTracking().Where(x => (int?)x.Price == 50)
                     .OrderBy(x => x.Label).Select(x => x.Label).ToList());
         }
 
-        using (var relNativeOnly = CreateNullablePriceContext(collection))
+        using (var relDb = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["p1_50", "p3_null"],
-                relNativeOnly.Entities.AsNoTracking().Where(x => (int)x.Weight > 0)
+                relDb.Entities.AsNoTracking().Where(x => (int)x.Weight > 0)
                     .OrderBy(x => x.Label).Select(x => x.Label).ToList());
         }
     }
@@ -1356,15 +1356,15 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         AssertRelationalCastGoesNative(collection, x => !((int)x.Weight < 2), ["p3_null", "p4_missing"]);
 
         // Count never materializes the entity, so it would have counted p4_missing.
-        using (var nativeOnly = CreateNullablePriceContext(collection))
-            Assert.Equal(2, nativeOnly.Entities.Count(x => (int)x.Weight < 2));
+        using (var db = CreateNullablePriceContext(collection))
+            Assert.Equal(2, db.Entities.Count(x => (int)x.Weight < 2));
 
         // A ternary projection renders the bracket in the aggregation dialect ($isNumber) and agrees with Where.
-        using (var nativeOnly = CreateNullablePriceContext(collection))
+        using (var db = CreateNullablePriceContext(collection))
         {
             Assert.Equal(
                 ["y", "y", "n", "n"],
-                nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+                db.Entities.AsNoTracking().OrderBy(x => x.Label)
                     .Select(x => (int)x.Weight < 2 ? "y" : "n").ToList());
         }
 
@@ -1393,10 +1393,10 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         // Legs project labels, not entities: materializing p4_missing (no required Weight) throws and would hide the
         // rows (see case 34b).
-        using var nativeOnly = CreateNullablePriceContext(collection);
+        using var db = CreateNullablePriceContext(collection);
         Assert.Equal(
             expectedLabels,
-            nativeOnly.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList());
+            db.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Label).Select(x => x.Label).ToList());
     }
 
     // Three states for the nullable properties: a value (twice), an explicit BSON null, and a missing element.
@@ -1495,16 +1495,16 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Cast_truncates_toward_zero_rather_than_flooring_or_rounding));
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["a", "b", "c", "d", "e"],
-            nativeOnly.Entities.AsNoTracking().Where(x => (int)x.D > -1.5)
+            db.Entities.AsNoTracking().Where(x => (int)x.D > -1.5)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
         Assert.Equal(
             ["c"],
-            nativeOnly.Entities.AsNoTracking().Where(x => (int)x.D == 2)
+            db.Entities.AsNoTracking().Where(x => (int)x.D == 2)
                 .OrderBy(x => x.Label).Select(x => x.Label).ToList());
 
         using var oracle = CreateContext(collection);
@@ -1588,9 +1588,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<OneSideTransformRow>(name);
 
-        using var nativeOnly = CreateOneSideTransformContext(collection);
+        using var db = CreateOneSideTransformContext(collection);
         var outcome = DescribeOutcome(
-            () => nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
+            () => db.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
         Assert.Equal("threw NativeTranslationNotSupportedException", outcome);
     }
@@ -1630,9 +1630,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<BothSideTransformRow>(name);
 
-        using var nativeOnly = CreateBothSideTransformContext(collection);
+        using var db = CreateBothSideTransformContext(collection);
         var outcome = DescribeOutcome(
-            () => nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
+            () => db.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList(),
             label => label);
         Assert.Equal("threw NativeTranslationNotSupportedException", outcome);
     }
@@ -1669,9 +1669,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<OneSideReencodeRow>(name);
 
-        using var nativeOnly = CreateOneSideReencodeContext(collection);
-        Assert.Empty(nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
-        Assert.Equal(["p"], nativeOnly.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
+        using var db = CreateOneSideReencodeContext(collection);
+        Assert.Empty(db.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
+        Assert.Equal(["p"], db.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<OneSideReencodeRow> CreateOneSideReencodeContext(
@@ -1709,9 +1709,9 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         var collection = database.OpenCollection<BothSideReencodeRow>(name);
 
-        using var nativeOnly = CreateBothSideReencodeContext(collection);
-        Assert.Empty(nativeOnly.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
-        Assert.Equal(["p"], nativeOnly.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
+        using var db = CreateBothSideReencodeContext(collection);
+        Assert.Empty(db.Entities.AsNoTracking().Where(x => x.Weight > x.Other).Select(x => x.Label).ToList());
+        Assert.Equal(["p"], db.Entities.AsNoTracking().Where(x => x.Weight < x.Other).Select(x => x.Label).ToList());
     }
 
     private static SingleEntityDbContext<BothSideReencodeRow> CreateBothSideReencodeContext(

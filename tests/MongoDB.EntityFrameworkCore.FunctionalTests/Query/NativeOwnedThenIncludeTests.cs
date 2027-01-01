@@ -97,10 +97,10 @@ public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IC
     }
 
     [Fact]
-    public void Every_level_that_can_be_absent_keeps_its_row_in_every_mode()
+    public void Every_level_that_can_be_absent_keeps_its_row()
     {
         var (orders, buyers, regions) = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = new Ctx(database, orders, buyers, regions);

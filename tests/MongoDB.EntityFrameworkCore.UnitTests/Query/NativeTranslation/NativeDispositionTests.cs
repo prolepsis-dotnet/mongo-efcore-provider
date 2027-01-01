@@ -49,7 +49,7 @@ public class NativeDispositionTests
         => Assert.Equal(NativeDisposition.Native, Classify(NativeRoute.ScalarAggregate));
 
     [Fact]
-    public void Fallback_route_is_refused()
+    public void NotTranslated_route_is_refused()
         => Assert.Equal(NativeDisposition.Refused, Classify(NativeRoute.Fallback));
 
     // Silent-drop guard: an unbound VectorSearch must not classify Native, or the lowerer emits no $vectorSearch

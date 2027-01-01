@@ -108,7 +108,7 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     // order 2, and the other way around.
     [Fact]
     public void Embedded_document_of_a_join()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = fixture.CreateContext();
@@ -123,7 +123,7 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
     // Refused after #409, and translated since #252.
     [Fact]
     public void Embedded_object_of_distinct_embedded_objects()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = fixture.CreateContext();
@@ -144,10 +144,10 @@ public class RefusedInsteadOfCrashingTests(RefusedInsteadOfCrashingTests.Fixture
         var ids = ImmutableArray.Create(1, 3);
 
 #if EF8
-        NativeModeAssert.Refused(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))));
+        NativeQueryAssert.Refused(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))));
 #else
-        NativeModeAssert.NativeAndExpected(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))), [1, 3]);
-        NativeModeAssert.NativeAndExpected(() => Ids(orders => orders.Where(o => !ids.Contains(o.Id))), [2]);
+        NativeQueryAssert.NativeRowsEqual(() => Ids(orders => orders.Where(o => ids.Contains(o.Id))), [1, 3]);
+        NativeQueryAssert.NativeRowsEqual(() => Ids(orders => orders.Where(o => !ids.Contains(o.Id))), [2]);
 #endif
 
         List<int> Ids(Func<IQueryable<Order>, IQueryable<Order>> filter)

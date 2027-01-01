@@ -70,8 +70,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Negated_array_field_contains_constant_goes_native_and_returns_correct_rows));
 
-        using var nativeOnly = CreateContext(collection);
-        var labels = nativeOnly.Entities
+        using var db = CreateContext(collection);
+        var labels = db.Entities
             .Where(e => !e.Tags.Contains("keep"))
             .OrderBy(e => e.Label)
             .Select(e => e.Label)
@@ -88,8 +88,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Array_field_of_guids_contains_constant_goes_native_and_returns_correct_rows));
 
-        using var nativeOnly = CreateContext(collection);
-        var labels = nativeOnly.Entities
+        using var db = CreateContext(collection);
+        var labels = db.Entities
             .Where(e => e.Codes.Contains(CodeA))
             .OrderBy(e => e.Label)
             .Select(e => e.Label)
@@ -130,8 +130,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
         var collection = Seed(nameof(Values_contains_field_is_unaffected_and_still_goes_native_as_in));
         var labelsToMatch = new[] { "A", "B" };
 
-        using var nativeOnly = CreateContext(collection);
-        var labels = nativeOnly.Entities
+        using var db = CreateContext(collection);
+        var labels = db.Entities
             .Where(e => labelsToMatch.Contains(e.Label))
             .OrderBy(e => e.Label)
             .Select(e => e.Label)
@@ -175,7 +175,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
             new SelectManyOwner { Name = "Bob", Items = [new SelectManyItem { Name = "Thing", Tags = ["keep"] }] }
         ]);
 
-        using var nativeOnly = SingleEntityDbContext.Create(
+        using var db = SingleEntityDbContext.Create(
             mongoCollection,
             modelBuilderAction: mb => mb.Entity<SelectManyOwner>().OwnsMany(o => o.Items),
             optionsBuilderAction: b =>
@@ -183,7 +183,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        var names = nativeOnly.Entities
+        var names = db.Entities
             .SelectMany(o => o.Items.Where(i => i.Tags.Contains("keep")), (o, i) => new { OwnerName = o.Name, ItemName = i.Name })
             .ToList()
             .Select(n => n.ItemName)
@@ -219,7 +219,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
                 v => v.Select(x => x.ToString()).ToList(),
                 v => v.Select(x => Enum.Parse<Tier>(x)).ToList());
 
-        using var nativeOnly = SingleEntityDbContext.Create(
+        using var db = SingleEntityDbContext.Create(
             mongoCollection,
             configureConverter,
             optionsBuilderAction: b =>
@@ -228,7 +228,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
             });
 
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
+            () => db.Entities.Where(e => e.Ratings.Contains(Tier.Gold)).ToList());
     }
 
     // arrayField.Contains(constant) inside an owned-collection Any/All. For All the element predicate is

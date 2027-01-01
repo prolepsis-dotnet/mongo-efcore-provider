@@ -59,7 +59,7 @@ public class NativeCollectionCountComparisonTests(TemporaryDatabaseFixture datab
     public void Count_comparison_leaf_matches_the_stored_orders(string shape, string[] expected)
     {
         var (customers, orders) = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(customers, orders);

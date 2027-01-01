@@ -90,11 +90,11 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     [Fact]
-    public void Colliding_fk_name_transitive_hop_now_goes_native_under_NativeOnly()
+    public void Colliding_fk_name_transitive_hop_now_goes_native()
     {
         // reference ThenInclude chain goes native.
         using var db = CreateCollidingContext(
-            nameof(Colliding_fk_name_transitive_hop_now_goes_native_under_NativeOnly));
+            nameof(Colliding_fk_name_transitive_hop_now_goes_native));
 
         var results = db.PRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
 
@@ -145,10 +145,10 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     [Fact]
-    public void Renamed_fk_transitive_hop_now_goes_native_under_NativeOnly()
+    public void Renamed_fk_transitive_hop_now_goes_native()
     {
         using var db = CreateRenamedContext(
-            nameof(Renamed_fk_transitive_hop_now_goes_native_under_NativeOnly));
+            nameof(Renamed_fk_transitive_hop_now_goes_native));
 
         var results = db.RRoots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
 
@@ -243,12 +243,12 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     [Fact]
-    public void Self_referencing_two_hop_chain_now_goes_native_under_NativeOnly()
+    public void Self_referencing_two_hop_chain_now_goes_native()
     {
         // A linear ThenInclude chain goes native, including the self-referencing case (per-join JoinInfo and
         // uniquified aliases disambiguate the hops).
         using var db = CreateSelfRefContext(
-            nameof(Self_referencing_two_hop_chain_now_goes_native_under_NativeOnly));
+            nameof(Self_referencing_two_hop_chain_now_goes_native));
 
         var nodes = db.FNodes.Include(n => n.Parent).ThenInclude(p => p.Parent).OrderBy(n => n.Label).ToList();
 

@@ -607,8 +607,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = database.OpenCollection<ConvertedFlagOwner>(name);
 
         // $not over the stored "Y"/"N" would be false for every element: the comparison is with the stored true.
-        using var nativeOnly = CreateContext(collection, ConvertedFlagOwnerModel);
-        var counts = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection, ConvertedFlagOwnerModel);
+        var counts = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count(p => !p.Flag) })
             .ToList()
             .OrderBy(r => r.Title, StringComparer.Ordinal)
@@ -841,10 +841,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     // renders {$sum: {$map: ...}}, which tolerates a missing array). Still declined through an owned-reference hop
     // (b.Home.Notes.Count(pred)); see IsFallbackSafeBareSizeLeaf. Covers present, empty, absent and BSON-null arrays.
     [Fact]
-    public void Bare_filtered_count_projection_goes_native_under_NativeOnly()
+    public void Bare_filtered_count_projection_goes_native()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_goes_native_under_NativeOnly), PrefixedMatchRows());
+            nameof(Bare_filtered_count_projection_goes_native), PrefixedMatchRows());
         var prefix = "m_";
 
         const string expected = "[0,0,0,0,1,3]";
@@ -1066,15 +1066,15 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
                 .Select(selector.Compile()).Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
         }
 
-        List<(string, int)> nativeOnly;
+        List<(string, int)> result;
         using (var db = CreateContext(collection, BlogModel))
         {
-            nativeOnly = db.Entities.AsNoTracking().Select(selector).ToList()
+            result = db.Entities.AsNoTracking().Select(selector).ToList()
                 .Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
         }
 
-        Assert.Equal(linqOracle, nativeOnly);
-        Assert.Equal(expectedMultiMixedN, nativeOnly.Single(r => r.Item1 == "multi_mixed").Item2);
+        Assert.Equal(linqOracle, result);
+        Assert.Equal(expectedMultiMixedN, result.Single(r => r.Item1 == "multi_mixed").Item2);
     }
 
     // A relational element predicate over a nullable leaf follows C# lifted semantics (null < c is false): the

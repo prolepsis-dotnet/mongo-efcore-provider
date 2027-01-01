@@ -356,9 +356,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Unsupported_computed_key_declines));
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList());
+            () => db.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList());
     }
 
     [Fact]
@@ -410,9 +410,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             Expression.Constant(new UnrenderableSortKey { X = 5 }), param);
 
         // A clean decline, never BsonValue.Create's raw ArgumentException at pipeline-build time.
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => Queryable.OrderBy(nativeOnly.Entities.AsNoTracking(), keySelector).ToList());
+            () => Queryable.OrderBy(db.Entities.AsNoTracking(), keySelector).ToList());
     }
 
     // (cases 9/10's ThenBy(Label) would mask a parameter sentinel that was never substituted)
@@ -492,18 +492,18 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var uri = new Uri("http://example.com/");
 
         // A clean decline, never the raw ArgumentException.
-        using (var nativeOnly = CreateContext(collection))
+        using (var db = CreateContext(collection))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
+                () => db.Entities.AsNoTracking()
                     .OrderBy(x => uri).ThenBy(x => x.Label)
                     .Select(x => x.Label).ToList());
         }
 
         var label = "zz";
-        using (var stringNativeOnly = CreateContext(collection))
+        using (var stringDb = CreateContext(collection))
         {
-            var labels = stringNativeOnly.Entities.AsNoTracking()
+            var labels = stringDb.Entities.AsNoTracking()
                 .OrderBy(x => label).ThenBy(x => x.Label)
                 .Select(x => x.Label).ToList();
             Assert.Equal(MainLabelOrderLabels, labels);
@@ -686,10 +686,10 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var collection = database.OpenCollection<ConvertedFlagItem>(name);
 
         // A clean decline, never silently-wrong data.
-        using (var nativeOnly = CreateContext(collection, ConvertedFlagModel))
+        using (var db = CreateContext(collection, ConvertedFlagModel))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnly.Entities.AsNoTracking()
+                db.Entities.AsNoTracking()
                     .OrderBy(x => !x.Flag).ThenBy(x => x.Label)
                     .ToList());
         }

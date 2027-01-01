@@ -110,8 +110,8 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
         using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        Assert.Equal(oracle, nativeOnly.Entities.AsNoTracking().Select(selector).ToList());
+        using var db = CreateContext(collection);
+        Assert.Equal(oracle, db.Entities.AsNoTracking().Select(selector).ToList());
     }
 
     // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
@@ -122,11 +122,11 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
         using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList();
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Select(selector).ToList();
 
-        Assert.Equal([expected], nativeOnlyResult);
-        Assert.NotEqual(oracle, nativeOnlyResult);
+        Assert.Equal([expected], result);
+        Assert.NotEqual(oracle, result);
     }
 
     private TestCollection<Row> Seed(string name)

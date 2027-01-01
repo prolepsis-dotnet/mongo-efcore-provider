@@ -109,8 +109,8 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
                 .ToList();
         }
 
-        var nativeOnly = RunAscDesc();
-        Assert.Equal(expected, nativeOnly);
+        var result = RunAscDesc();
+        Assert.Equal(expected, result);
     }
 
     [Fact]
@@ -142,7 +142,7 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
                 .ToList();
         }
 
-        var nativeOnly = RunDescAsc();
-        Assert.Equal(expected, nativeOnly);
+        var result = RunDescAsc();
+        Assert.Equal(expected, result);
     }
 }

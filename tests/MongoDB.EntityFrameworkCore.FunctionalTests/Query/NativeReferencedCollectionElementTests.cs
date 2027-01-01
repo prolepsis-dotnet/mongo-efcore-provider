@@ -253,7 +253,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         // One context and one lambda shape: the second run hits the compiled-query cache, so a baked value would repeat
         // the first run's rows.
         using var db = Create(names, withNavigation: true);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => FirstAbove(db, (int)v!), 15, ["A1:2", "A2:4", "B1:5", "C0:null"], 650, ["A1:null", "A2:4", "B1:null", "C0:null"]);
     }
 
@@ -276,7 +276,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
 
         // One context and one lambda shape, so every run after the first hits the compiled-query cache.
         using var db = Create(names, withNavigation: true);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => Taking(db, (int)v!), 2, ["A1:1,2", "A2:4", "B1:5", "C0:"], 1, ["A1:1", "A2:4", "B1:5", "C0:"]);
 
         // Take(0) is an empty list, not a server error ($limit: 0 is invalid inside a $lookup too).
@@ -292,7 +292,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         var names = Seed();
         using var db = Create(names, withNavigation: true);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => Skipping(db, (int)v!), 1, ["A1:2,3", "A2:", "B1:", "C0:"], 0, ["A1:1,2,3", "A2:4", "B1:5", "C0:"]);
 
         Assert.Equal(["A1:", "A2:", "B1:", "C0:"], Skipping(db, 10));
@@ -305,7 +305,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         var names = Seed();
         using var db = Create(names, withNavigation: true);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => SkippingThenTakingOne(db, (int)v!), 1, ["A1:2", "A2:", "B1:", "C0:"], 2, ["A1:3", "A2:", "B1:", "C0:"]);
     }
 

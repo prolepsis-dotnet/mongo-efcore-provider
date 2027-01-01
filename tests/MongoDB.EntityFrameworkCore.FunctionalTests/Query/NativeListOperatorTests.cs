@@ -324,7 +324,7 @@ public class NativeListOperatorTests(TemporaryDatabaseFixture database) : IClass
         using var db = Seed(out var rows);
 
         void Twice(Func<List<int>?, Expression<Func<Row, bool>>> query, Func<List<int>, Func<Row, bool>> oracle, List<int> first, List<int>? second)
-            => NativeModeAssert.TwiceWithDifferentValues(
+            => NativeQueryAssert.TwiceWithDifferentValues(
                 v => db.Entities.Where(query((List<int>?)v)).OrderBy(x => x.Id).Select(x => x.Id).ToList(),
                 first, rows.Where(oracle(first)).Select(x => x.Id).ToList(),
                 second, rows.Where(oracle(second ?? [])).Select(x => x.Id).ToList());
@@ -345,7 +345,7 @@ public class NativeListOperatorTests(TemporaryDatabaseFixture database) : IClass
     {
         using var db = Seed(out var rows);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v =>
             {
                 var p = (int)v!;

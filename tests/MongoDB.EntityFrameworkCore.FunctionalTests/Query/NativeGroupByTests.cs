@@ -112,11 +112,11 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_computed_key_goes_native_under_native_only()
+    public void GroupBy_computed_key_goes_native()
     {
         // A computed key (o.OrderDate.Year) translates via TryTranslateValue, so NativeOnly doesn't throw.
         using var db = CreateContext(SeedOrders(),
-            nameof(GroupBy_computed_key_goes_native_under_native_only));
+            nameof(GroupBy_computed_key_goes_native));
 
         var result = db.Entities
             .GroupBy(o => o.OrderDate.Year)
@@ -365,11 +365,11 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_ef_property_key_goes_native_under_native_only()
+    public void GroupBy_ef_property_key_goes_native()
     {
         // An EF.Property<T>(o, "…") key translates via TryTranslateValue like an ordinary member access.
         using var db = CreateContext(SeedOrders(),
-            nameof(GroupBy_ef_property_key_goes_native_under_native_only));
+            nameof(GroupBy_ef_property_key_goes_native));
 
         var result = db.Entities
             .GroupBy(o => EF.Property<string>(o, nameof(Order.Country)))
@@ -640,12 +640,12 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_Skip_before_select_goes_native_under_native_only()
+    public void GroupBy_Skip_before_select_goes_native()
     {
         // Skip/Take directly on the GroupBy result (before the terminal Select) goes native. The OrderBy anchors
         // group order, which a bare $group leaves unspecified.
         using var db = CreateContext(SeedOrders(),
-            nameof(GroupBy_Skip_before_select_goes_native_under_native_only));
+            nameof(GroupBy_Skip_before_select_goes_native));
 
         var result = db.Entities.GroupBy(o => o.Country)
             .OrderBy(g => g.Key)
@@ -1730,12 +1730,12 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_HAVING_on_accumulator_before_select_goes_native_under_native_only()
+    public void GroupBy_HAVING_on_accumulator_before_select_goes_native()
     {
         // A true HAVING: Where between GroupBy(key) and the terminal Select, on g.Count() — distinct from the
         // GroupBy_HAVING_on_..._filters_the_groups tests, whose Where runs after the Select.
         using var db = CreateContext(SeedOrders(),
-            nameof(GroupBy_HAVING_on_accumulator_before_select_goes_native_under_native_only));
+            nameof(GroupBy_HAVING_on_accumulator_before_select_goes_native));
 
         var result = db.Entities
             .GroupBy(o => o.Country)
@@ -1749,10 +1749,10 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     [Fact]
-    public void GroupBy_HAVING_on_key_before_select_goes_native_under_native_only()
+    public void GroupBy_HAVING_on_key_before_select_goes_native()
     {
         using var db = CreateContext(SeedOrders(),
-            nameof(GroupBy_HAVING_on_key_before_select_goes_native_under_native_only));
+            nameof(GroupBy_HAVING_on_key_before_select_goes_native));
 
         var result = db.Entities
             .GroupBy(o => o.Country)
@@ -2141,7 +2141,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void GroupBy_Select_then_Skip_0_take_0_pages_the_grouped_output()
     {
         // Paging after the terminal Select lowers into PostGroupOps; `Take(0)` is the always-false $match rewrite.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(GroupBy_Select_then_Skip_0_take_0_pages_the_grouped_output),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(GroupBy_Select_then_Skip_0_take_0_pages_the_grouped_output),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Total = g.Count() })
                 .Skip(0)
@@ -2608,7 +2608,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // The bare-accumulator-alias branch of MongoExpressionTranslator compares the flattened output field, and
         // NativeGroupByBinder.TryNegateGroupComparison $not-wraps it for All.
         var name = nameof(Post_group_bare_accumulator_alias_all_is_false_for_an_all_null_group);
-        var result = NativeModeAssert.NativeRows(() => RunRanked(name,
+        var result = NativeQueryAssert.NativeRows(() => RunRanked(name,
             q => new List<bool>
             {
                 q.Where(o => o.Name != "Cara").GroupBy(o => o.Name).Select(g => g.Max(x => x.Rank)).All(v => v < 100)
@@ -2623,7 +2623,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // sole "_v" output (MongoExpressionTranslator.ProjectedAliasScope). Bob's Max is null: null < 100 is false, and
         // v == null must compare the alias, not the whole document.
         var name = nameof(Post_group_bare_accumulator_alias_where_excludes_the_all_null_group);
-        var result = NativeModeAssert.NativeRows(() => RunRanked(name, q =>
+        var result = NativeQueryAssert.NativeRows(() => RunRanked(name, q =>
         {
             var maxima = q.GroupBy(o => o.Name).Select(g => g.Max(x => x.Rank));
             return new List<int> { maxima.Count(v => v < 100), maxima.Count(v => v == null) };
@@ -2637,7 +2637,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // Not folded into the terminal All path: the Select is kept, so this goes through the post-group aggregate
         // path, which compares the flattened "M" alias in a $match after the $project.
         var name = nameof(Post_group_named_accumulator_alias_all_is_false_for_an_all_null_group);
-        var result = NativeModeAssert.NativeRows(() => RunRanked(name,
+        var result = NativeQueryAssert.NativeRows(() => RunRanked(name,
             q => new List<bool>
             {
                 q.Where(o => o.Name != "Cara").GroupBy(o => o.Name)
@@ -2661,7 +2661,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         ];
 
         // > 10: Cara, Dan, Eve. == 7: Alice. != 7: Bob (null != 7), Cara, Dan, Eve. == null: Bob. != null: the other 4.
-        var result = NativeModeAssert.NativeRows(Run);
+        var result = NativeQueryAssert.NativeRows(Run);
         Assert.Equal([3, 1, 4, 1, 4], result);
     }
 
@@ -2669,14 +2669,14 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void Having_less_than_over_a_nullable_key_excludes_the_null_key_group()
     {
         var name = nameof(Having_less_than_over_a_nullable_key_excludes_the_null_key_group);
-        var result = NativeModeAssert.NativeRows(() => RunRanked(name,
+        var result = NativeQueryAssert.NativeRows(() => RunRanked(name,
             q => q.GroupBy(o => o.Rank).Where(g => g.Key < 100)
                 .Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().OrderBy(x => x.Key)
                 .Select(x => (x.Key, x.C)).ToList()));
         Assert.Equal([((int?)7, 1), (20, 1), (50, 1)], result);
 
-        var nullKey = NativeModeAssert.NativeRows(() => RunRanked(name + "Null",
+        var nullKey = NativeQueryAssert.NativeRows(() => RunRanked(name + "Null",
             q => q.GroupBy(o => o.Rank).Where(g => g.Key == null)
                 .Select(g => new { g.Key, C = g.Count() })
                 .AsEnumerable().Select(x => (x.Key, x.C)).ToList()));
@@ -2739,7 +2739,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // The NorthwindGroupByQueryMongoTest.GroupBy_count_filter shape: nav-expansion folds the first Select into
         // the key, which arrives as the constant "Order".
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_constant_key_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_constant_key_goes_native),
             q => q.Select(e => new { e.Id, Name = "Order" })
                 .GroupBy(o => o.Name)
                 .Select(g => new { Name = g.Key, Count = g.Count() })
@@ -2753,7 +2753,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Post_group_where_over_an_accumulator_alias_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_an_accumulator_alias_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_an_accumulator_alias_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Total = g.Sum(o => o.Amount) })
                 .Where(x => x.Total > 100m)
@@ -2766,7 +2766,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Post_group_where_over_a_renamed_key_alias_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_renamed_key_alias_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_renamed_key_alias_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .Where(x => x.Land == "UK")
@@ -2781,7 +2781,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // Review Focus #1. The alias Country holds the count, while the key part is also named Country (a string).
         // Resolving by key-part name would bind the string key property and serialize 1 as a string.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_an_alias_shadowing_a_key_part_name_reads_the_alias),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_an_alias_shadowing_a_key_part_name_reads_the_alias),
             q => q.GroupBy(o => new { o.Country })
                 .Select(g => new { Country = g.Count(), C = g.Key.Country })
                 .Where(x => x.Country > 1)
@@ -2797,7 +2797,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // The terminal-aggregate path (All, and Any/Count with a predicate) had the same key-part-name resolution.
         // Counts: US 2, UK 2, FR 1.
         var name = nameof(Post_group_terminal_aggregates_over_an_alias_shadowing_a_key_part_name_read_the_alias);
-        var result = NativeModeAssert.NativeRows(() => RunOrders(name, q =>
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(name, q =>
         {
             var groups = q.GroupBy(o => new { o.Country }).Select(g => new { Country = g.Count(), C = g.Key.Country });
             return new List<(bool, bool, bool, int)>
@@ -2816,7 +2816,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // Review Focus #2. In the aggregation dialect null orders below every value; C# null < 100 is false.
         // By Rank: 7, 20, 50, 150 (one row each) and null (three rows).
         var name = nameof(Post_group_where_less_than_over_a_nullable_key_alias_excludes_the_null_key_group);
-        var result = NativeModeAssert.NativeRows(() => RunRanked(name,
+        var result = NativeQueryAssert.NativeRows(() => RunRanked(name,
             q => q.GroupBy(o => o.Rank)
                 .Select(g => new { g.Key, C = g.Count() })
                 .Where(x => x.Key < 100)
@@ -2825,7 +2825,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         Assert.Equal([((int?)7, 1), (20, 1), (50, 1)], result);
 
         // Renamed alias, <=, and the constant on the left (100 > R flips to R < 100).
-        var renamed = NativeModeAssert.NativeRows(() => RunRanked(name + "R",
+        var renamed = NativeQueryAssert.NativeRows(() => RunRanked(name + "R",
             q => q.GroupBy(o => o.Rank)
                 .Select(g => new { R = g.Key, C = g.Count() })
                 .Where(x => x.R <= 20 || 100 > x.R)
@@ -2837,7 +2837,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Post_group_where_with_a_compound_predicate_over_two_aliases_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_with_a_compound_predicate_over_two_aliases_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_with_a_compound_predicate_over_two_aliases_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .Where(x => x.N > 1 && x.Land != "US")
@@ -2865,7 +2865,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // OrderBy/ThenBy over a keyed GroupBy(key).Select(...) resolve against the Select's output aliases and lower into
         // PostGroupOps (a computed key, or an entity member an alias shadows, still declines).
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_order_by_sorts_by_the_output_aliases),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_order_by_sorts_by_the_output_aliases),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .OrderBy(x => x.N).ThenBy(x => x.Land)
@@ -2880,7 +2880,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // The Where lands in PostGroupOps, which the lowerer emits after the first grouping's flatten $project and
         // before the nested $group. Without FR: US 2, UK 2, so one group of N = 2 with two members.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_before_a_nested_group_by_filters_the_first_grouping),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_before_a_nested_group_by_filters_the_first_grouping),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .Where(x => x.Land != "FR")
@@ -2896,7 +2896,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void Post_group_where_after_a_nested_group_by()
     {
         // The filter must run after the outer $group, whose aliases it reads.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_after_a_nested_group_by),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_after_a_nested_group_by),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
                 .GroupBy(x => x.N)
@@ -2913,7 +2913,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // The predicate must run after the outer $group; ahead of it All(M > 0) would be false. Groups by N: {2: US, UK}, {1: FR}, so M = 2, 1.
         var name = nameof(Post_group_terminal_aggregate_predicate_after_a_nested_group_by);
-        var result = NativeModeAssert.NativeRows(() => RunOrders(name, q =>
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(name, q =>
         {
             var groups = q.GroupBy(o => o.Country)
                 .Select(g => new { Land = g.Key, N = g.Count() })
@@ -2944,7 +2944,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // UK 2020, FR}, Shipped {US 2021, UK 2020}. OrderDate: 2020-01-01 x3, 2021-01-01 x2.
         var status = OrderStatus.Shipped;
         var after = new DateTime(2020, 6, 1);
-        var result = NativeModeAssert.NativeRows(() => RunOrders<string>(nameof(Post_group_where_over_enum_and_date_key_aliases_with_parameters_goes_native), q =>
+        var result = NativeQueryAssert.NativeRows(() => RunOrders<string>(nameof(Post_group_where_over_enum_and_date_key_aliases_with_parameters_goes_native), q =>
             [
                 .. q.GroupBy(o => o.Status).Select(g => new { S = g.Key, N = g.Count() })
                     .Where(x => x.S == status).AsEnumerable().Select(x => $"{x.S}:{x.N}"),
@@ -2960,7 +2960,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // A Guid constant can't serialize by CLR type (BsonValue.Create throws): it goes through the key's property. Every
         // ExternalId is empty.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_guid_key_alias),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_guid_key_alias),
             q => q.GroupBy(o => o.ExternalId)
                 .Select(g => new { E = g.Key, N = g.Count() })
                 .Where(x => x.E == Guid.Empty)
@@ -2993,7 +2993,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // They read what the Select constructed.
         // Regions: A has two parcels, B one.
         var name = nameof(Post_group_where_over_a_nested_alias_never_resolves_an_owned_navigation_of_the_same_name);
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             var collection = database.OpenCollection<Parcel>(
                 TemporaryDatabaseFixtureBase.CreateCollectionName(name) + nullCheck + Guid.NewGuid().ToString("N")[..8]);
@@ -3031,7 +3031,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // (and != true). Folding it as if the parameter were the root entity would invert both. See
         // MongoExpressionTranslator.IsSelfParamTheEntity.
         var name = nameof(Post_group_get_type_comparison_over_a_grouped_row_is_refused) + equal;
-        NativeModeAssert.Refused(() => RunOrders(name, q =>
+        NativeQueryAssert.Refused(() => RunOrders(name, q =>
         {
             var groups = q.GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() });
             var filtered = equal
@@ -3047,7 +3047,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void Post_group_terminal_all_over_a_get_type_comparison_is_refused(bool equal)
     {
         var name = nameof(Post_group_terminal_all_over_a_get_type_comparison_is_refused) + equal;
-        NativeModeAssert.Refused(() => RunOrders(name, q =>
+        NativeQueryAssert.Refused(() => RunOrders(name, q =>
         {
             var groups = q.GroupBy(o => o.Country).Select(g => new { g.Key, N = g.Count() });
             return new List<bool>
@@ -3062,7 +3062,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // Same fold hazard under DistinctAliasScope (no ProjectedAliasScope): the structural half of
         // MongoExpressionTranslator.IsSelfParamTheEntity (the parameter's CLR type isn't the entity's) guards it.
-        NativeModeAssert.Refused(() => RunOrders(nameof(Get_type_comparison_over_a_projected_distinct_row_is_refused),
+        NativeQueryAssert.Refused(() => RunOrders(nameof(Get_type_comparison_over_a_projected_distinct_row_is_refused),
             q => q.Select(o => new { o.Country }).Distinct()
                 .Where(x => x.GetType() == typeof(Order))
                 .AsEnumerable().Select(x => x.Country).ToList()));
@@ -3090,7 +3090,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void Push_list_of_the_grouping_key_property_goes_native()
     {
         // The NorthwindGroupByQueryMongoTest.GroupBy_selecting_grouping_key_list shape.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Push_list_of_the_grouping_key_property_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Push_list_of_the_grouping_key_property_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Data = g.Select(e => e.Country).ToList() })
                 .AsEnumerable().OrderBy(x => x.Key)
@@ -3102,7 +3102,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Push_array_and_list_of_numeric_elements_go_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Push_array_and_list_of_numeric_elements_go_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Push_array_and_list_of_numeric_elements_go_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Years = g.Select(e => e.Year).ToArray(), Amounts = g.Select(e => e.Amount).ToList() })
                 .AsEnumerable().OrderBy(x => x.Key)
@@ -3116,7 +3116,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Push_list_inside_a_nested_construction_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Push_list_inside_a_nested_construction_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Push_list_inside_a_nested_construction_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Inner = new { N = g.Count(), Years = g.Select(e => e.Year).ToList() } })
                 .AsEnumerable().OrderBy(x => x.Key)
@@ -3128,7 +3128,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Push_list_of_a_computed_element_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Push_list_of_a_computed_element_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Push_list_of_a_computed_element_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Doubled = g.Select(e => e.Amount * 2).ToList() })
                 .AsEnumerable().OrderBy(x => x.Key)
@@ -3142,7 +3142,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // GroupBy(key, elementSelector) with g.ToList(): EF re-expresses it as g.AsQueryable().Select(elementSelector),
         // so it reaches the $push arm with the element selector inlined.
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Push_list_over_a_group_by_element_selector_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Push_list_over_a_group_by_element_selector_goes_native),
             q => q.GroupBy(o => o.Country, o => o.Year)
                 .Select(g => new { g.Key, Years = g.ToList() })
                 .AsEnumerable().OrderBy(x => x.Key)
@@ -3154,7 +3154,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Bare_push_list_projection_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Bare_push_list_projection_goes_native),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Bare_push_list_projection_goes_native),
             q => q.GroupBy(o => o.Country)
                 .Select(g => g.Select(e => e.Year).ToList())
                 .AsEnumerable()
@@ -3255,7 +3255,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void Post_group_where_over_a_pushed_list_alias()
     {
-        var result = NativeModeAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_pushed_list_alias),
+        var result = NativeQueryAssert.NativeRows(() => RunOrders(nameof(Post_group_where_over_a_pushed_list_alias),
             q => q.GroupBy(o => o.Country)
                 .Select(g => new { g.Key, Years = g.Select(e => e.Year).ToList() })
                 .Where(x => x.Years.Count > 1)
@@ -3301,7 +3301,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // Status is stored as its string name, so each item is read back through the property.
         var name = nameof(Push_list_over_a_value_converted_property);
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             var collection = database.OpenCollection<Order>(
                 TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8]);
@@ -3353,7 +3353,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     public void Nested_group_by_bare_terminal_aggregate_counts_the_nested_groups(string aggregate, bool postGroupWhere, long expected)
     {
         var name = nameof(Nested_group_by_bare_terminal_aggregate_counts_the_nested_groups) + aggregate + postGroupWhere;
-        var result = NativeModeAssert.NativeRows(() => RunNestedGroups(name, q =>
+        var result = NativeQueryAssert.NativeRows(() => RunNestedGroups(name, q =>
         {
             var first = q.GroupBy(o => o.Country).Select(g => new { Land = g.Key, N = g.Count() });
             var nested = (postGroupWhere ? first.Where(x => x.Land != "A") : first).GroupBy(x => x.N);
@@ -3377,7 +3377,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     {
         // Distinct countries A, B, C, D; without A that leaves three, grouped by their length (all 1): one group.
         // (int?): a non-nullable Length key over a possibly-null string declines (see NativeStringNullPropagationTests).
-        var result = NativeModeAssert.NativeRows(() => RunNestedGroups(nameof(Nested_group_by_over_a_distinct_then_where_counts_the_nested_groups), q =>
+        var result = NativeQueryAssert.NativeRows(() => RunNestedGroups(nameof(Nested_group_by_over_a_distinct_then_where_counts_the_nested_groups), q =>
                 new List<int>
                 {
                     q.Select(o => new { o.Country }).Distinct().Where(x => x.Country != "A").GroupBy(x => (int?)x.Country.Length).Count()
@@ -3393,7 +3393,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // the ungrouped-GroupBy arms and are emitted around the nested $group. Nested groups: N = 1 (3 members) and
         // N = 2 (1 member).
         var name = nameof(Nested_group_by_with_having_ordering_and_paging_on_the_nested_group);
-        var result = NativeModeAssert.NativeRows(() => RunNestedGroups<string>(name, q =>
+        var result = NativeQueryAssert.NativeRows(() => RunNestedGroups<string>(name, q =>
         {
             var first = q.GroupBy(o => o.Country).Select(g => new { Land = g.Key, N = g.Count() });
             var having = first.GroupBy(x => x.N).Where(g => g.Count() > 1).Select(g => new { g.Key, M = g.Count() })
@@ -3417,7 +3417,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
         // There is one Prior* slot: a third GroupBy would overwrite it, and the first $group would silently vanish.
         // Levels: N = {A: 1, B: 1, C: 1, D: 2}; by N: {1: 3 members, 2: 1 member}, so M = {3, 1}; by M: {1: 1, 3: 1}.
         var name = nameof(Third_level_group_by_is_refused) + shape;
-        NativeModeAssert.Refused(() => RunNestedGroups<string>(name, q =>
+        NativeQueryAssert.Refused(() => RunNestedGroups<string>(name, q =>
         {
             var third = q.GroupBy(o => o.Country).Select(g => new { Land = g.Key, N = g.Count() })
                 .GroupBy(x => x.N).Select(g => new { K = g.Key, M = g.Count() })

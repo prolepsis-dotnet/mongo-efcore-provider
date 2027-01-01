@@ -211,7 +211,7 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
         List<string> Expected(int sign)
             => customers.OrderBy(c => c.Orders.MinBy(o => o.Lines.Sum(l => l.Qty) * sign)!.Id).ThenBy(c => c.Id).Select(c => c.Id).ToList();
 
-        NativeModeAssert.TwiceWithDifferentValues(v => OrderedBySign(db, (int)v!), 1, Expected(1), -1, Expected(-1));
+        NativeQueryAssert.TwiceWithDifferentValues(v => OrderedBySign(db, (int)v!), 1, Expected(1), -1, Expected(-1));
     }
 
     private Ctx Create(string[] names)

@@ -216,7 +216,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
            + $"{string.Join(",", k.Toys.OrderBy(t => t.Id).Select(t => t.Name + ":" + (t.Paint?.Color ?? "-")))}]"
            + (k is SpecialKid s ? s.Medal?.Rank ?? "-" : "");
 
-    public static readonly TheoryData<bool> Modes = new()
+    public static readonly TheoryData<bool> Tracking = new()
     {
         true, false,
     };
@@ -229,24 +229,24 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Included_entities_have_their_owned_types(bool tracked)
         => Assert.Equal("ann[high/may|n1,n2|-|] bob[-/-||-|] cat[low/-||-|]gold", Run(tracked, db => db.Parents.Include(p => p.Kids)));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Entities_referenced_from_included_ones_have_their_owned_types(bool tracked)
         => Assert.Equal("ann[high/may|n1,n2|north3lion|] bob[-/-||-|] cat[low/-||-|]gold",
             Run(tracked, db => db.Parents.Include(p => p.Kids).ThenInclude(k => k.Region)));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Entities_of_a_nested_collection_have_their_owned_types(bool tracked)
         => Assert.Equal("ann[high/may|n1,n2|-|car:red,ball:-] bob[-/-||-|] cat[low/-||-|]gold",
             Run(tracked, db => db.Parents.Include(p => p.Kids).ThenInclude(k => k.Toys)));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Included_entities_of_the_root_type_have_their_own_owned_types(bool tracked)
     {
         using var db = new OwnedDataDbContext(database, Seed());
@@ -295,7 +295,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Includes_that_are_not_translated_are_refused(bool tracked)
     {
         // From an element of the included entity's owned collection, and a second hop from a referenced entity. Both were left null.
@@ -309,7 +309,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Automatic_includes_that_are_not_translated_are_refused(bool tracked)
     {
         // Region is included automatically, and so is the second hop from it, which was left null.
@@ -359,7 +359,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Projected_entities_have_their_owned_types_when_only_the_collection_is_selected(bool tracked)
     {
         using var db = CreateContext(tracked);
@@ -452,7 +452,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Collection_projected_twice_or_beside_the_root_has_its_owned_types(bool tracked)
     {
         const string expected = "ann[high/may|n1,n2|-|] bob[-/-||-|] cat[low/-||-|]gold";

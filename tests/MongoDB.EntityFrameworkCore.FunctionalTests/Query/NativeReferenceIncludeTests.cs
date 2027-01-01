@@ -44,9 +44,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // `new { o, b }` has whole-entity Outer and Inner leaves, which the join-scope binder stages whole; the inner
         // $unwind reproduces inner-join semantics (O3's dangling BuyerId drops it). A user join with no confirming
         // projection would still fall back (HasUnconfirmedCandidateJoin).
-        using var nativeOnlyDb = CreateContext(nameof(User_join_projecting_both_whole_entities_goes_native_with_inner_join_results) + "_NativeOnly");
-        var nativeResults = nativeOnlyDb.Orders
-            .Join(nativeOnlyDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => new { o, b })
+        using var db = CreateContext(nameof(User_join_projecting_both_whole_entities_goes_native_with_inner_join_results));
+        var nativeResults = db.Orders
+            .Join(db.Buyers, o => o.BuyerId, b => b.Id, (o, b) => new { o, b })
             .ToList();
 
         Assert.Equal(3, nativeResults.Count);
@@ -61,9 +61,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // EF normalizes `(o, b) => o` to a TransparentIdentifier join plus `Select(x => x.Outer)`, which the
         // bare-whole-entity arm confirms. The inner $unwind reproduces inner-join semantics: O3's dangling
         // BuyerId drops it, leaving 3 of 4 orders.
-        using var nativeOnlyDb = CreateContext(nameof(User_join_projecting_the_whole_outer_entity_goes_native_with_correct_results) + "_NativeOnly");
-        var nativeResults = nativeOnlyDb.Orders
-            .Join(nativeOnlyDb.Buyers, o => o.BuyerId, b => b.Id, (o, b) => o)
+        using var db = CreateContext(nameof(User_join_projecting_the_whole_outer_entity_goes_native_with_correct_results));
+        var nativeResults = db.Orders
+            .Join(db.Buyers, o => o.BuyerId, b => b.Id, (o, b) => o)
             .ToList();
 
         Assert.Equal([5m, 15m, 35m], nativeResults.Select(o => o.Total).OrderBy(t => t));
@@ -120,17 +120,17 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     {
         // Sibling Includes with different target types: the rows show that the two
         // independently-scoped $lookups return the right ones.
-        using var nativeOnly = CreateContext(nameof(Sibling_reference_Includes_go_native_with_correct_data));
-        var nativeOnlyResults = nativeOnly.Lines.Include(l => l.Order).Include(l => l.Product).ToList();
+        using var db = CreateContext(nameof(Sibling_reference_Includes_go_native_with_correct_data));
+        var results = db.Lines.Include(l => l.Order).Include(l => l.Product).ToList();
 
         // 4 lines: 2 clean, 1 dangling OrderId, 1 dangling ProductId. Both navs are required, so 2 survive.
-        Assert.Equal(2, nativeOnlyResults.Count);
-        Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order));
-        Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Product));
+        Assert.Equal(2, results.Count);
+        Assert.All(results, l => Assert.NotNull(l.Order));
+        Assert.All(results, l => Assert.NotNull(l.Product));
 
         Assert.Equal(
             [(2, 5m, "Widget"), (3, 15m, "Widget")],
-            nativeOnlyResults.Select(l => (l.Quantity, l.Order.Total, l.Product.Name)).OrderBy(x => x.Quantity));
+            results.Select(l => (l.Quantity, l.Order.Total, l.Product.Name)).OrderBy(x => x.Quantity));
     }
 
     [Fact]
@@ -139,52 +139,52 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // Same target type (Buyer) for Author and Editor: InnerCollections is keyed by entity type and would
         // collapse the two joins, so correctness must rest on Joins (one entry per join) and the
         // navigation-keyed $lookup alias.
-        using var nativeOnly = CreateContext(nameof(Same_target_sibling_reference_Includes_go_native_with_correct_data));
-        var nativeOnlyResults = nativeOnly.Docs.Include(d => d.Author).Include(d => d.Editor).ToList();
+        using var db = CreateContext(nameof(Same_target_sibling_reference_Includes_go_native_with_correct_data));
+        var results = db.Docs.Include(d => d.Author).Include(d => d.Editor).ToList();
 
         // 3 docs: 1 clean, 1 dangling AuthorId, 1 dangling EditorId. 1 survives, and its Author and Editor must
         // differ (not one lookup field reused for both).
-        var only = Assert.Single(nativeOnlyResults);
+        var only = Assert.Single(results);
         Assert.NotNull(only.Author);
         Assert.NotNull(only.Editor);
         Assert.NotEqual(only.Author.Id, only.Editor.Id);
 
         Assert.Equal(
             [("Doc1", "Alice", "Bob")],
-            nativeOnlyResults.Select(d => (d.Title, d.Author.Name, d.Editor.Name)));
+            results.Select(d => (d.Title, d.Author.Name, d.Editor.Name)));
     }
 
     [Fact]
     public void Reference_and_collection_Include_combo_goes_native_with_correct_data()
     {
         // Buyer (reference, forced-unwind $lookup) and Lines (collection, flat $lookup) on the same query.
-        using var nativeOnly = CreateContext(nameof(Reference_and_collection_Include_combo_goes_native_with_correct_data));
-        var nativeOnlyResults = nativeOnly.Orders.Include(o => o.Buyer).Include(o => o.Lines).ToList();
+        using var db = CreateContext(nameof(Reference_and_collection_Include_combo_goes_native_with_correct_data));
+        var results = db.Orders.Include(o => o.Buyer).Include(o => o.Lines).ToList();
 
         // O3's dangling buyer drops it (3 of 4 survive); O4 has no Lines, covering the empty-collection case
         // alongside the reference drop.
-        Assert.Equal(3, nativeOnlyResults.Count);
-        Assert.All(nativeOnlyResults, o => Assert.NotNull(o.Buyer));
-        var order1 = Assert.Single(nativeOnlyResults, o => o.Total == 5);
+        Assert.Equal(3, results.Count);
+        Assert.All(results, o => Assert.NotNull(o.Buyer));
+        var order1 = Assert.Single(results, o => o.Total == 5);
         Assert.Equal(2, order1.Lines.Count);
-        var order4 = Assert.Single(nativeOnlyResults, o => o.Total == 35);
+        var order4 = Assert.Single(results, o => o.Total == 35);
         Assert.Empty(order4.Lines);
 
         Assert.Equal(
             [(5m, 2), (15m, 1), (35m, 0)],
-            nativeOnlyResults.OrderBy(o => o.Total).Select(o => (o.Total, o.Lines.Count)));
+            results.OrderBy(o => o.Total).Select(o => (o.Total, o.Lines.Count)));
     }
 
     [Fact]
     public void Reference_ThenInclude_chain_goes_native_with_correct_data()
     {
-        using var nativeOnly = CreateContext(nameof(Reference_ThenInclude_chain_goes_native_with_correct_data));
-        var nativeOnlyResults = nativeOnly.Lines.Include(l => l.Order).ThenInclude(o => o.Buyer).ToList();
+        using var db = CreateContext(nameof(Reference_ThenInclude_chain_goes_native_with_correct_data));
+        var results = db.Lines.Include(l => l.Order).ThenInclude(o => o.Buyer).ToList();
 
-        Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order));
-        Assert.All(nativeOnlyResults, l => Assert.NotNull(l.Order.Buyer));
+        Assert.All(results, l => Assert.NotNull(l.Order));
+        Assert.All(results, l => Assert.NotNull(l.Order.Buyer));
 
-        Assert.Equal([1, 2, 3], nativeOnlyResults.Select(l => l.Quantity).OrderBy(q => q));
+        Assert.Equal([1, 2, 3], results.Select(l => l.Quantity).OrderBy(q => q));
     }
 
     // #266: the $limit of First comes after the lookups that can drop a row, the ThenInclude's too.
@@ -235,15 +235,15 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // A whole-entity Distinct() before a reference Include is an ordinary PipelineOp (MongoDistinctOp),
         // lowered to a $group/$replaceRoot dedup ahead of the $lookup/$unwind; the Include confirmation only
         // inspects the inner side, so it is unaffected.
-        using var nativeOnly = CreateContext(nameof(Distinct_then_Include_goes_native_with_correct_data));
-        var nativeOnlyResults = nativeOnly.Orders.Distinct().Include(o => o.Buyer).ToList();
+        using var db = CreateContext(nameof(Distinct_then_Include_goes_native_with_correct_data));
+        var results = db.Orders.Distinct().Include(o => o.Buyer).ToList();
 
         // O3 (dangling BuyerId) is dropped: 3 of 4 survive. Ids are unique, so Distinct() is a no-op here —
         // this pins the composition, not duplicate collapsing.
-        Assert.Equal(3, nativeOnlyResults.Count);
-        Assert.All(nativeOnlyResults, o => Assert.NotNull(o.Buyer));
+        Assert.Equal(3, results.Count);
+        Assert.All(results, o => Assert.NotNull(o.Buyer));
 
-        var nativeCanonical = nativeOnlyResults.Select(o => (o.Total, o.Buyer?.Name)).OrderBy(x => x.Total).ToList();
+        var nativeCanonical = results.Select(o => (o.Total, o.Buyer?.Name)).OrderBy(x => x.Total).ToList();
         Assert.Equal([(5m, "Alice"), (15m, "Bob"), (35m, "Alice")], nativeCanonical);
     }
 
@@ -255,10 +255,10 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_FK_and_PK_still_declines()
     {
-        using (var nativeOnly = CreateContext(nameof(Composite_FK_and_PK_still_declines)))
+        using (var db = CreateContext(nameof(Composite_FK_and_PK_still_declines)))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.CompositeLines.Include(l => l.Order).ToList());
+                () => db.CompositeLines.Include(l => l.Order).ToList());
         }
     }
 
@@ -270,10 +270,10 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Query_filter_on_the_included_target_still_declines()
     {
-        using (var nativeOnly = CreateContext(nameof(Query_filter_on_the_included_target_still_declines) + "_NativeOnly", buyerQueryFilter: true))
+        using (var db = CreateContext(nameof(Query_filter_on_the_included_target_still_declines) + "_NativeOnly", buyerQueryFilter: true))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Orders.Include(o => o.Buyer).ToList());
+                () => db.Orders.Include(o => o.Buyer).ToList());
         }
 
         // Non-vacuity control: without the filter the same Include runs natively, so the failure is filter-specific.
@@ -295,9 +295,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         SeedTphFilterModel(tickets, parties);
 
         // A TPH-root-inherited filter is never silently dropped.
-        using var nativeOnly = new TphFilterDbContext(database, tickets, parties);
+        using var db = new TphFilterDbContext(database, tickets, parties);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Tickets.Include(t => t.Owner).ToList());
+            () => db.Tickets.Include(t => t.Owner).ToList());
     }
 
 #if !EF8 && !EF9
@@ -308,9 +308,9 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         SeedNamedFilterModel(cards, members);
 
         // As the TPH test above, for an EF10 named filter (GetDeclaredQueryFilters(), not GetQueryFilter()).
-        using var nativeOnly = new NamedFilterDbContext(database, cards, members);
+        using var db = new NamedFilterDbContext(database, cards, members);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Cards.Include(c => c.Member).ToList());
+            () => db.Cards.Include(c => c.Member).ToList());
     }
 #endif
 
@@ -581,8 +581,8 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
         // true). A bare aggregation `{$ne: ["$_lookup_Carrier.Name", null]}` answers true for a missing operand
         // (unlike query-dialect `{field: null}`), so every row would look non-null and the sort would silently
         // degrade to the ThenBy key (see NativeSlotPopulator's innerSortScope arm).
-        using var nativeOnlyDb = CreateContext(nameof(Plain_bool_null_check_sort_key_over_optional_join_inner_sorts_missing_first) + "_NativeOnly");
-        var nativeResults = nativeOnlyDb.Orders.OrderBy(o => o.Carrier!.Name != null).ThenBy(o => o.Total).ToList();
+        using var db = CreateContext(nameof(Plain_bool_null_check_sort_key_over_optional_join_inner_sorts_missing_first));
+        var nativeResults = db.Orders.OrderBy(o => o.Carrier!.Name != null).ThenBy(o => o.Total).ToList();
 
         // Only the order with a total of 5 has a Carrier.
         Assert.Equal([15m, 25m, 35m, 5m], nativeResults.Select(o => o.Total).ToList());

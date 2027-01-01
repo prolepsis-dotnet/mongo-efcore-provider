@@ -88,9 +88,9 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void NativeOnly_query_inside_transaction_goes_native_and_returns_correct_rows()
+    public void Query_inside_transaction_goes_native_and_returns_correct_rows()
     {
-        var collection = SeedRange(nameof(NativeOnly_query_inside_transaction_goes_native_and_returns_correct_rows), 6);
+        var collection = SeedRange(nameof(Query_inside_transaction_goes_native_and_returns_correct_rows), 6);
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
         using var db = CreateContext(collection);
@@ -108,11 +108,11 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void NativeOnly_query_inside_transaction_sees_own_uncommitted_write()
+    public void Query_inside_transaction_sees_own_uncommitted_write()
     {
         // Seeds inside the transaction, so the native query only sees the row if it runs on the ambient session
         // (read-your-own-writes). Pre-transaction seeding wouldn't catch a dropped Session assignment.
-        var collection = SeedRange(nameof(NativeOnly_query_inside_transaction_sees_own_uncommitted_write), 3);
+        var collection = SeedRange(nameof(Query_inside_transaction_sees_own_uncommitted_write), 3);
 
         using var db = CreateContext(collection);
         using var tx = db.Database.BeginTransaction();
@@ -169,10 +169,10 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
             });
 
     [Fact]
-    public void NativeOnly_query_over_non_streaming_eligible_entity_inside_transaction_returns_correct_rows()
+    public void Query_over_non_streaming_eligible_entity_inside_transaction_returns_correct_rows()
     {
         var collection = SeedDiscriminatedRange(
-            nameof(NativeOnly_query_over_non_streaming_eligible_entity_inside_transaction_returns_correct_rows), 6);
+            nameof(Query_over_non_streaming_eligible_entity_inside_transaction_returns_correct_rows), 6);
         var expected = new[] { "L00002", "L00003", "L00004", "L00005" };
 
         using var db = CreateDiscriminatedContext(collection);

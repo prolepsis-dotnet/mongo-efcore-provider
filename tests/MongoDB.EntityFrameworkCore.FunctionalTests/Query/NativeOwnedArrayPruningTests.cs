@@ -142,7 +142,7 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var skus = db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, Skus = o.Lines.Select(l => l.Sku).ToList() })
@@ -163,7 +163,7 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     private List<string> Run(Func<PruneContext, IEnumerable<string>> query)
     {
         var suffix = Seed();
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return query(db).ToList();

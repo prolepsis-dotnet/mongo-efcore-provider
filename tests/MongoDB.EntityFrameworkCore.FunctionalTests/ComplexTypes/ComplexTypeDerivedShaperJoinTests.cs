@@ -153,7 +153,7 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
 
         AssertNative(collection, db => Run(db, 0), ["Dev|B-boss", "Guest|B-boss"]);
         AssertNative(collection, db => Run(db, 1), ["Dev|Boss|B-boss", "Guest|Boss|B-boss"]);
-        NativeModeAssert.NativeAndExpected(() => Outcome(collection, db => Run(db, 2)), ["Dev|Boss|B-boss|9", "Guest|Boss|B-boss|9"]);
+        NativeQueryAssert.NativeRowsEqual(() => Outcome(collection, db => Run(db, 2)), ["Dev|Boss|B-boss|9", "Guest|Boss|B-boss|9"]);
     }
 
     [Fact]
@@ -309,10 +309,10 @@ public class ComplexTypeDerivedShaperJoinTests(TemporaryDatabaseFixture database
         // The non-join case the derived-shaper arm exists for: after OfType<Employee>() the root shaper is the derived type,
         // and the mixed reader must resolve its declared complex value off the root document.
         var collection = Seed(nameof(Derived_shaper_with_complex_values_in_a_non_join_query_reads_the_root_document));
-        NativeModeAssert.NativeAndExpected(() => Outcome(collection,
+        NativeQueryAssert.NativeRowsEqual(() => Outcome(collection,
                 db => db.People.OfType<Employee>().Select(e => e.Desk).ToList().Select(d => d.Lat.ToString()).Order()),
             ["2", "9"]);
-        NativeModeAssert.NativeAndExpected(() => Outcome(collection,
+        NativeQueryAssert.NativeRowsEqual(() => Outcome(collection,
                 db => db.People.OfType<Employee>().OrderBy(e => e.Name).ToList().Select(e => $"{e.Name}|{e.Badge.Code}|{e.Desk.Lat}")),
             ["Boss|B-boss|9", "Dev|B-dev|2"]);
     }

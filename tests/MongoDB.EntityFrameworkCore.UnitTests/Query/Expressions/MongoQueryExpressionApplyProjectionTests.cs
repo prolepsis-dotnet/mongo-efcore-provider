@@ -100,7 +100,7 @@ public class MongoQueryExpressionApplyProjectionTests
     }
 
     [Fact]
-    public void An_override_is_ignored_once_Route_left_Projection_via_Fallback()
+    public void An_override_is_ignored_once_Route_left_Projection_for_NotTranslated()
     {
         // The emit side registers an override, then a later operator marks the query non-native: the alias must
         // revert rather than name a $project that won't be emitted.

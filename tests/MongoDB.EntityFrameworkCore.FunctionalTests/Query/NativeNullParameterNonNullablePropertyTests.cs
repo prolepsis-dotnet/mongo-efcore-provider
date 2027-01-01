@@ -85,7 +85,7 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
     private void Check(string name, Func<IQueryable<Row>, IQueryable<Row>> where, params string[] expected)
     {
         var collection = Seed(name);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -226,7 +226,7 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             p =>
             {
                 var value = (int?)p;
@@ -248,7 +248,7 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             p =>
             {
                 var ids = (List<int?>)p!;

@@ -209,7 +209,7 @@ public class SlotPopulationTests
         Assert.NotNull(mongoQ.CapturedExpression);
     }
 
-    // PipelineOps are emitted in arrival order. These assert op ordering / Route only; QueryProviderGateTests has
+    // PipelineOps are emitted in arrival order. These assert op ordering / Route only; NativeBasicQueryTests has
     // the end-to-end NativeOnly proof.
 
     [Fact]
@@ -403,7 +403,7 @@ public class SlotPopulationTests
     // for data not in the document. The gate keys on !nav.IsEmbedded() (not IsOwned()), like other owned-nav
     // gates (MongoExpressionTranslator.Members.cs, MongoSelectLowerer.cs). Must decline to Fallback.
     [Fact]
-    public void Non_embedded_owned_reference_entity_leaf_declines_to_fallback()
+    public void Non_embedded_owned_reference_entity_leaf_declines()
     {
         var mongoQuery = TranslateToMongoQuery<ProbeCustomer>(
             q => q.Select(c => new { c.Address, c.Age }),
@@ -517,7 +517,7 @@ public class SlotPopulationTests
     }
 
     [Fact]
-    public void GroupBy_without_terminal_Select_falls_back_without_throwing()
+    public void GroupBy_without_terminal_Select_declines_without_throwing()
     {
         // A bare GroupBy(key) (no aggregate Select) binds the key but never finalizes the grouping projection,
         // so no accumulator is produced; the query must still translate and fall back rather than hard-throw.

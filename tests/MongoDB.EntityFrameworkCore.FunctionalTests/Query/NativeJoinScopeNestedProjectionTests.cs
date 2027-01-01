@@ -241,7 +241,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         var (ordersName, customersName) = SeedMatchedAndDangling(
             nameof(Entity_and_reference_navigation_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => new object?[] { o, o.Customer }).ToList()
@@ -276,7 +276,7 @@ public class NativeJoinScopeNestedProjectionTests(TemporaryDatabaseFixture datab
         var (ordersName, customersName) = SeedMatchedAndDangling(
             nameof(Scalars_over_reference_navigation_into_object_array_go_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)

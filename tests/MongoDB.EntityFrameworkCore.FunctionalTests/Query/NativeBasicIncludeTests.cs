@@ -42,7 +42,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A recognized single-level reference Include goes native (root-level <c>_lookup_&lt;NavigationName&gt;</c> alias);
 /// a declined shape falls back to the driver-LINQ LeftJoin path (<c>_outer</c> / <c>$$ROOT</c> / <c>_inner</c>).
 /// </remarks>
-public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
+public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private class Order
@@ -357,15 +357,15 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_mode_goes_native_for_a_separate_Include_plus_projected_list_of_the_same_nav()
+    public void Separate_Include_plus_projected_list_of_the_same_nav_goes_native()
     {
         // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
         // on the same navigation (the Multi_level_includes_are_applied_with_skip shape). Under NativeOnly,
         // succeeding proves native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms
         // the route.
-        var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyCustomers") + Guid.NewGuid().ToString("N")[..8];
-        var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrders") + Guid.NewGuid().ToString("N")[..8];
-        var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateNativeOnlyOrderDetails") + Guid.NewGuid().ToString("N")[..8];
+        var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListCustomers") + Guid.NewGuid().ToString("N")[..8];
+        var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListOrders") + Guid.NewGuid().ToString("N")[..8];
+        var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListOrderDetails") + Guid.NewGuid().ToString("N")[..8];
 
         var customerId = ObjectId.GenerateNewId();
         var orderId = ObjectId.GenerateNewId();

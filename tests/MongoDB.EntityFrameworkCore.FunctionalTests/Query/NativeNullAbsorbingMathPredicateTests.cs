@@ -80,7 +80,7 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
     }
 
     // The expected rows are hand-computed. driverThrows: driver-LINQ has no translation for the shape, so
-    // NativeAndExpected can't be used.
+    // NativeRowsEqual can't be used.
     private void CheckNative(
         string name, Func<IQueryable<Row>, IQueryable<Row>> where, bool driverThrows, params string[] expected)
     {
@@ -93,7 +93,7 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
 
         if (!driverThrows)
         {
-            NativeModeAssert.NativeAndExpected(Run, [.. expected]);
+            NativeQueryAssert.NativeRowsEqual(Run, [.. expected]);
             return;
         }
 

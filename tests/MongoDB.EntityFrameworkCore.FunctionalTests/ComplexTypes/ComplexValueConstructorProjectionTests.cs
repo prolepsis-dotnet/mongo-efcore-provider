@@ -59,7 +59,7 @@ public class ComplexValueConstructorProjectionTests(TemporaryDatabaseFixture dat
     private static readonly string[] ShippingRows = ["Rome/2/-/2", "Oslo/1/-/1", "Paris/3/9/3", "Paris/5/-/4"];
 
     [Fact]
-    public void One_argument_record_of_a_whole_complex_value_is_served_in_every_mode()
+    public void One_argument_record_of_a_whole_complex_value_is_served()
     {
         Native(Run(db => db.Clients.OrderBy(c => c.Name).Select(c => new One(c.Billing)).ToList().Select(x => Composition.Fmt(x.A))), BillingRows);
         // Shipping is stored under renamed members (`ship`, City as `town`, Code as a string).
@@ -67,11 +67,11 @@ public class ComplexValueConstructorProjectionTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public void One_argument_constructor_of_a_whole_complex_value_is_served_in_every_mode()
+    public void One_argument_constructor_of_a_whole_complex_value_is_served()
         => Native(Run(db => db.Clients.OrderBy(c => c.Name).Select(c => new OneCtor(c.Shipping)).ToList().Select(x => Composition.Fmt(x.A))), ShippingRows);
 
     [Fact]
-    public void Member_init_dto_with_a_whole_complex_value_is_served_in_every_mode()
+    public void Member_init_dto_with_a_whole_complex_value_is_served()
         => Native(Run(db => db.Clients.OrderBy(c => c.Name).Select(c => new Dto { A = c.Shipping, N = c.Name }).ToList().Select(x => x.N + "|" + Composition.Fmt(x.A!))),
             "Ann|Rome/2/-/2", "Bob|Oslo/1/-/1", "Cid|Paris/3/9/3", "Hid|Paris/5/-/4");
 

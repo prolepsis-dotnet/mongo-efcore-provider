@@ -1266,10 +1266,10 @@ public class NativeCorrelatedReducerProjectionTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public async Task Correlated_reducer_projection_with_predicate_and_ordering_succeeds_under_NativeOnly()
+    public async Task Correlated_reducer_projection_with_predicate_and_ordering_succeeds()
     {
         using var db = CreateEmptyContext(
-            nameof(Correlated_reducer_projection_with_predicate_and_ordering_succeeds_under_NativeOnly),
+            nameof(Correlated_reducer_projection_with_predicate_and_ordering_succeeds),
             out var animals, out var methods);
 
         var animalId = ObjectId.GenerateNewId();

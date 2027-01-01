@@ -99,9 +99,9 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_owned_hop_scalar()
     {
         var collection = SeedBlogs(nameof(Bare_owned_hop_scalar));
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.City)),
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.City)),
             ["Bristol", "Cardiff", "Bristol"]);
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Floor)),
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Floor)),
             [3, 1, 2]);
     }
 
@@ -109,7 +109,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_multi_hop_owned_scalar()
     {
         var collection = SeedBlogs(nameof(Bare_multi_hop_owned_scalar));
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Geo.Country)),
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Geo.Country)),
             ["UK", "Wales", "UK"]);
     }
 
@@ -117,10 +117,10 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_owned_hop_scalar_distinct()
     {
         var collection = SeedBlogs(nameof(Bare_owned_hop_scalar_distinct));
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => RunBlogs(collection, q => q.Select(b => b.Home.City).Distinct().ToList().Order(StringComparer.Ordinal)),
             ["Bristol", "Cardiff"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => RunBlogs(collection, q => q.Select(b => b.Home.Geo.Country).Distinct().ToList().Order(StringComparer.Ordinal)),
             ["UK", "Wales"]);
     }
@@ -129,10 +129,10 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void OrderBy_over_owned_hop_leaf_projected_bare()
     {
         var collection = SeedBlogs(nameof(OrderBy_over_owned_hop_leaf_projected_bare));
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => RunBlogs(collection, q => q.OrderBy(b => b.Home.Floor).Select(b => b.Home.City)),
             ["Cardiff", "Bristol", "Bristol"]);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () => RunBlogs(collection, q => q.OrderByDescending(b => b.Home.Geo.Country).ThenBy(b => b.Home.Floor).Select(b => b.Home.Floor)),
             [1, 2, 3]);
     }
@@ -142,7 +142,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         // Stored as strings ("30" -> 30).
         var collection = SeedBlogs(nameof(Bare_value_converted_owned_hop_leaf_is_read_through_the_converter));
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Code)), [30, 4, 100]);
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Code)), [30, 4, 100]);
     }
 
     [Fact]
@@ -167,8 +167,8 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
             return query(db.Entities.AsNoTracking()).ToList();
         }
 
-        NativeModeAssert.NativeAndExpected(() => Run(q => q.OrderBy(l => l.Label).Select(l => l.CustomerId)), [10, 20, 10]);
-        NativeModeAssert.NativeAndExpected(() => Run(q => q.Select(l => l.CustomerId).Distinct().ToList().Order()), [10, 20]);
+        NativeQueryAssert.NativeRowsEqual(() => Run(q => q.OrderBy(l => l.Label).Select(l => l.CustomerId)), [10, 20, 10]);
+        NativeQueryAssert.NativeRowsEqual(() => Run(q => q.Select(l => l.CustomerId).Distinct().ToList().Order()), [10, 20]);
     }
 
 
@@ -202,7 +202,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedBlogs(nameof(EF_Property_hop_spelling_reads_the_leaf) + shape);
         var (run, expected) = HopSpellings[shape];
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, run), [.. expected]);
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, run), [.. expected]);
     }
 
     // ── Missing owned parent (deferred minor) ──────────────────────────────────────────────────
@@ -252,7 +252,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
         Assert.True(ex is InvalidOperationException or FormatException, $"{ex}");
 
         // Present parent: the cast reads the value.
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.Where(b => b.Title == "a")
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.Where(b => b.Title == "a")
             .Select(b => new { F = (long)EF.Property<int>(EF.Property<Home>(b, "Home"), "Floor") }).ToList().Select(x => x.F.ToString())), ["3"]);
     }
 
@@ -264,7 +264,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedWithMissingHome(nameof(Hop_leaf_under_a_missing_owned_parent) + shape);
         var (run, expected) = MissingParentSpellings[shape];
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, run), [.. expected]);
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, run), [.. expected]);
     }
 
     [Fact]
@@ -272,7 +272,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         // Mixed shaper (whole entity + hop leaf): the shared shaper must bind the leaf.
         var collection = SeedBlogs(nameof(Entity_beside_an_EF_Property_owned_hop_leaf));
-        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title)
+        NativeQueryAssert.NativeRowsEqual(() => RunBlogs(collection, q => q.OrderBy(b => b.Title)
                 .Select(b => new { b, C = EF.Property<string>(EF.Property<Home>(b, "Home"), "City") }).ToList().Select(x => x.b.Title + ":" + x.C)),
             ["a:Bristol", "b:Cardiff", "c:Bristol"]);
     }

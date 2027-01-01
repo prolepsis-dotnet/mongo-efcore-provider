@@ -74,9 +74,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         => Assert.Single(logs, l => l.Contains("Executed MQL query"));
 
     [Fact]
-    public void NativeOnly_field_to_field_equality_succeeds_with_expected_mql()
+    public void Field_to_field_equality_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_field_to_field_equality_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Field_to_field_equality_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age == c.Score).ToList();
@@ -100,9 +100,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_add_operand_succeeds_with_expected_mql()
+    public void Add_operand_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_add_operand_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Add_operand_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age + c.Score > 5).OrderBy(c => c.Name).ToList();
@@ -115,9 +115,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_subtract_operand_succeeds_with_expected_mql()
+    public void Subtract_operand_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_subtract_operand_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Subtract_operand_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age - c.Score > 5).ToList();
@@ -129,9 +129,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_multiply_operand_succeeds_with_expected_mql()
+    public void Multiply_operand_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_multiply_operand_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Multiply_operand_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age * c.Score > 5).OrderBy(c => c.Name).ToList();
@@ -166,9 +166,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     // fails to deserialize and an int comparison sees a fraction.
 
     [Fact]
-    public void NativeOnly_divide_operand_succeeds_with_expected_mql()
+    public void Divide_operand_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_divide_operand_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Divide_operand_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         // Alice: 7/2 → 3 (3.5 raw); both > 1, so rows don't discriminate here — the MQL does. The row-level check
@@ -235,9 +235,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_modulo_operand_succeeds_with_expected_mql()
+    public void Modulo_operand_succeeds_with_expected_mql()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_modulo_operand_succeeds_with_expected_mql));
+        var (collection, logs) = SeedCustomers(nameof(Modulo_operand_succeeds_with_expected_mql));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Age % c.Score == 1).ToList();
@@ -267,9 +267,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     // the bare field-to-field and arithmetic positions. See NativeCastTests for cast-breadth coverage.
 
     [Fact]
-    public void NativeOnly_cast_in_field_to_field_comparison_now_goes_native()
+    public void Cast_in_field_to_field_comparison_now_goes_native()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_cast_in_field_to_field_comparison_now_goes_native));
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_field_to_field_comparison_now_goes_native));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => (double)c.Age > c.Score).OrderBy(c => c.Name).ToList();
@@ -294,9 +294,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_cast_in_arithmetic_operand_now_goes_native()
+    public void Cast_in_arithmetic_operand_now_goes_native()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_cast_in_arithmetic_operand_now_goes_native));
+        var (collection, logs) = SeedCustomers(nameof(Cast_in_arithmetic_operand_now_goes_native));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => (double)c.Age + c.Score > 5).OrderBy(c => c.Name).ToList();
@@ -351,10 +351,10 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         // MongoQueryLanguageRenderer.RenderUnary renders Not over a query-native comparison as
         // { field: { $not: { <op>: value } } }.
         var (collection, logs) = SeedCustomers(nameof(Negated_comparison_predicate_goes_native) + name);
-        using var nativeOnly = CreateContext(collection, logs);
+        using var db = CreateContext(collection, logs);
         // Whole-entity Where + ToList(): a bare-scalar Select falls back for unrelated reasons and would mask
         // this.
-        var nativeNames = nativeOnly.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
+        var nativeNames = db.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
 
         var expected = InMemoryCustomers.Where(predicate.Compile()).Select(c => c.Name).OrderBy(n => n).ToList();
 
@@ -379,8 +379,8 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         var (collection, logs) = SeedCustomers(nameof(Negated_equality_against_a_captured_local_goes_native));
         var threshold = 7;
 
-        using var nativeOnly = CreateContext(collection, logs);
-        var nativeNames = nativeOnly.Entities.Where(c => !(c.Age == threshold)).ToList()
+        using var db = CreateContext(collection, logs);
+        var nativeNames = db.Entities.Where(c => !(c.Age == threshold)).ToList()
             .Select(c => c.Name).OrderBy(n => n).ToList();
 
         Assert.Equal(["Bob", "Carol"], nativeNames); // Alice (Age=7) is the only row excluded
@@ -396,9 +396,9 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Negated_conjunction_predicate_goes_native_via_query_dialect_de_morgan()
     {
         var (collection, logs) = SeedCustomers(nameof(Negated_conjunction_predicate_goes_native_via_query_dialect_de_morgan));
-        using var nativeOnly = CreateContext(collection, logs);
+        using var db = CreateContext(collection, logs);
 
-        var nativeNames = nativeOnly.Entities.Where(c => !(c.Age > 5 && c.Name == "Alice"))
+        var nativeNames = db.Entities.Where(c => !(c.Age > 5 && c.Name == "Alice"))
             .ToList().Select(c => c.Name).OrderBy(n => n).ToList();
 
         var mql = Mql(logs);
@@ -550,7 +550,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_equal_null_includes_a_missing_part()
     {
         var name = nameof(Composite_key_part_equal_null_includes_a_missing_part);
-        var result = NativeModeAssert.NativeRows(() => GroupedByNameAndRank(name,
+        var result = NativeQueryAssert.NativeRows(() => GroupedByNameAndRank(name,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank == null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));
@@ -562,7 +562,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     public void Composite_key_part_not_equal_null_excludes_a_missing_part()
     {
         var name = nameof(Composite_key_part_not_equal_null_excludes_a_missing_part);
-        var result = NativeModeAssert.NativeRows(() => GroupedByNameAndRank(name,
+        var result = NativeQueryAssert.NativeRows(() => GroupedByNameAndRank(name,
             q => q.GroupBy(c => new { c.Name, c.Rank }).Where(g => g.Key.Rank != null)
                 .Select(g => new { g.Key.Name, C = g.Count() }).ToList(),
             x => x.Name + ":" + x.C));

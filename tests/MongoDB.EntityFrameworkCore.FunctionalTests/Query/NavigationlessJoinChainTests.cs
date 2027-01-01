@@ -55,7 +55,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Bare_first_hop_then_navigation_backed_second_hop_goes_native_under_NativeOnly()
+    public void Bare_first_hop_then_navigation_backed_second_hop_goes_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 
@@ -99,7 +99,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Navigation_backed_first_hop_then_bare_second_hop_goes_native_under_NativeOnly()
+    public void Navigation_backed_first_hop_then_bare_second_hop_goes_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 
@@ -141,7 +141,7 @@ public class NavigationlessJoinChainTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Both_hops_bare_key_equality_joins_go_native_under_NativeOnly()
+    public void Both_hops_bare_key_equality_joins_go_native()
     {
         var (rootsName, midsName, leavesName) = Seed();
 

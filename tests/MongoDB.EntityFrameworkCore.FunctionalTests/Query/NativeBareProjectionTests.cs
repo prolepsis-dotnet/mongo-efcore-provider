@@ -350,7 +350,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         // nested), so it takes the reserved bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f).
         Assert.Equal(
             ["Bristol", "Cardiff"],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateHopContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.City).ToList();

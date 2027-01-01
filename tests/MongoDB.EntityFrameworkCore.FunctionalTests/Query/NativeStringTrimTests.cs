@@ -81,10 +81,10 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile())
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Select(selector).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeOnlyResult);
+        Assert.Equal(oracle, result);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

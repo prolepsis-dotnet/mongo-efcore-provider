@@ -114,7 +114,7 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -140,7 +140,7 @@ public class NativeCorrelatedCollectionProjectionTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var first = db.Articles.AsTracking().Single(a => a.Id == 1);

@@ -279,7 +279,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
 
     [Theory]
     [MemberData(nameof(QueriesOfBareValuesThatCannotBeTranslated))]
-    public void Does_not_fall_back_for_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
+    public void Refuses_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
         using var db = CreateContext("bare " + name);
         Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);

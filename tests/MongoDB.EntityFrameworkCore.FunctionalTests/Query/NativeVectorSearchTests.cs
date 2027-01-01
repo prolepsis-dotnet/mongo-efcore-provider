@@ -457,7 +457,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     // An unsupported computed pre-filter (string transform) needs $expr, which the vectorSearch `filter` rejects
     // server-side, so it is declined at translate time.
     [AtlasFact]
-    public void Untranslatable_pre_filter_declines_at_translate_time_under_native_only()
+    public void Untranslatable_pre_filter_declines_at_translate_time()
     {
         using var db = CreateContext();
 

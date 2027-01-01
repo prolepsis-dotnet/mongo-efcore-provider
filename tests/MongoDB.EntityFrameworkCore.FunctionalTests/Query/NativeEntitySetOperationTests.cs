@@ -445,7 +445,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
 
     // The driver translates the whole query as it was written.
     [Fact]
-    public void DriverLinq_reads_references_and_collections_of_combined_entities()
+    public void Reads_references_and_collections_of_combined_entities()
     {
         using var db = CreateContext();
         var orders = db.Orders.Where(o => o.Id > 2).Concat(db.Orders.Where(o => o.Id < 3));

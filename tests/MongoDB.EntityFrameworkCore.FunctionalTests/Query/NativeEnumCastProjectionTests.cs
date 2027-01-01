@@ -57,12 +57,12 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = Seed(nameof(Wrapped_enum_to_enum_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, Status = (TargetStatusDto)x.Status }).ToList();
         Assert.Equal(
             [("a", TargetStatusDto.Active), ("b", TargetStatusDto.Inactive)],
-            nativeOnlyResult.Select(r => (r.Label, r.Status)));
+            result.Select(r => (r.Label, r.Status)));
     }
 
     [Fact]
@@ -70,10 +70,10 @@ public class NativeEnumCastProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = Seed(nameof(Bare_enum_to_enum_cast_projection_leaf_goes_native));
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => (TargetStatusDto)x.Status).ToList();
-        Assert.Equal([TargetStatusDto.Active, TargetStatusDto.Inactive], nativeOnlyResult);
+        Assert.Equal([TargetStatusDto.Active, TargetStatusDto.Inactive], result);
     }
 
     private TestCollection<Row> Seed(string name)

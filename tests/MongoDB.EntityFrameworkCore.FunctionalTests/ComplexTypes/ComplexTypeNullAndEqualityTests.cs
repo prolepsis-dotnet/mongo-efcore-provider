@@ -245,8 +245,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             return [.. Names(db.Entities.AsNoTracking().Where(c => c.Home == other))];
         }
 
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, AnnAddress, ["ann"], BobAddress, ["bob"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, null, [], AnnAddress, ["ann"]);
     }
 
     // ── Leaf kinds: converters, BsonRepresentation, Guid, DateTime, decimal, enum ──────────────────────────────────
@@ -803,9 +803,9 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             return [.. Names(db.Entities.AsNoTracking().Where(c => c.Opt!.Inner == value))];
         }
 
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, new InnerBits(), ["g-lima"], null,
             ["a-missing", "b-null", "c-empty", "e-rome", "f-oslo"]);
-        NativeModeAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
+        NativeQueryAssert.TwiceWithDifferentValues(RunWith, new InnerBits { Text = "t", Num = 1 }, ["d-paris"], new InnerBits(), ["g-lima"]);
     }
 
     [Fact]

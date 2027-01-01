@@ -161,7 +161,7 @@ public class SameNamedSiblingNavigationIncludeTests(SameNamedSiblingNavigationIn
     }
 
     private void AssertRows(bool tracking, Func<DbContext, IEnumerable<string>> query, params string[] expected)
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = fixture.CreateContext();

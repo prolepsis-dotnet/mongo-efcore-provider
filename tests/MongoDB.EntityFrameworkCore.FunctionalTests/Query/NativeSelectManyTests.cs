@@ -494,7 +494,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // recurse into MongoRegexExpression.Field (not cast it to a field) to prefix it with the "Items" scope.
         // NativeRows proves it goes native; the in-memory expectation pins the values.
         var seed = SeedOwners();
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(seed, nameof(Inner_filter_with_computed_string_receiver_goes_native));
             return db.Entities

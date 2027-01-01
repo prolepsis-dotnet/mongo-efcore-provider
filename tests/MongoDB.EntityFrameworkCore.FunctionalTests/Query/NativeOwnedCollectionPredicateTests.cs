@@ -199,10 +199,10 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
     private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, bool allowEmpty = false)
-        => NativeModeAssert.NativeRows(() => RunTitles(collection, query), allowEmpty);
+        => NativeQueryAssert.NativeRows(() => RunTitles(collection, query), allowEmpty);
 
     // Unlike NativeTitles, permits an empty result.
-    private List<string> AssertNativeOnlyMatches(
+    private List<string> AssertMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query);
 
@@ -219,7 +219,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_Any_with_predicate_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Heading == "x")));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Heading == "x")));
 
         Assert.Equal(["match"], titles);
 
@@ -235,11 +235,11 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         // Heading == "z" && Rank == 5 are satisfied by different elements of "match", so it must not match;
         // a dotted-path translation would get this wrong.
-        var both = AssertNativeOnlyMatches(
+        var both = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Heading == "x" && p.Rank == 5)));
         Assert.Equal(["match"], both);
 
-        var split = AssertNativeOnlyMatches(
+        var split = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Heading == "z" && p.Rank == 5)));
         Assert.Empty(split);
 
@@ -260,7 +260,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_bare_Any_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any()));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Any()));
 
         Assert.Equal(["match", "nomatch"], titles);
 
@@ -274,11 +274,11 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Negated_owned_collection_Any_goes_native));
 
-        var negatedPredicate = AssertNativeOnlyMatches(
+        var negatedPredicate = AssertMatches(
             collection, q => q.Where(b => !b.Posts.Any(p => p.Heading == "x")));
         Assert.Equal(["empty", "missing", "nomatch", "null"], negatedPredicate);
 
-        var negatedBare = AssertNativeOnlyMatches(collection, q => q.Where(b => !b.Posts.Any()));
+        var negatedBare = AssertMatches(collection, q => q.Where(b => !b.Posts.Any()));
         Assert.Equal(["empty", "missing", "null"], negatedBare);
 
         var wellFormed = SeedWellFormedBlogs(nameof(Negated_owned_collection_Any_goes_native) + "_WellFormed");
@@ -296,7 +296,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Nested_owned_collection_Any_goes_native));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.Any(c => c.Text == "t"))));
 
         Assert.Equal(["match"], titles);
@@ -312,7 +312,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_Any_through_owned_reference_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Home.Notes.Any(n => n.Body == "b")));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Home.Notes.Any(n => n.Body == "b")));
 
         Assert.Equal(["match"], titles);
 
@@ -327,7 +327,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_Any_composes_with_other_conjuncts_natively));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Title == "match" && b.Posts.Any(p => p.Rank > 3)));
         Assert.Equal(["match"], titles);
 
@@ -346,7 +346,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         var collection = SeedBlogs(nameof(Owned_collection_Any_with_captured_parameter_element_predicate_goes_native));
         var heading = "x";
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Heading == heading)));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Heading == heading)));
         Assert.Equal(["match"], titles);
 
         var wellFormed = SeedWellFormedBlogs(
@@ -391,10 +391,10 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Field_to_field_element_predicate_goes_native));
 
-        Assert.Equal(["match"], AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
+        Assert.Equal(["match"], AssertMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
 
         var wellFormed = SeedWellFormedBlogs(nameof(Field_to_field_element_predicate_goes_native) + "_WellFormed");
-        Assert.Equal(["match"], AssertNativeOnlyMatches(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
+        Assert.Equal(["match"], AssertMatches(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
     }
 
     [Fact]
@@ -404,7 +404,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         // inside the element's $elemMatch, with no double-prefixing.
         var collection = SeedBlogs(nameof(Nested_owned_scalar_leaf_in_element_now_goes_native_via_EF424));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Geo.Country == "US")));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Geo.Country == "US")));
         Assert.Equal(["match"], titles);
 
         var wellFormed = SeedWellFormedBlogs(
@@ -457,7 +457,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         // Full matrix, hand-derived: "match" and "nomatch" each have a post violating pred, so All is false; "empty",
         // "missing" and "null" have no element that can satisfy the complement, so All is vacuously true.
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.All(p => p.Heading == "x")));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.All(p => p.Heading == "x")));
         Assert.Equal(["empty", "missing", "null"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(All_over_owned_collection_goes_native) + "_WellFormed");
@@ -472,7 +472,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         // dotted-path match that, unlike $size, doesn't fail on missing/null arrays.
         var collection = SeedBlogs(nameof(Owned_collection_Count_predicate_goes_native));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count > 1));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count > 1));
 
         // Only "match" has more than one Post (2); "nomatch" has 1; "empty"/"missing"/"null" all count as 0
         // (a missing/null embedded array counts as empty, matching LINQ's own List<T>.Count over EF's
