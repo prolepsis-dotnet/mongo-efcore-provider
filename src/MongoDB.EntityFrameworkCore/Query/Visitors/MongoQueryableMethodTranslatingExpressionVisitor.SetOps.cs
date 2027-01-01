@@ -617,7 +617,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             // For the next operand.
             if (!isStoredAsItsType)
                 mongo1.ObjectsStoredAsOtherType.Add(value1);
-            return true;
+            // Only a null in the first one, which doesn't tell the type.
+            return isStoredAsItsType || types1.Count > 0;
         }
 
         // A binding of the value's own type isn't read through `object`.
@@ -651,7 +652,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </summary>
     internal static bool IsStoredAsItsType(Expression value, MongoSelectDefinition select, string? alias)
     {
-        var keys = new GroupKeyReplacer(select.PendingGroupKeySelector);
+        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
+        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
         return StoredSerialization.IsReadAsItsTypeWithoutSerializer(keys.Visit(value))
                && !keys.HasUnknownKey
                // All of them if the nested object is projected as one.
@@ -677,15 +679,27 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 return keySelector?.Body is { } key && key.Type == node.Type ? key : node;
             }
 
-            // `g.Key.Year`
             var target = node.Expression is null ? null : Visit(node.Expression);
-            return target is not null && target != node.Expression
-                ? target.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: false)
-                  && members.FirstOrDefault(m => m.MemberName == node.Member.Name).Value is { } value && value.Type == node.Type
-                    ? value
-                    : node.Update(target)
-                : node;
+            if (target is null || target == node.Expression)
+                return node;
+
+            // `g.Key.Count` of a constructed key.
+            if (FindMember(target, node.Member.Name) is { } value && value.Type == node.Type)
+                return value;
+
+            // `g.Key.Year`, `g.Key.Length`, `g.Key.Value`
+            HasUnknownKey |= target.Type != typeof(string) && !target.Type.IsValueType || target is NewExpression { Arguments.Count: > 0 } or MemberInitExpression;
+            return node.Update(target);
         }
+
+        private static Expression? FindMember(Expression construction, string name)
+            => construction.TryGetProjectionMembers(out var members)
+                ? members.FirstOrDefault(m => m.MemberName == name).Value
+                // A record: each argument is the property of its name.
+                : construction is NewExpression { Members: null, Constructor: { } constructor } made
+                  && Array.FindIndex(constructor.GetParameters(), p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is >= 0 and var index
+                    ? made.Arguments[index]
+                    : null;
 
         // The shapers of entities aren't looked into.
         protected override Expression VisitExtension(Expression node)

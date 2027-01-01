@@ -180,6 +180,11 @@ internal static class StoredSerialization
                     return IsComputedAsItsType(binary.Left) || IsComputedAsItsType(binary.Right);
                 case ConditionalExpression conditional:
                     return IsComputedAsItsType(conditional.IfTrue) && IsComputedAsItsType(conditional.IfFalse);
+                // `((long?)o.Count).Value`
+                case MemberExpression { Member.Name: nameof(Nullable<int>.Value), Expression: { } nullable } when nullable.Type.UnwrapNullableType() == type:
+                    return IsComputedAsItsType(nullable);
+                case MethodCallExpression { Method.Name: nameof(Nullable<int>.GetValueOrDefault), Object: { } nullable } when nullable.Type.UnwrapNullableType() == type:
+                    return IsComputedAsItsType(nullable);
                 case MethodCallExpression { Method.Name: nameof(Enumerable.LongCount) }:
                     return false;
                 case MethodCallExpression { Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max) } aggregate

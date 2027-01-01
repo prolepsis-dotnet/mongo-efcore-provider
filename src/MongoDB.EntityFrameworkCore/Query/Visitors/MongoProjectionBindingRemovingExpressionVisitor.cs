@@ -255,6 +255,16 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         return BuildDocumentConstructionExpression(construction, projection.Alias);
                     }
 
+                    // An object that can have several types isn't read as one of them, as the reads below do. Nor can a null be told from a value that throws.
+                    if (projectionBindingExpression.Type == typeof(object)
+                        && (_queryExpression.ObjectsOfManyTypes.ContainsKey(projection.Expression)
+                            || StoredSerialization.TypesOfObject(projection.Expression).Count > 1))
+                    {
+                        return _queryExpression.Select.FindThrowOnNullProjection(projection.Alias, out _) is null
+                            ? CreateAliasRead(projection.Alias, typeof(object))
+                            : throw CreateUnknownTypeRefusal(projection.Alias);
+                    }
+
                     if (TryCreateConvertedNumberRead([projection.Alias], projectionBindingExpression.Type, out var convertedNumberRead))
                     {
                         return convertedNumberRead;
@@ -1147,7 +1157,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             && originals.FirstOrDefault(m => m.MemberName == memberName).Value is { } original
             && StoredSerialization.TypesOfObject(original).Count > 1)
         {
-            return MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(original, _queryExpression.Select, path[0])
+            // The elements of a list aren't what the query projects, so how they are stored isn't known here.
+            return _elementDocument is null && path.Length > 0
+                   && MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(original, _queryExpression.Select, path[0])
                 ? ReadDocumentConstructionMemberGeneric(construction, path, memberName, memberType)
                 : throw CreateUnknownTypeRefusal(memberName);
         }

@@ -110,6 +110,8 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
 
     public record Pair(int Id, object? Value);
 
+    public record KeyRecord(long Number, int Id);
+
     public static TheoryData<string> Properties
         => new(typeof(Values).GetProperties().Select(p => p.Name));
 
@@ -348,6 +350,8 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     [InlineData("member of key long", true)]
     [InlineData("key year", true)]
     [InlineData("key long sum", true)]
+    [InlineData("year of key", true)]
+    [InlineData("member of key record", true)]
     // A set operation takes no object that is calculated or captured.
     [InlineData("long sum", false)]
     [InlineData("double product", false)]
@@ -366,6 +370,13 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     [InlineData("group sum of casts", false)]
     [InlineData("key long from int", false)]
     [InlineData("key quotient", false)]
+    [InlineData("member of key record from int", false)]
+    [InlineData("value of nullable key from int", false)]
+    [InlineData("paged long from int", false)]
+    // A null of these throws, so they aren't read as what is stored.
+    [InlineData("length", false)]
+    [InlineData("key length", false)]
+    [InlineData("group max length", false)]
     [InlineData("member of key long from int", false)]
     [InlineData("group first of casts", false)]
     [InlineData("group sum of distinct casts", false)]
@@ -416,6 +427,14 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             "key long from int" => (orders.GroupBy(o => (long)o.Int).Select(g => new Cell { Value = g.Key }), (long)full.Int),
             "key year" => (orders.GroupBy(o => o.DateTime.Year).Select(g => new Cell { Value = g.Key }), full.DateTime.Year),
             "key long sum" => (orders.GroupBy(o => o.Long + 1).Select(g => new Cell { Value = g.Key }), full.Long + 1),
+            "year of key" => (orders.GroupBy(o => o.DateTime).Select(g => new Cell { Value = g.Key.Year }), full.DateTime.Year),
+            "member of key record" => (orders.GroupBy(o => new KeyRecord(o.Long, o.Id)).Select(g => new Cell { Value = g.Key.Number }), full.Long),
+            "member of key record from int" => (orders.GroupBy(o => new KeyRecord(o.Int, o.Id)).Select(g => new Cell { Value = g.Key.Number }), (long)full.Int),
+            "value of nullable key from int" => (orders.GroupBy(o => (long?)o.Int).Select(g => new Cell { Value = g.Key!.Value }), (long)full.Int),
+            "paged long from int" => (orders.Select(o => (long)o.Int).Take(1).Select(v => new Cell { Value = v }), (long)full.Int),
+            "length" => (orders.Select(o => new Cell { Value = o.Text.Length }), full.Text.Length),
+            "key length" => (orders.GroupBy(o => o.Text.Length).Select(g => new Cell { Value = g.Key }), full.Text.Length),
+            "group max length" => (groups.Select(g => new Cell { Value = g.Max(o => o.Text.Length) }), full.Text.Length),
             "key quotient" => (orders.GroupBy(o => o.Int / 2).Select(g => new Cell { Value = g.Key }), full.Int / 2),
             "member of key long from int" => (orders.GroupBy(o => new { A = (long)o.Int, o.Id }).Select(g => new Cell { Value = g.Key.A }), (long)full.Int),
             "group first of casts" => (groups.Select(g => new Cell { Value = g.Select(o => (long)o.Int).First() }), (long)full.Int),
@@ -506,6 +525,14 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         AssertRefused(nested.Concat(orders.GroupBy(o => o.LongSixteen).Select(g => new { X = new { V = (object)g.Key } })));
         AssertRefused(nested.Union(orders.GroupBy(o => o.LongSixteen).Select(g => new { X = new { V = (object)g.Key } })));
         AssertRefused(orders.GroupBy(o => o.Id).Select(g => new { X = new { V = g.Count() > 1 ? (object)g.Count() : g.Sum(o => o.Long) } }).Distinct());
+
+        // A null doesn't tell the type of the other operand's value.
+        AssertRefused(orders.GroupBy(o => o.Id).Select(g => new { X = new { V = (object?)null } })
+            .Concat(orders.GroupBy(o => o.Level).Select(g => new { X = new { V = (object?)g.Key } })));
+
+        // Beside a text these would throw, but not beside a number.
+        AssertRefused(orders.Select(o => new Cell { Value = o.Text.Length }).Concat(longs));
+        AssertRefused(levels.Concat(orders.GroupBy(o => o.Text.Length).Select(g => new Cell { Value = g.Key })));
 
         // Nothing reads or compares the values.
         Assert.Equal(2, levels.Concat(ints).Count());
