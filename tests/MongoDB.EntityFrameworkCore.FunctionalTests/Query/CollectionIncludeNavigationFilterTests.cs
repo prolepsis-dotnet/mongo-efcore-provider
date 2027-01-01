@@ -188,10 +188,9 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
         }
     }
 
-    public static readonly TheoryData<MongoQueryProvider, bool> Modes = new()
+    public static readonly TheoryData<bool> Modes = new()
     {
-        { MongoQueryProvider.NativeOnly, true }, { MongoQueryProvider.NativeOnly, false },
-        { MongoQueryProvider.Native, true }, { MongoQueryProvider.Native, false }
+        true, false
     };
 
     // Most tests only read, so they share one set of collections. The tests of a class run one at a time.
@@ -260,7 +259,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Null_handling_of_a_navigation_is_that_of_the_root(MongoQueryProvider mode, bool tracked)
+    public void Null_handling_of_a_navigation_is_that_of_the_root(bool tracked)
     {
         var one = 1;
         var two = 2;
@@ -340,7 +339,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             string actual;
             try
             {
-                using var db = new NavDbContext(database, SharedData(), mode);
+                using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly);
                 actual = string.Join(" ", Kids(IncludeWhere(db, filter), tracked).Select(k => k.Id).Order());
             }
             catch (Exception e)
@@ -351,7 +350,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
             string root;
             try
             {
-                using var db = new NavDbContext(database, SharedData(), mode);
+                using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly);
                 root = string.Join(" ", db.Kids.AsNoTracking().Where(k => k.OwnerId == 1).Where(filter).ToList().Select(k => k.Id).Order());
             }
             catch (Exception e)
@@ -372,35 +371,35 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_that_reads_a_navigation_is_read_per_context(MongoQueryProvider mode, bool tracked)
+    public void Query_filter_that_reads_a_navigation_is_read_per_context(bool tracked)
     {
-        AssertKids("1 2 3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 1);
-        AssertKids("2 3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
-        AssertKids("3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids), minZone: 3);
-        AssertKids("1 2 3 4 5", mode, tracked, Filters.KidZone,
+        AssertKids("1 2 3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 1);
+        AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids), minZone: 3);
+        AssertKids("1 2 3 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone,
             db => db.Owners.IgnoreQueryFilters().Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 3);
     }
 
 #if EF10 || EF11
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Named_query_filters_are_applied_unless_ignored(MongoQueryProvider mode, bool tracked)
+    public void Named_query_filters_are_applied_unless_ignored(bool tracked)
     {
-        AssertKids("3", mode, tracked, Filters.NamedFilters, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
-        AssertKids("1 3", mode, tracked, Filters.NamedFilters,
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.NamedFilters, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
+        AssertKids("1 3", MongoQueryProvider.NativeOnly, tracked, Filters.NamedFilters,
             db => db.Owners.IgnoreQueryFilters(["zone"]).Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
-        AssertKids("2:? 3:south", mode, tracked, Filters.NamedFilters,
+        AssertKids("2:? 3:south", MongoQueryProvider.NativeOnly, tracked, Filters.NamedFilters,
             db => db.Owners.IgnoreQueryFilters(["active"]).Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Region), minZone: 2);
-        AssertKids("1 2 3 4 5", mode, tracked, Filters.NamedFilters,
+        AssertKids("1 2 3 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.NamedFilters,
             db => db.Owners.IgnoreQueryFilters(["zone", "active"]).Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
     }
 #endif
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Captured_value_is_read_on_every_execution(MongoQueryProvider mode, bool tracked)
+    public void Captured_value_is_read_on_every_execution(bool tracked)
     {
-        using var db = new NavDbContext(database, SharedData(), mode);
+        using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly);
         foreach (var (zone, expected) in new[] { (1, "1"), (2, "2"), (9, "3"), (7, "") })
         {
             db.ChangeTracker.Clear();
@@ -410,125 +409,125 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Query_filter_of_the_referenced_type_is_applied(MongoQueryProvider mode, bool tracked)
+    public void Query_filter_of_the_referenced_type_is_applied(bool tracked)
     {
         // Region 2 is hidden, so kid 2 has none.
-        AssertKids("2 3 4 5", mode, tracked, Filters.RegionActive,
+        AssertKids("2 3 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Name != "north").OrderBy(k => k.Id)));
-        AssertKids("2 4 5", mode, tracked, Filters.RegionActive,
+        AssertKids("2 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region == null).OrderBy(k => k.Id)));
-        AssertKids("3", mode, tracked, Filters.RegionActive | Filters.KidZone, db => db.Owners.Include(o => o.Kids), minZone: 2);
-        AssertKids("1 3", mode, tracked, Filters.RegionCountry,
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive | Filters.KidZone, db => db.Owners.Include(o => o.Kids), minZone: 2);
+        AssertKids("1 3", MongoQueryProvider.NativeOnly, tracked, Filters.RegionCountry,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region != null).OrderBy(k => k.Id)));
 
-        using var db = new NavDbContext(database, SharedData(), mode, Filters.RegionActive) { Active = false };
+        using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly, Filters.RegionActive) { Active = false };
         Assert.Equal("2", Describe(Kids(db.Owners.Include(o => o.Kids.Where(k => k.Region != null)), tracked)));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void ThenInclude_of_a_reference_with_a_query_filter_loads_only_what_it_lets_through(MongoQueryProvider mode, bool tracked)
+    public void ThenInclude_of_a_reference_with_a_query_filter_loads_only_what_it_lets_through(bool tracked)
     {
-        AssertKids("1:north 2 3:south 4 5", mode, tracked, Filters.RegionActive,
+        AssertKids("1:north 2 3:south 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive,
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Region));
-        AssertKids("1:north 2 3:south 4 5", mode, tracked, Filters.RegionCountry,
+        AssertKids("1:north 2 3:south 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.RegionCountry,
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Region));
 
         // An entity whose required reference is hidden is hidden too.
-        AssertKids("1:north 3:south", mode, tracked, Filters.RegionActive | Filters.RequiredRegion,
+        AssertKids("1:north 3:south", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive | Filters.RequiredRegion,
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Region));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void ThenInclude_after_a_filter_that_reads_the_same_navigation(MongoQueryProvider mode, bool tracked)
+    public void ThenInclude_after_a_filter_that_reads_the_same_navigation(bool tracked)
     {
-        AssertKids("2:? 3:south 4 5", mode, tracked, Filters.Plain,
+        AssertKids("2:? 3:south 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone != 1).OrderBy(k => k.Id)).ThenInclude(k => k.Region));
-        AssertKids("2:? 3:south", mode, tracked, Filters.KidZone,
+        AssertKids("2:? 3:south", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone,
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Region), minZone: 2);
-        AssertKids("3:south", mode, tracked, Filters.KidZone | Filters.RegionActive,
+        AssertKids("3:south", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone | Filters.RegionActive,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Name != "north")).ThenInclude(k => k.Region), minZone: 1);
 
         // The filter's own join isn't an Include.
-        AssertKids("2 3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
+        AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_through_a_required_navigation_drops_what_has_none(MongoQueryProvider mode, bool tracked)
-        => AssertKids("2 3", mode, tracked, Filters.RequiredRegion,
+    public void Filter_through_a_required_navigation_drops_what_has_none(bool tracked)
+        => AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.RequiredRegion,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone != 1).OrderBy(k => k.Id)));
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(MongoQueryProvider mode, bool tracked)
+    public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(bool tracked)
     {
         // By age: 5 (1), 4 (3), 1 (5), 3 (7), 2 (9). The regions of 1 and 3 are active.
-        AssertKids("1", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active).OrderBy(k => k.Age).Take(1)));
-        AssertKids("3 1", mode, tracked, Filters.Plain,
+        AssertKids("1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active).OrderBy(k => k.Age).Take(1)));
+        AssertKids("3 1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Where(k => k.Region!.Active).Take(2)));
-        AssertKids("4 3", mode, tracked, Filters.Plain,
+        AssertKids("4 3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone != 1).OrderBy(k => k.Age).Skip(1).Take(2)));
 
-        AssertKids("3", mode, tracked, Filters.Plain,
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2).Where(k => k.Region!.Active)));
-        AssertKids("1 3", mode, tracked, Filters.Plain,
+        AssertKids("1 3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Age).Skip(1).Take(3).Where(k => k.Region!.Active)));
 
-        AssertKids("2 3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2)), minZone: 1);
-        AssertKids("3", mode, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2)), minZone: 3);
+        AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2)), minZone: 1);
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2)), minZone: 3);
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_through_other_kinds_of_reference(MongoQueryProvider mode, bool tracked)
+    public void Filter_through_other_kinds_of_reference(bool tracked)
     {
         // A self-reference.
-        AssertKids("1", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor!.Age > 6)));
-        AssertKids("4 5", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor == null).OrderBy(k => k.Id)));
+        AssertKids("1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor!.Age > 6)));
+        AssertKids("4 5", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor == null).OrderBy(k => k.Id)));
 
         // One whose foreign key is on the other side. Locker 2 is nobody's, not the locker of a kid with no mentor.
-        AssertKids("1", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Locker!.Size > 1)));
-        AssertKids("3 4 5", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Locker == null).OrderBy(k => k.Id)));
-        AssertKids("2 3", mode, tracked, Filters.Plain,
+        AssertKids("1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Locker!.Size > 1)));
+        AssertKids("3 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Locker == null).OrderBy(k => k.Id)));
+        AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor!.Locker!.Size > 1).OrderBy(k => k.Id)));
 
         // One of an owned type.
-        AssertKids("1", mode, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Badge!.Issuer!.Zone == 1)));
+        AssertKids("1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain, db => db.Owners.Include(o => o.Kids.Where(k => k.Badge!.Issuer!.Zone == 1)));
 
         // Through a self-reference to another type, with and without that type's query filter: region 2 is hidden, so mentor 2 has none.
-        AssertKids("2 3", mode, tracked, Filters.Plain,
+        AssertKids("2 3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor!.Region!.Zone == 1).OrderBy(k => k.Id)));
-        AssertKids("1 4 5", mode, tracked, Filters.RegionActive,
+        AssertKids("1 4 5", MongoQueryProvider.NativeOnly, tracked, Filters.RegionActive,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Mentor!.Region == null).OrderBy(k => k.Id)));
 
         // Two in one filter.
-        AssertKids("1 2 3", mode, tracked, Filters.Plain,
+        AssertKids("1 2 3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active || k.Mentor!.Age == 5).OrderBy(k => k.Id)));
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Several_filters_that_read_one_navigation_are_all_applied(MongoQueryProvider mode, bool tracked)
+    public void Several_filters_that_read_one_navigation_are_all_applied(bool tracked)
     {
-        AssertKids("1", mode, tracked, Filters.Plain,
+        AssertKids("1", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active).Where(k => k.Region!.Zone < 5)));
-        AssertKids("3", mode, tracked, Filters.Plain,
+        AssertKids("3", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active).OrderByDescending(k => k.Age).Take(1).Where(k => k.Region!.Zone > 5)));
-        AssertKids("", mode, tracked, Filters.Plain,
+        AssertKids("", MongoQueryProvider.NativeOnly, tracked, Filters.Plain,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Active).OrderBy(k => k.Age).Take(1).Where(k => k.Region!.Zone > 5)));
-        AssertKids("2", mode, tracked, Filters.KidZone,
+        AssertKids("2", MongoQueryProvider.NativeOnly, tracked, Filters.KidZone,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone < 9)), minZone: 2);
     }
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void ThenInclude_of_a_self_reference_applies_the_query_filter_to_it_too(MongoQueryProvider mode, bool tracked)
+    public void ThenInclude_of_a_self_reference_applies_the_query_filter_to_it_too(bool tracked)
     {
         string Mentors(int minZone)
         {
-            using var db = new NavDbContext(database, SharedData(), mode, Filters.KidZone) { MinZone = minZone };
+            using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly, Filters.KidZone) { MinZone = minZone };
             var kids = Kids(db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)).ThenInclude(k => k.Mentor), tracked);
             return string.Join(" ", kids.Select(k => $"{k.Id}:{k.Mentor?.Id}"));
         }
@@ -541,9 +540,9 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Filter_on_a_nested_collection_reads_a_navigation(MongoQueryProvider mode, bool tracked)
+    public void Filter_on_a_nested_collection_reads_a_navigation(bool tracked)
     {
-        using var db = new NavDbContext(database, SharedData(), mode, Filters.RegionActive);
+        using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly, Filters.RegionActive);
         var zone = 1;
 
         var kids = Kids(db.Owners.Include(o => o.Kids.Where(k => k.Age > 4).OrderBy(k => k.Id)).ThenInclude(k => k.Toys.Where(t => t.Maker!.Zone == zone)), tracked);
@@ -558,10 +557,10 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
 
     [Theory]
     [MemberData(nameof(Modes))]
-    public void Included_entities_keep_their_owned_types(MongoQueryProvider mode, bool tracked)
+    public void Included_entities_keep_their_owned_types(bool tracked)
     {
         var suffix = Seed();
-        using (var db = new NavDbContext(database, suffix, mode))
+        using (var db = new NavDbContext(database, suffix, MongoQueryProvider.NativeOnly))
         {
             var kid = Kids(db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone == 2)), tracked).Single();
             Assert.Equal(2, kid.Badge!.Level);
@@ -582,14 +581,12 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
         Assert.DoesNotContain(stored.Names, n => n.StartsWith("_lookup_", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Filter_that_cannot_be_translated_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_that_cannot_be_translated_is_refused()
     {
         void AssertRefused(Filters model, Func<NavDbContext, IQueryable<Owner>> query)
         {
-            using var db = new NavDbContext(database, SharedData(), mode, model);
+            using var db = new NavDbContext(database, SharedData(), MongoQueryProvider.NativeOnly, model);
             string? returned = null;
             var exception = Record.Exception(() => returned = Describe(Kids(query(db), tracked: false)));
             Assert.True(exception is InvalidOperationException, $"Expected a refusal, but got {exception?.ToString() ?? returned}");

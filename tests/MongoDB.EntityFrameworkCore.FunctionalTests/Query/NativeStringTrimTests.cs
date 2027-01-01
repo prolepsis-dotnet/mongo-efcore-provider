@@ -78,7 +78,7 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
     // `selector` must be an Expression, not a Func (see NativeStringConcatTests.AssertConcatMatchesOracle).
     private static void AssertSelectMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, string>> selector)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile())
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
@@ -86,11 +86,6 @@ public class NativeStringTrimTests(TemporaryDatabaseFixture database) : IClassFi
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Select(selector).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

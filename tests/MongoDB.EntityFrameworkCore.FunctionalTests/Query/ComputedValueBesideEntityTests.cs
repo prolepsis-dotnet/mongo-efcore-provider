@@ -228,20 +228,17 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
         var suffix = Seed();
 
         Assert.Multiple(
-            new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native }.SelectMany(
-                mode => new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution }.Select(tracking => (Action)(() =>
-                {
-                    using var db = Create(mode, suffix, tracking);
-                    Assert.Equal([$"{mode} {tracking}", .. expected(orders, customers)], [$"{mode} {tracking}", .. query(db)]);
-                }))).ToArray());
+            new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.NoTrackingWithIdentityResolution }.Select(tracking => (Action)(() =>
+            {
+                using var db = Create(MongoQueryProvider.NativeOnly, suffix, tracking);
+                Assert.Equal([$"{tracking}", .. expected(orders, customers)], [$"{tracking}", .. query(db)]);
+            })).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void An_operator_that_needs_the_fallback_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void An_operator_that_is_not_translated_is_refused()
     {
-        using var db = Create(mode, Seed(), QueryTrackingBehavior.NoTracking);
+        using var db = Create(MongoQueryProvider.NativeOnly, Seed(), QueryTrackingBehavior.NoTracking);
 
         // The driver would return whole documents, in which the computed value is missing.
         Assert.ThrowsAny<Exception>(

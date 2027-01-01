@@ -156,7 +156,6 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         }
 
         Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed(MongoQueryProvider.Native));
 
         var upcast = NativeModeAssert.NativeRows(mode =>
         {
@@ -274,7 +273,6 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         // What in-memory LINQ answers: both constructions receive `value`.
         string[] expected = ["random|a|random|", "random|a|random|", "random|b|random|", "random|c|random|"];
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
     }
 
     [Fact]

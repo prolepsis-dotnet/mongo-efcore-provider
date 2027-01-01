@@ -64,20 +64,19 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
 
     // "substring" reads a null string as null, so null != "" matches.
     [Theory]
-    [InlineData("substring", MongoQueryProvider.Native, new[] { 3 })]
-    [InlineData("substring", MongoQueryProvider.NativeOnly, new[] { 3 })]
-    public void A_bulk_operation_changes_the_documents_that_Where_returns(string name, MongoQueryProvider mode, int[] expected)
+    [InlineData("substring", new[] { 3 })]
+    public void A_bulk_operation_changes_the_documents_that_Where_returns(string name, int[] expected)
     {
         var predicate = Predicates[name];
 
-        using (var db = Seed(mode, out var raw))
+        using (var db = Seed(MongoQueryProvider.NativeOnly, out var raw))
         {
             Assert.Equal(expected, db.Entities.Where(predicate).AsNoTracking().ToList().Select(u => u._id).Order());
             Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteUpdate(s => s.SetProperty(u => u.Marked, true)));
             Assert.Equal(expected, Ids(raw, marked: true));
         }
 
-        using (var db = Seed(mode, out var raw))
+        using (var db = Seed(MongoQueryProvider.NativeOnly, out var raw))
         {
             Assert.Equal(expected.Length, db.Entities.Where(predicate).ExecuteDelete());
             Assert.Equal(new[] { 1, 2, 3 }.Except(expected), Ids(raw));
@@ -85,15 +84,12 @@ public class BulkNullStringPredicateTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [InlineData("upper", MongoQueryProvider.Native)]
-    [InlineData("lower", MongoQueryProvider.Native)]
-    [InlineData("coalesce", MongoQueryProvider.Native)]
-    [InlineData("upper", MongoQueryProvider.NativeOnly)]
-    [InlineData("lower", MongoQueryProvider.NativeOnly)]
-    [InlineData("coalesce", MongoQueryProvider.NativeOnly)]
-    public void A_bulk_operation_without_a_native_translation_writes_nothing(string name, MongoQueryProvider mode)
+    [InlineData("upper")]
+    [InlineData("lower")]
+    [InlineData("coalesce")]
+    public void A_bulk_operation_without_a_native_translation_writes_nothing(string name)
     {
-        using var db = Seed(mode, out var raw);
+        using var db = Seed(MongoQueryProvider.NativeOnly, out var raw);
         var users = db.Entities.Where(Predicates[name]);
 
         Assert.ThrowsAny<InvalidOperationException>(() => users.ExecuteUpdate(s => s.SetProperty(u => u.Marked, true)));

@@ -146,16 +146,13 @@ public class NativeStreamingSingleResultTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedOrders();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, OrderModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, OrderModel);
 
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().First(o => o.Id == 99));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Id == 99));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Count == 20));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.Single(o => o.Count == 20));
-            Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(o => o.Count == 20).Select(o => o.Code).Single());
-        }
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().First(o => o.Id == 99));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Id == 99));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Single(o => o.Count == 20));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.Single(o => o.Count == 20));
+        Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking().Where(o => o.Count == 20).Select(o => o.Code).Single());
     }
 
     [Fact]

@@ -173,23 +173,20 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 .Select(r => (r.Key.CustomerId, r.Sum))
                 .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = SingleEntityDbContext.Create(
-                collection,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
+        using var db = SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
+            });
 
-            var results = Run(db);
-            Assert.Equal(2, results.Count);
-            Assert.Equal("A", results[0].CustomerId);
-            Assert.Equal(30m, results[0].Sum);
-            Assert.Equal("B", results[1].CustomerId);
-            Assert.Equal(5m, results[1].Sum);
-        }
+        var results = Run(db);
+        Assert.Equal(2, results.Count);
+        Assert.Equal("A", results[0].CustomerId);
+        Assert.Equal(30m, results[0].Sum);
+        Assert.Equal("B", results[1].CustomerId);
+        Assert.Equal(5m, results[1].Sum);
     }
 
     [Fact]

@@ -65,12 +65,10 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
     private const string Code = "aaaaaaaaaaaaaaaaaaaaaaaa";
     private static readonly Guid First = new("11111111-2222-3333-4444-555555555555");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Distinct_reads_a_missing_element_as_a_plain_Select_does(MongoQueryProvider mode)
+    [Fact]
+    public void Distinct_reads_a_missing_element_as_a_plain_Select_does()
     {
-        using var db = CreateSeeded("Distinct" + mode, mode);
+        using var db = CreateSeeded("Distinct", MongoQueryProvider.NativeOnly);
 
         Assert.Equal([null, Code], db.Blogs.Select(b => b.Code).Distinct().ToList().Order());
         Assert.Equal([null, Code], db.Blogs.Select(b => new { b.Code }).Distinct().ToList().Select(x => x.Code).Order());
@@ -82,12 +80,10 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
     }
 
     // They are sent as their type is stored (#311).
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_Guid_or_TimeSpan_is_compared_with_a_computed_value(MongoQueryProvider mode)
+    [Fact]
+    public void A_Guid_or_TimeSpan_is_compared_with_a_computed_value()
     {
-        using var db = CreateSeeded("Computed" + mode, mode);
+        using var db = CreateSeeded("Computed", MongoQueryProvider.NativeOnly);
         var first = First;
         var duration = TimeSpan.FromHours(1);
         var missing = TimeSpan.FromHours(9);

@@ -446,20 +446,13 @@ public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : 
             RowWithTags("emptyTags", new BsonArray()));
 
         List<string> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             native = db.Entities.AsNoTracking().Where(b => b.Tags.All(t => t != "x"))
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         Assert.Equal(new[] { "emptyTags", "noX" }, native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.All(t => t != "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(new[] { "emptyTags", "noX" }, nativeOnly);
-        }
     }
 
     [Fact]

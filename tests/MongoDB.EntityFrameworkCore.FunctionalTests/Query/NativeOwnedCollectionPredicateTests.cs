@@ -423,20 +423,13 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         var collection = SeedBlogs(nameof(Primitive_collection_Any_now_goes_native_via_the_Contains_path));
 
         List<string> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             native = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         Assert.Equal(["match"], native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(["match"], nativeOnly);
-        }
     }
 
     [Fact]

@@ -98,7 +98,7 @@ public class NativeStreamingCollectionIncludeTests(TemporaryDatabaseFixture data
     private (string Suffix, BlogContext Seed) SeedBlog(MongoQueryProvider mode)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.Native, suffix))
+        using (var seed = Context(MongoQueryProvider.NativeOnly, suffix))
         {
             seed.Authors.AddRange(new Author { Id = 1, Name = "ann" }, new Author { Id = 2, Name = "bob" });
             seed.Categories.AddRange(

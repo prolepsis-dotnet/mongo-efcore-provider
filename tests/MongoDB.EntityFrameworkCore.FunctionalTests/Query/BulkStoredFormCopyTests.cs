@@ -171,33 +171,26 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
 
     // Each value is one that the server computes in another form than the target stores.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "AsText=Rank", "AsText")]
-    [InlineData(MongoQueryProvider.Native, "AsText=Rank+1", "AsText")]
-    [InlineData(MongoQueryProvider.Native, "AsText=OtherAsText+1", "AsText")]
-    [InlineData(MongoQueryProvider.Native, "KindName=Kind", "KindName")]
-    [InlineData(MongoQueryProvider.Native, "WhenText=When", "WhenText")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?Rank", "AsText")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=Rank", "AsText")]
-    [InlineData(MongoQueryProvider.NativeOnly, "KindName=Kind", "KindName")]
-    [InlineData(MongoQueryProvider.Native, "Kind=KindName", "Kind")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Kind=KindName", "Kind")]
-    [InlineData(MongoQueryProvider.Native, "Kind=?KindName", "Kind")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Kind=?KindName", "Kind")]
-    [InlineData(MongoQueryProvider.Native, "When=WhenText", "When")]
-    [InlineData(MongoQueryProvider.NativeOnly, "When=WhenText", "When")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Rank=Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.Native, "Rank=?Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Rank=?Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=Scaled", "AsText")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Billing.Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Kids.First", "Rank")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Kids.ElementAt", "Rank")]
-    [InlineData(MongoQueryProvider.Native, "Rank=IRanked.Scaled", "Rank")]
-    [InlineData(MongoQueryProvider.Native, "Title=Name+Initial", "Title")]
-    public void A_value_in_another_form_is_refused_and_nothing_is_written(MongoQueryProvider mode, string setter, string target)
+    [InlineData("AsText=Rank+1", "AsText")]
+    [InlineData("AsText=OtherAsText+1", "AsText")]
+    [InlineData("WhenText=When", "WhenText")]
+    [InlineData("AsText=?Rank", "AsText")]
+    [InlineData("AsText=Rank", "AsText")]
+    [InlineData("KindName=Kind", "KindName")]
+    [InlineData("Kind=KindName", "Kind")]
+    [InlineData("Kind=?KindName", "Kind")]
+    [InlineData("When=WhenText", "When")]
+    [InlineData("Rank=Scaled", "Rank")]
+    [InlineData("Rank=?Scaled", "Rank")]
+    [InlineData("AsText=Scaled", "AsText")]
+    [InlineData("Rank=Billing.Scaled", "Rank")]
+    [InlineData("Rank=Kids.First", "Rank")]
+    [InlineData("Rank=Kids.ElementAt", "Rank")]
+    [InlineData("Rank=IRanked.Scaled", "Rank")]
+    [InlineData("Title=Name+Initial", "Title")]
+    public void A_value_in_another_form_is_refused_and_nothing_is_written(string setter, string target)
     {
-        var (db, raw) = Seed(mode);
+        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             var before = Stored(raw);
@@ -214,39 +207,24 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     // A plain copy between two properties stored alike keeps the form, as does a number written into a number. A constant or a captured
     // value in a branch is written in the target's form.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "AsText=?3:4", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?3:4", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=OtherAsText", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=OtherAsText", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=EF.Property", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=EF.Property", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?OtherAsText", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?OtherAsText", "AsText", "\"5\"")]
-    [InlineData(MongoQueryProvider.Native, "Wide=Rank", "Wide", "7")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Wide=Rank", "Wide", "7")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?captured", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?captured", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?(?3:4):AsText", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?(?3:4):AsText", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?3:Other", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?3:Other", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=?Other:3", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=?Other:3", "AsText", "\"3\"")]
-    [InlineData(MongoQueryProvider.Native, "KindName=?Second", "KindName", "\"Second\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "KindName=?Second", "KindName", "\"Second\"")]
-    [InlineData(MongoQueryProvider.Native, "MaybeAsText=?null", "MaybeAsText", "null")]
-    [InlineData(MongoQueryProvider.NativeOnly, "MaybeAsText=?null", "MaybeAsText", "null")]
-    [InlineData(MongoQueryProvider.Native, "AsText=MaybeAsText??0", "AsText", "\"13\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=MaybeAsText??0", "AsText", "\"13\"")]
-    [InlineData(MongoQueryProvider.Native, "AsText=Shipping.Zip", "AsText", "\"11\"")]
-    [InlineData(MongoQueryProvider.NativeOnly, "AsText=Shipping.Zip", "AsText", "\"11\"")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Billing.Zip", "Rank", "12")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Rank=Billing.Zip", "Rank", "12")]
-    public void A_value_in_the_targets_form_is_written(MongoQueryProvider mode, string setter, string target, string expected)
+    [InlineData("AsText=?3:4", "AsText", "\"3\"")]
+    [InlineData("AsText=OtherAsText", "AsText", "\"5\"")]
+    [InlineData("AsText=EF.Property", "AsText", "\"5\"")]
+    [InlineData("AsText=?OtherAsText", "AsText", "\"5\"")]
+    [InlineData("Wide=Rank", "Wide", "7")]
+    [InlineData("AsText=?captured", "AsText", "\"3\"")]
+    [InlineData("AsText=?(?3:4):AsText", "AsText", "\"3\"")]
+    [InlineData("AsText=?AsText:(?3:4)", "AsText", "\"3\"")]
+    [InlineData("AsText=?3:Other", "AsText", "\"3\"")]
+    [InlineData("AsText=?Other:3", "AsText", "\"3\"")]
+    [InlineData("KindName=?Second", "KindName", "\"Second\"")]
+    [InlineData("MaybeAsText=?null", "MaybeAsText", "null")]
+    [InlineData("AsText=MaybeAsText??0", "AsText", "\"13\"")]
+    [InlineData("AsText=Shipping.Zip", "AsText", "\"11\"")]
+    [InlineData("Rank=Billing.Zip", "Rank", "12")]
+    public void A_value_in_the_targets_form_is_written(string setter, string target, string expected)
     {
-        var (db, raw) = Seed(mode);
+        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             Assert.Equal(1, Update(db.Entities, setter));
@@ -265,7 +243,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     [InlineData("MaybeAsText>2", "\"3\"")]
     public void A_condition_over_a_converted_property_is_right_or_refused(string condition, string expected)
     {
-        var (db, raw) = Seed(MongoQueryProvider.Native);
+        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             var before = Stored(raw);
@@ -339,20 +317,17 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         };
 
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "RatioAsDecimal=Ratio")]
-    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio")]
-    [InlineData(MongoQueryProvider.NativeOnly, "RatioAsDecimal=Ratio*3")]
-    [InlineData(MongoQueryProvider.NativeOnly, "PriceAsDouble=Price")]
-    [InlineData(MongoQueryProvider.Native, "Zip=Maybe.Zip")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Zip=Maybe.Zip")]
-    [InlineData(MongoQueryProvider.Native, "Text=Maybe.Kind.ToString")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Text=Maybe.Kind.ToString")]
-    public void A_value_that_would_be_stored_wrongly_is_refused(MongoQueryProvider mode, string setter)
+    [InlineData("RatioAsDecimal=Ratio")]
+    [InlineData("RatioAsDecimal=Ratio*3")]
+    [InlineData("PriceAsDouble=Price")]
+    [InlineData("Zip=Maybe.Zip")]
+    [InlineData("Text=Maybe.Kind.ToString")]
+    public void A_value_that_would_be_stored_wrongly_is_refused(string setter)
     {
         var collection = database.NewCollection<Holder>($"Holder{ObjectId.GenerateNewId()}");
         using var db = SingleEntityDbContext.Create(
             collection, ConfigureHolder,
-            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode));
+            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
         db.Add(new Holder { Ratio = 0.1, Price = 0.1m, Text = "t" });
         db.SaveChanges();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
@@ -365,13 +340,11 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
 
     // The other way round: a number stored as text is converted on the server.
     [Theory]
-    [InlineData(MongoQueryProvider.Native, "Rank=AsText", "1")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Rank=AsText", "1")]
-    [InlineData(MongoQueryProvider.Native, "Rank=Converted", "9")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Rank=Converted", "9")]
-    public void A_number_stored_as_text_is_written_as_a_number(MongoQueryProvider mode, string setter, string expected)
+    [InlineData("Rank=AsText", "1")]
+    [InlineData("Rank=Converted", "9")]
+    public void A_number_stored_as_text_is_written_as_a_number(string setter, string expected)
     {
-        var (db, raw) = Seed(mode);
+        var (db, raw) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             Assert.Equal(1, Update(db.Entities, setter));

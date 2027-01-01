@@ -135,12 +135,12 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
         var predicate = Predicates[name];
         var (collection, data) = Seed(name);
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             db.Entities.Where(predicate).ExecuteDelete();
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
         {
             var remaining = db.Entities.AsNoTracking().Select(d => d.Id).ToList();
             var matches = predicate.Compile();
@@ -166,7 +166,7 @@ public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database)
                     .ToList()
             });
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         db.Entities.AddRange(data);
         db.SaveChanges();
         return (collection, data);

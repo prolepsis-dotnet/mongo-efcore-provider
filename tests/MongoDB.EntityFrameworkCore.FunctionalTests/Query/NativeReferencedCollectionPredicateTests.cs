@@ -91,12 +91,9 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     private void AssertExact(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            var rows = query(db);
-            Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        var rows = query(db);
+        Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
 
     private static List<string> Ids(IQueryable<Cust> q) => q.AsEnumerable().Select(c => c.Id).ToList();
@@ -152,14 +149,12 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
     private static List<string> CountAbove(Ctx db, int cutoff)
         => SortedIds(db.Set<Cust>().Where(c => c.Orders.Count(o => o.Total > cutoff) > 0));
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Where_parameterized_predicate_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Where_parameterized_predicate_is_read_per_execution()
     {
         var names = Seed();
 
-        using var db = Create(names, mode);
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
         NativeModeAssert.TwiceWithDifferentValues(v => CountAbove(db, (int)v!), 15, ["A1", "A2", "B1"], 650, ["A2"]);
     }
 

@@ -211,11 +211,8 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [MemberData(nameof(Queries))]
     public void Groups_by_a_constructed_date_as_over_objects(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode, name);
-            Assert.Equal(Rows(query(Orders.AsQueryable())), Rows(query(db.Entities)));
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        Assert.Equal(Rows(query(Orders.AsQueryable())), Rows(query(db.Entities)));
     }
 
     [Theory]
@@ -285,11 +282,8 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
     [MemberData(nameof(QueriesOfBareValuesThatCannotBeTranslated))]
     public void Does_not_fall_back_for_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode, "bare " + name);
-            Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, "bare " + name);
+        Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);
     }
 
     [Fact]
@@ -359,12 +353,9 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.Throws<ArgumentOutOfRangeException>(() => Rows(query(Orders.AsQueryable())));
         Assert.Empty(Rows(query(Orders.Where(o => o.Id > 99).AsQueryable())));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode, name);
-            Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
-            Assert.Empty(Rows(query(db.Entities.Where(o => o.Id > 99))));
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, name);
+        Assert.Throws<MongoCommandException>(() => Rows(query(db.Entities)));
+        Assert.Empty(Rows(query(db.Entities.Where(o => o.Id > 99))));
     }
 
     // The server would evaluate it once, before it reads a row, and fail even for a date that exists.

@@ -113,13 +113,10 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             [null, null, null, 7]);
 
         // A non-nullable value of a manager that isn't there throws (#244).
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            var exception = Assert.Throws<InvalidOperationException>(
-                () => db.Set<Employee>().Select(e => e.Manager!.Manager!.Rank).ToList());
-            NullableValueMessage.AssertIs(exception.Message);
-        }
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => db.Set<Employee>().Select(e => e.Manager!.Manager!.Rank).ToList());
+        NullableValueMessage.AssertIs(exception.Message);
     }
 
     private sealed record CollectionNames(string Clients, string Companies, string Employees);

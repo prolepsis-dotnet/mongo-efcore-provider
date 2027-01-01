@@ -231,7 +231,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     {
         var (query, expected) = Shared[name];
         Assert.Equal(expected, Run(query, MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(query, MongoQueryProvider.Native));
     }
 
     [Theory]
@@ -240,7 +239,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     {
         var (query, expected) = EdgeCases[name];
         Assert.Equal(expected, Run(query, MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(query, MongoQueryProvider.Native));
     }
 
     [Fact]
@@ -263,24 +261,18 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     {
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run(
             z => z.Animals.Join(z.Set<Visit>(), a => ((Fox)a).HomeId, v => (int?)v.Id, (a, v) => new { A = a.Id, V = v.Id }), MongoQueryProvider.NativeOnly));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            Assert.ThrowsAny<InvalidOperationException>(() => Run(
-                z => z.Set<Place>().Include(p => p.Natives.OrderByDescending(a => (a as Fox)!.Lives).Take(1)), mode));
-        }
+        Assert.ThrowsAny<InvalidOperationException>(() => Run(
+            z => z.Set<Place>().Include(p => p.Natives.OrderByDescending(a => (a as Fox)!.Lives).Take(1)), MongoQueryProvider.NativeOnly));
     }
 
-    // The fallback looks the joined entities up without the filter, which returned the entities it hides.
+    // Looking the joined entities up without the filter would return the entities it hides.
     [Fact]
-    public void The_fallback_refuses_a_reference_chain_with_a_query_filter()
+    public void A_reference_chain_with_a_query_filter_is_refused()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var zoo = fixture.CreateFilteredContext(mode);
-            Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide!.Kennel).ToList());
-            Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide).Include(v => v.Animal).ToList());
-            Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Select(v => v.Guide!.Kennel!.Name).ToList());
-        }
+        using var zoo = fixture.CreateFilteredContext(MongoQueryProvider.NativeOnly);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide!.Kennel).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Include(v => v.Guide).Include(v => v.Animal).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => zoo.Visits.Select(v => v.Guide!.Kennel!.Name).ToList());
     }
 
     // The cast is null for an animal that is not a dog, which a comparison of the keys would ignore.
@@ -296,7 +288,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // #320: `a as Dog` is null for an animal that is not a dog, also if it has the key of the dog.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_entity_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
@@ -326,7 +317,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_list_that_contains_a_cast_entity_compares_the_type(MongoQueryProvider mode)
     {
@@ -345,7 +335,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void Comparing_a_cast_reference_with_a_value_compares_the_type(MongoQueryProvider mode)
     {
@@ -367,7 +356,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // An abstract type has no discriminator value here, which must not match a trip without a vehicle.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_missing_reference_is_not_of_an_abstract_type(MongoQueryProvider mode)
     {
@@ -382,7 +370,7 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     // The native translator doesn't look for a dog in a list of animals yet, with or without the cast.
     [Theory]
-    [InlineData(MongoQueryProvider.Native)]
+    [InlineData(MongoQueryProvider.NativeOnly)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_list_of_the_base_type_can_contain_a_cast_entity(MongoQueryProvider mode)
     {
@@ -393,7 +381,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void The_type_is_compared_however_the_cast_and_the_value_are_written(MongoQueryProvider mode)
     {
@@ -418,7 +405,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
     // Navigation expansion puts these casts into the condition.
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_cast_in_an_earlier_select_compares_the_type(MongoQueryProvider mode)
     {
@@ -433,7 +419,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
 
     [Theory]
     [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
     [InlineData(MongoQueryProvider.DriverLinq)]
     public void A_cast_in_a_query_filter_compares_the_type(MongoQueryProvider mode)
     {

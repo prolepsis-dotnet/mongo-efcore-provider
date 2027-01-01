@@ -54,32 +54,22 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
         public int Value { get; set; }
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_int_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn(1, 2, mode);
+    [Fact]
+    public void Owner_with_int_key() => FlattenedItemsAreTheirOwn(1, 2, MongoQueryProvider.NativeOnly);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_string_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn("one", "two", mode);
+    [Fact]
+    public void Owner_with_string_key() => FlattenedItemsAreTheirOwn("one", "two", MongoQueryProvider.NativeOnly);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_guid_key(MongoQueryProvider mode) => FlattenedItemsAreTheirOwn(Guid.NewGuid(), Guid.NewGuid(), mode);
+    [Fact]
+    public void Owner_with_guid_key() => FlattenedItemsAreTheirOwn(Guid.NewGuid(), Guid.NewGuid(), MongoQueryProvider.NativeOnly);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_ObjectId_key(MongoQueryProvider mode)
-        => FlattenedItemsAreTheirOwn(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), mode);
+    [Fact]
+    public void Owner_with_ObjectId_key()
+        => FlattenedItemsAreTheirOwn(ObjectId.GenerateNewId(), ObjectId.GenerateNewId(), MongoQueryProvider.NativeOnly);
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Owner_with_composite_key(MongoQueryProvider mode)
-        => FlattenedItemsAreTheirOwn(1, 1, mode, b => b.HasKey(p => new { p.Id, p.Number }));
+    [Fact]
+    public void Owner_with_composite_key()
+        => FlattenedItemsAreTheirOwn(1, 1, MongoQueryProvider.NativeOnly, b => b.HasKey(p => new { p.Id, p.Number }));
 
     private void FlattenedItemsAreTheirOwn<TKey>(
         TKey first, TKey second, MongoQueryProvider mode, Action<EntityTypeBuilder<Post<TKey>>>? configure = null)
@@ -92,12 +82,10 @@ public class FlattenedOwnedIdentityTests(TemporaryDatabaseFixture database) : IC
         Assert.Equal([1, 2, 3, 3], posts.SelectMany(p => p.Marks).AsEnumerable().Select(m => m.Value));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public async Task Operators_over_the_items(MongoQueryProvider mode)
+    [Fact]
+    public async Task Operators_over_the_items()
     {
-        using var db = Seed(1, 2, mode);
+        using var db = Seed(1, 2, MongoQueryProvider.NativeOnly);
         var notes = db.Entities.AsNoTrackingWithIdentityResolution().SelectMany(p => p.Notes);
 
         Assert.Equal(["b", "c", "d"], (await notes.Where(n => n.Text != "a").OrderBy(n => n.Text).ToListAsync()).Select(n => n.Text));

@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A reference <c>Include</c> beside owned navigations on the root (<c>Item.Account</c> with the auto-included
 /// <c>Shipping</c>, <c>Tags</c> and <c>Lines</c> -> <c>Meta</c>/<c>Discounts</c>): EF nests the owned auto-includes and the
 /// reference include in one selector, and the owned siblings must be transparent to the recognizer. Each shape runs in
-/// <c>NativeOnly</c> (goes native) and <c>Native</c>, against literal rows with full nested owned data.
+/// <c>NativeOnly</c>, against literal rows with full nested owned data.
 /// </summary>
 public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -247,8 +247,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     private static string[] Expected(params string[] titles)
         => titles.Select(t => AccountRows[t]).ToArray();
 
-    // Runs `query` in both modes and returns the NativeOnly rows; Native must produce the same rows.
-    private string[] RunBothModes(string test, Func<BesideDbContext, IEnumerable<Item>> query)
+    private string[] RunAndDescribe(string test, Func<BesideDbContext, IEnumerable<Item>> query)
     {
         var suffix = Seed(test);
 
@@ -258,15 +257,13 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
             return query(db).Select(Describe).ToArray();
         }
 
-        var native = Run(MongoQueryProvider.NativeOnly);
-        Assert.Equal(native, Run(MongoQueryProvider.Native));
-        return native;
+        return Run(MongoQueryProvider.NativeOnly);
     }
 
     [Fact]
     public void Include_beside_owned_navigations_reads_every_level()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_reads_every_level),
             db => db.Items.Include(i => i.Account).OrderBy(i => i.Title).ToList());
 
@@ -276,7 +273,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     [Fact]
     public void Include_beside_owned_navigations_with_an_owned_predicate()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_an_owned_predicate),
             db => db.Items.Include(i => i.Account).Where(i => i.Shipping.Method == "air").OrderBy(i => i.Title).ToList());
 
@@ -286,7 +283,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     [Fact]
     public void Include_beside_owned_navigations_with_a_non_owned_predicate()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_a_non_owned_predicate),
             db => db.Items.Include(i => i.Account).Where(i => i.Title != "t3").OrderBy(i => i.Title).ToList());
 
@@ -296,7 +293,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     [Fact]
     public void Include_beside_owned_navigations_ordered_by_an_owned_member()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_ordered_by_an_owned_member),
             db => db.Items.Include(i => i.Account).OrderBy(i => i.Shipping.Method).ThenBy(i => i.Title).ToList());
 
@@ -307,7 +304,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     [Fact]
     public void Include_beside_owned_navigations_with_paging()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_paging),
             db => db.Items.Where(i => i.Title != "t4").Include(i => i.Account).OrderByDescending(i => i.Title).Skip(1).Take(2).ToList());
 
@@ -317,7 +314,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     [Fact]
     public void Owned_Include_listed_before_the_reference_Include()
     {
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Owned_Include_listed_before_the_reference_Include),
             db => db.Items.Include(i => i.Shipping).Include(i => i.Lines).Include(i => i.Account).OrderBy(i => i.Title).ToList());
 
@@ -345,7 +342,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     public void Owned_siblings_with_a_collection_Include_to_another_collection_go_native()
     {
         // A non-owned collection Include beside the reference Include and the owned siblings is the mixed reference/collection chain.
-        var rows = RunBothModes(
+        var rows = RunAndDescribe(
             nameof(Owned_siblings_with_a_collection_Include_to_another_collection_go_native),
             db => db.Items.Include(i => i.Account).Include(i => i.Replies).OrderBy(i => i.Title).ToList());
 
@@ -377,7 +374,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
 
         foreach (var thenInclude in new[] { false, true })
         {
-            Assert.Equal(expected, Run(MongoQueryProvider.Native, thenInclude));
+            Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly, thenInclude));
         }
     }
 
@@ -388,7 +385,7 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         // refuse it rather than return rows whose Product is silently null (an admission treating the owned collection as transparent
         // would).
         var suffix = Seed(nameof(A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_is_refused));
-        using var db = new BesideDbContext(database, suffix, MongoQueryProvider.Native);
+        using var db = new BesideDbContext(database, suffix, MongoQueryProvider.NativeOnly);
 
         Assert.ThrowsAny<Exception>(() =>
             db.Items.Include(i => i.Account).Include(i => i.Lines).ThenInclude(l => l.Product).OrderBy(i => i.Title).ToList());

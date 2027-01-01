@@ -71,7 +71,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
 
         public OrderCustomerDbContext(
             TemporaryDatabaseFixture db, string orders, string customers, List<string> logs,
-            MongoQueryProvider mode = MongoQueryProvider.Native)
+            MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
             : base(new DbContextOptionsBuilder<OrderCustomerDbContext>()
                 .UseMongoDB(db.Client, db.MongoDatabase.DatabaseNamespace.DatabaseName,
                     o => o.UseQueryProvider(mode))
@@ -110,7 +110,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Reference_include_goes_native_under_Native_mode()
+    public void Reference_include_goes_native()
     {
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("GateOrders") + Guid.NewGuid().ToString("N")[..8];
@@ -183,7 +183,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.Native);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
 
         var _ = db.Customers.Include(c => c.Orders).ToList();
 
@@ -469,7 +469,7 @@ public class QueryProviderGateIncludeTests(TemporaryDatabaseFixture database)
         ]);
 
         var logs = new List<string>();
-        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.Native);
+        using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs, MongoQueryProvider.NativeOnly);
 
         var _ = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count })

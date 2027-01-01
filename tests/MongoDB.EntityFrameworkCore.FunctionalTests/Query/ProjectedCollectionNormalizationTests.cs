@@ -121,7 +121,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         // for the `missing` and `null` rows.
         var collection = Seed(nameof(Array_projection_normalizes_a_missing_or_null_array_to_an_empty_collection));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts).ToList();
 
@@ -134,14 +134,11 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
     {
         var collection = Seed(nameof(Bare_count_projection_returns_zero_for_a_missing_or_null_array));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
-            var counts = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
+        var counts = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
 
-            Assert.Equal([0, 0, 0, 2], counts);
-        }
+        Assert.Equal([0, 0, 0, 2], counts);
     }
 
     [Fact]
@@ -152,7 +149,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         // empty either way.
         var collection = Seed(nameof(Whole_entity_materialization_is_unchanged));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         var blogs = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList();
 
@@ -167,7 +164,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         // an array. Neither should move.
         var collection = Seed(nameof(Collection_include_is_unchanged));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         var blogs = db.Entities.AsNoTracking().OrderBy(b => b.Title).Include(b => b.Posts).ToList();
 
@@ -184,7 +181,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         // Collection_include_is_unchanged cover the rest.
         var collection = Seed(nameof(Array_projection_for_a_tracking_query_is_blocked_by_EF_Cores_owned_entity_tracking_rule));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.OrderBy(b => b.Title).Select(b => b.Posts).ToList());
@@ -206,7 +203,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         ]);
         var collection = database.OpenCollection<SetBlog>(raw.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, SetBlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, SetBlogModel);
 
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts).ToList();
 
@@ -235,7 +232,7 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
         raw.InsertOne(Row("row", posts));
         var collection = database.OpenCollection<Blog>(raw.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
 
         var projected = db.Entities.AsNoTracking().Select(b => b.Posts).ToList().Single();
         var byHeading = projected.OrderBy(p => p.Heading).ToList();
@@ -257,14 +254,14 @@ public class ProjectedCollectionNormalizationTests(TemporaryDatabaseFixture data
 
         // Both legs order by Title, so comparing Count lists positionally is equivalent to comparing pairs.
         List<int> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
         }
 
         List<int> actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             actual = db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => b.Posts).ToList()

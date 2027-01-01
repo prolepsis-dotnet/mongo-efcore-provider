@@ -275,17 +275,14 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     [Fact]
     public void Where_Sum_reads_a_parameter_per_execution()
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode);
-            NativeModeAssert.TwiceWithDifferentValues(
-                v =>
-                {
-                    var least = (int)v!;
-                    return Kennels(db).Where(k => k.Dogs.Where(d => d.Weight > least).Sum(d => d.Weight) > 10).AsEnumerable().Select(k => k.Id).ToList();
-                },
-                0, ["K1", "K2"], 20, ["K1"]);
-        }
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        NativeModeAssert.TwiceWithDifferentValues(
+            v =>
+            {
+                var least = (int)v!;
+                return Kennels(db).Where(k => k.Dogs.Where(d => d.Weight > least).Sum(d => d.Weight) > 10).AsEnumerable().Select(k => k.Id).ToList();
+            },
+            0, ["K1", "K2"], 20, ["K1"]);
     }
 
     [Fact]

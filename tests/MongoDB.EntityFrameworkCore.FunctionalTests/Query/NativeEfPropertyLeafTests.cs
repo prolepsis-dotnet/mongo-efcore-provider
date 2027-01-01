@@ -125,7 +125,7 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
         var collection = Seed(nameof(Bare_projection_leaf_behind_a_parameterized_predicate_returns_correct_values));
         var prefix = "a"; // captured local — the mandatory late-decline leg, mirroring test 4 below.
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var titles = db.Entities.AsNoTracking()
             .Where(c => c.Title.StartsWith(prefix))
@@ -143,11 +143,9 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
 
         // "b", not "a": "a_one" leaves both nullable columns unset, so an alias miss (null) would pass unnoticed.
         // "b_two" has Note = "n2" and Score = 20 (cf. NativeNullableMemberTests.Parameterized_where_leg).
-        var prefix = "b"; // captured local — the mandatory late-decline leg for this test family.
+        var prefix = "b"; // captured local
 
-        // Native mode: a parameterized StartsWith has no native regex rendering, so the native factory declines late
-        // and the query runs on driver-LINQ. NativeOnly would throw at the gate instead.
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.AsNoTracking()
             .Where(c => c.Title.StartsWith(prefix))
@@ -171,7 +169,7 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = Seed(nameof(Predicate_sort_and_projection_combine));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
         var results = db.Entities.AsNoTracking()
             .Where(c => EF.Property<int>(c, "Rank") > 1)
@@ -220,17 +218,14 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedComposite(nameof(Composite_key_component_resolves_natively));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateCompositeContext(collection, mode);
+        using var db = CreateCompositeContext(collection, MongoQueryProvider.NativeOnly);
 
-            var labels = db.Entities.AsNoTracking()
-                .Where(c => EF.Property<int>(c, "KeyA") == 1)
-                .Select(c => c.Label)
-                .ToList();
+        var labels = db.Entities.AsNoTracking()
+            .Where(c => EF.Property<int>(c, "KeyA") == 1)
+            .Select(c => c.Label)
+            .ToList();
 
-            Assert.Equal(["one"], labels);
-        }
+        Assert.Equal(["one"], labels);
     }
 
     private TestCollection<Item> Seed(string name)

@@ -246,11 +246,8 @@ public class NativeIntegerDivisionTests(NativeIntegerDivisionTests.Fixture fixtu
     {
         var expected = Queries[name](Rows.AsQueryable());
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = fixture.CreateContext(mode);
-            Assert.Equal(expected, Queries[name](db.Set<Row>().AsNoTracking()));
-        }
+        using var db = fixture.CreateContext(MongoQueryProvider.NativeOnly);
+        Assert.Equal(expected, Queries[name](db.Set<Row>().AsNoTracking()));
     }
 
     [Fact]

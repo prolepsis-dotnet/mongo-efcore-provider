@@ -124,14 +124,12 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
         Assert.Equal([0, 0, 0, 2], blogs.Select(b => b.Posts.Count).ToArray());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Streamed_whole_entity_counts_every_array_state(MongoQueryProvider mode)
+    [Fact]
+    public void Streamed_whole_entity_counts_every_array_state()
     {
-        var collection = Seed(nameof(Streamed_whole_entity_counts_every_array_state) + mode);
+        var collection = Seed(nameof(Streamed_whole_entity_counts_every_array_state));
 
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         AssertStreamingEligible(db);
 
         var counts = db.Entities.AsNoTracking().OrderBy(b => b.Title).ToList()

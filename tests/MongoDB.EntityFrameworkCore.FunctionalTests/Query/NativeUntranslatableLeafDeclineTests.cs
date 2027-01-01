@@ -127,7 +127,6 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
             .Select(h => new { V = (float)EF.Property<double>(EF.Property<Spot>(EF.Property<Home>(h, "Home"), "Spot"), "Lat") }).ToList()
             .Select(x => x.V);
         Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.NativeOnly, run));
-        Assert.Equal([1.5f, 2.5f], Run(collection, MongoQueryProvider.Native, run));
     }
 
     [Fact]

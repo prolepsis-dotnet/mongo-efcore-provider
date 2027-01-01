@@ -55,9 +55,6 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
     private static readonly Action<ModelBuilder> BlogModel = mb => mb.Entity<Blog>().OwnsMany(b => b.Posts);
 
-    private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly];
-
     private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
         => SingleEntityDbContext.Create(
             collection,
@@ -97,52 +94,46 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// Asserts a clean decline in every mode with a message naming the interposed operator.
+    /// Asserts a clean decline with a message naming the interposed operator.
     /// </summary>
     /// <remarks>
     /// The operator-name check discriminates: the old <see cref="ArgumentException"/> messages did not name it.
     /// </remarks>
-    private void AssertDeclinesCleanlyInEveryMode(
+    private void AssertDeclinesCleanly(
         TestCollection<Blog> collection,
         string operatorName,
         Func<IQueryable<Blog>, IQueryable<object>> query)
     {
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-            var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
 
-            Assert.Contains("could not be translated", ex.Message);
-            Assert.Contains(operatorName, ex.Message);
-        }
+        Assert.Contains("could not be translated", ex.Message);
+        Assert.Contains(operatorName, ex.Message);
     }
 
     /// <summary>
-    /// Asserts that the server applies the operator to the stored array in every mode. <c>Distinct</c> has no defined order.
+    /// Asserts that the server applies the operator to the stored array. <c>Distinct</c> has no defined order.
     /// </summary>
-    private void AssertServedInEveryMode(
+    private void AssertServed(
         TestCollection<Blog> collection,
         Func<IQueryable<Blog>, IQueryable<List<string?>>> query,
         string[] expected,
         bool ordered = true)
     {
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(
-                expected,
-                query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
-                    .Select(l => string.Join(",", ordered ? l : l.Order(StringComparer.Ordinal))));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(
+            expected,
+            query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
+                .Select(l => string.Join(",", ordered ? l : l.Order(StringComparer.Ordinal))));
     }
 
     [Fact]
-    public void Interposed_Distinct_is_served_in_every_mode()
+    public void Interposed_Distinct_is_served()
     {
-        var collection = Seed(nameof(Interposed_Distinct_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Distinct_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Distinct().ToList()),
             ["", "a,b"],
@@ -150,23 +141,23 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     [Fact]
-    public void Interposed_Take_is_served_in_every_mode()
+    public void Interposed_Take_is_served()
     {
         // EF pushes the projection inside Take.
-        var collection = Seed(nameof(Interposed_Take_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Take_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Take(2).ToList()),
             ["", "a,b"]);
     }
 
     [Fact]
-    public void Interposed_Reverse_is_served_in_every_mode()
+    public void Interposed_Reverse_is_served()
     {
-        var collection = Seed(nameof(Interposed_Reverse_is_served_in_every_mode));
+        var collection = Seed(nameof(Interposed_Reverse_is_served));
 
-        AssertServedInEveryMode(
+        AssertServed(
             collection,
             q => q.Select(b => b.Posts.Select(p => p.Heading).Reverse().ToList()),
             ["", "b,b,a"]);
@@ -174,12 +165,12 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
 #if EF8 || EF9
     [Fact]
-    public void Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode()
+    public void Interposed_DefaultIfEmpty_declines_cleanly()
     {
         // EF Core moves DefaultIfEmpty ahead of the Select here, so it applies to documents, which have no default.
-        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertDeclinesCleanly(
             collection,
             "DefaultIfEmpty",
             q => q.Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).Cast<object>());
@@ -198,12 +189,12 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 #endif
 
     [Fact]
-    public void Interposed_Concat_declines_cleanly_in_every_mode()
+    public void Interposed_Concat_declines_cleanly()
     {
         // EF Core itself refuses this one, before the provider sees it.
-        var collection = Seed(nameof(Interposed_Concat_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_Concat_declines_cleanly));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertDeclinesCleanly(
             collection,
             "Concat",
             q => q.Select(b => b.Posts.Select(p => p.Heading).Concat(new[] {"z"}).ToList()).Cast<object>());
@@ -216,18 +207,15 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // fix would pass this while the shapes above silently returned wrong data. Native as a bare body (#122).
         var collection = Seed(nameof(Owned_collection_Select_with_no_interposed_operator_still_works));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
 
-            var rows = db.Entities.AsNoTracking()
-                .OrderBy(b => b.Title)
-                .Select(b => b.Posts.Select(p => p.Heading).ToList())
-                .ToList();
+        var rows = db.Entities.AsNoTracking()
+            .OrderBy(b => b.Title)
+            .Select(b => b.Posts.Select(p => p.Heading).ToList())
+            .ToList();
 
-            Assert.Equal(2, rows.Count);
-            Assert.Empty(rows[0]);                                  // "empty"
-            Assert.Equal(new[] { "a", "b", "b" }, rows[1].ToArray());       // "two"
-        }
+        Assert.Equal(2, rows.Count);
+        Assert.Empty(rows[0]);                                  // "empty"
+        Assert.Equal(new[] { "a", "b", "b" }, rows[1].ToArray());       // "two"
     }
 }

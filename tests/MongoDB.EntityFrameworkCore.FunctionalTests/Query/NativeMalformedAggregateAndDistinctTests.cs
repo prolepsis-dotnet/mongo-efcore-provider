@@ -150,11 +150,8 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         var collection = Seed(nameof(Aggregate_or_distinct_over_a_missing_or_null_required_element) + shape);
         var (run, expected) = Shapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var actual = RunPerRowSet(collection, mode, run, expected);
-            Assert.True(expected.SequenceEqual(actual), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
-        }
+        var actual = RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, expected);
+        Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
     /// <summary>
@@ -178,11 +175,8 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         var collection = Seed(nameof(Nullable_aggregate_or_distinct_skips_or_merges_missing_and_null) + shape);
         var (run, expected) = NullableShapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            var actual = RunPerRowSet(collection, mode, run, expected);
-            Assert.True(expected.SequenceEqual(actual), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
-        }
+        var actual = RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, expected);
+        Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
     /// <summary>
@@ -221,7 +215,6 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         }
 
         Assert.Equal([0, 1, 2], Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal([0, 1, 2], Run(MongoQueryProvider.Native));
     }
 
     /// <summary>
@@ -244,7 +237,6 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         foreach (var run in shapes)
         {
             Assert.Equal(entities, RunPerRowSet(collection, MongoQueryProvider.NativeOnly, run, entities));
-            Assert.Equal(entities, RunPerRowSet(collection, MongoQueryProvider.Native, run, entities));
         }
 
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
@@ -317,11 +309,8 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
             Assert.Equal(["<null>", "x"], NativeModeAssert.NativeRows(m => Run(m, includeNull: false, wrapped)));
 
             // An explicit null throws natively (D-F10's explicit-null rule, as for the bare projection).
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-            {
-                var ex = Assert.Throws<InvalidOperationException>(() => Run(mode, includeNull: true, wrapped));
-                Assert.Contains("is null for required non-nullable property 'Label'", ex.Message);
-            }
+            var ex = Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.NativeOnly, includeNull: true, wrapped));
+            Assert.Contains("is null for required non-nullable property 'Label'", ex.Message);
         }
     }
 

@@ -104,15 +104,14 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
         ["Nums != null && Nums.Count == 0"] = (x => x.Nums != null && x.Nums.Count == 0, [2])
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var data = new TheoryData<string, MongoQueryProvider>();
+            var data = new TheoryData<string>();
             foreach (var name in Filters.Keys)
             {
-                data.Add(name, MongoQueryProvider.NativeOnly);
-                data.Add(name, MongoQueryProvider.Native);
+                data.Add(name);
             }
 
             return data;
@@ -121,13 +120,13 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Query_and_ExecuteDelete_select_the_same_documents(string name, MongoQueryProvider mode)
+    public void Query_and_ExecuteDelete_select_the_same_documents(string name)
     {
         var (filter, expected) = Filters[name];
         var collection = Seed();
         Assert.Equal(All.Length, collection.CountDocuments(FilterDefinition<BsonDocument>.Empty));
 
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, db.Set<Row>().Where(filter).OrderBy(x => x.Id).Select(x => x.Id).ToList());
 
 #if !EF8 // No bulk operations on EF8.
@@ -136,14 +135,12 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
 #endif
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_projected_or_sorted_count_is_zero(MongoQueryProvider mode)
+    [Fact]
+    public void A_projected_or_sorted_count_is_zero()
     {
         Seed();
 
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal([1, 0, 0, 0], db.Set<Row>().OrderBy(x => x.Id).Select(x => x.Nums.Count).ToList());
         Assert.Equal([1, 0, 0, 0], db.Set<Row>().OrderBy(x => x.Id).Select(x => x.Lines.Count).ToList());
         Assert.Equal([2, 3, 4, 1], db.Set<Row>().OrderBy(x => x.Nums.Count).ThenBy(x => x.Id).Select(x => x.Id).ToList());

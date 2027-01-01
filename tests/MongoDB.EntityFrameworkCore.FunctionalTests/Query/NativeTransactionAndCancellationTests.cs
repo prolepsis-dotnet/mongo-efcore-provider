@@ -85,7 +85,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
             return result;
         }
 
-        var native = RunInTransaction(MongoQueryProvider.Native);
+        var native = RunInTransaction(MongoQueryProvider.NativeOnly);
         Assert.Equal(expected, native);
     }
 

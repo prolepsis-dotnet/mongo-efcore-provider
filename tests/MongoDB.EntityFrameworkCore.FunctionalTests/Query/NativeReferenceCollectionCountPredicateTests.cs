@@ -87,13 +87,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
 
     // A genuinely user-filtered `Where(pred).Count()` is not a bare count: the filter must apply, so the count is over the
     // filtered array (`o.Orders.Count(pred)`), never the unfiltered one. Checked against the in-memory oracle.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Genuinely_filtered_Where_Count_is_native_and_applies_the_filter(MongoQueryProvider mode)
+    [Fact]
+    public void Genuinely_filtered_Where_Count_is_native_and_applies_the_filter()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, mode, nameof(Genuinely_filtered_Where_Count_is_native_and_applies_the_filter) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Genuinely_filtered_Where_Count_is_native_and_applies_the_filter));
 
         var names = db.Owners.Where(o => o.Orders.Where(ord => ord.Total > 15m).Count() > 0)
             .Select(o => o.Name).OrderBy(n => n).ToList();
@@ -258,14 +256,12 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     //
     // The predicate lives in the inner MongoSelectDefinition.PostJoinOps, so IsBareCollectionScan must check
     // PostJoinOps; otherwise the inner reads as bare and the filter is silently dropped.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Count_predicate_on_join_inner_side_declines_cleanly_in_every_mode(MongoQueryProvider mode)
+    [Fact]
+    public void Count_predicate_on_join_inner_side_declines_cleanly()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Count_predicate_on_join_inner_side_declines_cleanly_in_every_mode) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_on_join_inner_side_declines_cleanly));
 
         // Must decline in every mode, like the non-count control case (`o.Name != "Carol"`).
         AssertDeclinesCleanly(() =>
@@ -278,14 +274,12 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     // Correlated SelectMany after the count predicate: the predicate's $lookup could share a document path with
     // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is unsupported in
     // every mode, so Route declines when `_unwindSources.Count > 0`.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode(MongoQueryProvider mode)
+    [Fact]
+    public void Count_predicate_before_correlated_SelectMany_declines_cleanly()
     {
         var seed = SeedThreeOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Count_predicate_before_correlated_SelectMany_declines_cleanly));
 
         // ThrowsAny isn't enough: the hazard is a BSON-deserialize crash (InvalidCastException / FormatException)
         // instead of a clean decline, and ThrowsAny accepts either.
@@ -303,14 +297,12 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     // wrong in every mode, since the merge happens before MongoQueryProvider is consulted. The predicate's lookup is
     // flagged LookupExpression.IsBareCountSizeSource and MongoProjectionBindingExpressionVisitor reroutes a paged
     // Include away from it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_ordered_Take_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
+    [Fact]
+    public void Include_ordered_Take_on_same_nav_as_count_predicate_returns_correct_data()
     {
         var seed = SeedFourOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Include_ordered_Take_on_same_nav_as_count_predicate_returns_correct_data) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Include_ordered_Take_on_same_nav_as_count_predicate_returns_correct_data));
 
         var result = db.Owners
             .Include(o => o.Orders.OrderBy(r => r.Total).Take(1))
@@ -325,14 +317,12 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
             ("Carol", new[] { 40m }));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_ordered_Skip_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
+    [Fact]
+    public void Include_ordered_Skip_on_same_nav_as_count_predicate_returns_correct_data()
     {
         var seed = SeedFourOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Include_ordered_Skip_on_same_nav_as_count_predicate_returns_correct_data) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Include_ordered_Skip_on_same_nav_as_count_predicate_returns_correct_data));
 
         var result = db.Owners
             .Include(o => o.Orders.OrderBy(r => r.Total).Skip(1))
@@ -345,14 +335,12 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
             ("Carol", new[] { 50m, 60m }));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_ordered_Skip_Take_on_same_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
+    [Fact]
+    public void Include_ordered_Skip_Take_on_same_nav_as_count_predicate_returns_correct_data()
     {
         var seed = SeedFourOwnersAndOrders();
-        using var db = CreateContext(seed, mode,
-            nameof(Include_ordered_Skip_Take_on_same_nav_as_count_predicate_returns_correct_data) + mode);
+        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            nameof(Include_ordered_Skip_Take_on_same_nav_as_count_predicate_returns_correct_data));
 
         var result = db.Owners
             .Include(o => o.Orders.OrderBy(r => r.Total).Skip(1).Take(1))
@@ -377,10 +365,8 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     // Self-referencing variant (Node.Children : List<Node>): the fix mustn't rely on distinct entity types.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_ordered_Take_on_same_self_referencing_nav_as_count_predicate_returns_correct_data(MongoQueryProvider mode)
+    [Fact]
+    public void Include_ordered_Take_on_same_self_referencing_nav_as_count_predicate_returns_correct_data()
     {
         var rootA = new Node { Id = ObjectId.GenerateNewId(), Order = 0 };
         var rootB = new Node { Id = ObjectId.GenerateNewId(), Order = 0 };
@@ -390,11 +376,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
 
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var nodesName = TemporaryDatabaseFixtureBase.CreateCollectionName(
-            nameof(Include_ordered_Take_on_same_self_referencing_nav_as_count_predicate_returns_correct_data) + mode) + suffix;
+            nameof(Include_ordered_Take_on_same_self_referencing_nav_as_count_predicate_returns_correct_data)) + suffix;
         database.OpenCollection<Node>(nodesName)
             .Seed([rootA, rootB, childA1, childA2, childB1]);
 
-        using var db = new NodeTestDbContext(database, nodesName, mode);
+        using var db = new NodeTestDbContext(database, nodesName, MongoQueryProvider.NativeOnly);
 
         var result = db.Nodes
             .Include(n => n.Children.OrderBy(c => c.Order).Take(1))

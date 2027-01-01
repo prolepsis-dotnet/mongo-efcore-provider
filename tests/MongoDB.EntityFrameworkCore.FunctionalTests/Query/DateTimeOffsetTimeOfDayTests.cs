@@ -39,13 +39,14 @@ public class DateTimeOffsetTimeOfDayTests(TemporaryDatabaseFixture database)
 
     [Theory]
     [MemberData(nameof(Values))]
-    public void TimeOfDay_keeps_every_tick_native(DateTimeOffset value)
-        => AssertTimeOfDay(value, MongoQueryProvider.Native);
+    public void TimeOfDay_keeps_every_tick(DateTimeOffset value)
+    {
+        var collection = database.NewCollection<Entity>(prefix: $"{value.Ticks}");
+        collection.Seed(new Entity { Id = 1, Value = value });
 
-    [Theory]
-    [MemberData(nameof(Values))]
-    public void TimeOfDay_keeps_every_tick_native_only(DateTimeOffset value)
-        => AssertTimeOfDay(value, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(value.TimeOfDay, db.Entities.Select(e => e.Value.TimeOfDay).Single());
+    }
 
     [Fact]
     public void Optional_TimeOfDay_is_exact()
@@ -56,15 +57,6 @@ public class DateTimeOffsetTimeOfDayTests(TemporaryDatabaseFixture database)
 
         using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
         Assert.Equal(value.TimeOfDay, db.Entities.Select(e => e.Optional!.Value.TimeOfDay).Single());
-    }
-
-    private void AssertTimeOfDay(DateTimeOffset value, MongoQueryProvider mode)
-    {
-        var collection = database.NewCollection<Entity>(prefix: $"{mode}_{value.Ticks}");
-        collection.Seed(new Entity { Id = 1, Value = value });
-
-        using var db = CreateContext(collection, mode);
-        Assert.Equal(value.TimeOfDay, db.Entities.Select(e => e.Value.TimeOfDay).Single());
     }
 
     private static SingleEntityDbContext<Entity> CreateContext(TestCollection<Entity> collection, MongoQueryProvider mode)

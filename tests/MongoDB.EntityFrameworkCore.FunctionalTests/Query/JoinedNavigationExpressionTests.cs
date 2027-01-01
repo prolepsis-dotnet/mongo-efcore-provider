@@ -391,9 +391,8 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
         else
         {
             var expected = Run(Objects().AsQueryable());
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
             {
-                using var db = Setup(mode);
+                using var db = Setup(MongoQueryProvider.NativeOnly);
                 Assert.Equal(expected, Run(db.Orders));
             }
         }
@@ -453,26 +452,23 @@ public class JoinedNavigationExpressionTests(TemporaryDatabaseFixture database)
     [InlineData("not_bool_member")]
     public void A_value_of_a_missing_reference_throws(string shape)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Setup(MongoQueryProvider.NativeOnly);
+        var missing = db.Orders.Where(x => x.Id == 8);
+        var exception = Assert.Throws<InvalidOperationException>(() => shape switch
         {
-            using var db = Setup(mode);
-            var missing = db.Orders.Where(x => x.Id == 8);
-            var exception = Assert.Throws<InvalidOperationException>(() => shape switch
-            {
-                "conditional" => missing.Select(x => x.Total == 0 ? 0 : x.Customer!.Rank).ToList(),
-                "conditional_member" => missing.Select(x => new { V = x.Total == 0 ? 0 : x.Customer!.Rank }).ToList(),
-                "conditional_across" => missing.Select(x => x.Label == x.Customer!.Name ? 0 : x.Customer.Rank).ToList(),
-                "second_reference_paged" => missing.OrderBy(x => x.Id).Take(2).Select(x => x.Customer!.Region!.Size).ToList(),
-                "second_reference_sorted" => missing.OrderBy(x => x.Customer!.Name).Select(x => x.Customer!.Region!.Size).ToList(),
-                "construction" => missing.Select(x => new Outer { Key = x.Total, Inner = new IdDto { Id = x.Customer!.Id } }).ToList(),
-                "min_of_none" => (object)missing.Min(x => x.Customer!.Rank),
-                "max_of_none" => missing.Max(x => x.Customer!.Rank),
-                "not_bool" => missing.Select(x => !x.Customer!.Active).ToList(),
-                "not_bool_member" => missing.Select(x => new { x.Id, V = !x.Customer!.Active }).ToList(),
-                _ => throw new ArgumentOutOfRangeException(nameof(shape))
-            });
-            Assert.IsNotType<NativeTranslationNotSupportedException>(exception);
-        }
+            "conditional" => missing.Select(x => x.Total == 0 ? 0 : x.Customer!.Rank).ToList(),
+            "conditional_member" => missing.Select(x => new { V = x.Total == 0 ? 0 : x.Customer!.Rank }).ToList(),
+            "conditional_across" => missing.Select(x => x.Label == x.Customer!.Name ? 0 : x.Customer.Rank).ToList(),
+            "second_reference_paged" => missing.OrderBy(x => x.Id).Take(2).Select(x => x.Customer!.Region!.Size).ToList(),
+            "second_reference_sorted" => missing.OrderBy(x => x.Customer!.Name).Select(x => x.Customer!.Region!.Size).ToList(),
+            "construction" => missing.Select(x => new Outer { Key = x.Total, Inner = new IdDto { Id = x.Customer!.Id } }).ToList(),
+            "min_of_none" => (object)missing.Min(x => x.Customer!.Rank),
+            "max_of_none" => missing.Max(x => x.Customer!.Rank),
+            "not_bool" => missing.Select(x => !x.Customer!.Active).ToList(),
+            "not_bool_member" => missing.Select(x => new { x.Id, V = !x.Customer!.Active }).ToList(),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        });
+        Assert.IsNotType<NativeTranslationNotSupportedException>(exception);
     }
 
     [Fact]

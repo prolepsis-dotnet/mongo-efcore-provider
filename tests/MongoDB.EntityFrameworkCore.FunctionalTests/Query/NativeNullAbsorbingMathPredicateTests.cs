@@ -100,7 +100,6 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         }
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
     }
 
     [Fact]

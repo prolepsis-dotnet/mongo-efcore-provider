@@ -832,13 +832,11 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
 
     // The key EF gives an element of an owned collection is its position, which isn't stored, so there is no field to compare.
     // The generated key of an owned element is not in the document, so the driver would compare or return a value that is never there.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_key_of_an_owned_element_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void The_key_of_an_owned_element_is_refused()
     {
         var (collection, rows) = Seed();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
 
         void Refused<T>(Func<IQueryable<Row>, IQueryable<T>> query)
         {

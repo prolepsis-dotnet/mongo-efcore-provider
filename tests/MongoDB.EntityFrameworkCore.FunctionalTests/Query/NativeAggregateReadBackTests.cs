@@ -112,16 +112,13 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly, "Max")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Min")]
-    [InlineData(MongoQueryProvider.NativeOnly, "Select_Max")]
-    [InlineData(MongoQueryProvider.Native, "Max")]
-    [InlineData(MongoQueryProvider.Native, "Min")]
-    [InlineData(MongoQueryProvider.Native, "Select_Max")]
-    public void MinMax_over_default_TimeSpan_is_refused(MongoQueryProvider mode, string shape)
+    [InlineData("Max")]
+    [InlineData("Min")]
+    [InlineData("Select_Max")]
+    public void MinMax_over_default_TimeSpan_is_refused(string shape)
     {
         var collection = SeedValues();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
 
         var exception = Assert.ThrowsAny<Exception>(() => shape switch
         {
@@ -139,43 +136,35 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
             new AggDoc { Id = ObjectId.GenerateNewId(), Count = int.MaxValue, NCount = int.MaxValue, Big = long.MaxValue },
             new AggDoc { Id = ObjectId.GenerateNewId(), Count = 1, NCount = null, Big = 1 });
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Count));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Sum_nullable_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_nullable_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.NCount));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Select_Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Select_Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<OverflowException>(() => db.Entities.Select(e => e.Count).Sum());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Sum_long_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_long_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Big));
     }
 }

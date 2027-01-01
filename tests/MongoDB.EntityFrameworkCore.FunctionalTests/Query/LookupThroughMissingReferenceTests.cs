@@ -32,77 +32,74 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static TheoryData<MongoQueryProvider> Modes
-        => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
-    [Theory, MemberData(nameof(Modes))]
-    public void Select_reference_of_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Select_reference_of_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, o.Customer!.Card }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Card?.Id)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Select_value_of_reference_of_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Select_value_of_reference_of_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Card = (int?)o.Customer!.Card!.Id }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Card)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Include_reference_of_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Include_reference_of_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:3:-"],
             db.Orders.Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Id)}:{Show(o.Customer?.Card?.Id)}"));
         Assert.Equal([1], db.ChangeTracker.Entries<Card>().Select(e => e.Entity.Id));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Include_reference_of_reference_no_tracking(MongoQueryProvider mode)
+    [Fact]
+    public void Include_reference_of_reference_no_tracking()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:3:-"],
             db.Orders.AsNoTracking().Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Id)}:{Show(o.Customer?.Card?.Id)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Include_three_levels(MongoQueryProvider mode)
+    [Fact]
+    public void Include_three_levels()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:-:-"],
             db.Orders.Include(o => o.Customer!.Card!.Chip).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Card?.Id)}:{Show(o.Customer?.Card?.Chip?.Id)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Select_value_three_levels(MongoQueryProvider mode)
+    [Fact]
+    public void Select_value_three_levels()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Chip = (int?)o.Customer!.Card!.Chip!.Id }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Chip)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Filter_on_reference_of_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_on_reference_of_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal([2, 3, 4],
             db.Orders.Where(o => o.Customer!.Card!.Number == null).OrderBy(o => o.Id).Select(o => o.Id).ToList());
         Assert.Empty(db.Orders.Where(o => o.Customer!.Card!.Number == "orphan").Select(o => o.Id).ToList());
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Count_and_paging_after_the_join(MongoQueryProvider mode)
+    [Fact]
+    public void Count_and_paging_after_the_join()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(3, db.Orders.Count(o => o.Customer!.Card!.Number == null));
         Assert.Equal(["2:-", "3:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Card = (int?)o.Customer!.Card!.Id }).Skip(1).Take(2).ToList()
@@ -112,30 +109,30 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Card?.Id)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void ThenInclude_collection_of_a_missing_reference(MongoQueryProvider mode)
+    [Fact]
+    public void ThenInclude_collection_of_a_missing_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1,2", "2:none", "3:none", "4:"],
             db.Orders.Include(o => o.Customer!.Notes).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{(o.Customer == null ? "none" : string.Join(",", o.Customer.Notes.Select(n => n.Id).Order()))}"));
         Assert.Equal([1, 2], db.ChangeTracker.Entries<Note>().Select(e => e.Entity.Id).Order());
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void ThenInclude_collection_and_reference_of_a_missing_reference(MongoQueryProvider mode)
+    [Fact]
+    public void ThenInclude_collection_and_reference_of_a_missing_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1:1,2", "2:-:none", "3:-:none", "4:-:"],
             db.Orders.Include(o => o.Customer!.Notes).Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Card?.Id)}:"
                              + (o.Customer == null ? "none" : string.Join(",", o.Customer.Notes.Select(n => n.Id).Order()))));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Select_collection_of_a_missing_reference(MongoQueryProvider mode)
+    [Fact]
+    public void Select_collection_of_a_missing_reference()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1,2", "2:", "3:", "4:"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Notes = o.Customer!.Notes.ToList() }).ToList()
                 .Select(x => $"{x.Id}:{string.Join(",", x.Notes.Select(n => n.Id).Order())}"));
@@ -159,10 +156,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
         AssertRefused(() => db.Orders.Include(o => o.Site!.Badge).ToList());
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Explicit_left_joins_on_a_key(MongoQueryProvider mode)
+    [Fact]
+    public void Explicit_left_joins_on_a_key()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -173,10 +170,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
                 .OrderBy(x => x.Id).Select(x => $"{x.Id}:{Show(x.Card)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Explicit_left_joins_on_a_composite_key(MongoQueryProvider mode)
+    [Fact]
+    public void Explicit_left_joins_on_a_composite_key()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
              join s in db.Sites on new { A = o.SiteA, B = o.SiteB } equals new { A = (int?)s.A, B = (int?)s.B } into ss
@@ -188,10 +185,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     }
 
     // A single null key matches nothing, as in LINQ: order 4's customer has a null region. Orders 2 and 3 have no customer.
-    [Theory, MemberData(nameof(Modes))]
-    public void Explicit_left_joins_on_a_nullable_value_match_nothing_for_null(MongoQueryProvider mode)
+    [Fact]
+    public void Explicit_left_joins_on_a_nullable_value_match_nothing_for_null()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -203,10 +200,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     }
 
     // The null members of an anonymous key match, as anonymous objects compare.
-    [Theory, MemberData(nameof(Modes))]
-    public void Explicit_left_joins_on_nullable_values_keep_matching_null_to_null(MongoQueryProvider mode)
+    [Fact]
+    public void Explicit_left_joins_on_nullable_values_keep_matching_null_to_null()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1", "2:-", "3:-", "4:2", "4:3"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -217,10 +214,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
                 .OrderBy(x => x.Id).ThenBy(x => x.Card).Select(x => $"{x.Id}:{Show(x.Card)}"));
     }
 
-    [Theory, MemberData(nameof(Modes))]
-    public void Join_of_the_root_on_a_nullable_value_matches_nothing_for_null(MongoQueryProvider mode)
+    [Fact]
+    public void Join_of_the_root_on_a_nullable_value_matches_nothing_for_null()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["1:1"],
             db.Customers.Join(db.Cards, c => c.Region, k => k.Region, (c, k) => new { c.Id, Card = k.Id }).ToList()
                 .OrderBy(x => x.Id).ThenBy(x => x.Card).Select(x => $"{x.Id}:{x.Card}"));

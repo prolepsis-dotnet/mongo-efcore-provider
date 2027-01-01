@@ -510,7 +510,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     private string SeedBlog()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = BlogDb(MongoQueryProvider.Native, suffix);
+        using var seed = BlogDb(MongoQueryProvider.NativeOnly, suffix);
         seed.Authors.AddRange(new Author { Id = 1, Name = "ann", Bio = "bio" }, new Author { Id = 2, Name = "bob" });
         seed.SaveChanges();
         seed.Articles.AddRange(

@@ -101,12 +101,9 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     public static TheoryData<MongoQueryProvider, string> FilterCases()
     {
         var data = new TheoryData<MongoQueryProvider, string>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
+        foreach (var name in Filters.Keys)
         {
-            foreach (var name in Filters.Keys)
-            {
-                data.Add(mode, name);
-            }
+            data.Add(MongoQueryProvider.NativeOnly, name);
         }
 
         return data;
@@ -130,12 +127,10 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     // The target ids are read by the whole source query first, so the join is part of it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void A_paged_filter_on_a_collection_navigation_is_applied(MongoQueryProvider mode)
+    [Fact]
+    public void A_paged_filter_on_a_collection_navigation_is_applied()
     {
-        var (db, customers) = Seed(mode);
+        var (db, customers) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             var n = 0;
@@ -149,12 +144,10 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     // Ordering changes no document's membership, so the lookup it reads can go with it.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void An_ordering_by_a_collection_navigation_does_not_stop_a_filter_on_the_entity(MongoQueryProvider mode)
+    [Fact]
+    public void An_ordering_by_a_collection_navigation_does_not_stop_a_filter_on_the_entity()
     {
-        var (db, customers) = Seed(mode);
+        var (db, customers) = Seed(MongoQueryProvider.NativeOnly);
         using (db)
         {
             Assert.Equal(1, db.Customers.Where(c => c.Name.Length == 2 && c.Id == 2).OrderBy(c => c.Orders.Count).ExecuteDelete());

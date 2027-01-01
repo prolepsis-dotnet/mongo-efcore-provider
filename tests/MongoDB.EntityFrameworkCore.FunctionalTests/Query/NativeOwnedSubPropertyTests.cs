@@ -151,7 +151,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedPeople(nameof(Owned_subproperty_predicate_excludes_absent_owned));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
 
         var names = db.Entities.AsNoTracking()
             .Where(p => p.Home.City == "NYC").Select(p => p.Name).OrderBy(n => n).ToList();
@@ -195,7 +195,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Owned_nullable_subproperty_projection_reads_null_for_absent_owned()
     {
         var collection = SeedPeople(nameof(Owned_nullable_subproperty_projection_reads_null_for_absent_owned));
-        using var db = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
 
         // Cid has no Home; a nullable leaf reads null. The required-leaf case is pinned by the next test.
         var rows = db.Entities.AsNoTracking()
@@ -217,16 +217,15 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
         var collection = SeedPeople(
             nameof(Owned_required_subproperty_projection_over_absent_owned_reads_default_but_whole_entity_throws));
 
-        using (var probe = CreateContext(collection, MongoQueryProvider.Native, PersonModel))
+        using (var probe = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel))
         {
             var homeNav = probe.Model.FindEntityType(typeof(Person))!.FindNavigation(nameof(Person.Home))!;
             Assert.True(homeNav.ForeignKey.IsRequiredDependent);
             Assert.False(homeNav.TargetEntityType.FindProperty(nameof(Location.City))!.IsNullable);
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
         {
-            using var db = CreateContext(collection, mode, PersonModel);
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
             var rows = db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.City }).ToList();
 
@@ -234,9 +233,8 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
         }
 
         // ...and the whole-entity read rejects this data in every mode, and stays strict.
-        foreach (var mode in new[] {MongoQueryProvider.Native})
         {
-            using var db = CreateContext(collection, mode, PersonModel);
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
 
             var ex = Assert.Throws<InvalidOperationException>(
                 () => db.Entities.AsNoTracking().OrderBy(p => p.Name).ToList());
@@ -277,7 +275,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Converted_owned_subproperty_projection_returns_the_converted_value()
     {
         var collection = SeedCoded(nameof(Converted_owned_subproperty_projection_returns_the_converted_value));
-        using var db = CreateContext(collection, MongoQueryProvider.Native, CodedModel);
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, CodedModel);
 
         var code = db.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
 

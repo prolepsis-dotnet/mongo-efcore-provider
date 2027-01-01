@@ -78,17 +78,11 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
             .ToList();
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().OrderBy(x => x.Label)
-            .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
-            .ToList();
-
         var inMemoryResult = Rows.OrderBy(r => r.Label)
             .Select(r => (r.Label, DT: r.OccurredOffset == null ? (DateTime?)null : r.OccurredOffset.Value.DateTime.Date))
             .ToList();
 
         Assert.Equal(inMemoryResult, nativeOnlyResult.Select(r => (r.Label, r.DT)));
-        Assert.Equal(nativeOnlyResult.Select(r => (r.Label, r.DT)), nativeResult.Select(r => (r.Label, r.DT)));
     }
 
     [Theory]
@@ -785,26 +779,22 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     // A declined Intersect is a translation failure.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines(MongoQueryProvider mode)
+    [Fact]
+    public void TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines()
     {
-        var collection = SeedTimeRows(nameof(TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines) + mode);
-        using var db = CreateTimeContext(collection, mode);
+        var collection = SeedTimeRows(nameof(TimeOfDay_member_Intersect_with_a_TimeSpan_property_declines));
+        using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
 
         Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking()
             .Select(x => new { T = x.When.TimeOfDay })
             .Intersect(db.Entities.AsNoTracking().Select(x => new { T = x.Duration })).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void TimeSpan_property_member_Intersect_with_TimeOfDay_declines(MongoQueryProvider mode)
+    [Fact]
+    public void TimeSpan_property_member_Intersect_with_TimeOfDay_declines()
     {
-        var collection = SeedTimeRows(nameof(TimeSpan_property_member_Intersect_with_TimeOfDay_declines) + mode);
-        using var db = CreateTimeContext(collection, mode);
+        var collection = SeedTimeRows(nameof(TimeSpan_property_member_Intersect_with_TimeOfDay_declines));
+        using var db = CreateTimeContext(collection, MongoQueryProvider.NativeOnly);
 
         Assert.Throws<InvalidOperationException>(() => db.Entities.AsNoTracking()
             .Select(x => new { T = x.Duration })

@@ -213,28 +213,25 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         string? term = null;
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            term = null;
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
-                .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
-                .OrderBy(x => x, StringComparer.Ordinal));
-            Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
-                .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
-                .OrderBy(x => x, StringComparer.Ordinal));
+        term = null;
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
+            .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
+            .OrderBy(x => x, StringComparer.Ordinal));
+        Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
+            .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
+            .OrderBy(x => x, StringComparer.Ordinal));
 
-            term = "SEATTLE";
-            Assert.Equal(["value"], db.Entities.AsNoTracking()
-                .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
-        }
+        term = "SEATTLE";
+        Assert.Equal(["value"], db.Entities.AsNoTracking()
+            .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
     }
 
     // `predicate` must be an Expression, not a Func: a Func would run client-side over every row and never
     // exercise the translator.
     private static void AssertWhereMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
@@ -242,11 +239,6 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S, string T)[] rows)

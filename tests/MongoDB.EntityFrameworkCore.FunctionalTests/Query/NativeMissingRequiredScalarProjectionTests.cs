@@ -87,13 +87,10 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var collection = Seed(nameof(Bare_scalar_projection_of_an_explicit_null_still_throws), nullRow: true);
 
         // Only a MISSING element reads default.
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
-            Assert.Contains("is null for required non-nullable property 'Rank'", ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
+        Assert.Contains("is null for required non-nullable property 'Rank'", ex.Message);
     }
 
     [Fact]
@@ -101,13 +98,10 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Whole_entity_read_of_a_missing_required_element_still_throws), nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.AsNoTracking().Where(x => x.Title == "c").ToList());
-            Assert.Contains("missing for required non-nullable property", ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => db.Entities.AsNoTracking().Where(x => x.Title == "c").ToList());
+        Assert.Contains("missing for required non-nullable property", ex.Message);
     }
 
     public static TheoryData<string> ThrowingShapes => ["add", "mul", "abs", "anon"];
@@ -125,12 +119,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Computed_projection_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => RunComputed(db, shape, wellFormedOnly: false));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(() => RunComputed(db, shape, wellFormedOnly: false));
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     // `$gt: [missing, 1]` is false in the aggregation dialect, so the conditional answers -1 (non-null) for the
@@ -227,12 +218,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Distinct_over_a_computed_leaf_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => RunDistinct(db, shape, wellFormedOnly: false));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var ex = Assert.Throws<InvalidOperationException>(() => RunDistinct(db, shape, wellFormedOnly: false));
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     [Theory]
@@ -309,24 +297,21 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var collection = Seed(nameof(Projection_over_a_missing_or_null_required_element_reads_default_or_null_or_throws) + shape, nullRow: true);
         var (run, expected) = MissingOrNullShapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        var perRow = new List<string>();
+        foreach (var row in new[] { "a", "b", "c", "d" })
         {
-            var perRow = new List<string>();
-            foreach (var row in new[] { "a", "b", "c", "d" })
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            try
             {
-                using var db = CreateContext(collection, mode);
-                try
-                {
-                    perRow.Add(string.Join(",", run(db.Entities.AsNoTracking().Where(x => x.Title == row))));
-                }
-                catch (Exception ex) when (ex is FormatException or InvalidOperationException)
-                {
-                    perRow.Add("throws");
-                }
+                perRow.Add(string.Join(",", run(db.Entities.AsNoTracking().Where(x => x.Title == row))));
             }
-
-            Assert.True(expected.SequenceEqual(perRow), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", perRow)}]");
+            catch (Exception ex) when (ex is FormatException or InvalidOperationException)
+            {
+                perRow.Add("throws");
+            }
         }
+
+        Assert.True(expected.SequenceEqual(perRow), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", perRow)}]");
     }
 
     // A filter over the projected value reads a missing Rank as null, as Where(x => x.Rank < 100) does: neither the row that
@@ -336,13 +321,10 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element), nullRow: true);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var values = Text(db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100));
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var values = Text(db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100));
 
-            Assert.Equal(["1", "-1"], values);
-        }
+        Assert.Equal(["1", "-1"], values);
     }
 
     /// <summary>
@@ -357,17 +339,14 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Missing_required_element_under_an_operator_or_in_a_mixed_conditional_throws), nullRow: false);
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode);
-            var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Rank + 0).ToList()).Message);
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "c" ? x.Big : x.Rank).ToList()).Message);
-            NullableValueMessage.AssertIs(
-                Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "zz" ? x.Score!.Value : x.Rank).ToList()).Message);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Rank + 0).ToList()).Message);
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "c" ? x.Big : x.Rank).ToList()).Message);
+        NullableValueMessage.AssertIs(
+            Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Title == "zz" ? x.Score!.Value : x.Rank).ToList()).Message);
     }
 
     /// <summary>

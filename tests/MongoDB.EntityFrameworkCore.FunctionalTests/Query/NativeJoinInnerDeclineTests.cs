@@ -42,7 +42,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     public void Join_with_paged_outer_still_runs_and_is_correct()
     {
         // Control for an over-broad guard: outer paging is emitted at top level, before the $lookup.
-        using var db = CreateContext(MongoQueryProvider.Native, nameof(Join_with_paged_outer_still_runs_and_is_correct));
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Join_with_paged_outer_still_runs_and_is_correct));
 
         var rows = db.Orders.OrderBy(o => o.Amount).Take(2)
             .Join(db.Regions, o => o.Country, r => r.Country, (o, r) => new { o.Country, r.Continent })
@@ -58,7 +58,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     public void Join_with_reshaped_unpaged_inner_still_runs_and_is_correct()
     {
         // Over-decline net: a projection-only inner must not be declined.
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Join_with_reshaped_unpaged_inner_still_runs_and_is_correct));
 
         var rows = db.Orders
@@ -228,7 +228,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     public void GroupBy_over_Join_with_bare_inner_still_returns_correct_data()
     {
         // Over-decline net: a bare inner must not be declined; a guard keyed merely on "GroupBy over a Join" would fail this.
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(GroupBy_over_Join_with_bare_inner_still_returns_correct_data));
 
         var rows = db.Orders

@@ -318,13 +318,11 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             .. Values("first of a list, or null", s => s.Customers.Select(c => c.Orders.OrderBy(o => o.Id).Select(o => (DateTimeOffset?)o.Sent).FirstOrDefault()), Elsewhere, null, Missing)
         ]);
 
-    // Refused by the default mode too: the fallback would compare the stored documents, and miss the same instant with another offset.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated(MongoQueryProvider mode)
+    // Refused, also by the default mode: the fallback would compare the stored documents, and miss the same instant with another offset.
+    [Fact]
+    public void Refuses_a_date_with_an_offset_of_a_collection_that_is_not_translated()
         => CheckRefused(
-            mode,
+            MongoQueryProvider.NativeOnly,
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.OrderBy(o => o.Id).Select(o => o.Sent).First()).Contains(Elsewhere),
             s => s.Customers.Select(c => c.Orders.Where(o => o.Rank == 5).Select(o => (DateTimeOffset?)o.Sent).SingleOrDefault()).Contains(Elsewhere),
             s => s.Customers.Where(c => c.Orders.Any()).Select(c => c.Orders.Min(o => o.Sent)).Contains(Elsewhere),
@@ -420,7 +418,7 @@ public class ContainsAfterJoinTests(ContainsAfterJoinTests.Fixture fixture) : IC
             s => s.Orders.SelectMany((o, i) => o.Lines).Select(l => l.Rank).Contains(2),
             s => s.Orders.Join(s.Customers, o => o.PayerId, c => c.Id, (o, c) => new Named(o.Name, c.Rank), EqualityComparer<int>.Default).Select(n => n.Count).Contains(3));
 
-    // The default mode misses the values that are there.
+    // Refused, because the fallback misses the values that are there.
     [Fact]
     public void Refuses_a_value_of_a_set_operation_over_values_computed_from_a_collection()
         => CheckRefused(

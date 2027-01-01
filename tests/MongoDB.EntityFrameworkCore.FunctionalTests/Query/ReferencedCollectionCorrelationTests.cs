@@ -97,30 +97,24 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
         return new Ctx(options, names);
     }
 
-    /// <summary>The control: every mode that does not refuse must answer exactly <paramref name="expected"/>.</summary>
+    /// <summary>Answers exactly <paramref name="expected"/>, or, unless <paramref name="mustNotRefuse"/>, refuses the query.</summary>
     private void AssertAnswersOrRefuses(Func<Ctx, List<string>> query, List<string> expected, bool mustNotRefuse)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        List<string>? rows = null;
+        try
         {
-            using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db);
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
-            catch (Exception) when (!mustNotRefuse)
-            {
-                // A loud refusal is correct for a shape the provider does not support.
-            }
+            rows = query(db);
+        }
+        catch (Exception) when (!mustNotRefuse)
+        {
+            // A loud refusal is correct for a shape the provider does not support.
+        }
 
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
+        if (rows is not null)
+        {
+            Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
         }
     }
 

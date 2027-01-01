@@ -232,9 +232,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Row("empty", new BsonArray()), Row("missing", null), Row("null", BsonNull.Value)
     ];
 
-    // MatchRows() with an "m_" title prefix, for the late-decline legs: a captured-local StartsWith makes the
-    // native factory decline after the alias-addressed shaper is committed — the one route where a bare
-    // projection's alias miss is silent. The prefix keeps the ragged rows (the only ones that discriminate a bare
+    // MatchRows() with an "m_" title prefix, for the legs that filter by a captured local first. The prefix keeps the ragged rows (the only ones that discriminate a bare
     // $size from $size over $ifNull) in the result. Same title order, so [0,0,0,0,1,3] is expected for both seeds.
     private static BsonDocument[] PrefixedMatchRows() =>
     [
@@ -351,17 +349,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             nameof(Correlated_element_predicate_now_goes_native_via_two_scope_translator_and_returns_correct_rows),
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "h") }));
 
-        // Wrong-rows check runs first, in its own block, so it is independently load-bearing: a by-name
-        // resolution compares the element's Title to itself and returns the row.
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
-        {
-            // "p" (PostDoc's Title) != "x", so the correct answer is no rows.
-            Assert.Empty(db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => p.Title == b.Title) > 0).ToList());
-        }
-
-        // Correlation to the immediate enclosing scope goes native; still returns the correct (empty) result.
+        // A by-name resolution compares the element's Title to itself and returns the row.
         using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
+            // "p" (PostDoc's Title) != "x", so the correct answer is no rows.
             Assert.Empty(db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => p.Title == b.Title) > 0).ToList());
         }
     }
@@ -376,15 +367,12 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }),
             Row("z", new BsonArray { PostDoc(rank: 1, heading: "world") }));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var titles = db.Entities.AsNoTracking()
-                .Where(b => b.Posts.Count(p => p.Heading!.StartsWith("h")) > 0)
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var titles = db.Entities.AsNoTracking()
+            .Where(b => b.Posts.Count(p => p.Heading!.StartsWith("h")) > 0)
+            .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
 
-            Assert.Equal(["x"], titles);
-        }
+        Assert.Equal(["x"], titles);
     }
 
     [Fact]
@@ -435,8 +423,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Assert.Equal(["empty", "none", "one"], titles);
         }
 
-        // The well-formed subset under Native.
-        using (var native = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        // The well-formed subset.
+        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             var nativeTitles = native.Entities.AsNoTracking()
                 .Where(b => !(b.Posts.Count(p => p.Rank > 0) > 1) && b.Title != "empty")
@@ -470,20 +458,17 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     // The primitive-collection `Tags.Count(pred)` and `Posts.Where(pred).Count()` (not fused into Count(pred) by EF) are computed by the
     // server in every mode.
     [Fact]
-    public void Primitive_and_where_count_filtered_projections_match_in_every_mode()
+    public void Primitive_and_where_count_filtered_projections_match()
     {
         var collection = Seed(
-            nameof(Primitive_and_where_count_filtered_projections_match_in_every_mode),
+            nameof(Primitive_and_where_count_filtered_projections_match),
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }),
             RowWithTags("y", "a", "bb"));
 
         void AssertCounts(Func<IQueryable<Blog>, IEnumerable<string>> query, string[] expected)
         {
-            foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-            {
-                using var db = CreateContext(collection, mode, BlogModel);
-                Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(b => b.Title)));
-            }
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            Assert.Equal(expected, query(db.Entities.AsNoTracking().OrderBy(b => b.Title)));
         }
 
         AssertCounts(
@@ -580,11 +565,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     private void AssertElementPredicateGoesNative(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, List<string>> run, string[] expected)
     {
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            Assert.Equal(expected, run(db.Entities.AsNoTracking()));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        Assert.Equal(expected, run(db.Entities.AsNoTracking()));
     }
 
     // Not over a value-converted bool must decline rather than answer wrong; the guard is in
@@ -672,16 +654,13 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
                 PostDoc(rank: 1, heading: "d")
             }));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var row = Assert.Single(db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, T = b.Posts.Count(p => p.Flagged!.Value), F = b.Posts.Count(p => !p.Flagged!.Value) }).ToList());
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var row = Assert.Single(db.Entities.AsNoTracking()
+            .Select(b => new { b.Title, T = b.Posts.Count(p => p.Flagged!.Value), F = b.Posts.Count(p => !p.Flagged!.Value) }).ToList());
 
-            Assert.Equal((2, 1), (row.T, row.F));
-            Assert.Equal(1, db.Entities.Count(b => b.Posts.Any(p => !p.Flagged!.Value)));
-            Assert.Equal(0, db.Entities.Count(b => b.Posts.All(p => p.Flagged!.Value)));
-        }
+        Assert.Equal((2, 1), (row.T, row.F));
+        Assert.Equal(1, db.Entities.Count(b => b.Posts.Any(p => !p.Flagged!.Value)));
+        Assert.Equal(0, db.Entities.Count(b => b.Posts.All(p => p.Flagged!.Value)));
     }
 
     // Rows with both a populated Tags collection and Posts elements that differ on the element predicate —
@@ -726,12 +705,9 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             nameof(Owned_collection_array_leaf_beside_a_filtered_count),
             TagsAndPostsRow("x", ["a"], matching: 2, nonMatching: 1));
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Posts, N = b.Posts.Count(p => p.Heading!.StartsWith("m")) }).ToList());
-            Assert.Equal((3, 2), (row.Posts.Count, row.N));
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var row = Assert.Single(db.Entities.AsNoTracking().Select(b => new { b.Posts, N = b.Posts.Count(p => p.Heading!.StartsWith("m")) }).ToList());
+        Assert.Equal((3, 2), (row.Posts.Count, row.N));
     }
 
     [Fact]
@@ -847,25 +823,21 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         };
 
         Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
     }
 
     // Bare spelling Select(b => b.Posts.Count(pred)) goes native as a tier-2 leaf (`_v` / Synthetic).
     [Fact]
-    public void Bare_filtered_count_projection_returns_correct_values_under_Native()
+    public void Bare_filtered_count_projection_returns_correct_values()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_returns_correct_values_under_Native), MatchRows());
+            nameof(Bare_filtered_count_projection_returns_correct_values), MatchRows());
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var counts = db.Entities.AsNoTracking()
-                .OrderBy(b => b.Title)
-                .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList();
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var counts = db.Entities.AsNoTracking()
+            .OrderBy(b => b.Title)
+            .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList();
 
-            Assert.Equal([0, 0, 0, 0, 1, 3], counts);
-        }
+        Assert.Equal([0, 0, 0, 0, 1, 3], counts);
     }
 
     // Arm 1a of TryDeriveSyntheticAlias admits a bare filtered count because its driver fallback cannot abort (the driver
@@ -881,29 +853,25 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         const string expected = "[0,0,0,0,1,3]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList())));
         }
 
-        // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed
-        // shaper is committed — the one route where a bare projection's alias miss is silent.
-        foreach (var mode in new[] { MongoQueryProvider.Native })
+        // After a filter by a captured local.
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("filtered", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Rank > 0)).ToList())));
         }
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native late-decline", expected)
+                ("direct", expected),
+                ("filtered", expected)
             ],
             legs);
     }
@@ -935,10 +903,10 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     // A captured-local predicate goes native in every mode (an ordinary pipeline parameter). Oracle is in-memory LINQ
     // over the same Expression; valid because Rank is never missing/null.
     [Fact]
-    public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native_in_every_mode()
+    public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native()
     {
         var collection = Seed(
-            nameof(Bare_filtered_count_projection_with_a_captured_parameter_goes_native_in_every_mode),
+            nameof(Bare_filtered_count_projection_with_a_captured_parameter_goes_native),
             PrefixedMatchRows());
         var threshold = 0;
         var prefix = "m_";
@@ -947,7 +915,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Expression<Func<Blog, int>> selector = b => b.Posts.Count(p => p.Rank > threshold);
 
         List<int> oracle;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             oracle = db.Entities.AsNoTracking().ToList()
                 .OrderBy(b => b.Title).Select(selector.Compile()).ToList();
@@ -957,17 +925,15 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(selector).ToList())));
         }
 
-        foreach (var mode in new[] { MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+            legs.Add(("filtered", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(selector).ToList())));
         }
@@ -977,9 +943,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("Native late-decline", expected)
+                ("direct", expected),
+                ("filtered", expected)
             ],
             legs);
     }
@@ -995,12 +960,9 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             Row("x", new BsonArray { PostDoc(rank: 1, heading: "hello") }));
 
         // PostDoc writes Title = "p", never equal to "x", so the correct count is 0.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            var result = db.Entities.AsNoTracking().Select(b => b.Posts.Count(p => p.Title == b.Title)).ToList();
-            Assert.Equal([0], result);
-        }
+        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        var result = db.Entities.AsNoTracking().Select(b => b.Posts.Count(p => p.Title == b.Title)).ToList();
+        Assert.Equal([0], result);
     }
 
     // Oracle is in-memory LINQ. Array states: multi / single /
@@ -1063,7 +1025,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed($"diff_{name}", DifferentialRows());
 
         List<(string, int)> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Select(selector.Compile()).Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
@@ -1101,7 +1063,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         int expectedMultiMixedN)
     {
         List<(string, int)> linqOracle;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             linqOracle = db.Entities.AsNoTracking().ToList()
                 .Select(selector.Compile()).Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
@@ -1171,7 +1133,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed($"guarded_{name}", DifferentialRows());
 
         List<(string, int)> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Select(selector.Compile()).Select(r => (r.Title, r.N)).OrderBy(r => r.Item1).ToList();
@@ -1272,7 +1234,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed($"quant_{name}", QuantifierRows());
 
         List<string> linqOracle;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             linqOracle = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t, StringComparer.Ordinal).ToList();
@@ -1318,7 +1280,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         var collection = Seed($"diffpred_{name}", DifferentialRows());
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();

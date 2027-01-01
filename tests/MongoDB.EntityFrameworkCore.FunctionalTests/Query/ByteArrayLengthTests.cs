@@ -127,12 +127,10 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         });
 
     // The stored value begins with a header.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_length_of_a_binary_vector_is_only_read_on_the_client(MongoQueryProvider mode)
+    [Fact]
+    public void The_length_of_a_binary_vector_is_only_read_on_the_client()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => x.Vector.Length).ToList());
         Assert.Equal([2, 1, 3, 0], db.Items.OrderBy(x => x.Id).Select(x => new { x.Id, V = x.Vector.Count() }).ToList().Select(r => r.V).ToList());
         Refused(() => db.Items.Where(x => x.Vector.Length == 2).ToList());
@@ -193,12 +191,10 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
 #endif
 
     // The driver would answer a filter with no rows, or with all of them.
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void The_length_of_a_value_that_is_stored_as_text_is_refused(MongoQueryProvider mode)
+    [Fact]
+    public void The_length_of_a_value_that_is_stored_as_text_is_refused()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length == 2).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Length > 0).ToList()));
         Assert.Contains("over the property 'Item.Text'", Refused(() => db.Items.Where(x => x.Text.Count() == 2).ToList()));
@@ -217,28 +213,25 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
     private void Run(Action<Action<string, Func<IQueryable<Item>, IQueryable<object>>>> checks)
     {
         var failures = new List<string>();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        checks((name, query) =>
         {
-            using var db = CreateContext(mode);
-            checks((name, query) =>
+            var expected = Text(query(Data().AsQueryable()));
+            string actual;
+            try
             {
-                var expected = Text(query(Data().AsQueryable()));
-                string actual;
-                try
-                {
-                    actual = Text(query(db.Items));
-                }
-                catch (Exception e)
-                {
-                    actual = $"{e.GetType().Name}: {e.Message}";
-                }
+                actual = Text(query(db.Items));
+            }
+            catch (Exception e)
+            {
+                actual = $"{e.GetType().Name}: {e.Message}";
+            }
 
-                if (actual != expected)
-                {
-                    failures.Add($"{mode} {name}\n  expected {expected}\n  actual   {actual}");
-                }
-            });
-        }
+            if (actual != expected)
+            {
+                failures.Add($"{name}\n  expected {expected}\n  actual   {actual}");
+            }
+        });
 
         Assert.True(failures.Count == 0, string.Join("\n", failures));
 

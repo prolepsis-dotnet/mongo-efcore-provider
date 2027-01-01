@@ -32,59 +32,49 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_principal_side_reference_with_required_dependent_fk_keeps_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_principal_side_reference_with_required_dependent_fk_keeps_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["with:Paris", "without:<none>"],
             db.Customers.Include(c => c.Address).OrderBy(c => c.Id).ToList()
                 .Select(c => $"{c.Name}:{c.Address?.City ?? "<none>"}").ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_principal_side_reference_AsNoTracking_keeps_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_principal_side_reference_AsNoTracking_keeps_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["with:Paris", "without:<none>"],
             db.Customers.AsNoTracking().Include(c => c.Address).OrderBy(c => c.Id).ToList()
                 .Select(c => $"{c.Name}:{c.Address?.City ?? "<none>"}").ToList());
     }
 
     // Dependent-side control: EF emits an inner Join for a required FK, so the dangling row drops.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_dependent_side_reference_with_required_fk_drops_dangling_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_dependent_side_reference_with_required_fk_drops_dangling_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["Paris:with"],
             db.Addresses.Include(a => a.Customer).OrderBy(a => a.Id).ToList()
                 .Select(a => $"{a.City}:{a.Customer?.Name}").ToList());
     }
 
     // Dependent-side control with an optional FK: a LeftJoin, so the dangling row stays with a null navigation.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Include_dependent_side_reference_with_optional_fk_keeps_dangling_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Include_dependent_side_reference_with_optional_fk_keeps_dangling_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
         Assert.Equal(["111:Ann", "222:<none>"],
             db.Phones.Include(p => p.Person).OrderBy(p => p.Id).ToList()
                 .Select(p => $"{p.Number}:{p.Person?.Name ?? "<none>"}").ToList());
     }
 
     // Regression pins for neighbouring shapes that were already right.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Neighbouring_navigation_shapes_keep_principals_without_a_dependent(MongoQueryProvider mode)
+    [Fact]
+    public void Neighbouring_navigation_shapes_keep_principals_without_a_dependent()
     {
-        using var db = Setup(mode);
+        using var db = Setup(MongoQueryProvider.NativeOnly);
 
         Assert.Equal(["with:Paris", "without:<null>"],
             db.Customers.OrderBy(c => c.Id).Select(c => new { c.Name, c.Address!.City }).ToList()

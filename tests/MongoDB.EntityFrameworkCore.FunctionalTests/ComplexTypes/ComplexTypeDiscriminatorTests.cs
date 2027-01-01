@@ -72,9 +72,8 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             db.SaveChanges();
         }
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using (var db = Context(collection, mode, QueryTrackingBehavior.TrackAll))
+            using (var db = Context(collection, MongoQueryProvider.NativeOnly, QueryTrackingBehavior.TrackAll))
             {
                 var ent = db.Entities.Single();
                 var discriminator = db.Entry(ent).ComplexProperty(e => e.Prop!).Property("Discriminator");
@@ -91,7 +90,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
             Assert.Equal("OptProp", stored["Discriminator"].AsString);
             Assert.True(stored["OptionalValue"].AsBoolean);
 
-            using (var db = Context(collection, mode, QueryTrackingBehavior.NoTracking))
+            using (var db = Context(collection, MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking))
             {
                 Assert.Equal(true, db.Entities.Single().Prop?.OptionalValue);
             }
@@ -128,11 +127,10 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
         var missing = Guid.NewGuid();
         raw.InsertOne(new BsonDocument { { "_id", new BsonBinaryData(missing, GuidRepresentation.Standard) }, { "Prop", new BsonDocument("OptionalValue", true) } });
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
             foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
             {
-                using var db = Context(collection, mode, tracking);
+                using var db = Context(collection, MongoQueryProvider.NativeOnly, tracking);
                 var read = db.Entities.ToList().ToDictionary(e => e.Id);
                 Assert.Equal(true, read[present].Prop?.OptionalValue);
                 Assert.Null(read[discriminatorNulled].Prop);
@@ -172,14 +170,11 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
     {
         var (collection, present, nullIds) = SeedNullCheckRows(nameof(Null_check_filter_agrees_with_materialization_for_a_null_or_missing_discriminator));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Context(collection, mode, QueryTrackingBehavior.NoTracking);
+        using var db = Context(collection, MongoQueryProvider.NativeOnly, QueryTrackingBehavior.NoTracking);
 
-            // The same rows that materialize as a null property must satisfy `Prop == null`, and only those.
-            Assert.Equal(nullIds, db.Entities.Where(e => e.Prop == null).Select(e => e.Id).ToList().Order().ToArray());
-            Assert.Equal(new[] { present }, db.Entities.Where(e => e.Prop != null).Select(e => e.Id).ToList());
-        }
+        // The same rows that materialize as a null property must satisfy `Prop == null`, and only those.
+        Assert.Equal(nullIds, db.Entities.Where(e => e.Prop == null).Select(e => e.Id).ToList().Order().ToArray());
+        Assert.Equal(new[] { present }, db.Entities.Where(e => e.Prop != null).Select(e => e.Id).ToList());
     }
 }
 #endif

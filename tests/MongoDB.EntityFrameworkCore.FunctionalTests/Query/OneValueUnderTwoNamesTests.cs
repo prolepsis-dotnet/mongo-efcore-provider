@@ -100,15 +100,14 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
             .Concat(o.Select(x => new { K = x.Id, N = x.Rank })),
     };
 
-    public static TheoryData<string, MongoQueryProvider> Cases
+    public static TheoryData<string> Cases
     {
         get
         {
-            var cases = new TheoryData<string, MongoQueryProvider>();
+            var cases = new TheoryData<string>();
             foreach (var name in Queries.Keys)
             {
-                cases.Add(name, MongoQueryProvider.NativeOnly);
-                cases.Add(name, MongoQueryProvider.Native);
+                cases.Add(name);
             }
 
             return cases;
@@ -116,9 +115,9 @@ public class OneValueUnderTwoNamesTests(OneValueUnderTwoNamesTests.Fixture fixtu
     }
 
     [Theory, MemberData(nameof(Cases))]
-    public void Gives_what_LINQ_to_objects_gives(string name, MongoQueryProvider mode)
+    public void Gives_what_LINQ_to_objects_gives(string name)
     {
-        using var db = fixture.Create(mode);
+        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
         Assert.Equal(
             Sorted(Queries[name](Fixture.Orders.AsQueryable(), Fixture.Customers.AsQueryable())),
             Sorted(Queries[name](db.Orders, db.Customers)));

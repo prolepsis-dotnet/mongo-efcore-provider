@@ -176,17 +176,14 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed();
         var list = new List<Dictionary<string, string?>> { NeZzz };
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
+        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        try
         {
-            using var db = Create(collection, mode);
-            try
-            {
-                Assert.Empty(db.Entities.Where(x => list.Contains(x.Labels)).Select(x => x.Name).ToList());
-            }
-            catch (MongoCommandException)
-            {
-                // The server rejects an operator-shaped document inside $in ("cannot nest $ under $in"): loud, not wrong.
-            }
+            Assert.Empty(db.Entities.Where(x => list.Contains(x.Labels)).Select(x => x.Name).ToList());
+        }
+        catch (MongoCommandException)
+        {
+            // The server rejects an operator-shaped document inside $in ("cannot nest $ under $in"): loud, not wrong.
         }
     }
 
@@ -232,15 +229,13 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
 #if !EF8
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Bulk_writes_filtered_by_operator_shaped_dictionary_parameter_touch_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void Bulk_writes_filtered_by_operator_shaped_dictionary_parameter_touch_nothing()
     {
         var ne = NeZzz;
 
         var collection = Seed();
-        using (var db = Create(collection, mode))
+        using (var db = Create(collection, MongoQueryProvider.NativeOnly))
         {
             db.Entities.Where(x => x.Labels == ne).ExecuteDelete();
             db.Entities.Where(x => x.Labels == ne).OrderBy(x => x.Name).Take(100).ExecuteDelete();

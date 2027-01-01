@@ -42,13 +42,12 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    // Three-hop ThenInclude, both query providers.
+    // Three-hop ThenInclude.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Three_hop_reference_ThenInclude_returns_every_row(MongoQueryProvider mode)
+    [Fact]
+    public void Three_hop_reference_ThenInclude_returns_every_row()
     {
-        using var db = CreateContext(mode, nameof(Three_hop_reference_ThenInclude_returns_every_row));
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Three_hop_reference_ThenInclude_returns_every_row));
 
         var results = db.Roots
             .Include(r => r.Mid)
@@ -87,7 +86,7 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Three_hop_reference_ThenInclude_prefixes_the_third_localField()
     {
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Three_hop_reference_ThenInclude_prefixes_the_third_localField), out var spyLogger);
 
         var results = db.Roots
@@ -103,11 +102,10 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
 
     // User-authored chained Join of 3 levels.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Three_level_user_authored_chained_Join_returns_every_row(MongoQueryProvider mode)
+    [Fact]
+    public void Three_level_user_authored_chained_Join_returns_every_row()
     {
-        using var db = CreateContext(mode, nameof(Three_level_user_authored_chained_Join_returns_every_row),
+        using var db = CreateContext(MongoQueryProvider.NativeOnly, nameof(Three_level_user_authored_chained_Join_returns_every_row),
             out var spyLogger);
 
         var results = db.Roots
@@ -127,7 +125,7 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void One_hop_reference_Include_localField_is_unprefixed()
     {
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(One_hop_reference_Include_localField_is_unprefixed), out var spyLogger);
 
         var results = db.Roots.Include(r => r.Mid).ToList();
@@ -141,7 +139,7 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Two_hop_reference_ThenInclude_prefixes_only_the_second_localField()
     {
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Two_hop_reference_ThenInclude_prefixes_only_the_second_localField), out var spyLogger);
 
         var results = db.Roots.Include(r => r.Mid).ThenInclude(m => m.Leaf).ToList();
@@ -159,7 +157,7 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Four_hop_reference_ThenInclude_prefixes_the_fourth_localField()
     {
-        using var db = CreateContext(MongoQueryProvider.Native,
+        using var db = CreateContext(MongoQueryProvider.NativeOnly,
             nameof(Four_hop_reference_ThenInclude_prefixes_the_fourth_localField), out var spyLogger);
 
         var results = db.Roots
@@ -211,12 +209,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     // Two same-typed navigations (Order.Buyer / Order.Approver): prefix resolution reads the navigation a prior
     // join recorded. The mids point at different leaves ("A" and "B") so a wrong prefix shows as wrong data.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows()
     {
         using var db = CreateAmbiguousContext(
-            nameof(Two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows), mode,
+            nameof(Two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows), MongoQueryProvider.NativeOnly,
             out var spyLogger);
 
         var results = db.AmbRoots
@@ -233,12 +230,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
         spyLogger.AssertExecutedMqlContains("\"localField\" : \"_lookup_PrimaryMid.LeafId\"");
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Two_same_typed_navigations_sibling_ThenIncludes_return_both_branches(MongoQueryProvider mode)
+    [Fact]
+    public void Two_same_typed_navigations_sibling_ThenIncludes_return_both_branches()
     {
         using var db = CreateAmbiguousContext(
-            nameof(Two_same_typed_navigations_sibling_ThenIncludes_return_both_branches), mode, out var spyLogger);
+            nameof(Two_same_typed_navigations_sibling_ThenIncludes_return_both_branches), MongoQueryProvider.NativeOnly, out var spyLogger);
 
         // Both branches at once: the "through" join is resolved positionally via the key selector's Outer/Inner
         // chain, and each join gets its own $lookup alias (later duplicates are suffixed), so neither is dropped.
@@ -265,12 +261,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
         Assert.Contains("\"as\" : \"_lookup_Leaf_1\"", mql);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Two_same_typed_navigations_second_branch_only_returns_the_second_branch(MongoQueryProvider mode)
+    [Fact]
+    public void Two_same_typed_navigations_second_branch_only_returns_the_second_branch()
     {
         using var db = CreateAmbiguousContext(
-            nameof(Two_same_typed_navigations_second_branch_only_returns_the_second_branch), mode, out var spyLogger);
+            nameof(Two_same_typed_navigations_second_branch_only_returns_the_second_branch), MongoQueryProvider.NativeOnly, out var spyLogger);
 
         // The second same-typed navigation on its own. Each join carries the navigation it resolved plus its own
         // $lookup, so the flattening pass doesn't re-derive a prior join's lookup by target type (which would
@@ -320,12 +315,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     // Transitive hop through a navigation-less first hop (bare key-equality Join): the second hop must be scoped
     // under the first hop's alias (unscoped, it silently returned 0 rows).
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Join_chain_with_no_model_navigation_returns_every_row(MongoQueryProvider mode)
+    [Fact]
+    public void Join_chain_with_no_model_navigation_returns_every_row()
     {
         using var db = CreateNavlessContext(
-            nameof(Join_chain_with_no_model_navigation_returns_every_row), mode, out var spyLogger);
+            nameof(Join_chain_with_no_model_navigation_returns_every_row), MongoQueryProvider.NativeOnly, out var spyLogger);
 
         var results = db.NoNavRoots
             .Join(db.NoNavMids, r => r.MidKey, m => m.Id, (r, m) => new { r, m })
@@ -348,12 +342,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     // EF10-only: before EF10 Queryable.LeftJoin has no dispatch case, so optional reference Include never
     // reaches TranslateJoinCore on EF8/EF9.
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Optional_two_same_typed_navigations_sibling_ThenIncludes_return_both_branches(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_two_same_typed_navigations_sibling_ThenIncludes_return_both_branches()
     {
         using var db = CreateOptionalAmbiguousContext(
-            nameof(Optional_two_same_typed_navigations_sibling_ThenIncludes_return_both_branches), mode,
+            nameof(Optional_two_same_typed_navigations_sibling_ThenIncludes_return_both_branches), MongoQueryProvider.NativeOnly,
             out var spyLogger);
 
         var results = db.OptAmbRoots
@@ -382,12 +375,11 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
     }
 
     // Same optional model, one branch (the first same-typed navigation), on the left-outer route.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Optional_two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows()
     {
         using var db = CreateOptionalAmbiguousContext(
-            nameof(Optional_two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows), mode);
+            nameof(Optional_two_same_typed_navigations_single_branch_ThenInclude_returns_correct_rows), MongoQueryProvider.NativeOnly);
 
         var results = db.OptAmbRoots
             .Include(r => r.PrimaryMid).ThenInclude(m => m!.Leaf)
@@ -798,7 +790,7 @@ public class Ef372DeepReferenceIncludeTests(TemporaryDatabaseFixture database)
                 // The test asserts the native pipeline's MQL, so it does not follow the default query provider.
                 .UseMongoDB(
                     database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    o => o.UseQueryProvider(MongoQueryProvider.Native))
+                    o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .UseLoggerFactory(loggerFactory)

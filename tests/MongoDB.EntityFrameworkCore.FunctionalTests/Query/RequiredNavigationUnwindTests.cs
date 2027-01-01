@@ -48,12 +48,10 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
     }
 
     // Over a dangling foreign key the query must return the right rows, not merely succeed.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Required_single_reference_Include_excludes_dangling_foreign_key_in_every_mode(MongoQueryProvider mode)
+    [Fact]
+    public void Required_single_reference_Include_after_a_sort_excludes_dangling_foreign_key()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
 
         var orders = db.Orders.Include(o => o.Buyer).OrderBy(o => o.OrderName).ToList();
 
@@ -358,7 +356,7 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
     //             L4 dangling order/P1/C1, L5 O1/dangling product/C1, L6 O1/P1/dangling carrier
     private RequiredNavDbContext CreateContext(MongoQueryProvider mode) => Setup(mode);
 
-    private RequiredNavDbContext Setup(MongoQueryProvider mode = MongoQueryProvider.Native)
+    private RequiredNavDbContext Setup(MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var buyersName = TemporaryDatabaseFixtureBase.CreateCollectionName("ReqNavBuyers") + suffix;
@@ -503,7 +501,7 @@ public class RequiredNavigationUnwindTests(TemporaryDatabaseFixture database)
             string productsCollection,
             string carriersCollection,
             string linesCollection,
-            MongoQueryProvider mode = MongoQueryProvider.Native)
+            MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
             : base(new DbContextOptionsBuilder<RequiredNavDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
                     b => b.UseQueryProvider(mode))

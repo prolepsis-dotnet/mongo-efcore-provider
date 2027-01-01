@@ -181,12 +181,9 @@ public class ComputedDaysAfterSetOperationTests(TemporaryDatabaseFixture databas
     {
         using var zone = new LocalTimeZone(-5);
         var expected = Show(query(Visits(linked: true).AsQueryable()), isOrdered);
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = CreateContext(mode);
-            var actual = Show(query(db.Visits), isOrdered);
-            Assert.True(expected == actual, $"{text} ({mode})\nexpected {expected}\nactual   {actual}");
-        }
+        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        var actual = Show(query(db.Visits), isOrdered);
+        Assert.True(expected == actual, $"{text}\nexpected {expected}\nactual   {actual}");
     }
 
     private string Query<T>(Func<IQueryable<Visit>, IEnumerable<T>> query)

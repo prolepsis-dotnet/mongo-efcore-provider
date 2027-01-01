@@ -720,12 +720,10 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     // EF throws "Nullable object must have a value." when a non-nullable value is read through a null optional complex
     // property (EF spec test Select_value_type_property_on_null_associate_throws); a missing parent must not read as 0.
     // Rows with a parent still read, and a nullable read of the same leaf is null.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Optional_parent_value_type_leaf_throws_for_a_missing_or_null_parent(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_parent_value_type_leaf_throws_for_a_missing_or_null_parent()
     {
-        var collection = SeedOptional(nameof(Optional_parent_value_type_leaf_throws_for_a_missing_or_null_parent) + mode);
+        var collection = SeedOptional(nameof(Optional_parent_value_type_leaf_throws_for_a_missing_or_null_parent));
 
         var shapes = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<object>>>
         {
@@ -740,25 +738,23 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, mode, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
-        Assert.Equal([1.0, 3.0], Optional(collection, mode,
+        Assert.Equal([1.0, 3.0], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Address != null).OrderBy(c => c.Name).Select(c => c.Address!.Location.Lat)));
-        Assert.Equal([1.0, 3.0, null, null], Optional(collection, mode,
+        Assert.Equal([1.0, 3.0, null, null], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.OrderBy(c => c.Name).Select(c => (double?)c.Address!.Location.Lat)));
     }
 
     // The same rule for a group key: a non-nullable value-type leaf under an optional complex property groups the missing/null parents
     // under null, which must not read back as 0 (EF throws "Nullable object must have a value." for that group's key). A nullable
     // spelling keeps the null group, and rows that all have a parent group normally.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Optional_parent_value_type_group_key_throws_for_a_missing_or_null_parent(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_parent_value_type_group_key_throws_for_a_missing_or_null_parent()
     {
-        var collection = SeedOptional(nameof(Optional_parent_value_type_group_key_throws_for_a_missing_or_null_parent) + mode);
+        var collection = SeedOptional(nameof(Optional_parent_value_type_group_key_throws_for_a_missing_or_null_parent));
 
         var shapes = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<string>>>
         {
@@ -770,14 +766,14 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, mode, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
-        Assert.Equal(["1:1", "3:1"], Optional(collection, mode,
+        Assert.Equal(["1:1", "3:1"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Address != null).GroupBy(c => c.Address!.Location.Lat).Select(g => new { g.Key, C = g.Count() })
                 .ToList().Select(x => x.Key + ":" + x.C).OrderBy(x => x)));
-        Assert.Equal(["<null>:2", "1:1", "3:1"], Optional(collection, mode,
+        Assert.Equal(["<null>:2", "1:1", "3:1"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => (double?)c.Address!.Location.Lat).Select(g => new { g.Key, C = g.Count() })
                 .ToList().Select(x => (x.Key?.ToString() ?? "<null>") + ":" + x.C).OrderBy(x => x)));
     }
@@ -785,19 +781,17 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     // Min/Max/Average/Sum over such a leaf skip the missing/null parents, as SQL's aggregates do and the nullable spelling does; when no row
     // has a parent a non-nullable Min/Max/Average throws (LINQ over an empty sequence) and Sum is 0. A missing parent must not read as the
     // smallest value, 0.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Optional_parent_value_type_aggregates_skip_a_missing_or_null_parent(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_parent_value_type_aggregates_skip_a_missing_or_null_parent()
     {
-        var collection = SeedOptional(nameof(Optional_parent_value_type_aggregates_skip_a_missing_or_null_parent) + mode);
+        var collection = SeedOptional(nameof(Optional_parent_value_type_aggregates_skip_a_missing_or_null_parent));
 
-        Assert.Equal([1.0], Optional(collection, mode, q => new[] { q.Min(c => c.Address!.Location.Lat) }));
-        Assert.Equal([3.0], Optional(collection, mode, q => new[] { q.Max(c => c.Address!.Location.Lat) }));
-        Assert.Equal([2.0], Optional(collection, mode, q => new[] { q.Average(c => c.Address!.Location.Lat) }));
-        Assert.Equal([4.0], Optional(collection, mode, q => new[] { q.Sum(c => c.Address!.Location.Lat) }));
+        Assert.Equal([1.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Min(c => c.Address!.Location.Lat) }));
+        Assert.Equal([3.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Max(c => c.Address!.Location.Lat) }));
+        Assert.Equal([2.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Average(c => c.Address!.Location.Lat) }));
+        Assert.Equal([4.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Sum(c => c.Address!.Location.Lat) }));
 
-        Assert.Equal([0.0], Optional(collection, mode, q => new[] { q.Where(c => c.Address == null).Sum(c => c.Address!.Location.Lat) }));
+        Assert.Equal([0.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Where(c => c.Address == null).Sum(c => c.Address!.Location.Lat) }));
         var shapes = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<double>>>
         {
             ["min"] = q => new[] { q.Where(c => c.Address == null).Min(c => c.Address!.Location.Lat) },
@@ -807,23 +801,21 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in shapes)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, mode, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
     }
 
     // A leaf read under a test that proves the optional parent present (`c.Address != null ? c.Address.Location.Lat : -1`) never reads a
     // missing parent, so it needs neither the throwing read nor the decline.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Optional_parent_leaf_guarded_by_a_parent_test_stays_native(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_parent_leaf_guarded_by_a_parent_test_stays_native()
     {
-        var collection = SeedOptional(nameof(Optional_parent_leaf_guarded_by_a_parent_test_stays_native) + mode);
+        var collection = SeedOptional(nameof(Optional_parent_leaf_guarded_by_a_parent_test_stays_native));
 
-        Assert.Equal([3.0], Optional(collection, mode, q => new[] { q.Max(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
-        Assert.Equal([-1.0], Optional(collection, mode, q => new[] { q.Min(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
-        Assert.Equal([1.0, 3.0, -1.0, -1.0], Optional(collection, mode,
+        Assert.Equal([3.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Max(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
+        Assert.Equal([-1.0], Optional(collection, MongoQueryProvider.NativeOnly, q => new[] { q.Min(c => c.Address != null ? c.Address.Location.Lat : -1.0) }));
+        Assert.Equal([1.0, 3.0, -1.0, -1.0], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.OrderBy(c => c.Name).Select(c => c.Address != null ? c.Address.Location.Lat : -1.0)));
     }
 
@@ -831,12 +823,10 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
     // EF throws "Nullable object must have a value.". The accumulators stay native and read their result strictly, so a group with a
     // value answers it (a missing parent among others is skipped, as in the terminal aggregates) and an all-null group throws. Sum skips
     // a missing value like SQL's SUM, so its 0 for such a group is right.
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Optional_parent_value_type_group_accumulators_read_strictly(MongoQueryProvider mode)
+    [Fact]
+    public void Optional_parent_value_type_group_accumulators_read_strictly()
     {
-        var collection = SeedOptional(nameof(Optional_parent_value_type_group_accumulators_read_strictly) + mode);
+        var collection = SeedOptional(nameof(Optional_parent_value_type_group_accumulators_read_strictly));
 
         // Name groups: A and D have a parent, Missing and Null do not.
         var allGroups = new Dictionary<string, Func<IQueryable<CustomerWithOptionalAddress>, IEnumerable<string>>>
@@ -851,42 +841,42 @@ public class ComplexTypeNativeQueryTests(TemporaryDatabaseFixture database) : IC
 
         foreach (var (shape, query) in allGroups)
         {
-            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, mode, query));
+            var exception = Assert.Throws<InvalidOperationException>(() => Optional(collection, MongoQueryProvider.NativeOnly, query));
             Assert.True(RuntimeNullableValueMessage.Text == exception.Message, shape + ": " + exception.Message);
         }
 
         // Groups that all have a parent answer their value.
-        Assert.Equal(["A:1", "D:3"], Optional(collection, mode,
+        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["A:1", "D:3"], Optional(collection, mode,
+        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["A:1", "D:3"], Optional(collection, mode,
+        Assert.Equal(["A:1", "D:3"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Name == "A" || c.Name == "D").GroupBy(c => c.Name)
                 .Select(g => new { g.Key, V = g.Average(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // A query that proves the parent present (the issue's second example) reads no null at all.
-        Assert.Equal(["a:1", "d:3"], Optional(collection, mode,
+        Assert.Equal(["a:1", "d:3"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.Where(c => c.Address != null).GroupBy(c => c.Address!.City)
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // A missing parent among others is skipped, not the smallest value: True = {A, Missing}, False = {D, Null}.
-        Assert.Equal(["False:3", "True:1"], Optional(collection, mode,
+        Assert.Equal(["False:3", "True:1"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => c.Name == "A" || c.Name == "Missing")
                 .Select(g => new { g.Key, V = g.Min(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
-        Assert.Equal(["False:3", "True:1"], Optional(collection, mode,
+        Assert.Equal(["False:3", "True:1"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => c.Name == "A" || c.Name == "Missing")
                 .Select(g => new { g.Key, V = g.Max(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
 
         // Sum is unaffected: a missing value contributes 0.
-        Assert.Equal(["A:1", "D:3", "Missing:0", "Null:0"], Optional(collection, mode,
+        Assert.Equal(["A:1", "D:3", "Missing:0", "Null:0"], Optional(collection, MongoQueryProvider.NativeOnly,
             q => q.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Sum(x => x.Address!.Location.Lat) })
                 .ToList().Select(x => x.Key + ":" + x.V).OrderBy(x => x)));
     }
