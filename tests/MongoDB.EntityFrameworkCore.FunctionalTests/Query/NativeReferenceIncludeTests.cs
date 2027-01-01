@@ -270,7 +270,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Query_filter_on_the_included_target_still_declines()
     {
-        using (var db = CreateContext(nameof(Query_filter_on_the_included_target_still_declines) + "_NativeOnly", buyerQueryFilter: true))
+        using (var db = CreateContext(nameof(Query_filter_on_the_included_target_still_declines) + "_Filtered", buyerQueryFilter: true))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
                 () => db.Orders.Include(o => o.Buyer).ToList());
