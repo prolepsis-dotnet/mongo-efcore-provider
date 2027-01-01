@@ -33,14 +33,14 @@ internal sealed partial class MongoQueryExpression : Expression
     private readonly List<ProjectionExpression> _projection = [];
 
     /// <summary>
-    /// The projected values of type <see cref="object"/> that have another type in another operand of a set operation, so that they can't be read as
-    /// the type that this query boxes. All of their types are read from what is stored.
+    /// The projected values of type <see cref="object"/> that have another type in another operand of a set operation, with the types of all operands.
+    /// They can't be read as the type that this query boxes, so they are read from what is stored.
     /// </summary>
-    internal HashSet<Expression> ObjectsReadAsStored { get; } = new(ReferenceEqualityComparer.Instance);
+    internal Dictionary<Expression, IReadOnlySet<Type>> ObjectsOfManyTypes { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
     /// The projected values of type <see cref="object"/> that an operand of a set operation stores as another type than the one that it boxes, so that
-    /// they can't get into <see cref="ObjectsReadAsStored"/>.
+    /// they can't get into <see cref="ObjectsOfManyTypes"/>.
     /// </summary>
     internal HashSet<Expression> ObjectsStoredAsOtherType { get; } = new(ReferenceEqualityComparer.Instance);
 
@@ -133,6 +133,13 @@ internal sealed partial class MongoQueryExpression : Expression
 
     internal void AddProjectionMapping(ProjectionMember projectionMember, Expression expression)
         => _projectionMapping.Add(projectionMember, expression);
+
+    /// <summary>The expression that <paramref name="binding"/>, which may be cast, stands for, or the expression itself if it is none.</summary>
+    internal Expression GetProjected(Expression binding)
+        => binding.RemoveConvert() is not ProjectionBindingExpression projected ? binding
+            : projected.ProjectionMember is { } member ? _projectionMapping.GetValueOrDefault(member, binding)
+            : projected.Index is { } index ? _projection[index].Expression
+            : binding;
 
     public Expression GetMappedProjection(ProjectionMember projectionMember)
         => _projectionMapping[projectionMember];

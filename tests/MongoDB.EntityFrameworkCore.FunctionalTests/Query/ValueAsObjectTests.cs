@@ -80,6 +80,10 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         public Level Named { get; set; } = Level.High;
         public Code Code { get; set; } = new() { Value = "code" };
         public byte[] Bytes { get; set; } = [1, 2];
+        public int One { get; set; } = 1;
+        public int Sixteen { get; set; } = 16;
+        public long LongSixteen { get; set; } = 16;
+        public decimal DecimalSixteen { get; set; } = 16;
         public ObjectId ObjectId { get; set; } = new("0102030405060708090a0b0c");
         public Decimal128 Decimal128 { get; set; } = new(3.5m);
     }
@@ -204,7 +208,12 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
 
         Check("Concat of values", () => orders.Select(Value(first)).Concat(orders.Select(Value(second))).ToList());
         Check("Concat of rows", () => orders.Select(Row(first)).Concat(orders.Select(Row(second))).ToList().Select(r => r.Value));
-        if (expected[0] != expected[1])
+        // The server would take two equal numbers of different types for one.
+        if (first != second && first is "Int" or "Long" or "Double" && second is "Int" or "Long" or "Double")
+        {
+            Assert.True(IsRefusal(Record.Exception(() => orders.Select(Row(first)).Union(orders.Select(Row(second))).ToList())!));
+        }
+        else if (expected[0] != expected[1])
         {
             Check("Union of rows", () => orders.Select(Row(first)).Union(orders.Select(Row(second))).ToList().Select(r => r.Value));
         }
@@ -447,7 +456,85 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Equal([17L, 17L, "text"], stored.Concat(stored).Concat(text).ToList().Select(r => r.Value));
         Assert.True(IsRefusal(Record.Exception(() => stored.Concat(cast).Concat(text).ToList())!));
         Assert.True(IsRefusal(Record.Exception(() => text.Concat(stored.Concat(cast)).ToList())!));
-        Assert.Equal([16], orders.Select(o => new { V = (object)o.Int }).Except(orders.Select(o => new { V = (object)o.Decimal })).ToList().Select(r => r.V));
+    }
+
+    // As objects, 16 and 16L aren't equal, nor are an enum and its number, but what is stored is. So what compares the rows is refused, also if no two are equal.
+    [Fact]
+    public void Values_of_two_types_that_are_stored_equal_are_not_compared()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+        var (ints, longs, texts) = (orders.Select(o => new Cell { Value = o.Sixteen }), orders.Select(o => new Cell { Value = o.LongSixteen }),
+            orders.Select(o => new Cell { Value = (object)o.Text }));
+        var (decimals, levels, ones) = (orders.Select(o => new Cell { Value = o.DecimalSixteen }), orders.Select(o => new Cell { Value = o.Level }),
+            orders.Select(o => new Cell { Value = o.One }));
+
+        AssertValues([16, 16L], ints.Concat(longs));
+        Assert.Equal(2, ints.Concat(longs).Count());
+        AssertValues([16, "text"], ints.Concat(texts).Distinct());
+        AssertValues([16, "text"], ints.Union(texts));
+        AssertValues([16], ints.Except(texts));
+        AssertValues([], ints.Intersect(texts));
+        AssertValues([16], ints.Union(ints));
+        AssertValues([16], ints.Intersect(ints));
+        AssertValues([], decimals.Except(decimals));
+
+        AssertRefused(ints.Union(longs));
+        AssertRefused(ints.Concat(longs).Distinct());
+        AssertRefused(ints.Concat(texts).Union(longs));
+        AssertRefused(texts.Union(ints.Concat(longs)));
+        AssertRefused(ints.Concat(longs).Union(texts));
+        AssertRefused(ints.Concat(longs).Except(texts));
+        AssertRefused(ints.Except(longs));
+        AssertRefused(ints.Intersect(decimals));
+        AssertRefused(decimals.Except(ints));
+        AssertRefused(levels.Except(ones));
+        AssertRefused(ones.Intersect(levels));
+        AssertRefused(orders.Select(o => new { X = new { V = (object)o.Sixteen } }).Union(orders.Select(o => new { X = new { V = (object)o.LongSixteen } })));
+        AssertRefused(orders.Select(o => (object)o.Sixteen).Union(orders.Select(o => (object)o.LongSixteen)));
+        AssertRefused(db.Orders.Select(o => new Cell { Value = o.Id == 1 ? (object)o.Sixteen : o.LongSixteen }).Distinct());
+
+        static void AssertValues(object[] expected, IQueryable<Cell> query)
+            => Assert.Equal(expected.ToHashSet(), query.ToList().Select(r => r.Value!).ToHashSet());
+
+        static void AssertRefused<T>(IQueryable<T> query)
+        {
+            var exception = Record.Exception(() => query.ToList());
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
+    }
+
+    [Fact]
+    public void A_conditional_value_of_two_types()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.OrderBy(o => o.Id);
+
+        Assert.Equal([16, "second"], orders.Select(o => o.Id == 1 ? (object)o.Int : "second"));
+        Assert.Equal(["text", 6], orders.Select(o => o.Id == 1 ? (object)o.Text : o.Int));
+        Assert.Equal([16L, 6], orders.Select(o => o.Id == 1 ? (object)o.LongSixteen : o.Int));
+        Assert.Equal([Level.High, null], orders.Select(o => o.Id == 1 ? (object?)o.Level : null));
+        Assert.Equal([11.5m, 0m], orders.Select(o => new { V = o.Id == 1 ? (object)o.Decimal : 0m }).ToList().Select(r => r.V));
+
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Level : o.Text));
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Text : o.Decimal));
+        AssertRefused(orders.Select(o => new { V = o.Id == 1 ? (object)o.Decimal : o.Text }));
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Guid : o.Text));
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Local : o.Text));
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)(long)o.Int : o.Text));
+        AssertRefused(orders.Select(o => (object?)o.MaybeDecimal ?? o.Text));
+        AssertRefused(orders.Select(o => (object?)o.MaybeLevel ?? o.Int));
+        AssertRefused(orders.Select(o => new { V = o.Id == 1 ? (object)o.Level : o.Text }).Concat(orders.Select(o => new { V = o.Id == 1 ? (object)o.Level : o.Text })));
+
+        // Instead:
+        Assert.Equal([Level.High, "second"], orders.Select(o => new { A = o.Id == 1 ? (Level?)o.Level : null, B = o.Id == 1 ? null : "second" })
+            .ToList().Select(r => (object?)r.A ?? r.B));
+
+        static void AssertRefused<T>(IQueryable<T> query)
+        {
+            var exception = Record.Exception(() => query.ToList());
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
     }
 
     // What to write instead of the set operations that are refused.
@@ -466,6 +553,12 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         AssertBoth(
             orders.Select(o => new { A = (long?)o.Int, B = (string?)null }), orders.Select(o => new { A = (long?)null, B = (string?)o.Text }),
             r => (object?)r.A ?? r.B, 16L, "text");
+        AssertBoth(
+            orders.Select(o => new { A = (int?)o.Sixteen, B = (long?)null }), orders.Select(o => new { A = (int?)null, B = (long?)o.LongSixteen }),
+            r => (object?)r.A ?? r.B, 16, 16L);
+        Assert.Equal([16L], orders.Select(o => (long)o.Sixteen).Union(orders.Select(o => o.LongSixteen)));
+        Assert.Equal([Level.High], orders.Select(o => new { A = (Level?)o.Level, B = (int?)null }).Except(orders.Select(o => new { A = (Level?)null, B = (int?)o.One }))
+            .ToList().Select(r => r.A));
 
         static void AssertBoth<T>(IQueryable<T> first, IQueryable<T> second, Func<T, object?> value, object value1, object value2)
         {

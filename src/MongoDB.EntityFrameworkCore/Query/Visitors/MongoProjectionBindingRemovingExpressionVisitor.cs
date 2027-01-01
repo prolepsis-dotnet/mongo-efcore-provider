@@ -1626,35 +1626,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             Expression.Default(type),
             CreateStrictAliasRead(alias, type));
 
-    // The type of the value that `expression` boxes, if it is the same for every row.
-    internal static Type? FindBoxedType(Expression expression)
-    {
-        switch (expression)
-        {
-            case { Type.IsValueType: true }:
-                return expression.Type.UnwrapNullableType();
-            // Not boxed, but `object` can't be read from binary data at all.
-            case { } when expression.Type == typeof(byte[]):
-                return expression.Type;
-            // Not a cast of the user's own, `(string)x.Code`.
-            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert:
-                return FindBoxedType(convert.Operand);
-            case ConditionalExpression conditional:
-                return FindCommonType(conditional.IfTrue, conditional.IfFalse);
-            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
-                return FindCommonType(coalesce.Left, coalesce.Right);
-            default:
-                return null;
-        }
-
-        static Type? FindCommonType(Expression first, Expression second)
-            => IsNull(first) ? FindBoxedType(second)
-                : IsNull(second) || FindBoxedType(first) == FindBoxedType(second) ? FindBoxedType(first)
-                : null;
-
-        static bool IsNull(Expression value)
-            => value.RemoveConvert() is ConstantExpression { Value: null };
-    }
+    // The type of the value that `expression` boxes, if it is the same for every row. A byte[] isn't boxed, but `object` can't be read from binary data at all.
+    private static Type? FindBoxedType(Expression expression)
+        => StoredSerialization.TypesOfObject(expression) is { Count: 1 } types && types.Single() is var type && (type.IsValueType || type == typeof(byte[]))
+            ? type
+            : null;
 
     /// <summary>
     /// Reads a projection output by alias through the generic serializer for <paramref name="type"/>. An alias holding the
@@ -1666,10 +1642,16 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)o.Price`: read as what it is, and boxed. `object` has no serializer that knows the type, only what is stored (a Decimal128).
         if (type == typeof(object)
             && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
-            && !_queryExpression.ObjectsReadAsStored.Contains(boxed.Expression)
-            && FindBoxedType(boxed.Expression) is { } boxedType)
+            && !_queryExpression.ObjectsOfManyTypes.ContainsKey(boxed.Expression))
         {
-            return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);
+            if (FindBoxedType(boxed.Expression) is { } boxedType)
+                return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);
+
+            // `o.Id == 1 ? (object)o.Level : o.Name`: only what is stored tells which one a row has.
+            if (StoredSerialization.TypesOfObject(boxed.Expression).Count > 1
+                && !MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(boxed.Expression, _queryExpression.Select, alias))
+                throw new NativeTranslationNotSupportedException(
+                    $"'{alias}' is an object that can have different types, at least one of which can't be told from what is stored.");
         }
 
         var valueType = type.UnwrapNullableType();

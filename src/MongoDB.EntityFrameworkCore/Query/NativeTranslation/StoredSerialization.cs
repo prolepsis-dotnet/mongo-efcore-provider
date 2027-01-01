@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
@@ -92,6 +93,43 @@ internal static class StoredSerialization
     /// </summary>
     private static ValueConverter? EffectiveConverter(IProperty property)
         => property.FindTypeMapping()?.Converter ?? property.GetValueConverter();
+
+    /// <summary>The types that <paramref name="value"/>, which a query selects as an <see cref="object"/>, can have, without that of a null.</summary>
+    internal static IReadOnlySet<Type> TypesOfObject(Expression value)
+        => ValuesOfObject(value).Select(v => v.Type.UnwrapNullableType()).ToHashSet();
+
+    /// <summary>The values that <paramref name="value"/> can have, through the branches of <c>?:</c> and <c>??</c> and without the cast to <see cref="object"/>.</summary>
+    internal static IEnumerable<Expression> ValuesOfObject(Expression value)
+        => value switch
+        {
+            ConstantExpression { Value: null } => [],
+            { Type.IsValueType: true } => [value],
+            // Not a cast of the user's own, `(string)x.Code`.
+            UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null } convert => ValuesOfObject(convert.Operand),
+            ConditionalExpression conditional => ValuesOfObject(conditional.IfTrue).Concat(ValuesOfObject(conditional.IfFalse)),
+            BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce => ValuesOfObject(coalesce.Left).Concat(ValuesOfObject(coalesce.Right)),
+            _ => [value]
+        };
+
+    /// <summary>
+    /// Whether the server can take values of two of <paramref name="types"/> for equal, which as objects never are: <c>16</c>, <c>16L</c> and <c>16m</c>,
+    /// or an enum and its number.
+    /// </summary>
+    internal static bool CanBeStoredEqual(IReadOnlySet<Type> types)
+    {
+        var list = types.ToList();
+        return list.Where((first, i) => list.Skip(i + 1).Any(second => Form(first) is var form1 && Form(second) is var form2
+                                                                      && form1 != BsonType.Undefined && form2 != BsonType.Undefined
+                                                                      && (form1 == form2 || form1 == BsonType.Null || form2 == BsonType.Null))).Any();
+
+        // Undefined for a type that has a form of its own, and Null for one whose form isn't known here.
+        static BsonType Form(Type type)
+            => type.IsEnum || type == typeof(Decimal128) || type == typeof(decimal) || type.IsPrimitive && type != typeof(bool) && type != typeof(char) ? BsonType.Double
+                : type == typeof(string) ? BsonType.String
+                : type == typeof(DateTime) ? BsonType.DateTime
+                : type == typeof(bool) || type == typeof(Guid) || type == typeof(ObjectId) || type == typeof(byte[]) ? BsonType.Undefined
+                : BsonType.Null;
+    }
 
     /// <summary>
     /// Whether the server gives <paramref name="value"/>, which a query selects as an <see cref="object"/>, as the type that it has in C#, so that it can be
