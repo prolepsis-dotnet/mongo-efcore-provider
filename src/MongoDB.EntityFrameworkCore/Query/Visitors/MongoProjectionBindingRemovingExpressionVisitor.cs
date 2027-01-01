@@ -1166,6 +1166,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 : throw CreateUnknownTypeRefusal(memberName);
         }
 
+        // `(object)(int)g.Key`: read as it is without the cast to object, and boxed. A null stays one, unless it is the value of a nullable.
+        if (original is not null && FindBoxedType(original) is { } boxedType)
+        {
+            var isValueOfNullable = _elementDocument is null && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName]);
+            return ReadDocumentConstructionMemberTyped(
+                    construction, path, memberName, value, isValueOfNullable ? boxedType : boxedType.MakeNullable())
+                .ConvertIfRequired(memberType);
+        }
+
         // A plain field uses its own IProperty/serializer (only at depth 1, so `path[0]` is the alias); a nested construction
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
@@ -1177,11 +1186,11 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
             MongoFieldExpression field when _elementDocument is not null
                 => BsonBinding.CreateGetPropertyValueAtPath(
-                    _elementDocument, [..path, memberName], field.Property, PropertyReadType(field.Property, memberType),
+                    _elementDocument, [..path, memberName], field.Property, CastReadType(field.Property, memberType),
                     nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
                         _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
             MongoFieldExpression field => ReadDocumentConstructionMember(
-                construction, path[0], memberName, field, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                construction, path[0], memberName, field, CastReadType(field.Property, readsValueOfNullable ? memberType.MakeNullable() : memberType)),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
             MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
@@ -1198,7 +1207,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
             _ => ReadDocumentConstructionMemberGeneric(
                 construction, path, memberName,
-                value.Type == typeof(object) && original is not null && FindBoxedType(original) is { } boxedType ? boxedType.MakeNullable()
+                // A key that is cast to object where it is made has no other type than the one that is asked for.
+                value.Type == typeof(object) ? readsValueOfNullable ? memberType.MakeNullable() : memberType
                 : readsValueOfNullable || Nullable.GetUnderlyingType(memberType) is not null && value.Type.IsValueType ? value.Type.MakeNullable() : value.Type)
         };
 
@@ -1535,6 +1545,18 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return false;
         }
 
+        // `(object)(int)g.Key`: the property's value has to be cast to the type that is boxed.
+        if (type == typeof(object)
+            && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
+            && FindBoxedType(boxed.Expression) is { } boxedType)
+        {
+            if (!TryCreateGroupValueRead(alias, boxedType.MakeNullable(), out read))
+                return false;
+
+            read = read.ConvertIfRequired(type);
+            return true;
+        }
+
         foreach (var projection in _queryExpression.Select.Projection)
         {
             if (projection.Alias == alias && projection.Expression is MongoArrayExpression list)
@@ -1590,6 +1612,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             : type.IsNullableType() ? propertyType.MakeNullable()
             : propertyType;
     }
+
+    // The same for a field that may be cast. A cast gets a null for a missing value, which has to throw as in C#, and not become a 0.
+    private static Type CastReadType(IProperty property, Type type)
+        => PropertyReadType(property, type) is var readType && readType == type ? type : readType.MakeNullable();
 
     // The document whose members a construction reads: the row's, or that of an element of a list.
     private ParameterExpression? _elementDocument;

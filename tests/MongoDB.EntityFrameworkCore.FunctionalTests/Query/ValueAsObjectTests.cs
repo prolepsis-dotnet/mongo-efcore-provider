@@ -622,6 +622,8 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             .Concat(orders.GroupBy(o => (object)o.Text).Select(g => new { g.Key })).ToList().Select(r => r.Key));
         AssertRefused(decimals.Concat(orders.GroupBy(o => (object)o.Level).Select(g => new { g.Key })));
         AssertRefused(orders.GroupBy(o => (object)o.Sixteen).Select(g => new { g.Key }).Union(orders.GroupBy(o => (object)o.LongSixteen).Select(g => new { g.Key })));
+        Assert.Equal([16L], orders.GroupBy(o => o.Int).Select(g => new { X = new { V = (object)(long)g.Key } }).ToList().Select(r => r.X.V));
+        Assert.Equal([1], orders.GroupBy(o => o.Level).Select(g => new { X = new { V = (object)(int)g.Key } }).ToList().Select(r => r.X.V));
         Assert.Equal(["text", 16], db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Int : o.Text).Select(g => g.Key).ToList().OrderBy(v => v is int));
         AssertRefused(db.Orders.GroupBy(o => (object)o.Cents).Select(g => g.Key));
         AssertRefused(db.Orders.GroupBy(o => (object)o.Named).Select(g => g.Key));
@@ -633,6 +635,18 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             var exception = Record.Exception(() => query.ToList());
             Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
         }
+    }
+
+    [Fact]
+    public void A_cast_member_of_a_joined_document_in_a_nested_object()
+    {
+        using var db = fixture.CreateContext();
+
+        var row = db.Orders.Where(o => o.Id == 1)
+            .Select(o => new { P = new { A = (long)o.Customer!.Int, B = (object)(long)o.Customer.Int, C = (object)(int)o.Customer.Level, D = (object)o.Customer.Level } })
+            .Single();
+
+        Assert.Equal([16L, 16L, 1, Level.High], new[] { row.P.A, row.P.B, row.P.C, row.P.D });
     }
 
     // What to write instead of the set operations that are refused.
