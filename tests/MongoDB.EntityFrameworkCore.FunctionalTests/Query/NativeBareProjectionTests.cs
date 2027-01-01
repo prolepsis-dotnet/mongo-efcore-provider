@@ -22,20 +22,17 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Bare-leaf selectors (<c>Select(b =&gt; b.Title)</c>, <c>b.Posts</c>, <c>b.Id</c>) emit a native <c>$project</c>.
-/// Routing is proven by <see cref="MongoQueryProvider.NativeOnly"/>, never by MQL shape.
 /// </summary>
 /// <remarks>
-/// Each leaf kind has a parameterized-<c>Where</c> leg: a captured local in <c>StartsWith</c> makes the native
-/// factory decline late under <see cref="MongoQueryProvider.Native"/>, handing the native shaper a driver-rendered
-/// pipeline (whose bare alias is <c>_v</c>). Legs assert values, because that failure is silent (null scalars,
-/// empty arrays) for everything except non-nullable value types.
+/// Each leaf kind has a parameterized-<c>Where</c> leg, with a captured local in <c>StartsWith</c>. Legs assert
+/// values, because a shaper that reads the wrong alias fails silently (null scalars, empty arrays) for everything
+/// except non-nullable value types.
 /// </remarks>
 public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -94,7 +91,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_scalar_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["p1_two", "p2_empty", "p3_missing", "p4_null", "p5_one"],
@@ -118,14 +115,11 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_scalar_projection_behind_a_parameterized_predicate_returns_correct_values));
 
-        // Captured `prefix` makes the native renderer refuse the regex term, so TryBuildNativeFactory declines
-        // late and the shaper gets a driver-rendered pipeline. Correct only because the late-fallback strip
-        // removes the pushed-down Select, leaving whole documents.
         var prefix = "p";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
 
-        // Nullable leaves run first: without the strip they silently return all nulls, while Title throws;
+        // Nullable leaves run first: read under a wrong alias they silently return all nulls, while Title throws;
         // running Title first would hide the silent half.
         var notes = db.Entities.AsNoTracking()
             .Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -153,7 +147,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             .Find(FilterDefinition<BsonDocument>.Empty).ToList()
             .Select(d => d["_id"].AsObjectId).OrderBy(id => id).ToList();
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(expected, db.Entities.AsNoTracking().Select(b => b.Id).ToList().OrderBy(id => id));
     }
 
@@ -164,7 +158,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
 
         // Not a routing proof. Pins the alias: the PK element is `_id`, so RenderProject must not also add
         // `_id : 0` (an invalid inclusion/exclusion mix).
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.Native, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => b.Id).ToList();
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -184,7 +178,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             .Find(FilterDefinition<BsonDocument>.Empty).ToList()
             .Select(d => d["_id"].AsObjectId).OrderBy(id => id).ToList();
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         var actual = db.Entities.AsNoTracking()
             .Where(b => b.Title.StartsWith(prefix)).Select(b => b.Id).ToList().OrderBy(id => id).ToList();
 
@@ -196,25 +190,22 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_primitive_collection_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ExpectedTags,
             db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags).ToList().Select(Print));
     }
 
     [Fact]
-    public void Bare_primitive_collection_projection_matches_driver_linq()
+    public void Bare_primitive_collection_projection_is_correct()
     {
-        var collection = SeedRagged(nameof(Bare_primitive_collection_projection_matches_driver_linq));
+        var collection = SeedRagged(nameof(Bare_primitive_collection_projection_is_correct));
 
-        static List<string> Run(SingleEntityDbContext<Blog> db)
-            => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags).ToList().Select(Print).ToList();
+        using var native = CreateContext(collection);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq);
-
-        Assert.Equal(ExpectedTags, Run(driver));
-        Assert.Equal(Run(driver), Run(native));
+        Assert.Equal(
+            ExpectedTags,
+            native.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags).ToList().Select(Print));
     }
 
     [Fact]
@@ -224,7 +215,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             SeedRagged(nameof(Bare_primitive_collection_projection_behind_a_parameterized_predicate_returns_correct_values));
         var prefix = "p";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ExpectedTags,
             db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -236,29 +227,22 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_owned_collection_projection_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ExpectedPosts,
             db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts).ToList().Select(PrintPosts));
     }
 
     [Fact]
-    public void Bare_owned_collection_projection_matches_driver_linq()
+    public void Bare_owned_collection_projection_is_correct()
     {
-        var collection = SeedRagged(nameof(Bare_owned_collection_projection_matches_driver_linq));
+        var collection = SeedRagged(nameof(Bare_owned_collection_projection_is_correct));
 
-        // The silent case: under DriverLinq, EF won't push down an entity/collection leaf, so the shaper reads
-        // whole documents and is correct only because the alias equals the element name. Any other alias yields
-        // empty collections.
-        static List<string> Run(SingleEntityDbContext<Blog> db)
-            => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts).ToList()
-                .Select(PrintPosts).ToList();
+        using var native = CreateContext(collection);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq);
-
-        Assert.Equal(ExpectedPosts, Run(driver));
-        Assert.Equal(Run(driver), Run(native));
+        Assert.Equal(
+            ExpectedPosts,
+            native.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts).ToList().Select(PrintPosts));
     }
 
     [Fact]
@@ -268,7 +252,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
 
         // Not a routing proof; pins the emitted alias plus the owner key an array leaf must carry so
         // shadow-keyed elements can materialize.
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.Native, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => b.Posts).ToList();
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -284,7 +268,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             SeedRagged(nameof(Bare_owned_collection_projection_behind_a_parameterized_predicate_returns_correct_values));
         var prefix = "p";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ExpectedPosts,
             db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -296,7 +280,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_projection_composed_with_filter_sort_and_paging_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ["p2_empty", "p3_missing"],
             db.Entities.AsNoTracking().Where(b => b.Rank >= 2).OrderBy(b => b.Title).Skip(0).Take(2)
@@ -310,21 +294,18 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             SeedRagged(nameof(Bare_projection_composed_with_a_parameterized_filter_and_paging_returns_correct_values));
         var prefix = "p";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ["p2_empty", "p3_missing"],
             db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title).Skip(1).Take(2)
                 .Select(b => b.Title).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_projection_after_a_union_or_concat_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projection_after_a_union_or_concat_goes_native()
     {
-        var collection = SeedSetOps(nameof(Bare_projection_after_a_union_or_concat_goes_native) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = SeedSetOps(nameof(Bare_projection_after_a_union_or_concat_goes_native));
+        using var db = CreateContext(collection);
 
         // Two distinct documents share "p2": whole-entity dedup before the trailing $project keeps both, while
         // dedup over the projected value would collapse them.
@@ -341,13 +322,11 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Select(b => b.Title)));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_projection_after_an_intersect_or_except_goes_native(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projection_after_an_intersect_or_except_goes_native()
     {
-        var collection = SeedSetOps(nameof(Bare_projection_after_an_intersect_or_except_goes_native) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = SeedSetOps(nameof(Bare_projection_after_an_intersect_or_except_goes_native));
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["r_mid"],
@@ -368,20 +347,18 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedHop(nameof(Bare_owned_hop_scalar_projection_goes_native_under_the_synthetic_alias));
 
         // A dotted document path ("Home.City") can't be its own $project alias (read back as a literal key, rendered
-        // nested), so it takes the driver's bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f):
-        // native and an un-stripped fallback both write `_v`. Formerly a deliberate decline (EF-362).
+        // nested), so it takes the reserved bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f).
         Assert.Equal(
             ["Bristol", "Cardiff"],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateHopContext(collection, mode);
+                using var db = CreateHopContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.City).ToList();
             }));
 
-        // Late fallback: a parameterized StartsWith makes the native factory decline under Native, so the `_v`
-        // push-down runs on driver-LINQ through the same shaper.
+        // The same behind a parameterized StartsWith.
         var prefix = "B";
-        using var native = CreateHopContext(collection, MongoQueryProvider.Native);
+        using var native = CreateHopContext(collection);
         Assert.Equal(
             ["Bristol"],
             native.Entities.AsNoTracking().Where(b => b.Home.City.StartsWith(prefix)).Select(b => b.Home.City).ToList());
@@ -393,7 +370,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedFlat(nameof(Bare_entity_projection_is_unchanged_and_still_native));
 
         // `Select(x => x)` is returned unchanged at the top of TranslateSelect and never reaches the binder.
-        using var db = CreateFlatContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateFlatContext(collection);
 
         Assert.Equal(
             ["a", "b", "c"],
@@ -405,15 +382,12 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Select(b => b.Title));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_projected_union_and_concat_operands_go_native_and_return_correct_values(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projected_union_and_concat_operands_go_native_and_return_correct_values()
     {
         var collection = SeedSetOps(
-            nameof(Bare_projected_union_and_concat_operands_go_native_and_return_correct_values) + mode);
-        using var db = CreateContext(collection, mode);
+            nameof(Bare_projected_union_and_concat_operands_go_native_and_return_correct_values));
+        using var db = CreateContext(collection);
 
         // IsPlainProjectedSelect admits a bare operand like a wrapped one. For a scalar leaf the projected
         // document is exactly the compared value, so whole-document dedup equals value dedup; array leaves are
@@ -429,16 +403,14 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Concat(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Title))));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_projected_intersect_and_except_operands_go_native_and_return_correct_values(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projected_intersect_and_except_operands_go_native_and_return_correct_values()
     {
         var collection = SeedSetOps(
-            nameof(Bare_projected_intersect_and_except_operands_go_native_and_return_correct_values) + mode);
-        using var db = CreateContext(collection, mode);
+            nameof(Bare_projected_intersect_and_except_operands_go_native_and_return_correct_values));
+        using var db = CreateContext(collection);
 
-        // No driver-LINQ baseline. op1 = {p2, q0, r_mid}, op2 = {p2, r_mid, s_hi}; Intersect = {p2, r_mid}, Except = {q0}.
+        // op1 = {p2, q0, r_mid}, op2 = {p2, r_mid, s_hi}; Intersect = {p2, r_mid}, Except = {q0}.
         Assert.Equal(
             ["p2", "r_mid"],
             Sorted(db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Title)
@@ -450,22 +422,20 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Except(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Title))));
     }
 
-    // Test 15's safety rests on HasArrayProjectionLeaf declining a bare owned-array operand; the
-    // NativeArrayProjectionTests guards only cover the wrapped spelling, so this pins the bare one.
     [Fact]
-    public void Bare_owned_array_projection_operand_still_declines_under_native_only()
+    public void Bare_owned_array_projection_operands()
     {
-        var collection = SeedSetOps(nameof(Bare_owned_array_projection_operand_still_declines_under_native_only));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var collection = SeedSetOps(nameof(Bare_owned_array_projection_operands));
+        using var db = CreateContext(collection);
 
-        // Union has a driver-LINQ baseline, so a declined shape falls back gracefully under Native and only
-        // throws NativeTranslationNotSupportedException under NativeOnly.
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
-                .Union(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList());
+        // Every list is empty, and so equal to the others.
+        Assert.Empty(Assert.Single(
+            db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
+                .Union(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList()));
+        Assert.Equal(6, db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
+            .Concat(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList().Count);
 
-        // Intersect/Except have no driver-LINQ baseline, so a decline fails in every mode via
-        // TryTranslateSetOperation's null return (InvalidOperationException).
+        // A declined Intersect/Except fails via TryTranslateSetOperation's null return (InvalidOperationException).
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.AsNoTracking().Where(b => b.Rank <= 3).Select(b => b.Posts)
                 .Intersect(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList());
@@ -475,14 +445,11 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Except(db.Entities.AsNoTracking().Where(b => b.Rank >= 3).Select(b => b.Posts)).ToList());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_projection_then_Distinct_goes_native_and_returns_correct_values(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projection_then_Distinct_goes_native_and_returns_correct_values()
     {
-        var collection = SeedSetOps(nameof(Bare_projection_then_Distinct_goes_native_and_returns_correct_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = SeedSetOps(nameof(Bare_projection_then_Distinct_goes_native_and_returns_correct_values));
+        using var db = CreateContext(collection);
 
         // Distinct flips Route to GroupBy, so ApplyProjection also honors the alias override when
         // Select.IsDistinct is set (only TryBindDistinctFromProjection sets it, and the flatten re-adds the same
@@ -496,7 +463,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_projection_as_set_operation_operand_goes_native()
     {
         var collection = SeedSetOps(nameof(Bare_projection_as_set_operation_operand_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var titles = db.Entities.AsNoTracking().Select(b => b.Title)
             .Union(db.Entities.AsNoTracking().Select(b => b.Title))
@@ -508,7 +475,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_projection_then_Distinct_goes_native()
     {
         var collection = SeedSetOps(nameof(Bare_projection_then_Distinct_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var titles = db.Entities.AsNoTracking().Select(b => b.Title).Distinct().ToList();
         Assert.NotEmpty(titles);
@@ -520,7 +487,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedRagged(nameof(Bare_projection_then_cardinality_operator_goes_native));
 
         // Neither bare-arm narrowing is on the cardinality path, so this needs its own pin.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(5, db.Entities.AsNoTracking().Select(b => b.Title).Count());
         Assert.Equal("p1_two", db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Title).First());
@@ -533,7 +500,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             SeedRagged(nameof(Bare_projection_then_cardinality_operator_behind_a_parameterized_predicate_is_correct));
         var prefix = "p";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
 
         Assert.Equal(5, db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).Select(b => b.Title).Count());
         Assert.Equal(
@@ -542,13 +509,11 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 .Select(b => b.Title).First());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void A_second_projection_after_a_bare_one_returns_correct_values(MongoQueryProvider mode)
+    [Fact]
+    public void A_second_projection_after_a_bare_one_returns_correct_values()
     {
-        var collection = SeedRagged(nameof(A_second_projection_after_a_bare_one_returns_correct_values) + mode);
-        using var db = CreateContext(collection, mode);
+        var collection = SeedRagged(nameof(A_second_projection_after_a_bare_one_returns_correct_values));
+        using var db = CreateContext(collection);
 
         // The bare arm declines when Projection is already populated, which keeps the alias override write-once
         // (AddProjectionAliasOverride uses Dictionary.Add). EF may fuse the two Selects before the provider sees
@@ -697,40 +662,37 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
                 ? "<empty>"
                 : string.Join("|", posts.Select(p => p.Heading ?? "<nullheading>"));
 
-    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<HopBlog> CreateHopContext(
-        TestCollection<HopBlog> collection, MongoQueryProvider mode)
+        TestCollection<HopBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: HopModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<FlatBlog> CreateFlatContext(
-        TestCollection<FlatBlog> collection, MongoQueryProvider mode)
+        TestCollection<FlatBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: FlatModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<Blog> CreateContextWithLogging(
-        TestCollection<Blog> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        TestCollection<Blog> collection, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -743,7 +705,6 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

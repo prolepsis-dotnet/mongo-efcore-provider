@@ -20,6 +20,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Serializers;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -59,15 +60,21 @@ internal sealed class LookupExpression
         var targetEntityType = navigation.TargetEntityType;
         From = targetEntityType.GetCollectionName();
 
-        if (navigation.IsOnDependent)
+        var (localKey, foreignKeyProperties) = navigation.IsOnDependent
+            ? (foreignKey.Properties, foreignKey.PrincipalKey.Properties)
+            : (foreignKey.PrincipalKey.Properties, foreignKey.Properties);
+        LocalField = GetFieldPath(localKey[0]);
+        ForeignField = GetFieldPath(foreignKeyProperties[0]);
+        ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(localKey[0]);
+        if (localKey.Count > 1)
         {
-            LocalField = GetFieldPath(foreignKey.Properties[0]);
-            ForeignField = GetFieldPath(foreignKey.PrincipalKey.Properties[0]);
-        }
-        else
-        {
-            LocalField = GetFieldPath(foreignKey.PrincipalKey.Properties[0]);
-            ForeignField = GetFieldPath(foreignKey.Properties[0]);
+            // Nothing references a null: the principal's parts always have a value, and $eq answers false for a value and null or nothing.
+            CompositeKey = localKey
+                .Zip(foreignKeyProperties, (local, foreign) => new LookupKeyPair(GetFieldPath(local), GetFieldPath(foreign), MayBeNull: false)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(local)
+                })
+                .ToList();
         }
 
         As = GetLookupAlias(navigation);
@@ -87,6 +94,7 @@ internal sealed class LookupExpression
             PipelineStages.Add(new BsonDocument("$match",
                 new BsonDocument(discriminatorProperty.GetElementName(), new BsonDocument("$in", discriminatorValues))));
             PipelineKind = LookupPipelineKind.DiscriminatorNarrowed;
+            IsNarrowedToDerivedType = true;
         }
     }
 
@@ -125,9 +133,37 @@ internal sealed class LookupExpression
     /// write and read sites can't drift on the <c>_lookup_</c> format.
     /// </summary>
     /// <param name="navigation">The navigation the lookup supports.</param>
-    /// <returns>The <c>_lookup_&lt;NavigationName&gt;</c> field name.</returns>
+    /// <returns>
+    /// The <c>_lookup_&lt;NavigationName&gt;</c> field name, or <c>_lookup_&lt;DeclaringType&gt;_&lt;NavigationName&gt;</c> if a sibling type
+    /// declares a navigation with the same name: one query can include both, and each needs its own field.
+    /// </returns>
     public static string GetLookupAlias(IReadOnlyNavigationBase navigation)
-        => $"{LookupAliasPrefix}{navigation.Name}";
+    {
+        var declaringType = navigation.DeclaringEntityType;
+        if (declaringType.BaseType is null)
+        {
+            return $"{LookupAliasPrefix}{navigation.Name}";
+        }
+
+        var typeName = declaringType.ShortName();
+        var hasSibling = false;
+        foreach (var sibling in declaringType.GetRootType().GetDerivedTypes())
+        {
+            if (sibling != declaringType
+                && (sibling.FindDeclaredNavigation(navigation.Name) ?? (IReadOnlyNavigationBase?)sibling.FindDeclaredSkipNavigation(navigation.Name)) is not null)
+            {
+                hasSibling = true;
+
+                // Two classes can have one short name, in different namespaces or nested in different classes.
+                if (sibling.ShortName() == declaringType.ShortName())
+                {
+                    typeName = declaringType.Name.Replace('.', '_').Replace('$', '_');
+                }
+            }
+        }
+
+        return hasSibling ? $"{LookupAliasPrefix}{typeName}_{navigation.Name}" : $"{LookupAliasPrefix}{navigation.Name}";
+    }
 
     /// <summary>The prefix of the synthetic <c>$lookup</c> alias field (see <see cref="GetLookupAlias"/>).</summary>
     public const string LookupAliasPrefix = "_lookup_";
@@ -146,9 +182,8 @@ internal sealed class LookupExpression
 
     /// <summary>The field on the local document to match (the first pair's, for a <see cref="CompositeKey"/>).</summary>
     /// <remarks>
-    /// Re-prefixing (a transitive hop, the driver-LeftJoin <c>_outer</c>/<c>_inner</c> shape) throws for a
-    /// <see cref="CompositeKey"/> lookup: only the first pair would move, silently joining the rest on the wrong
-    /// fields. Today's re-prefix sites only touch navigation-built lookups, so the throw guards future callers.
+    /// Setting it throws for a <see cref="CompositeKey"/> lookup, whose other pairs would stay behind. <see cref="PrefixLocalField"/> moves
+    /// them all.
     /// </remarks>
     public string LocalField
     {
@@ -167,14 +202,95 @@ internal sealed class LookupExpression
 
     private string _localField = null!;
 
+    /// <summary>
+    /// What keeps this lookup from matching anything when the document its local key is read from is missing, or <see langword="null"/> if
+    /// that can't happen or would match nothing anyway.
+    /// </summary>
+    public LookupKeyGuard? KeyGuard { get; set; }
+
+    /// <summary>Moves the local field, or each of a <see cref="CompositeKey"/>, to the path <paramref name="prefix"/> and a dot before it.</summary>
+    public void PrefixLocalField(string prefix)
+    {
+        CompositeKey = CompositeKey?.Select(key => key with { LocalField = $"{prefix}.{key.LocalField}" }).ToList();
+        _localField = $"{prefix}.{_localField}";
+    }
+
+    /// <summary>
+    /// Moves <see cref="LocalField"/> into the document an earlier join puts at <paramref name="documentPath"/>. Every lookup of a navigation
+    /// that is read from a joined document has to go through here, or a row without that document gets unrelated entities (#243).
+    /// </summary>
+    /// <param name="documentPath">The path of the joined document.</param>
+    /// <param name="mayBeMissing">Whether a row can lack that document, because the earlier join is left-outer.</param>
+    /// <param name="embeddedPath">The path, in that document, of the owned type that declares the navigation, if one does.</param>
+    public void ReadLocalFieldThrough(string documentPath, bool mayBeMissing, string? embeddedPath = null)
+    {
+        PrefixLocalField(embeddedPath is null ? documentPath : $"{documentPath}.{embeddedPath}");
+
+        // From the dependent side the foreign field is a principal key, which every document has, so a missing local key matches nothing.
+        if (mayBeMissing && Navigation is { IsOnDependent: false } navigation)
+        {
+            KeyGuard = LookupKeyGuard.Create(
+                documentPath,
+                navigation.ForeignKey.Properties
+                    .Select(property => (LocalMayBeNull: false, GetFieldPath(property), ForeignMayBeNull: property.IsNullable))
+                    .ToList());
+        }
+    }
+
     /// <summary>The field on the foreign document to match.</summary>
     public string ForeignField { get; }
 
     /// <summary>
-    /// Every key pair of a navigation-less join on an anonymous key of two or more properties, or
-    /// <see langword="null"/> for a single-field lookup.
+    /// Every key pair of a navigation whose foreign key has two or more properties, or of a navigation-less join on an anonymous key of as
+    /// many. <see langword="null"/> for a single-field lookup.
     /// </summary>
-    public IReadOnlyList<LookupKeyPair>? CompositeKey { get; }
+    public IReadOnlyList<LookupKeyPair>? CompositeKey { get; private set; }
+
+    /// <summary>
+    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="InstantKeys"/>).
+    /// </summary>
+    public bool ComparesInstants { get; init; }
+
+    // An Include compares the stored documents, with the offsets: EF Core does too when it connects the entities. The other lookups of a navigation are
+    // those of a join or a SelectMany, and those that only count or reduce.
+    internal bool ConnectsEntities
+        => Navigation is not null
+           && (IsIncluded || !(ForceUnwind || IsCountConsumerLookup || PipelineKind is LookupPipelineKind.CorrelatedReducer));
+
+    private bool HasInstantKey => ComparesInstants && !ConnectsEntities;
+
+    // The variables of a key with an instant, and the conditions that match it. The exact instant can't use an index. The range of the documents with
+    // its millisecond can, so it goes first; a value in another form is a range of one.
+    private static void AddInstantKey(
+        BsonDocument let, BsonArray conditions, string variable, string localField, string foreignField)
+    {
+        var local = "$" + localField;
+        let.Add(variable, MongoAggregationExpressionRenderer.RenderInstantKeyAt(local));
+        // From a missing value to null, if the key is either: that has every document without one, where an $ifNull around the field would lose the index.
+        let.Add(variable + "From", Bound(new BsonDocument("DateTime", local + ".DateTime"), otherwise: "$$REMOVE"));
+        let.Add(variable + "To", Bound(
+            new BsonDocument { { "DateTime", local + ".DateTime" }, { "Ticks", new BsonDocument("$literal", BsonMaxKey.Value) } },
+            otherwise: BsonNull.Value));
+
+        var foreign = "$" + foreignField;
+        conditions.Add(new BsonDocument("$gte", new BsonArray { foreign, $"$${variable}From" }));
+        conditions.Add(new BsonDocument("$lte", new BsonArray { foreign, $"$${variable}To" }));
+        conditions.Add(new BsonDocument("$eq", new BsonArray
+        {
+            MongoAggregationExpressionRenderer.RenderInstantKeyAt(foreign), $"$${variable}"
+        }));
+
+        BsonValue Bound(BsonDocument document, BsonValue otherwise)
+            => MongoAggregationExpressionRenderer.WhenDocument(local, document, new BsonDocument("$ifNull", new BsonArray { local, otherwise }));
+    }
+
+    private (BsonDocument Let, BsonDocument Match) InstantKeyLetAndMatch()
+    {
+        var let = new BsonDocument();
+        var conditions = new BsonArray();
+        AddInstantKey(let, conditions, "instant", LocalField, ForeignField);
+        return (let, new BsonDocument("$and", conditions));
+    }
 
     /// <summary>The output array field name in the resulting document.</summary>
     public string As { get; set; }
@@ -206,9 +322,7 @@ internal sealed class LookupExpression
     {
         var elementName = property.GetElementName();
 
-        if (property.IsPrimaryKey()
-            && property.DeclaringType is IEntityType entityType
-            && entityType.FindPrimaryKey()?.Properties.Count > 1)
+        if (property.IsCompositeKeyPart())
         {
             return $"_id.{elementName}";
         }
@@ -218,10 +332,22 @@ internal sealed class LookupExpression
 
     /// <summary>
     /// Pipeline stages to apply inside the $lookup for filtered Includes
-    /// (e.g., OrderBy, Skip, Take on the included collection).
+    /// (e.g., Where, OrderBy, Skip, Take on the included collection).
     /// When non-empty, the pipeline form of $lookup is used instead of localField/foreignField.
     /// </summary>
-    public List<BsonDocument> PipelineStages { get; } = [];
+    public List<LookupPipelineStage> PipelineStages { get; } = [];
+
+    /// <summary>
+    /// Whether a stage of the sub-pipeline, at any depth, filters an included collection (<see cref="LookupPipelineStage.IsNativeOnly"/>).
+    /// Only the native renderer applies it, so any other consumer must refuse the query rather than return the rows it excludes.
+    /// </summary>
+    public bool HasNativeOnlyStages => PipelineStages.Exists(s => s.IsNativeOnly);
+
+    /// <summary>
+    /// Whether the sub-pipeline returns every element of the navigation, in the same order as with no stages: it only adds nested <c>$lookup</c>
+    /// arrays to them, after any narrowing to a derived type. No other stage counts, not even the <c>$unwind</c> of a reference, which can drop an element.
+    /// </summary>
+    public bool KeepsEveryElement => StagesAfterNarrowing.All(s => s.LookupAlias is not null);
 
     /// <summary>
     /// The filter of an explicit join's inner side (<see cref="LookupPipelineKind.FilteredJoinInner"/>), relative to the
@@ -250,8 +376,28 @@ internal sealed class LookupExpression
     /// <summary>Whether this lookup uses a pipeline (filtered Include).</summary>
     public bool HasPipeline => PipelineStages.Count > 0;
 
+    /// <summary>
+    /// Whether the first of the <see cref="PipelineStages"/> is the discriminator <c>$match</c> of a navigation to a derived type. Unlike
+    /// <see cref="PipelineKind"/>, it says nothing about the stages after it: a paged Include of such a navigation has that kind too.
+    /// </summary>
+    public bool IsNarrowedToDerivedType { get; }
+
+    /// <summary>The <see cref="PipelineStages"/> without the narrowing to a derived type, which only leaves out what isn't in the navigation.</summary>
+    public IEnumerable<LookupPipelineStage> StagesAfterNarrowing => PipelineStages.Skip(IsNarrowedToDerivedType ? 1 : 0);
+
+    /// <summary>
+    /// Whether the sub-pipeline does more than narrow to a derived type. Without it, the lookup's array is the whole navigation, one plain
+    /// document for each element.
+    /// </summary>
+    public bool HasStagesAfterNarrowing => PipelineStages.Count > (IsNarrowedToDerivedType ? 1 : 0);
+
     /// <summary>Whether this lookup is a single reference; a navigation-less lookup is always a reference.</summary>
     public bool IsReference => Navigation is not { IsCollection: true } && !IsCorrelatedArraySource;
+
+    /// <summary>
+    /// Whether this is a reference to a derived type of a hierarchy, whose sub-pipeline only narrows the matches to that type.
+    /// </summary>
+    internal bool IsNarrowedReference => IsReference && PipelineKind == LookupPipelineKind.DiscriminatorNarrowed;
 
     /// <summary>
     /// Whether this lookup is the array behind a correlated subquery that is NOT a collection navigation: a keyed,
@@ -363,43 +509,20 @@ internal sealed class LookupExpression
     /// </summary>
     public bool IsNativeOnlyArray => HasInnerPredicate || HasElementStages || HasOuterConditions || ElementLeafAliases.Count > 0;
 
-    /// <summary>
-    /// Whether this lookup is a join whose inner filter (<see cref="InnerPredicate"/>) only the native renderer honors. The driver-LINQ
-    /// bridge peels a join to a flat <c>$lookup</c> + <c>$unwind</c> and drops its inner source, so it must refuse rather than return
-    /// unfiltered rows. A correlated array's predicate is an element filter the bridge applies itself.
-    /// </summary>
-    public bool IsJoinWithNativeOnlyInnerFilter => HasInnerPredicate && !IsCorrelatedArraySource;
-
-    /// <summary>
-    /// Whether the sub-pipeline sorts, skips or limits an array that no element leaf reads, so nothing could apply those stages
-    /// outside the native renderer: the bridge must refuse rather than return an empty or unfiltered list.
-    /// </summary>
-    public bool HasElementStagesWithoutLeaf => HasElementStages && ElementLeafAliases.Count == 0;
-
-    /// <summary>
-    /// Whether the driver-LINQ bridge can read this lookup's array: a plain keyed array behind a correlated subquery
-    /// (<see cref="IsCorrelatedArraySource"/>) that filters, sorts and limits nothing. The bridge emits it right after the root, as it
-    /// does an <see cref="InjectAfterRoot"/> lookup, so a projection above can read it.
-    /// </summary>
-    public bool IsBridgeReadableArray => IsCorrelatedArraySource && !IsNativeOnlyArray;
-
-    /// <summary>
-    /// Whether the driver-LINQ bridge should leave this lookup out: a keyed array whose element filter only the native renderer applies
-    /// and that no element leaf reads. The bridge reads the aggregate from its own plain array and applies the filter as an
-    /// <c>Enumerable.Where</c> over it, so emitting this one would only add an unread array.
-    /// </summary>
-    public bool IsBridgeIgnorable => IsCorrelatedArraySource && (HasInnerPredicate || HasOuterConditions) && ElementLeafAliases.Count == 0;
-
     /// <summary>The <c>let</c> of the null-excluding form: the local key, null-normalized.</summary>
     internal BsonDocument NullExcludingLet()
-        => new("k", new BsonDocument("$ifNull", new BsonArray { $"${LocalField}", BsonNull.Value }));
+        => HasInstantKey
+            ? InstantKeyLetAndMatch().Let
+            : new BsonDocument("k", new BsonDocument("$ifNull", new BsonArray { $"${LocalField}", BsonNull.Value }));
 
     internal BsonDocument NullExcludingMatch()
-        => new("$and", new BsonArray
-        {
-            new BsonDocument("$ne", new BsonArray { "$$k", BsonNull.Value }),
-            new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$k" })
-        });
+    {
+        var conditions = HasInstantKey
+            ? InstantKeyLetAndMatch().Match["$and"].AsBsonArray
+            : [new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$k" })];
+        conditions.Insert(0, new BsonDocument("$ne", new BsonArray { HasInstantKey ? "$$instant" : "$$k", BsonNull.Value }));
+        return new BsonDocument("$and", conditions);
+    }
 
     /// <summary>
     /// Whether the collection-Include binding (flat multi-lookup mode) treats this lookup as the intermediate document
@@ -410,6 +533,9 @@ internal sealed class LookupExpression
     /// </summary>
     internal bool IsCollectionIncludeIntermediateFor(IReadOnlyEntityType declaringType)
         => IsReference && ForceUnwind && TargetEntityType == declaringType;
+
+    /// <summary>Whether this is the lookup of a reference <c>Include</c>, whose document the shaper reads, rather than of one of the query's own joins.</summary>
+    public bool IsIncluded { get; set; }
 
     /// <summary>A single-level reference Include the native pipeline can emit and the streaming reader can read back.</summary>
     public bool IsStreamableReference
@@ -430,7 +556,7 @@ internal sealed class LookupExpression
 
     /// <summary>
     /// Set when this collection Include's alias was renamed from <see cref="GetLookupAlias(IReadOnlyNavigationBase)"/>
-    /// to avoid colliding with an incompatible ($unwind-ed or <see cref="IsBareCountSizeSource"/>) lookup; it is
+    /// to avoid colliding with an incompatible ($unwind-ed, <see cref="IsBareCountSizeSource"/> or <see cref="IsProjectedCollection"/>) lookup; it is
     /// still a plain collection Include for <see cref="NativeTranslation.MongoSelectLowerer.AppendLookupStages"/>.
     /// </summary>
     public bool RenamedToAvoidJoinCollision { get; set; }
@@ -441,10 +567,21 @@ internal sealed class LookupExpression
     /// </summary>
     /// <remarks>
     /// Without it, <see cref="MongoQueryExpression.AddLookup"/>'s bare-then-pipelined merge would fold a later
-    /// filtered/paged <c>Include</c>'s array into this one, corrupting the count in every
-    /// <see cref="Infrastructure.MongoQueryProvider"/>. The Include is renamed instead (see <see cref="RenamedToAvoidJoinCollision"/>).
+    /// filtered/paged <c>Include</c>'s array into this one, corrupting the
+    /// count. The Include is renamed instead (see <see cref="RenamedToAvoidJoinCollision"/>).
     /// </remarks>
     public bool IsBareCountSizeSource { get; set; }
+
+    /// <summary>
+    /// Set when a selected collection (<c>Select(c => new { c, Orders = c.Orders.ToList() })</c>) reads this array, so it must remain the
+    /// navigation's whole array. As for <see cref="IsBareCountSizeSource"/>, a paged Include of the navigation gets a lookup of its own.
+    /// </summary>
+    public bool IsProjectedCollection { get; set; }
+
+    /// <summary>Whether <c>Skip</c> or <c>Take</c> in an Include leaves elements out of this lookup's array.</summary>
+    public bool IsPaged => PipelineStages.Exists(
+        s => s is LookupPagingStage
+             || s is LookupDocumentStage { Document: var stage } && (stage.Contains("$skip") || stage.Contains("$limit")));
 
     /// <summary>The field a count-shaped lookup (<see cref="RendersAsCount"/>) puts its one count in: <c>[{ n: 3 }]</c>.</summary>
     public const string CountField = "n";
@@ -492,7 +629,7 @@ internal sealed class LookupExpression
 
     /// <summary>
     /// A single-level collection Include the native pipeline can emit as a not-unwound <c>$lookup</c> array at the plain
-    /// alias; the driver-LeftJoin and flat-nested shapes stay fallback-only.
+    /// alias, with the whole navigation in it; the driver-LeftJoin and flat-nested shapes stay fallback-only.
     /// </summary>
     public bool IsNativeCollectionLookup
     {
@@ -509,14 +646,15 @@ internal sealed class LookupExpression
                 return false;
             }
 
-            return !HasPipeline && !ForceUnwind && As == GetLookupAlias(navigation);
+            return !HasStagesAfterNarrowing && !ForceUnwind && As == GetLookupAlias(navigation);
         }
     }
 
     /// <summary>
     /// A collection Include reached via <c>ThenInclude</c> off a reference Include: "flat multi-lookup mode" prefixes
     /// <see cref="LocalField"/> and <see cref="As"/> with the reference lookup's alias
-    /// (<c>"_lookup_Mid._lookup_Leaves"</c>). Otherwise like <see cref="IsNativeCollectionLookup"/>.
+    /// (<c>"_lookup_Mid._lookup_Leaves"</c>). Otherwise like <see cref="IsNativeCollectionLookup"/>, except that it may be filtered, paged or
+    /// narrowed to a derived type, or have ThenIncludes of its own: none of these changes what an element looks like.
     /// </summary>
     public bool IsTransitiveCollectionLookup
     {
@@ -528,7 +666,10 @@ internal sealed class LookupExpression
             }
 
             var plainAlias = GetLookupAlias(navigation);
-            return !HasPipeline && !ForceUnwind && As != plainAlias
+            return (!HasPipeline
+                    || PipelineKind is LookupPipelineKind.FilteredInclude or LookupPipelineKind.NestedInclude
+                        or LookupPipelineKind.DiscriminatorNarrowed)
+                && !ForceUnwind && As != plainAlias
                 && As.EndsWith("." + plainAlias, System.StringComparison.Ordinal);
         }
     }
@@ -562,40 +703,95 @@ internal sealed class LookupExpression
     /// form (<c>let</c> + <c>pipeline</c>) when <see cref="HasPipeline"/>. Shared by every construction site so they
     /// can't drift on shape.
     /// </summary>
-    public BsonDocument ToLookupStageDocument()
+    /// <param name="renderStage">
+    /// Renders a stage of the sub-pipeline. Without it a <see cref="LookupPipelineStage.IsNativeOnly"/> stage throws.
+    /// </param>
+    public BsonDocument ToLookupStageDocument(System.Func<LookupPipelineStage, BsonDocument>? renderStage = null)
     {
         if (CompositeKey != null)
         {
-            return CompositeKeyLookupStageDocument(CompositeKey);
+            return CompositeKeyLookupStageDocument(CompositeKey, renderStage);
         }
 
         if (ExcludesNullLocalKey)
         {
-            return PipelineLookupStage(NullExcludingLet(), NullExcludingMatch());
+            return PipelineLookupStage(NullExcludingLet(), NullExcludingMatch(), renderStage);
         }
 
         if (!HasPipeline)
         {
-            return new BsonDocument("$lookup", new BsonDocument
-            {
-                { "from", From },
-                { "localField", LocalField },
-                { "foreignField", ForeignField },
-                { "as", As }
-            });
+            return ToKeyedLookupStageDocument([]);
+        }
+
+        if (HasInstantKey)
+        {
+            var (let, match) = InstantKeyLetAndMatch();
+            return PipelineLookupStage(let, match, renderStage);
         }
 
         return PipelineLookupStage(
             new BsonDocument("localField", $"${LocalField}"),
-            new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$localField" }));
+            new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$localField" }),
+            renderStage);
     }
 
-    private BsonDocument PipelineLookupStage(BsonValue let, BsonValue matchExpression)
+    /// <summary>
+    /// The <c>localField</c>/<c>foreignField</c> form with the stages of <paramref name="pipeline"/>, if any, behind the
+    /// <see cref="KeyGuard"/>. This form can use an index on the foreign field.
+    /// </summary>
+    internal BsonDocument ToKeyedLookupStageDocument(BsonArray pipeline, BsonDocument? let = null)
+    {
+        var body = new BsonDocument("from", From);
+        if (HasInstantKey)
+        {
+            var (keyLet, match) = InstantKeyLetAndMatch();
+            (let ??= []).AddRange(keyLet);
+            pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", match)));
+        }
+        else
+        {
+            body.Add("localField", LocalField);
+            body.Add("foreignField", ForeignField);
+        }
+
+        if (KeyGuard is { } guard)
+        {
+            guard.AddLet(let ??= []);
+            pipeline.Insert(0, guard.ToMatchStage());
+        }
+
+        if (let is { ElementCount: > 0 })
+        {
+            body.Add("let", let);
+        }
+
+        if (pipeline.Count > 0)
+        {
+            body.Add("pipeline", pipeline);
+        }
+
+        body.Add("as", As);
+        return new BsonDocument("$lookup", body);
+    }
+
+    private BsonDocument PipelineLookupStage(
+        BsonDocument let, BsonValue matchExpression, System.Func<LookupPipelineStage, BsonDocument>? renderStage)
     {
         var pipeline = new BsonArray { new BsonDocument("$match", new BsonDocument("$expr", matchExpression)) };
+        if (KeyGuard is { } guard)
+        {
+            guard.AddLet(let);
+            pipeline.Add(guard.ToMatchStage());
+        }
+
         foreach (var stage in PipelineStages)
         {
-            pipeline.Add(stage);
+            pipeline.Add(renderStage is not null
+                ? renderStage(stage)
+                : stage is LookupDocumentStage { Document: var document }
+                    ? document
+                    : throw new NativeTranslation.NativeTranslationNotSupportedException(
+                        $"The filter on the included collection '{As}' is only applied by the native translator."));
         }
 
         return new BsonDocument("$lookup", new BsonDocument
@@ -609,10 +805,11 @@ internal sealed class LookupExpression
 
     // Anonymous-type key equality is member-wise EqualityComparer<T>.Default, so null equals null. Aggregation $eq
     // answers false for null vs missing, so a part that may be null is $ifNull-normalized on both sides.
-    private BsonDocument CompositeKeyLookupStageDocument(IReadOnlyList<LookupKeyPair> keys)
+    private BsonDocument CompositeKeyLookupStageDocument(
+        IReadOnlyList<LookupKeyPair> keys, System.Func<LookupPipelineStage, BsonDocument>? renderStage)
     {
-        var (let, match) = CompositeKeyLetAndMatch(keys);
-        return PipelineLookupStage(let, match);
+        var (let, match) = CompositeKeyLetAndMatch(keys, byInstant: !ConnectsEntities);
+        return PipelineLookupStage(let, match, renderStage);
     }
 
     /// <summary>
@@ -620,7 +817,7 @@ internal sealed class LookupExpression
     /// <see cref="LookupKeyPair.ExcludesNullLocal"/> also non-null on the local side) of a composite-key lookup. Shared by the join
     /// form and by the sub-pipeline form that a filtered, ordered or paged keyed array uses.
     /// </summary>
-    internal static (BsonDocument Let, BsonDocument Match) CompositeKeyLetAndMatch(IReadOnlyList<LookupKeyPair> keys)
+    internal static (BsonDocument Let, BsonDocument Match) CompositeKeyLetAndMatch(IReadOnlyList<LookupKeyPair> keys, bool byInstant = true)
     {
         var let = new BsonDocument();
         var conditions = new BsonArray();
@@ -628,11 +825,19 @@ internal sealed class LookupExpression
         {
             var key = keys[i];
             var variable = $"k{i}";
-            let.Add(variable, NullNormalized($"${key.LocalField}", key.MayBeNull));
+            var isInstant = key.ComparesInstants && byInstant;
+            if (!isInstant)
+                let.Add(variable, NullNormalized($"${key.LocalField}", key.MayBeNull));
 
             // A guarded part (EF's `outerKey != null &&`) matches nothing for a null outer value; an unguarded one equates null with null.
             if (key.ExcludesNullLocal)
                 conditions.Add(new BsonDocument("$ne", new BsonArray { $"$${variable}", BsonNull.Value }));
+
+            if (isInstant)
+            {
+                AddInstantKey(let, conditions, variable, key.LocalField, key.ForeignField);
+                continue;
+            }
 
             conditions.Add(new BsonDocument("$eq",
                 new BsonArray { NullNormalized($"${key.ForeignField}", key.MayBeNull), $"$${variable}" }));
@@ -668,7 +873,55 @@ internal sealed class LookupExpression
 internal readonly record struct LookupOuterCondition(string LocalField, MongoExpression Value, bool Guarded);
 
 /// <summary>
+/// Keeps a <c>$lookup</c> from matching where C# would not. <c>$lookup</c> takes a null or missing local value for null, and matches it to
+/// every document whose foreign field is null or missing. That is wrong for a single key of an explicit join, where null matches nothing,
+/// and for a key that is read from a document that an earlier left-outer join did not find.
+/// </summary>
+/// <param name="ParentPath">The path of the document that can be missing.</param>
+/// <param name="NonNullForeignField">
+/// A foreign field to require a value of, which excludes exactly the documents a missing key would match and lets the server use an index.
+/// It is <see langword="null"/> if a document that is there can have a null key too. That still matches null, so the test is then whether
+/// the document is there: whether it has an <c>_id</c>, because a lookup of a collection into a missing document creates it without one.
+/// </param>
+internal sealed record LookupKeyGuard(string ParentPath, string? NonNullForeignField)
+{
+    private const string Variable = "parent";
+
+    /// <summary>
+    /// The guard for a join on a single key, or <see langword="null"/> if it needs none: a null matches nothing, whether it is the key or
+    /// comes from a document that isn't there.
+    /// </summary>
+    public static LookupKeyGuard? ForSingleKey(string parentPath, bool localMayBeNull, string foreignField, bool foreignMayBeNull)
+        => localMayBeNull && foreignMayBeNull ? new LookupKeyGuard(parentPath, foreignField) : null;
+
+    /// <summary>The guard for a key, or <see langword="null"/> if a part of it has a foreign field that is never null: nothing equals that.</summary>
+    public static LookupKeyGuard? Create(
+        string parentPath, IReadOnlyList<(bool LocalMayBeNull, string ForeignField, bool ForeignMayBeNull)> key)
+        => key.Any(part => !part.ForeignMayBeNull)
+            ? null
+            : new LookupKeyGuard(parentPath, key.FirstOrDefault(part => !part.LocalMayBeNull).ForeignField);
+
+    /// <summary>Adds the variable that <see cref="ToMatchStage"/> reads, if it reads one.</summary>
+    public void AddLet(BsonDocument let)
+    {
+        if (NonNullForeignField is null)
+        {
+            let.Add(Variable, new BsonDocument("$ifNull", new BsonArray { $"${ParentPath}._id", BsonNull.Value }));
+        }
+    }
+
+    public BsonDocument ToMatchStage()
+        => new("$match", NonNullForeignField is not null
+            ? new BsonDocument(NonNullForeignField, new BsonDocument("$ne", BsonNull.Value))
+            : new BsonDocument("$expr", new BsonDocument("$ne", new BsonArray { $"$${Variable}", BsonNull.Value })));
+}
+
+/// <summary>
 /// One local/foreign field pair of a <see cref="LookupExpression.CompositeKey"/>. <see cref="MayBeNull"/> when either
 /// side's property is nullable, so the pair is compared null-normalized.
 /// </summary>
-internal readonly record struct LookupKeyPair(string LocalField, string ForeignField, bool MayBeNull, bool ExcludesNullLocal = false);
+internal readonly record struct LookupKeyPair(string LocalField, string ForeignField, bool MayBeNull, bool ExcludesNullLocal = false)
+{
+    /// <summary>Whether the pair is <see cref="System.DateTimeOffset"/> values; as <see cref="LookupExpression.ComparesInstants"/>.</summary>
+    public bool ComparesInstants { get; init; }
+}

@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -25,20 +26,31 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// Used in the flattening <c>$project</c> after <c>$group</c> for <c>g.Select(e =&gt; e.Field).Distinct().Average()</c>:
 /// the binder collects distinct values with <c>$addToSet</c> and this reduces that array. Holds a field name because
 /// the accumulator alias has no backing property. No null-safety wrap: a <c>$group</c> accumulator field is always present.
+/// <para>
+/// Also one property of the documents of a looked-up array (<c>c.Orders.Max(o =&gt; o.PlacedAt)</c>), with that property in <see cref="Element"/>.
+/// </para>
 /// </remarks>
 internal sealed class MongoArrayReduceExpression : MongoExpression
 {
-    public MongoArrayReduceExpression(string operatorName, string fieldName, Type type)
+    public MongoArrayReduceExpression(string operatorName, string fieldName, Type type, MongoArrayElementInfo? element = null)
     {
         OperatorName = operatorName;
         FieldName = fieldName;
         Type = type;
+        Element = element;
     }
 
     /// <summary>The MQL array-reduce operator: <c>"$avg"</c>, <c>"$max"</c>, <c>"$min"</c>, or <c>"$sum"</c>.</summary>
     public string OperatorName { get; }
 
     public string FieldName { get; }
+
+    /// <summary>What the value is stored as, where <c>$min</c> or <c>$max</c> returns one of the stored values of a property.</summary>
+    public MongoArrayElementInfo? Element { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type { get; }

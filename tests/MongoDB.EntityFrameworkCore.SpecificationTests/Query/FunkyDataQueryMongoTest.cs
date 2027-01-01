@@ -65,8 +65,36 @@ public class FunkyDataQueryMongoTest : FunkyDataQueryTestBase<FunkyDataQueryMong
 
     public override async Task String_starts_with_on_argument_with_bracket(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
-        await SpecFails.ThrowsAsync(() => base.String_starts_with_on_argument_with_bracket(async), "MongoCommandException");
+        await base.String_starts_with_on_argument_with_bracket(async);
+
+        AssertMql(
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[\\[a\\^", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "FirstName" : { "$regularExpression" : { "pattern" : "^B\\[\\[a\\^", "options" : "s" } } } }
+""",
+            //
+            """
+FunkyCustomers.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$LastName", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$FirstName", "$LastName"] }, 0] } } } } }
+""");
     }
 
     public override async Task String_starts_with_on_argument_with_wildcard_column(bool async)
@@ -129,8 +157,12 @@ public class FunkyDataQueryMongoTest : FunkyDataQueryTestBase<FunkyDataQueryMong
 
     public override async Task String_FirstOrDefault_and_LastOrDefault(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.String_FirstOrDefault_and_LastOrDefault(async));
+        await base.String_FirstOrDefault_and_LastOrDefault(async);
+
+        AssertMql(
+            """
+FunkyCustomers.{ "$sort" : { "_id" : 1 } }, { "$project" : { "first" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$FirstName", null] }, null] }, "then" : null, "else" : { "$cond" : { "if" : { "$eq" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 0] }, "then" : "\u0000", "else" : { "$substrCP" : [{ "$ifNull" : ["$FirstName", ""] }, 0, 1] } } } } }, "last" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$FirstName", null] }, null] }, "then" : null, "else" : { "$cond" : { "if" : { "$eq" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 0] }, "then" : "\u0000", "else" : { "$substrCP" : [{ "$ifNull" : ["$FirstName", ""] }, { "$subtract" : [{ "$strLenCP" : { "$ifNull" : ["$FirstName", ""] } }, 1] }, 1] } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task String_Contains_and_StartsWith_with_same_parameter(bool async)
@@ -161,7 +193,7 @@ FunkyCustomers.{ "$match" : { "$or" : [{ "FirstName" : { "$regularExpression" : 
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

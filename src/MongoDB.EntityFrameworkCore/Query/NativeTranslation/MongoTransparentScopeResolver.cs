@@ -14,6 +14,7 @@
  */
 
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
@@ -102,12 +103,49 @@ internal static class MongoTransparentScopeResolver
             return base.VisitMember(node);
         }
 
+        // `((Dog)ti.Inner).Bark`: the receiver is a downcast of the scope, which says which type declares the member. Keep every cast:
+        // `ti.Inner as Puppy` is null for another type, and one to a sibling type is told by the whole chain.
+        protected override Expression VisitUnary(UnaryExpression node)
+            => MemberOwnerType.IsDowncast(node, out var operand, out _) && TryReroot(operand, out var row)
+                ? CastAs(node, row)
+                : base.VisitUnary(node);
+
+        private static Expression CastAs(Expression cast, Expression row)
+            => cast is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } layer
+                ? Expression.MakeUnary(layer.NodeType, CastAs(layer.Operand, row), layer.Type)
+                : row;
+
+        // `ti.Inner is Dog`.
+        protected override Expression VisitTypeBinary(TypeBinaryExpression node)
+            => node.NodeType == ExpressionType.TypeIs
+               && !MemberOwnerType.IsDowncast(node.Expression, out _, out _)
+               && TryReroot(node.Expression.RemoveConvert(), out var row)
+                ? Expression.TypeIs(row, node.TypeOperand)
+                : base.VisitTypeBinary(node);
+
+        private bool TryReroot(Expression scopeAccess, [NotNullWhen(true)] out ParameterExpression? row)
+        {
+            row = null;
+            if (!TryResolveScopeDepth(scopeAccess, rootParam, hopNames, sourceCount, out var scope)
+                || !scopeAccess.Type.IsAssignableFrom(scopeParams[scope].Type))
+            {
+                return false;
+            }
+
+            if (ResolvedScope is { } prior && prior != scope)
+                CrossScope = true;
+            ResolvedScope = scope;
+            row = scopeParams[scope];
+            return true;
+        }
+
         // EF.Property(<bare scope access>, "Shadow"): the receiver is the scope itself, so VisitMember never sees it;
         // re-root it onto the scope's synthetic parameter or the root parameter survives and the leaf declines.
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
             if (node.Method.IsEFPropertyMethod()
                 && node.Arguments is [var receiver, ConstantExpression { Value: string } propertyName]
+                && !MemberOwnerType.IsDowncast(receiver, out _, out _)
                 && receiver.RemoveConvert() is MemberExpression bareScope
                 && TryResolveScopeDepth(bareScope, rootParam, hopNames, sourceCount, out var scope)
                 && node.Method.GetParameters()[0].ParameterType.IsAssignableFrom(scopeParams[scope].Type))

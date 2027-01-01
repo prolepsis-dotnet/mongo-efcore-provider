@@ -86,16 +86,12 @@ internal sealed class MongoBulkUpdate
 }
 
 /// <summary>
-/// The phase-1 query of a two-phase operation, yielding each target's <c>_id</c>: a native aggregation pipeline the executor runs with
-/// <c>Aggregate</c>, or (for <c>MongoQueryProvider.DriverLinq</c>, and a native query that cannot be lowered) the driver's LINQ query.
+/// The phase-1 query of a two-phase operation, yielding each target's <c>_id</c>: an aggregation pipeline.
 /// </summary>
 internal sealed class MongoBulkTargetQuery
 {
-    /// <summary>The native pipeline, or <see langword="null"/> when <see cref="Linq"/> is used.</summary>
-    public BsonDocument[]? Pipeline { get; init; }
-
-    /// <summary>The driver-LINQ query over the raw stored documents, or <see langword="null"/> when <see cref="Pipeline"/> is used.</summary>
-    public IQueryable<BsonDocument>? Linq { get; init; }
+    /// <summary>The pipeline.</summary>
+    public required BsonDocument[] Pipeline { get; init; }
 }
 
 /// <summary>
@@ -124,12 +120,6 @@ internal sealed class MongoBulkPlan
     /// <summary>The MongoDB collection the operation targets.</summary>
     public required string CollectionName { get; init; }
 
-    /// <summary>
-    /// Whether the filter, the update and the target-id query are rendered by the provider's own translator (<see langword="true"/>), or
-    /// by the driver-LINQ bridge (<c>MongoQueryProvider.DriverLinq</c>, or a shape the translator declined under <c>Native</c>).
-    /// </summary>
-    public bool IsNative { get; init; }
-
     /// <summary>Builds the server-side filter for a single-command operation. <see langword="null"/> for two-phase.</summary>
     public Func<QueryContext, BsonDocument>? BuildFilter { get; init; }
 
@@ -138,12 +128,5 @@ internal sealed class MongoBulkPlan
 
     /// <summary>Builds the phase-1 read query yielding the target documents. <see langword="null"/> for single-command.</summary>
     public Func<QueryContext, MongoBulkTargetQuery>? BuildTargetIdQuery { get; init; }
-
-    /// <summary>
-    /// Wraps a driver translation failure raised while the phase-1 query is first enumerated (the driver translates a LINQ query lazily,
-    /// when it runs) as EF's canonical non-query translation failure, so it reads like a failure from <see cref="BuildFilter"/> or
-    /// <see cref="BuildUpdate"/> rather than a raw driver exception. <see langword="null"/> for single-command.
-    /// </summary>
-    public Func<Exception, QueryContext, InvalidOperationException>? TranslationFailed { get; init; }
 }
 

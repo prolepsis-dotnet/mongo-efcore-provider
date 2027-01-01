@@ -14,6 +14,8 @@
  */
 
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Linq.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -23,14 +25,26 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// lowerer, and renderers.
 /// </summary>
 /// <remarks>
-/// <see cref="VisitChildren"/> is a no-op identity; consumers walk the tree with hand-written <c>switch</c>es rather
-/// than visitors.
+/// <see cref="VisitChildren"/> is a no-op identity. A consumer that asks something of a whole tree walks <see cref="Children"/>, with
+/// <see cref="AnyNode"/> or with arms only for the nodes that need a rule of their own; one that treats every node differently (a renderer,
+/// a rewriter) is a hand-written <c>switch</c>.
 /// </remarks>
 internal abstract class MongoExpression : Expression
 {
     /// <inheritdoc />
     public override ExpressionType NodeType
         => ExpressionType.Extension;
+
+    /// <summary>
+    /// Every expression this node holds, whatever its role. That includes one evaluated for each element of an array (a predicate, a selector),
+    /// where a path is relative to the element, not to the document.
+    /// </summary>
+    /// <remarks><c>MongoExpressionNodeCoverageTests.Children_are_all_the_nodes_that_a_node_holds</c> fails for one that is left out.</remarks>
+    public abstract IEnumerable<MongoExpression> Children { get; }
+
+    /// <summary>Whether <paramref name="predicate"/> holds for this node or any node below it.</summary>
+    public bool AnyNode(Func<MongoExpression, bool> predicate)
+        => predicate(this) || Children.Any(child => child.AnyNode(predicate));
 
     /// <inheritdoc />
     protected override Expression VisitChildren(ExpressionVisitor visitor)
@@ -56,14 +70,21 @@ internal enum MongoBinaryOperator
     Divide,
 
     /// <summary>
-    /// C# integer division: <c>$divide</c> wrapped in <c>$trunc</c>. MongoDB's <c>$divide</c> always yields a
-    /// <c>double</c>, which would compare wrongly and fail to deserialize into an integral member.
+    /// C# division of integers of at most 32 bits: <c>$divide</c> wrapped in <c>$toLong</c>, which truncates. MongoDB's <c>$divide</c> always yields
+    /// a <c>double</c>, which would compare wrongly, fail to deserialize into an integral member, and turn the <c>long</c> arithmetic it is
+    /// part of into that of doubles.
     /// </summary>
     /// <remarks>
     /// Chosen at translate time from the node's CLR type: by render time widening <c>Convert</c>s
     /// (<c>(double)a / b</c>) are unwrapped, so the operands would look integral.
     /// </remarks>
     IntegerDivide,
+
+    /// <summary>
+    /// C# division with a <c>long</c> or <c>ulong</c> result: <see cref="IntegerDivide"/>, calculated as Decimal128, because a <c>double</c> is
+    /// exact only up to 2^53 (#278). The 34 digits of a Decimal128 are enough for the quotient of any two longs to truncate correctly.
+    /// </summary>
+    LongDivide,
 
     Modulo,
 

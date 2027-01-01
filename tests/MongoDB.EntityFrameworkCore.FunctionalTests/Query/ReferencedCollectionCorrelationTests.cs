@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -87,40 +86,34 @@ public class ReferencedCollectionCorrelationTests(TemporaryDatabaseFixture datab
         return names;
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
         return new Ctx(options, names);
     }
 
-    /// <summary>The control: every mode that does not refuse must answer exactly <paramref name="expected"/>.</summary>
+    /// <summary>Answers exactly <paramref name="expected"/>, or, unless <paramref name="mustNotRefuse"/>, refuses the query.</summary>
     private void AssertAnswersOrRefuses(Func<Ctx, List<string>> query, List<string> expected, bool mustNotRefuse)
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        using var db = Create(names);
+        List<string>? rows = null;
+        try
         {
-            using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db);
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
-            catch (Exception) when (!mustNotRefuse)
-            {
-                // A loud refusal is correct for a shape the provider does not support.
-            }
+            rows = query(db);
+        }
+        catch (Exception) when (!mustNotRefuse)
+        {
+            // A loud refusal is correct for a shape the provider does not support.
+        }
 
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
+        if (rows is not null)
+        {
+            Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
         }
     }
 

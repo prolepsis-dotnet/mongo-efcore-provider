@@ -50,7 +50,7 @@ public class ProxyGraphUpdatesMongoTest(ProxyGraphUpdatesMongoTest.ProxyGraphUpd
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
@@ -88,7 +88,7 @@ public class ProxyGraphUpdatesMongoTest(ProxyGraphUpdatesMongoTest.ProxyGraphUpd
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Can_attach_full_optional_AK_graph_of_duplicates()
-        => SpecFails.ThrowsAsync(() => base.Can_attach_full_optional_AK_graph_of_duplicates());
+        => SpecFails.TranslationFailedAsync(() => base.Can_attach_full_optional_AK_graph_of_duplicates());
 
 #if EF10
     public override Task Can_attach_full_optional_graph_of_duplicates()
@@ -102,7 +102,7 @@ public class ProxyGraphUpdatesMongoTest(ProxyGraphUpdatesMongoTest.ProxyGraphUpd
 #if EF10
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Can_attach_full_required_AK_graph_of_duplicates()
-        => SpecFails.ThrowsAsync(() => base.Can_attach_full_required_AK_graph_of_duplicates());
+        => SpecFails.TranslationFailedAsync(() => base.Can_attach_full_required_AK_graph_of_duplicates());
 #else
     // Fails: Relationship discovery between root entity types fails at model build EF-X102
     public override Task Can_attach_full_required_AK_graph_of_duplicates()
@@ -350,7 +350,7 @@ public class ProxyGraphUpdatesMongoTest(ProxyGraphUpdatesMongoTest.ProxyGraphUpd
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Save_changed_optional_one_to_one_with_alternate_key_in_store()
-        => SpecFails.ThrowsAsync(() => base.Save_changed_optional_one_to_one_with_alternate_key_in_store());
+        => SpecFails.TranslationFailedAsync(() => base.Save_changed_optional_one_to_one_with_alternate_key_in_store());
 
     public override Task Save_optional_many_to_one_dependents(global::Microsoft.EntityFrameworkCore.ProxyGraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.ProxyGraphUpdatesMongoTest.ProxyGraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities)
         => base.Save_optional_many_to_one_dependents(changeMechanism, useExistingEntities);

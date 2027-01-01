@@ -17,8 +17,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using Xunit.Sdk;
 
-using static MongoDB.EntityFrameworkCore.SpecificationTests.Utilities.MongoAssert;
-
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query;
 
 public class NorthwindIncludeNoTrackingQueryMongoTest : NorthwindIncludeNoTrackingQueryTestBase<
@@ -93,9 +91,15 @@ OrderDetails.{ "$match" : { "_id.OrderID" : { "$mod" : [23, 13] } } }, { "$looku
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Include_collection_order_by_collection_column(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Include_collection_order_by_collection_column(async)) : base.Include_collection_order_by_collection_column(async);
+    public override async Task Include_collection_order_by_collection_column(bool async)
+    {
+        await base.Include_collection_order_by_collection_column(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^W", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Orders", []] }, "as" : "e", "in" : { "k" : "$$e.OrderDate", "m" : "$$e.OrderDate" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$gt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
 
     public override async Task Include_collection_alias_generation(bool async)
     {
@@ -221,7 +225,7 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10250 } } }, { "$sort" : { "_id" : 1 } }
 
         AssertMql(
             """
-Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$set" : { "__sort0" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer._id", null] }, null] }, "__sort1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer", null] }, null] }, "then" : "$_lookup_Customer._id", "else" : { "$literal" : "" } } } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$limit" : 2 }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$set" : { "__sort0" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer._id", null] }, null] }, "__sort1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer._id", null] }, null] }, "then" : "$_lookup_Customer._id", "else" : { "$literal" : "" } } } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$limit" : 2 }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }
 """);
     }
 
@@ -247,7 +251,7 @@ Customers.{ "$match" : { "_id" : { "$eq" : "ALFKI ?" } } }, { "$limit" : 2 }, { 
 
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_join" } }, { "$unwind" : { "path" : "$_lookup_Orders_join", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_include" } }
 """);
     }
 
@@ -300,7 +304,7 @@ OrderDetails.{ "$match" : { "_id.OrderID" : { "$mod" : [23, 13] } } }, { "$looku
 
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_join" } }, { "$unwind" : { "path" : "$_lookup_Orders_join", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_include" } }
 """);
     }
 
@@ -309,7 +313,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await base.Include_collection_OrderBy_list_does_not_contains(async);
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$not" : [{ "$in" : ["$_id", { "$literal" : ["ALFKI"] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$not" : [{ "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : ["ALFKI"] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
 """);
     }
 
@@ -367,7 +371,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$eq" : "ALFKI" } } }, { "$sort" : { "City" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_join" } }, { "$unwind" : { "path" : "$_lookup_Orders_join", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$eq" : "ALFKI" } } }, { "$sort" : { "City" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_include" } }
 """);
     }
 
@@ -470,7 +474,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         await base.Include_collection_OrderBy_empty_list_contains(async);
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$in" : ["$_id", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
 """);
     }
 
@@ -530,7 +534,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
         AssertMql(
             """
-Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$set" : { "__sort0" : { "$gt" : ["$_id", 0] }, "__sort1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer", null] }, null] }, "then" : "$_lookup_Customer.City", "else" : { "$literal" : "" } } } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$limit" : 5 }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$set" : { "__sort0" : { "$gt" : ["$_id", 0] }, "__sort1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Customer._id", null] }, null] }, "then" : "$_lookup_Customer.City", "else" : { "$literal" : "" } } } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$limit" : 5 }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }
 """);
     }
 
@@ -637,7 +641,7 @@ Customers.{ "$match" : { "City" : { "$eq" : "Seattle" } } }, { "$lookup" : { "fr
         await base.Include_collection_OrderBy_list_contains(async);
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$in" : ["$_id", { "$literal" : ["ALFKI"] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : ["ALFKI"] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
 """);
     }
 
@@ -837,7 +841,7 @@ Customers.{ "$sort" : { "CompanyName" : -1 } }, { "$limit" : 1 }, { "$lookup" : 
         await base.Include_collection_OrderBy_empty_list_does_not_contains(async);
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$not" : [{ "$in" : ["$_id", { "$literal" : [] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$set" : { "__sort0" : { "$not" : [{ "$in" : [{ "$ifNull" : ["$_id", null] }, { "$literal" : [] }] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$skip" : 1 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
 """);
     }
 
@@ -881,9 +885,15 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "ALFKI" } } }, { "$lookup" : { "f
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Include_collection_order_by_subquery(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Include_collection_order_by_subquery(async)) : base.Include_collection_order_by_subquery(async);
+    public override async Task Include_collection_order_by_subquery(bool async)
+    {
+        await base.Include_collection_order_by_subquery(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "_id" : { "$eq" : "ALFKI" } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Orders", []] }, "as" : "e", "in" : { "k" : "$$e.EmployeeID", "m" : "$$e.OrderDate" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
 
     public override async Task Include_reference_and_collection_order_by(bool async)
     {
@@ -891,9 +901,15 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "ALFKI" } } }, { "$lookup" : { "f
         AssertMql();
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Then_include_collection_order_by_collection_column(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Then_include_collection_order_by_collection_column(async)) : base.Then_include_collection_order_by_collection_column(async);
+    public override async Task Then_include_collection_order_by_collection_column(bool async)
+    {
+        await base.Then_include_collection_order_by_collection_column(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^W", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$lookup" : { "from" : "Orders", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$CustomerID", "$$localField"] } } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }], "as" : "_lookup_Orders_include" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Orders", []] }, "as" : "e", "in" : { "k" : "$$e.OrderDate", "m" : "$$e.OrderDate" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$gt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
 
     public override async Task Include_multiple_references_then_include_multi_level(bool async)
     {
@@ -1042,22 +1058,11 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     public override async Task Include_collection_with_client_filter(bool async)
     {
         // Fails: Throws with Mongo-specific message rather than the generic EF message. EF-X010
-        // The provider throws the driver's ExpressionNotSupportedException rather than the base test's expected
-        // InvalidOperationException, so base surfaces an Xunit ThrowsException wrapping it. Pin both the wrapper
-        // type and the driver exception name, so a behavior change in either direction is caught.
-        await SpecFails.ThrowsAsync<ThrowsException>(() =>
-            base.Include_collection_with_client_filter(async));
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        // The query is refused, but the base test asks for exactly InvalidOperationException and the provider throws a type derived
+        // from it, so base fails with a ThrowsException that names that type.
+        await SpecFails.ThrowsAsync<ThrowsException>(
+            () => base.Include_collection_with_client_filter(async), "NativeTranslationNotSupportedException");
+        AssertMql();
     }
 
 

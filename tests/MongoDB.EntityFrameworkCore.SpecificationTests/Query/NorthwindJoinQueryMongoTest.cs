@@ -88,29 +88,32 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "let" : { "o0" : { "$ifNull" : ["$City", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$ne" : ["$$o0", null] }, { "$eq" : ["$$o0", { "$literal" : "London" }] }] } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors2(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors2(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors2(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "$expr" : { "$eq" : [1996, { "$year" : "$OrderDate" }] } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_anonymous_key_selectors_one_argument(bool async)
     {
-        // Fails: GroupJoin shape not translated EF-X023
-        await AssertTranslationFailed(() => base.GroupJoin_aggregate_anonymous_key_selectors_one_argument(async));
+        await base.GroupJoin_aggregate_anonymous_key_selectors_one_argument(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "CustomerID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Orders", []] }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : [{ "$ifNull" : ["$$e.CustomerID", null] }, null] }, null] }, "then" : null, "else" : { "$strLenCP" : { "$ifNull" : ["$$e.CustomerID", null] } } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_aggregate_nested_anonymous_key_selectors(bool async)
@@ -177,21 +180,12 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Join_customers_orders_with_subquery(bool async)
     {
-        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-        await AssertTranslationFailed(() =>
-            base.Join_customers_orders_with_subquery(async));
+        await base.Join_customers_orders_with_subquery(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_Orders.CustomerID" : { "$eq" : "ALFKI" } } }, { "$project" : { "ContactName" : "$ContactName", "OrderID" : "$_lookup_Orders._id", "_id" : 0 } }
 """);
-        }
     }
 
     public override async Task Join_customers_orders_with_subquery_with_take(bool async)
@@ -200,36 +194,17 @@ Customers.
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_customers_orders_with_subquery_anonymous_property_method(bool async)
     {
-        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-        await AssertTranslationFailed(() =>
-            base.Join_customers_orders_with_subquery_anonymous_property_method(async));
+        await base.Join_customers_orders_with_subquery_anonymous_property_method(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_Orders.CustomerID" : { "$eq" : "ALFKI" } } }, { "$project" : { "_lookup_Orders" : "$_lookup_Orders", "Shadow" : "$_lookup_Orders.OrderDate", "_id" : 0 } }
 """);
-        }
     }
 
     public override async Task Join_customers_orders_with_subquery_anonymous_property_method_with_take(bool async)
@@ -238,36 +213,17 @@ Customers.
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_anonymous_property_method_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_customers_orders_with_subquery_predicate(bool async)
     {
-        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-        await AssertTranslationFailed(() =>
-            base.Join_customers_orders_with_subquery_predicate(async));
+        await base.Join_customers_orders_with_subquery_predicate(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$gt" : 0 } } }], "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_Orders.CustomerID" : { "$eq" : "ALFKI" } } }, { "$project" : { "ContactName" : "$ContactName", "OrderID" : "$_lookup_Orders._id", "_id" : 0 } }
 """);
-        }
     }
 
     public override async Task Join_customers_orders_with_subquery_predicate_with_take(bool async)
@@ -276,17 +232,7 @@ Customers.
         await AssertTranslationFailed(() =>
             base.Join_customers_orders_with_subquery_predicate_with_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_composite_key(bool async)
@@ -306,29 +252,17 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.Join_complex_condition(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Join_same_collection_multiple(bool async)
     {
-        // Fails: two navigation-less same-target-type joins chained off root, both plain inner Join;
-        // StripJoinForLookup declines the shape (bare key-equality hop has no navigation for the strip
-        // to key on) and the entity-shaped result can't fall back to driver-native rendering the way a
-        // scalar projection can (see GuardAgainstUnstrippableMultiJoin) - EF-X024
-        await AssertTranslationFailed(() => base.Join_same_collection_multiple(async));
+        await base.Join_same_collection_multiple(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Customers", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Customer_1" } }, { "$match" : { "_lookup_Customer_1.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Customer_1" : { "$arrayElemAt" : ["$_lookup_Customer_1", 0] } } }, { "$lookup" : { "from" : "Customers", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$match" : { "_lookup_Customer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$project" : { "_lookup_Customer_1" : "$_lookup_Customer_1", "_id" : 0 } }
+""");
     }
 
     public override async Task Join_same_collection_force_alias_uniquefication(bool async)
@@ -337,7 +271,7 @@ Customers.
 
         AssertMql(
             """
-Orders.{ "$match" : { "CustomerID" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "CustomerID", "foreignField" : "CustomerID", "as" : "_lookup_Order" } }, { "$unwind" : { "path" : "$_lookup_Order", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_" : "$$ROOT", "_lookup_Order" : "$_lookup_Order", "_id" : 0 } }
+Orders.{ "$match" : { "CustomerID" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "CustomerID", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "CustomerID" : { "$ne" : null } } }], "as" : "_lookup_Order" } }, { "$unwind" : { "path" : "$_lookup_Order", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_" : "$$ROOT", "_lookup_Order" : "$_lookup_Order", "_id" : 0 } }
 """);
     }
 
@@ -386,17 +320,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.GroupJoin_simple_subquery(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task GroupJoin_as_final_operator(bool async)
@@ -454,13 +378,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
     public override async Task GroupJoin_DefaultIfEmpty2(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: GroupJoin shape not translated on EF8/EF9 EF-X016; on EF10 the flattened
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_DefaultIfEmpty2(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_DefaultIfEmpty2(async);
 
@@ -512,16 +429,12 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Join_GroupJoin_DefaultIfEmpty_Where(bool async)
     {
-        // Fails: Where over a flattened multi-join chain is not translated EF-X024.
-        // This shape has two INDEPENDENT joins onto the same target type (Orders), each with its own
-        // forced-unwind $lookup (EF-375). The composed Where can't be reattached to one of them
-        // unambiguously - both lookups resolve the same navigation with no chaining/prefix relationship
-        // to disambiguate by (see EF-369's TransparentIdentifierToLookupFieldRewriter.ResolveLookup,
-        // designed for self-referencing CHAINS, not independent siblings) - so the strip declines and,
-        // since native rendering can't represent two forced-unwind lookups either, translation is
-        // rejected rather than risk falling back to a native pipeline that would silently double-nest.
-        await AssertTranslationFailed(() => base.Join_GroupJoin_DefaultIfEmpty_Where(async));
-        AssertMql();
+        await base.Join_GroupJoin_DefaultIfEmpty_Where(async);
+
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders_1" } }, { "$unwind" : { "path" : "$_lookup_Orders_1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_Orders_1" : { "$ne" : null }, "_lookup_Orders_1.CustomerID" : { "$eq" : "ALFKI" } } }, { "$project" : { "_lookup_Orders_1" : "$_lookup_Orders_1", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupJoin_DefaultIfEmpty_Project(bool async)
@@ -536,13 +449,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_SelectMany_subquery_with_filter(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_SelectMany_subquery_with_filter(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_SelectMany_subquery_with_filter(async);
 
@@ -563,13 +469,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001; on EF10 the join inner is a filtered sub-query EF-X022
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(async));
-            return;
-        }
-
         // The filtered inner side is carried in the $lookup sub-pipeline; the base test checks the rows.
         await base.GroupJoin_SelectMany_subquery_with_filter_and_DefaultIfEmpty(async);
 
@@ -593,39 +492,18 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         await AssertTranslationFailed(() =>
             base.GroupJoin_Subquery_with_Take_Then_SelectMany_Where(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Inner_join_with_tautology_predicate_converts_to_cross_join(bool async)
     {
         // Fails: Multiple query roots issue EF-220, and Join/GroupJoin inner sub-query (filtered/ordered) not
-        // supported EF-X022. Only the inner `Orders.OrderBy(o => o.OrderID).Take(10)` matters: driver 3.11 rejects
-        // a sorted+paged join inner with ExpressionNotSupportedException (see docs/failing-spec-tests.md § EF-X022).
-        // The outer collection is logged first, so a partial "Customers." pipeline is captured.
+        // supported EF-X022. Only the inner `Orders.OrderBy(o => o.OrderID).Take(10)` matters
+        // (see docs/failing-spec-tests.md § EF-X022).
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Inner_join_with_tautology_predicate_converts_to_cross_join(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(bool async)
@@ -636,17 +514,7 @@ Customers.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task SelectMany_with_client_eval(bool async)
@@ -687,7 +555,8 @@ Customers.
     public override async Task SelectMany_with_selecting_outer_entity(bool async)
     {
         // Fails: Multiple query roots issue EF-220
-        await AssertTranslationFailed(() => base.SelectMany_with_selecting_outer_entity(async));
+        await SpecFails.ThrowsAsync<NotSupportedException>(
+            () => base.SelectMany_with_selecting_outer_entity(async), "Projecting a whole entity other than");
 
         AssertMql(
         );
@@ -695,11 +564,12 @@ Customers.
 
     public override async Task SelectMany_with_selecting_outer_element(bool async)
     {
-        // Fails: Multiple query roots issue EF-220
-        await AssertTranslationFailed(() => base.SelectMany_with_selecting_outer_element(async));
+        await base.SelectMany_with_selecting_outer_element(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_v" : { "$concat" : [{ "$ifNull" : ["$_id", ""] }, { "$ifNull" : ["$City", ""] }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task SelectMany_with_selecting_outer_entity_column_and_inner_column(bool async)
@@ -755,11 +625,10 @@ Customers.
 
     public override async Task Condition_on_entity_with_include(bool async)
     {
-        // Failed: Throws ExpressionNotSupportedException (query not translated)
         await base.Condition_on_entity_with_include(async);
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "a" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Orders", null] }, null] }, "then" : "$_lookup_Orders._id", "else" : { "$literal" : -1 } } }, "_id" : 0 } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "a" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Orders._id", null] }, null] }, "then" : "$_lookup_Orders._id", "else" : { "$literal" : -1 } } }, "_id" : 0 } }
 """);
     }
 
@@ -806,27 +675,18 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
         await base.GroupJoin_customers_employees_shadow(async);
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Employees", "localField" : "City", "foreignField" : "City", "as" : "_lookup_Employee" } }, { "$unwind" : { "path" : "$_lookup_Employee", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "Title" : "$_lookup_Employee.Title", "Id" : "$_lookup_Employee._id", "_id" : 0 } }
+Customers.{ "$lookup" : { "from" : "Employees", "localField" : "City", "foreignField" : "City", "pipeline" : [{ "$match" : { "City" : { "$ne" : null } } }], "as" : "_lookup_Employee" } }, { "$unwind" : { "path" : "$_lookup_Employee", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "Title" : "$_lookup_Employee.Title", "Id" : "$_lookup_Employee._id", "_id" : 0 } }
 """);
     }
 
     public override async Task GroupJoin_customers_employees_subquery_shadow(bool async)
     {
-        // Fails: Join/GroupJoin inner sub-query (filtered/ordered) not supported EF-X022
-        await AssertTranslationFailed(() =>
-            base.GroupJoin_customers_employees_subquery_shadow(async));
+        await base.GroupJoin_customers_employees_subquery_shadow(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Employees", "localField" : "City", "foreignField" : "City", "pipeline" : [{ "$match" : { "City" : { "$ne" : null } } }], "as" : "_lookup_Employee" } }, { "$unwind" : { "path" : "$_lookup_Employee", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "Title" : "$_lookup_Employee.Title", "Id" : "$_lookup_Employee._id", "_id" : 0 } }
 """);
-        }
     }
 
     public override async Task GroupJoin_customers_employees_subquery_shadow_take(bool async)
@@ -835,17 +695,7 @@ Customers.
         await AssertTranslationFailed(() =>
             base.GroupJoin_customers_employees_subquery_shadow_take(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task GroupJoin_projection(bool async)
@@ -869,10 +719,6 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
         );
     }
 
-
-    // A translation refusal logs MQL only when the driver-LINQ fallback attempts the query first; NativeOnly refuses before that.
-    private void AssertMqlLoggedByFallback(params string[] expected)
-        => AssertMql(MongoSpecTestHelpers.IsNativeOnly ? [] : expected);
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

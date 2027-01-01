@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -44,6 +45,10 @@ internal sealed class MongoTrimExpression : MongoExpression
 
     /// <summary>The characters to strip as one string constant, or <see langword="null"/> for whitespace.</summary>
     public MongoExpression? Chars { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Chars is null ? [Source] : [Source, Chars];
 
     /// <inheritdoc />
     public override Type Type => typeof(string);

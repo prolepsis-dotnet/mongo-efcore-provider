@@ -45,7 +45,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
@@ -142,11 +142,11 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Detaching_dependent_entity_will_not_remove_references_to_it()
-        => SpecFails.ThrowsAsync(() => base.Detaching_dependent_entity_will_not_remove_references_to_it());
+        => SpecFails.TranslationFailedAsync(() => base.Detaching_dependent_entity_will_not_remove_references_to_it());
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Detaching_principal_entity_will_remove_references_to_it()
-        => SpecFails.ThrowsAsync(() => base.Detaching_principal_entity_will_remove_references_to_it());
+        => SpecFails.TranslationFailedAsync(() => base.Detaching_principal_entity_will_remove_references_to_it());
 
     public override Task Discriminator_values_are_not_marked_as_unknown(bool async)
         => base.Discriminator_values_are_not_marked_as_unknown(async);
@@ -197,15 +197,15 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Optional_many_to_one_dependents_with_alternate_key_are_orphaned(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Optional_many_to_one_dependents_with_alternate_key_are_orphaned(cascadeDeleteTiming, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Optional_many_to_one_dependents_with_alternate_key_are_orphaned(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Query translates natively but returns different data than the expected result EF-X600
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Optional_many_to_one_dependents_with_alternate_key_are_orphaned_in_store(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Optional_many_to_one_dependents_with_alternate_key_are_orphaned_in_store(cascadeDeleteTiming, deleteOrphansTiming));
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Optional_many_to_one_dependents_with_alternate_key_are_orphaned_starting_detached(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Optional_many_to_one_dependents_with_alternate_key_are_orphaned_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Optional_many_to_one_dependents_with_alternate_key_are_orphaned_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
 
     public override Task Optional_one_to_one_are_orphaned(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Optional_one_to_one_are_orphaned(cascadeDeleteTiming, deleteOrphansTiming);
@@ -234,15 +234,15 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Optional_one_to_one_with_AK_relationships_are_one_to_one(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Optional_one_to_one_with_AK_relationships_are_one_to_one(deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Optional_one_to_one_with_alternate_key_are_orphaned(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Optional_one_to_one_with_alternate_key_are_orphaned(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Optional_one_to_one_with_alternate_key_are_orphaned_in_store(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Optional_one_to_one_with_alternate_key_are_orphaned_in_store(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Optional_one_to_one_with_alternate_key_are_orphaned_starting_detached(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Optional_one_to_one_with_alternate_key_are_orphaned_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
 
@@ -254,7 +254,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Reparent_dependent_one_to_many_ak(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Reparent_dependent_one_to_many_ak(changeMechanism, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Reparent_dependent_one_to_many_ak(changeMechanism, deleteOrphansTiming));
 
     public override Task Reparent_one_to_many_overlapping(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingParent, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Reparent_one_to_many_overlapping(changeMechanism, useExistingParent, deleteOrphansTiming);
@@ -262,7 +262,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Reparent_optional_one_to_one(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingRoot, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Reparent_optional_one_to_one(changeMechanism, useExistingRoot, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Reparent_optional_one_to_one_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingRoot, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Reparent_optional_one_to_one_with_alternate_key(changeMechanism, useExistingRoot, deleteOrphansTiming));
 
@@ -275,7 +275,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Reparent_required_one_to_one(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingRoot, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Reparent_required_one_to_one(changeMechanism, useExistingRoot, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Reparent_required_one_to_one_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingRoot, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Reparent_required_one_to_one_with_alternate_key(changeMechanism, useExistingRoot, deleteOrphansTiming));
 
@@ -306,25 +306,25 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted(cascadeDeleteTiming, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted(cascadeDeleteTiming, deleteOrphansTiming));
 
 #if EF10
-    // Fails: Query translates natively but returns different data than the expected result EF-X600
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_in_store(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_in_store(cascadeDeleteTiming, deleteOrphansTiming));
 #else
-    // Fails: Query translates natively but returns different data than the expected result EF-X600
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_in_store(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_in_store(cascadeDeleteTiming, deleteOrphansTiming));
 #endif
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_starting_detached(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_deleted_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
 
     // Fails: System.InvalidOperationException : The LINQ expression 'DbSet<Root>() EF-X901
     public override Task Required_many_to_one_dependents_with_alternate_key_are_cascade_detached_when_Added(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
-        => SpecFails.ThrowsAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_detached_when_Added(cascadeDeleteTiming, deleteOrphansTiming));
+        => SpecFails.TranslationFailedAsync(() => base.Required_many_to_one_dependents_with_alternate_key_are_cascade_detached_when_Added(cascadeDeleteTiming, deleteOrphansTiming));
 
     public override Task Required_non_PK_one_to_one_are_cascade_deleted(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Required_non_PK_one_to_one_are_cascade_deleted(cascadeDeleteTiming, deleteOrphansTiming);
@@ -397,19 +397,19 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Required_one_to_one_with_AK_relationships_are_one_to_one(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Required_one_to_one_with_AK_relationships_are_one_to_one(deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_one_to_one_with_alternate_key_are_cascade_deleted(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_one_to_one_with_alternate_key_are_cascade_deleted(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_one_to_one_with_alternate_key_are_cascade_deleted_in_store(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_one_to_one_with_alternate_key_are_cascade_deleted_in_store(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_one_to_one_with_alternate_key_are_cascade_deleted_starting_detached(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_one_to_one_with_alternate_key_are_cascade_deleted_starting_detached(cascadeDeleteTiming, deleteOrphansTiming));
 
-    // Fails: Argument exception while translating or materializing EF-X603
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Required_one_to_one_with_alternate_key_are_cascade_detached_when_Added(global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? cascadeDeleteTiming, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Required_one_to_one_with_alternate_key_are_cascade_detached_when_Added(cascadeDeleteTiming, deleteOrphansTiming));
 
@@ -422,11 +422,11 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Save_changed_optional_one_to_one(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_changed_optional_one_to_one(changeMechanism, useExistingEntities, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_changed_optional_one_to_one_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_changed_optional_one_to_one_with_alternate_key(changeMechanism, useExistingEntities, deleteOrphansTiming));
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_changed_optional_one_to_one_with_alternate_key_in_store()
         => SpecFails.TranslationFailedAsync(() => base.Save_changed_optional_one_to_one_with_alternate_key_in_store());
 
@@ -439,28 +439,28 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Save_optional_many_to_one_dependents(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_optional_many_to_one_dependents(changeMechanism, useExistingEntities, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_optional_many_to_one_dependents_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_optional_many_to_one_dependents_with_alternate_key(changeMechanism, useExistingEntities, deleteOrphansTiming));
 
     public override Task Save_removed_optional_many_to_one_dependents(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_removed_optional_many_to_one_dependents(changeMechanism, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_removed_optional_many_to_one_dependents_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_removed_optional_many_to_one_dependents_with_alternate_key(changeMechanism, deleteOrphansTiming));
 
     public override Task Save_removed_required_many_to_one_dependents(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_removed_required_many_to_one_dependents(changeMechanism, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_removed_required_many_to_one_dependents_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_removed_required_many_to_one_dependents_with_alternate_key(changeMechanism, deleteOrphansTiming));
 
     public override Task Save_required_many_to_one_dependents(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_required_many_to_one_dependents(changeMechanism, useExistingEntities, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_required_many_to_one_dependents_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_required_many_to_one_dependents_with_alternate_key(changeMechanism, useExistingEntities, deleteOrphansTiming));
 
@@ -473,7 +473,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Save_required_one_to_one_changed_by_reference(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Save_required_one_to_one_changed_by_reference(changeMechanism, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Save_required_one_to_one_changed_by_reference_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, bool useExistingEntities, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Save_required_one_to_one_changed_by_reference_with_alternate_key(changeMechanism, useExistingEntities, deleteOrphansTiming));
 
@@ -486,7 +486,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Sever_optional_one_to_one(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Sever_optional_one_to_one(changeMechanism, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Sever_optional_one_to_one_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Sever_optional_one_to_one_with_alternate_key(changeMechanism, deleteOrphansTiming));
 
@@ -502,7 +502,7 @@ public class GraphUpdatesMongoTest(GraphUpdatesMongoTest.GraphUpdatesMongoFixtur
     public override Task Sever_required_one_to_one(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => base.Sever_required_one_to_one(changeMechanism, deleteOrphansTiming);
 
-    // Fails: Other unexpected exception from query execution EF-X605
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Sever_required_one_to_one_with_alternate_key(global::Microsoft.EntityFrameworkCore.GraphUpdatesTestBase<global::MongoDB.EntityFrameworkCore.SpecificationTests.Tracking.GraphUpdatesMongoTest.GraphUpdatesMongoFixture>.ChangeMechanism changeMechanism, global::Microsoft.EntityFrameworkCore.ChangeTracking.CascadeTiming? deleteOrphansTiming)
         => SpecFails.TranslationFailedAsync(() => base.Sever_required_one_to_one_with_alternate_key(changeMechanism, deleteOrphansTiming));
 

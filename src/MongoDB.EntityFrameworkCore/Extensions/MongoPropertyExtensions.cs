@@ -623,7 +623,7 @@ public static class MongoPropertyExtensions
     private static string GetDefaultElementName(IReadOnlyProperty property) =>
         property switch
         {
-            _ when property.IsOwnedTypeKey() => "",
+            _ when property.IsOwnedTypeKey() && !property.IsStoredOwnedTypeKey() => "",
             _ when property.IsRowVersion() => RowVersion.DefaultElementName,
             _ when property.IsTypeDiscriminator() => "_t",
             _ => property.Name
@@ -655,6 +655,22 @@ public static class MongoPropertyExtensions
                && pk.Properties.Count == ownership.Properties.Count + (ownership.IsUnique ? 0 : 1)
                && ownership.Properties.All(fkProperty => pk.Properties.Contains(fkProperty));
     }
+
+    /// <summary>
+    /// Whether the property is a key of an owned type (see <see cref="IsOwnedTypeKey"/>) that is stored all the same, because it has
+    /// been since before it was a key. Entities still get its value from the owner; queries read the stored one.
+    /// </summary>
+    internal static bool IsStoredOwnedTypeKey(this IReadOnlyProperty property)
+        => property[MongoAnnotationNames.StoredOwnedTypeKey] is true && property.IsOwnedTypeKey();
+
+    /// <summary>
+    /// Whether the property is stored inside the <c>_id</c> document of a key that has several properties. The key properties that an owned
+    /// type gets from its owner don't count (<see cref="IsOwnedTypeKey"/>): with the key <c>{ OrderId, Sku }</c>, <c>Sku</c> is a plain element.
+    /// </summary>
+    internal static bool IsCompositeKeyPart(this IReadOnlyProperty property)
+        => property.FindContainingPrimaryKey() is { Properties.Count: > 1 } key
+           && !property.IsOwnedTypeKey()
+           && key.Properties.Count(p => !p.IsOwnedTypeKey()) > 1;
 
     internal static bool IsOwnedTypeOrdinalKey(this IReadOnlyProperty property) =>
         property.DeclaringType as IReadOnlyEntityType is { } entityType

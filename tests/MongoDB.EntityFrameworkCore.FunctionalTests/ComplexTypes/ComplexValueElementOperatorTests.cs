@@ -14,47 +14,55 @@
  */
 
 using Microsoft.EntityFrameworkCore;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>ElementAt</c>, <c>ElementAtOrDefault</c> and <c>DefaultIfEmpty</c> read no projected VALUE, but after a projected whole
-/// complex value they stay refused with the whole-value message in every mode (documented as not supported): none of them has a native
-/// translation even for a scalar projection (measured: <c>Select(c =&gt; c.Name).ElementAt(1)</c> runs only on driver-LINQ,
-/// <c>ElementAtOrDefault</c> fails there, <c>DefaultIfEmpty</c> is untranslatable), and the driver-LINQ fallback cannot read
-/// a complex value back, so admitting them would only trade the clear refusal for a less clear failure. Never wrong rows.
+/// <c>ElementAt</c>, <c>ElementAtOrDefault</c> and <c>DefaultIfEmpty</c> read no projected VALUE. After a projected whole complex value the first two
+/// return it, and <c>DefaultIfEmpty</c> stays refused with the whole-value message (documented as not supported): it has no translation even for a
+/// scalar projection. Never wrong rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private const string Refusal = "A projected whole complex value cannot be the operand of '";
-
-    private Func<MongoQueryProvider, List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
+    private Func<List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collections = Composition.Seed(database, name);
-        return mode =>
+        return () =>
         {
-            using var db = Composition.Create(database, collections, mode);
+            using var db = Composition.Create(database, collections);
             return query(db).ToList();
         };
     }
 
     [Fact]
-    public void ElementAt_ElementAtOrDefault_and_DefaultIfEmpty_after_a_whole_complex_value_are_refused_in_every_mode()
-    {
-        foreach (var op in new[] { "ElementAt", "ElementAtOrDefault", "DefaultIfEmpty" })
-        {
-            var outcome = Throws<NotSupportedException>(Refusal + op + "'");
-            var run = Run(db => op switch
+    public void ElementAt_and_ElementAtOrDefault_return_a_whole_complex_value()
+        => Native(
+            Run(db =>
             {
-                "ElementAt" => [Composition.Fmt(db.Clients.OrderBy(c => c.Name).Select(c => c.Billing).ElementAt(1))],
-                "ElementAtOrDefault" => [db.Clients.OrderBy(c => c.Name).Select(c => c.Billing).ElementAtOrDefault(1) is { } a ? Composition.Fmt(a) : "<null>"],
-                _ => [.. db.Clients.Where(c => c.Name == "none").Select(c => c.Billing).DefaultIfEmpty().ToList().Select(a => a is null ? "<null>" : Composition.Fmt(a))]
-            }, "ElementOps" + op);
-            PerMode(run, [], outcome, outcome, outcome);
-        }
+                var billing = db.Clients.OrderBy(c => c.Name).Select(c => c.Billing);
+                return
+                [
+                    Composition.Fmt(billing.ElementAt(1)),
+                    Composition.Fmt(billing.ElementAtOrDefault(2)!),
+                    billing.ElementAtOrDefault(9) is null ? "<null>" : "a row",
+                    billing.ElementAtOrDefault(-1) is null ? "<null>" : "a row"
+                ];
+            }),
+            "Rome/3/-/2", "Oslo/1/-/3", "<null>", "<null>");
+
+    [Fact]
+    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused_in_every_mode()
+    {
+        var outcome = Throws<NotSupportedException>("A projected whole complex value cannot be the operand of 'DefaultIfEmpty'");
+        Fails(
+            Run(db =>
+            [
+                .. db.Clients.Where(c => c.Name == "none").Select(c => c.Billing).DefaultIfEmpty().ToList()
+                    .Select(a => a is null ? "<null>" : Composition.Fmt(a))
+            ]),
+            outcome);
     }
 }

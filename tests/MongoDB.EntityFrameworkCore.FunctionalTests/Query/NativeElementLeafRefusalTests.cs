@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -37,9 +36,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
-    public static readonly TheoryData<MongoQueryProvider> Modes =
-        [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
-
     private class Animal
     {
         public ObjectId Id { get; set; }
@@ -76,11 +72,10 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     }
 
     /// <summary>A captured value is read per execution (#119), so it is not what is declined: the outer entity beside it is, and is named.</summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void The_outer_entity_beside_a_captured_value_in_the_element_selector_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void The_outer_entity_beside_a_captured_value_in_the_element_selector_is_named()
     {
-        using var db = CreateContext(mode, nameof(The_outer_entity_beside_a_captured_value_in_the_element_selector_is_named));
+        using var db = CreateContext(nameof(The_outer_entity_beside_a_captured_value_in_the_element_selector_is_named));
         var sfx = "!";
 
         AssertDeclined(
@@ -88,22 +83,20 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
             () => db.Animals.Select(a => a.Methods.Where(m => m.Rank == 2).Select(m => m.Name + sfx + a.Name).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void The_outer_entity_in_the_element_selector_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void The_outer_entity_in_the_element_selector_is_named()
     {
-        using var db = CreateContext(mode, nameof(The_outer_entity_in_the_element_selector_is_named));
+        using var db = CreateContext(nameof(The_outer_entity_in_the_element_selector_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.OuterEntityInSelector,
             () => db.Animals.Select(a => a.Methods.OrderBy(m => m.Rank).Select(m => m.Name + a.Name).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_subquery_reading_a_captured_value_in_the_element_selector_gets_the_neutral_reason(MongoQueryProvider mode)
+    [Fact]
+    public void A_subquery_reading_a_captured_value_in_the_element_selector_gets_the_neutral_reason()
     {
-        using var db = CreateContext(mode, nameof(A_subquery_reading_a_captured_value_in_the_element_selector_gets_the_neutral_reason));
+        using var db = CreateContext(nameof(A_subquery_reading_a_captured_value_in_the_element_selector_gets_the_neutral_reason));
         var name = "Rex";
 
         AssertDeclined(
@@ -111,11 +104,10 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
             () => db.Animals.Select(a => a.Methods.OrderBy(m => m.Rank).Select(m => db.Animals.Count(x => x.Name == name)).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void EF_Property_in_the_element_selector_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void EF_Property_in_the_element_selector_is_named()
     {
-        using var db = CreateContext(mode, nameof(EF_Property_in_the_element_selector_is_named));
+        using var db = CreateContext(nameof(EF_Property_in_the_element_selector_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorUsesEFProperty,
@@ -126,11 +118,10 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     /// A subquery in the selector is neither a captured value, an owned navigation nor <c>EF.Property</c>: the reason is the neutral one, which
     /// names no cause the binder did not establish.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_subquery_in_the_element_selector_gets_the_neutral_reason(MongoQueryProvider mode)
+    [Fact]
+    public void A_subquery_in_the_element_selector_gets_the_neutral_reason()
     {
-        using var db = CreateContext(mode, nameof(A_subquery_in_the_element_selector_gets_the_neutral_reason));
+        using var db = CreateContext(nameof(A_subquery_in_the_element_selector_gets_the_neutral_reason));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorNotSelfContained,
@@ -141,22 +132,20 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     /// A navigation of the element to another collection read in the selector (#119): nav-expansion turns it into a join, which the lookup of a
     /// projected collection cannot carry. It is refused, naming the navigation.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_navigation_of_the_element_read_in_the_element_selector_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void A_navigation_of_the_element_read_in_the_element_selector_is_named()
     {
-        using var db = CreateContext(mode, nameof(A_navigation_of_the_element_read_in_the_element_selector_is_named));
+        using var db = CreateContext(nameof(A_navigation_of_the_element_read_in_the_element_selector_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorReadsNavigation("Method", "Animal"),
             () => db.Animals.Select(a => a.Methods.OrderBy(m => m.Rank).Select(m => m.Animal.Name).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_navigation_of_the_element_read_after_a_single_element_terminal_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void A_navigation_of_the_element_read_after_a_single_element_terminal_is_named()
     {
-        using var db = CreateContext(mode, nameof(A_navigation_of_the_element_read_after_a_single_element_terminal_is_named));
+        using var db = CreateContext(nameof(A_navigation_of_the_element_read_after_a_single_element_terminal_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorReadsNavigation("Method", "Animal"),
@@ -164,11 +153,10 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     }
 
     /// <summary>The same navigation in an element leaf used as an operand of a conditional is refused with the same reason.</summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_navigation_of_the_element_read_in_an_operand_leaf_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void A_navigation_of_the_element_read_in_an_operand_leaf_is_named()
     {
-        using var db = CreateContext(mode, nameof(A_navigation_of_the_element_read_in_an_operand_leaf_is_named));
+        using var db = CreateContext(nameof(A_navigation_of_the_element_read_in_an_operand_leaf_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorReadsNavigation("Method", "Animal"),
@@ -179,11 +167,10 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     /// An owned member of the element is read in the selector (#119, NativeElementLeafStoredValueKindsTests), but not through <c>EF.Property</c>,
     /// which is still what is named when the selector holds both.
     /// </summary>
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void EF_Property_beside_an_owned_member_in_the_element_selector_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void EF_Property_beside_an_owned_member_in_the_element_selector_is_named()
     {
-        using var db = CreateContext(mode, nameof(EF_Property_beside_an_owned_member_in_the_element_selector_is_named), withOwned: true);
+        using var db = CreateContext(nameof(EF_Property_beside_an_owned_member_in_the_element_selector_is_named), withOwned: true);
 
         AssertDeclined(
             ElementLeafDeclineReasons.SelectorUsesEFProperty,
@@ -191,55 +178,50 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
                 .ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void An_eagerly_loaded_navigation_of_the_element_type_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void An_eagerly_loaded_navigation_of_the_element_type_is_named()
     {
-        using var db = CreateContext(mode, nameof(An_eagerly_loaded_navigation_of_the_element_type_is_named), autoIncludeTags: true);
+        using var db = CreateContext(nameof(An_eagerly_loaded_navigation_of_the_element_type_is_named), autoIncludeTags: true);
 
         AssertDeclined(
             ElementLeafDeclineReasons.EagerLoadedNavigation,
             () => db.Animals.Select(a => new { a.Name, Methods = a.Methods.OrderBy(m => m.Rank).ToList() }).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void A_correlation_that_is_not_a_key_equality_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void A_correlation_that_is_not_a_key_equality_is_named()
     {
-        using var db = CreateContext(mode, nameof(A_correlation_that_is_not_a_key_equality_is_named));
+        using var db = CreateContext(nameof(A_correlation_that_is_not_a_key_equality_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.Correlation,
             () => db.Animals.Select(a => db.Methods.Where(m => m.Name == a.Name + "x").ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void An_ordering_key_that_is_not_a_stored_scalar_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void An_ordering_key_that_is_not_a_stored_scalar_is_named()
     {
-        using var db = CreateContext(mode, nameof(An_ordering_key_that_is_not_a_stored_scalar_is_named));
+        using var db = CreateContext(nameof(An_ordering_key_that_is_not_a_stored_scalar_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.SortKey,
             () => db.Animals.Select(a => a.Methods.OrderBy(m => m.Name.Length).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void An_element_filter_that_reads_the_outer_entity_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void An_element_filter_that_reads_the_outer_entity_is_named()
     {
-        using var db = CreateContext(mode, nameof(An_element_filter_that_reads_the_outer_entity_is_named));
+        using var db = CreateContext(nameof(An_element_filter_that_reads_the_outer_entity_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.ElementFilterReadsOuterEntity,
             () => db.Animals.Select(a => a.Methods.Where(m => m.Name == a.Name).ToList()).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void An_element_filter_that_does_not_translate_is_named(MongoQueryProvider mode)
+    [Fact]
+    public void An_element_filter_that_does_not_translate_is_named()
     {
-        using var db = CreateContext(mode, nameof(An_element_filter_that_does_not_translate_is_named));
+        using var db = CreateContext(nameof(An_element_filter_that_does_not_translate_is_named));
 
         AssertDeclined(
             ElementLeafDeclineReasons.ElementFilter,
@@ -253,18 +235,18 @@ public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
         Assert.Contains(reason, exception.Message);
     }
 
-    private AnimalDbContext CreateContext(MongoQueryProvider mode, string name, bool autoIncludeTags = false, bool withOwned = false)
+    private AnimalDbContext CreateContext(string name, bool autoIncludeTags = false, bool withOwned = false)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var animals = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "A" + suffix;
         var methods = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "M" + suffix;
-        return new AnimalDbContext(database, animals, methods, mode, autoIncludeTags, withOwned);
+        return new AnimalDbContext(database, animals, methods, autoIncludeTags, withOwned);
     }
 
     private class AnimalDbContext(
-        TemporaryDatabaseFixture database, string animals, string methods, MongoQueryProvider mode, bool autoIncludeTags, bool withOwned)
+        TemporaryDatabaseFixture database, string animals, string methods, bool autoIncludeTags, bool withOwned)
         : DbContext(new DbContextOptionsBuilder<AnimalDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

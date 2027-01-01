@@ -396,6 +396,35 @@ internal sealed class StreamedCollectionSubstituter : System.Linq.Expressions.Ex
     private static IBsonSerializer CreateEntitySerializer<T>(Delegate reader)
         => new MongoEntityLeafSerializer<T>((Func<QueryContext, IBsonReader, BsonDeserializationContext, T>)reader);
 
+    /// <summary>
+    /// The entity projection that the document variable of an entity shaper is assigned from (the operand of its <c>as BsonDocument</c>),
+    /// with its alias if it is a bound projection leaf; <see langword="null"/> if it is not understood.
+    /// </summary>
+    public static EntityProjectionExpression? TryGetEntityProjection(
+        MongoQueryExpression queryExpression, Expression assignedOperand, out string? alias)
+    {
+        alias = null;
+        if (assignedOperand is ProjectionBindingExpression binding)
+        {
+            var index = binding.ProjectionMember == null
+                ? binding.Index
+                : queryExpression.GetMappedProjection(binding.ProjectionMember) is ConstantExpression { Value: int mapped } ? mapped : null;
+            if (index is not { } projectionIndex)
+            {
+                return null;
+            }
+
+            var projection = queryExpression.Projection[projectionIndex];
+            alias = projection.Alias;
+            return projection.Expression as EntityProjectionExpression;
+        }
+
+        // The DOM binding remover's reading of the same shape: Convert(Convert(<entity projection>)).
+        return (assignedOperand as UnaryExpression)?.Operand is UnaryExpression { Operand: EntityProjectionExpression inline }
+            ? inline
+            : null;
+    }
+
     // `{ bsonDocN; bsonDocN = <entity projection> as BsonDocument; bsonDocN == null ? null : <materializer> }`, possibly inside the Includes of
     // the entity's owned references: an owned reference of the root, or a root reference read from its `_lookup_<Nav>` field. The entity
     // projection is a bound projection leaf or, for an entity nested in a construction, written inline.
@@ -418,29 +447,7 @@ internal sealed class StreamedCollectionSubstituter : System.Linq.Expressions.Ex
             return null;
         }
 
-        string? projectedAlias = null;
-        EntityProjectionExpression? entityProjection;
-        if (assigned.Operand is ProjectionBindingExpression binding)
-        {
-            var index = binding.ProjectionMember == null
-                ? binding.Index
-                : _queryExpression.GetMappedProjection(binding.ProjectionMember) is ConstantExpression { Value: int mapped } ? mapped : null;
-            if (index is not { } projectionIndex)
-            {
-                return null;
-            }
-
-            var projection = _queryExpression.Projection[projectionIndex];
-            projectedAlias = projection.Alias;
-            entityProjection = projection.Expression as EntityProjectionExpression;
-        }
-        else
-        {
-            // The DOM binding remover's reading of the same shape: Convert(Convert(<entity projection>)).
-            entityProjection = (assigned.Operand as UnaryExpression)?.Operand is UnaryExpression { Operand: EntityProjectionExpression inline }
-                ? inline
-                : null;
-        }
+        var entityProjection = TryGetEntityProjection(_queryExpression, assigned.Operand, out var projectedAlias);
 
         // The whole root entity under an alias (`$$ROOT`), beside other projected values.
         if (entityProjection is { ParentAccessExpression: RootReferenceExpression { EntityType: { } wholeType } } wholeRoot

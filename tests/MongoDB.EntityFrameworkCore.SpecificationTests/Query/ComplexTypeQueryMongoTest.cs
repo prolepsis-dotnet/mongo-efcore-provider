@@ -40,9 +40,15 @@ EntityType.{ "$project" : { "Complex" : "$Complex", "_id" : 0 } }
 """);
     }
 
-    // Fails under DriverLinq: System.NotSupportedException : Comparing complex type 'X' as a whole value is not supported. Compare EF-X903
-    public override Task Complex_type_equals_parameter_with_nested_types_with_property_of_same_name()
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Complex_type_equals_parameter_with_nested_types_with_property_of_same_name()) : base.Complex_type_equals_parameter_with_nested_types_with_property_of_same_name();
+    public override async Task Complex_type_equals_parameter_with_nested_types_with_property_of_same_name()
+    {
+        await base.Complex_type_equals_parameter_with_nested_types_with_property_of_same_name();
+
+        AssertMql(
+            """
+EntityType.{ "$match" : { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Id" : { "$eq" : 1 } }, { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer.Containee1" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee1.Id" : { "$eq" : 2 } }] }] }, { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer.Containee2" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee2.Id" : { "$eq" : 3 } }] }] }] }] } }, { "$limit" : 2 }
+""");
+    }
 
     public override async Task Non_optional_complex_type_with_all_nullable_properties_via_left_join()
     {
@@ -196,71 +202,42 @@ Customer.{ "$sort" : { "_id" : 1 } }, { "$skip" : 1 }, { "$group" : { "_id" : "$
 
     public override async Task Filter_on_required_property_inside_required_complex_type_on_optional_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Filter_on_required_property_inside_required_complex_type_on_optional_navigation(async));
-            return;
-        }
-
         await base.Filter_on_required_property_inside_required_complex_type_on_optional_navigation(async);
 
         AssertMql(
 """
-CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$unwind" : { "path" : "$_lookup_OptionalCustomer", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OptionalCustomer" : { "$ifNull" : ["$_lookup_OptionalCustomer", null] } } }, { "$match" : { "_lookup_OptionalCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }, { "$lookup" : { "from" : "Customer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$unwind" : { "path" : "$_lookup_RequiredCustomer", "preserveNullAndEmptyArrays" : false } }
+CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$lookup" : { "from" : "Customer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$match" : { "_lookup_OptionalCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }
 """);
     }
 
     public override async Task Filter_on_required_property_inside_required_complex_type_on_required_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Filter_on_required_property_inside_required_complex_type_on_required_navigation(async));
-            return;
-        }
-
         await base.Filter_on_required_property_inside_required_complex_type_on_required_navigation(async);
 
         AssertMql(
 """
-CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$unwind" : { "path" : "$_lookup_RequiredCustomer", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_RequiredCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }, { "$lookup" : { "from" : "Customer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$unwind" : { "path" : "$_lookup_OptionalCustomer", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OptionalCustomer" : { "$ifNull" : ["$_lookup_OptionalCustomer", null] } } }
+CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$lookup" : { "from" : "Customer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$match" : { "_lookup_RequiredCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }
 """);
     }
 
 
     public override async Task Project_complex_type_via_optional_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Project_complex_type_via_optional_navigation(async));
-            return;
-        }
-
         await base.Project_complex_type_via_optional_navigation(async);
 
         AssertMql(
 """
-CustomerGroup.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Customer", "localField" : "_outer.OptionalCustomerId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$project" : { "_v" : "$_lookup_OptionalCustomer.ShippingAddress", "_id" : 0 } }
 """);
     }
 
-
     public override async Task Project_complex_type_via_required_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Project_complex_type_via_required_navigation(async));
-            return;
-        }
-
         await base.Project_complex_type_via_required_navigation(async);
 
         AssertMql(
 """
-CustomerGroup.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Customer", "localField" : "_outer.RequiredCustomerId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$project" : { "_v" : "$_lookup_RequiredCustomer.ShippingAddress", "_id" : 0 } }
 """);
     }
 
@@ -320,12 +297,9 @@ Customer.{ "$match" : { "ShippingAddress.ZipCode" : { "$eq" : 7728 } } }, { "$pr
         await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Select_complex_type_Distinct(async));
     }
 
-    // Fails under DriverLinq: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: (c.ShippingAddress = EF-X904
     public override Task Complex_type_equals_complex_type(bool async)
-        // The native translator refuses whole-value equality here (NativeOnly); Fails: Query shape not translated natively #35
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? SpecFails.ThrowsAsync(() => base.Complex_type_equals_complex_type(async))
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Complex_type_equals_complex_type(async));
+        // Fails: Whole-value equality between two complex properties is refused #35
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Complex_type_equals_complex_type(async));
 
     public override async Task Complex_type_equals_constant(bool async)
     {
@@ -333,12 +307,9 @@ Customer.{ "$match" : { "ShippingAddress.ZipCode" : { "$eq" : 7728 } } }, { "$pr
         await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Complex_type_equals_constant(async));
     }
 
-    // Fails under DriverLinq: System.NotSupportedException : Comparing complex type 'X' as a whole value is not supported. Compare EF-X903
     public override Task Complex_type_equals_parameter(bool async)
-        // The native translator refuses whole-value equality here (NativeOnly); Fails: Whole-value equality over a type with collection leaves is refused #35
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? SpecFails.ThrowsAsync(() => base.Complex_type_equals_parameter(async))
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Complex_type_equals_parameter(async));
+        // Fails: Whole-value equality over a type with collection leaves is refused #35
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Complex_type_equals_parameter(async));
 
     public override async Task Subquery_over_complex_type(bool async)
     {
@@ -390,7 +361,7 @@ Customer.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$unionWith" : { "coll" : "
 
         AssertMql(
 """
-Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }
+Customer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }
 """);
     }
 
@@ -400,7 +371,7 @@ Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } },
 
         AssertMql(
 """
-Customer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+Customer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Customer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -458,87 +429,52 @@ ValuedCustomer.{ "$sort" : { "_id" : 1 } }, { "$skip" : 1 }, { "$group" : { "_id
 
     public override async Task Filter_on_required_property_inside_required_struct_complex_type_on_optional_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Filter_on_required_property_inside_required_struct_complex_type_on_optional_navigation(async));
-            return;
-        }
-
         await base.Filter_on_required_property_inside_required_struct_complex_type_on_optional_navigation(async);
 
         AssertMql(
 """
-ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$unwind" : { "path" : "$_lookup_OptionalCustomer", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OptionalCustomer" : { "$ifNull" : ["$_lookup_OptionalCustomer", null] } } }, { "$match" : { "_lookup_OptionalCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$unwind" : { "path" : "$_lookup_RequiredCustomer", "preserveNullAndEmptyArrays" : false } }
+ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$match" : { "_lookup_OptionalCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }
 """);
     }
 
     public override async Task Filter_on_required_property_inside_required_struct_complex_type_on_required_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Filter_on_required_property_inside_required_struct_complex_type_on_required_navigation(async));
-            return;
-        }
-
         await base.Filter_on_required_property_inside_required_struct_complex_type_on_required_navigation(async);
 
         AssertMql(
 """
-ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$unwind" : { "path" : "$_lookup_RequiredCustomer", "preserveNullAndEmptyArrays" : false } }, { "$match" : { "_lookup_RequiredCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$unwind" : { "path" : "$_lookup_OptionalCustomer", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OptionalCustomer" : { "$ifNull" : ["$_lookup_OptionalCustomer", null] } } }
+ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$match" : { "_lookup_RequiredCustomer.ShippingAddress.ZipCode" : { "$ne" : 7728 } } }
 """);
     }
 
 
     public override async Task Project_struct_complex_type_via_optional_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Project_struct_complex_type_via_optional_navigation(async));
-            return;
-        }
-
         await base.Project_struct_complex_type_via_optional_navigation(async);
 
         AssertMql(
 """
-ValuedCustomerGroup.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "_outer.OptionalCustomerId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$project" : { "_v" : "$_lookup_OptionalCustomer.ShippingAddress", "_id" : 0 } }
 """);
     }
 
     public override async Task Project_nullable_struct_complex_type_via_optional_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Project_nullable_struct_complex_type_via_optional_navigation(async));
-            return;
-        }
-
         await base.Project_nullable_struct_complex_type_via_optional_navigation(async);
 
         AssertMql(
 """
-ValuedCustomerGroup.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "_outer.OptionalCustomerId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "OptionalCustomerId", "foreignField" : "_id", "as" : "_lookup_OptionalCustomer" } }, { "$set" : { "_lookup_OptionalCustomer" : { "$arrayElemAt" : ["$_lookup_OptionalCustomer", 0] } } }, { "$project" : { "_v" : "$_lookup_OptionalCustomer.ShippingAddress", "_id" : 0 } }
 """);
     }
 
     public override async Task Project_struct_complex_type_via_required_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Project_struct_complex_type_via_required_navigation(async));
-            return;
-        }
-
         await base.Project_struct_complex_type_via_required_navigation(async);
 
         AssertMql(
 """
-ValuedCustomerGroup.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "ValuedCustomer", "localField" : "_outer.RequiredCustomerId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+ValuedCustomerGroup.{ "$lookup" : { "from" : "ValuedCustomer", "localField" : "RequiredCustomerId", "foreignField" : "_id", "as" : "_lookup_RequiredCustomer" } }, { "$match" : { "_lookup_RequiredCustomer.0" : { "$exists" : true } } }, { "$set" : { "_lookup_RequiredCustomer" : { "$arrayElemAt" : ["$_lookup_RequiredCustomer", 0] } } }, { "$project" : { "_v" : "$_lookup_RequiredCustomer.ShippingAddress", "_id" : 0 } }
 """);
     }
 
@@ -598,9 +534,15 @@ ValuedCustomer.{ "$match" : { "ShippingAddress.ZipCode" : { "$eq" : 7728 } } }, 
         await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Select_struct_complex_type_Distinct(async));
     }
 
-    // Fails under DriverLinq: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: (v.ShippingAddress = EF-X905
-    public override Task Struct_complex_type_equals_struct_complex_type(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Struct_complex_type_equals_struct_complex_type(async)) : base.Struct_complex_type_equals_struct_complex_type(async);
+    public override async Task Struct_complex_type_equals_struct_complex_type(bool async)
+    {
+        await base.Struct_complex_type_equals_struct_complex_type(async);
+
+        AssertMql(
+            """
+ValuedCustomer.{ "$match" : { "$and" : [{ "$expr" : { "$eq" : [{ "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, { "$ifNull" : ["$BillingAddress.AddressLine1", null] }] } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$ShippingAddress.AddressLine2", null] }, { "$ifNull" : ["$BillingAddress.AddressLine2", null] }] } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$ShippingAddress.ZipCode", null] }, { "$ifNull" : ["$BillingAddress.ZipCode", null] }] } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$ShippingAddress.Country.Code", null] }, { "$ifNull" : ["$BillingAddress.Country.Code", null] }] } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$ShippingAddress.Country.FullName", null] }, { "$ifNull" : ["$BillingAddress.Country.FullName", null] }] } }] } }
+""");
+    }
 
     public override async Task Struct_complex_type_equals_constant(bool async)
     {
@@ -608,9 +550,15 @@ ValuedCustomer.{ "$match" : { "ShippingAddress.ZipCode" : { "$eq" : 7728 } } }, 
         await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Struct_complex_type_equals_constant(async));
     }
 
-    // Fails under DriverLinq: System.NotSupportedException : Comparing complex type 'X' as a whole value is not supported. Compare EF-X903
-    public override Task Struct_complex_type_equals_parameter(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Struct_complex_type_equals_parameter(async)) : base.Struct_complex_type_equals_parameter(async);
+    public override async Task Struct_complex_type_equals_parameter(bool async)
+    {
+        await base.Struct_complex_type_equals_parameter(async);
+
+        AssertMql(
+            """
+ValuedCustomer.{ "$match" : { "$and" : [{ "ShippingAddress.AddressLine1" : { "$eq" : "804 S. Lakeshore Road" }, "ShippingAddress.AddressLine2" : { "$eq" : null } }, { "ShippingAddress.ZipCode" : { "$eq" : 38654 } }, { "ShippingAddress.Country.Code" : { "$eq" : "US" }, "ShippingAddress.Country.FullName" : { "$eq" : "United States" } }] } }
+""");
+    }
 
     public override async Task Subquery_over_struct_complex_type(bool async)
     {
@@ -662,7 +610,7 @@ ValuedCustomer.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$unionWith" : { "col
 
         AssertMql(
 """
-ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }
+ValuedCustomer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }
 """);
     }
 
@@ -672,7 +620,7 @@ ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 
 
         AssertMql(
 """
-ValuedCustomer.{ "$project" : { "_v" : "$ShippingAddress.AddressLine1", "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : "$BillingAddress.AddressLine1", "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+ValuedCustomer.{ "$project" : { "_v" : { "$ifNull" : ["$ShippingAddress.AddressLine1", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "ValuedCustomer", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$BillingAddress.AddressLine1", null] }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
 """);
     }
 
@@ -796,14 +744,24 @@ Customer.{ "$group" : { "_id" : "$ShippingAddress.Country.Code", "Count" : { "$s
         await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_over_nested_complex_type(async));
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X906
-    public override Task Entity_with_complex_type_with_group_by_and_first(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Entity_with_complex_type_with_group_by_and_first(async)) : base.Entity_with_complex_type_with_group_by_and_first(async);
+    public override async Task Entity_with_complex_type_with_group_by_and_first(bool async)
+    {
+        await base.Entity_with_complex_type_with_group_by_and_first(async);
+
+        AssertMql(
+            """
+Customer.{ "$group" : { "_id" : "$_id", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }
+""");
+    }
 
     public override async Task Projecting_property_of_complex_type_using_left_join_with_pushdown(bool async)
     {
-        // Fails: Query shape (cross-collection subquery, left-join pushdown, SelectMany) not translated #35
-        await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Projecting_property_of_complex_type_using_left_join_with_pushdown(async));
+        await base.Projecting_property_of_complex_type_using_left_join_with_pushdown(async);
+
+        AssertMql(
+            """
+CustomerGroup.{ "$lookup" : { "from" : "Customer", "localField" : "_id", "foreignField" : "_id", "pipeline" : [{ "$match" : { "_id" : { "$gt" : 5 } } }], "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$project" : { "_v" : "$_lookup_Customer.BillingAddress.ZipCode", "_id" : 0 } }
+""");
     }
 
     public override async Task Projecting_complex_from_optional_navigation_using_conditional(bool async)
@@ -824,7 +782,6 @@ Customer.{ "$group" : { "_id" : "$ShippingAddress.Country.Code", "Count" : { "$s
 
     private void AssertMqlIgnoringGuids(params string[] expected)
     {
-        // The native and driver-LINQ MQL legitimately differ, as in TestMqlLoggerFactory.AssertBaseline.
         if (Fixture.TestMqlLoggerFactory.SkipsMqlAssertions)
         {
             Fixture.TestMqlLoggerFactory.Clear();

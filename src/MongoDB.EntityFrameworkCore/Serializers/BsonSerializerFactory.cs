@@ -132,28 +132,6 @@ public sealed class BsonSerializerFactory
     internal BsonSerializationInfo GetComplexPropertySerializationInfo(IReadOnlyComplexProperty complexProperty)
         => new(complexProperty.GetElementName(), GetComplexPropertySerializer(complexProperty), complexProperty.ClrType);
 
-    /// <summary>
-    /// Reads a native <c>DateTime.TimeOfDay</c> projection leaf, which the server computes as a whole number of
-    /// milliseconds since midnight (<c>$dateDiff</c> in <c>millisecond</c> units), the representation the driver-LINQ
-    /// translation also emits. The generic <see cref="TimeSpan"/> serializer would read that number as ticks.
-    /// </summary>
-    internal static readonly TimeSpanSerializer TimeOfDayMillisecondsSerializer = new(BsonType.Int64, TimeSpanUnits.Milliseconds);
-
-    /// <summary>
-    /// Reads a native <c>DateTimeOffset.TimeOfDay</c> projection leaf, which the server computes from the stored
-    /// <c>Ticks</c> as a whole number of ticks since midnight.
-    /// </summary>
-    internal static readonly TimeSpanSerializer TimeOfDayTicksSerializer = new(BsonType.Int64, TimeSpanUnits.Ticks);
-
-    /// <summary>
-    /// <see cref="TimeOfDayMillisecondsSerializer"/> for a <paramref name="readType"/> of <see cref="TimeSpan"/> or
-    /// <see cref="Nullable{TimeSpan}"/>.
-    /// </summary>
-    internal static IBsonSerializer CreateTimeOfDaySerializer(Type readType, bool ticks = false)
-        => readType == typeof(TimeSpan) ? (ticks ? TimeOfDayTicksSerializer : TimeOfDayMillisecondsSerializer)
-            : readType == typeof(TimeSpan?) ? new NullableSerializer<TimeSpan>(ticks ? TimeOfDayTicksSerializer : TimeOfDayMillisecondsSerializer)
-            : throw new ArgumentException($"A TimeOfDay value can't be read as '{readType.ShortDisplayName()}'.", nameof(readType));
-
     internal static IBsonSerializer CreateTypeSerializer(Type type, IReadOnlyProperty? property = null)
         => type switch
         {
@@ -305,13 +283,14 @@ public sealed class BsonSerializerFactory
     // global class map for the type, as LookupClassMap would. So such a member gets the serializer this factory builds for its
     // type, as the type's own members do. A member the application configured (BsonSerializer attribute), a type with its own
     // serializer (attribute on the type, BsonValue, object), and a type that refers back to a class map still being built
-    // (a recursive DTO) are left to the registry as before.
+    // (a recursive DTO) are left to the registry as before. A Guid member (or a collection of Guids) is given the serializer of
+    // a Guid property too, unless an attribute says how it is stored: the registry's has no representation and throws.
     private static void UseOwnSerializersForClassMapMembers(BsonClassMap classMap)
     {
         foreach (var memberMap in classMap.DeclaredMemberMaps)
         {
             if (memberMap.MemberInfo.IsDefined(typeof(BsonSerializerAttribute), inherit: true)
-                || !TryGetClassMappedType(memberMap.MemberType, out _))
+                || !(TryGetClassMappedType(memberMap.MemberType, out _) || IsGuidWithoutRepresentation(memberMap)))
             {
                 continue;
             }
@@ -320,12 +299,14 @@ public sealed class BsonSerializerFactory
         }
     }
 
-    // Whether the serializer CreateTypeSerializer builds for the type reads and writes a class-mapped POCO somewhere: the type
-    // itself, or the item of an array, a collection, a dictionary or a nullable of it. classMapped is that POCO. False for a POCO
-    // whose class map this thread is still building (a recursive type), which is not asked for its serializer: that would build it again.
-    private static bool TryGetClassMappedType(Type type, out Type classMapped)
+    private static bool IsGuidWithoutRepresentation(BsonMemberMap memberMap)
+        => GetItemType(memberMap.MemberType) == typeof(Guid)
+           && !memberMap.MemberInfo.IsDefined(typeof(BsonSerializationOptionsAttribute), inherit: true)
+           && !memberMap.MemberInfo.IsDefined(typeof(BsonGuidRepresentationAttribute), inherit: true);
+
+    // The type itself, or the item of an array, a collection, a dictionary or a nullable of it, at any depth.
+    private static Type GetItemType(Type type)
     {
-        classMapped = type;
         var current = Nullable.GetUnderlyingType(type) ?? type;
 
         while (true)
@@ -344,11 +325,20 @@ public sealed class BsonSerializerFactory
             }
             else
             {
-                break;
+                return current;
             }
 
             current = Nullable.GetUnderlyingType(current) ?? current;
         }
+    }
+
+    // Whether the serializer CreateTypeSerializer builds for the type reads and writes a class-mapped POCO somewhere: the type
+    // itself, or the item of an array, a collection, a dictionary or a nullable of it. classMapped is that POCO. False for a POCO
+    // whose class map this thread is still building (a recursive type), which is not asked for its serializer: that would build it again.
+    private static bool TryGetClassMappedType(Type type, out Type classMapped)
+    {
+        classMapped = type;
+        var current = GetItemType(type);
 
         if (current == typeof(object)
             || typeof(BsonValue).IsAssignableFrom(current)
@@ -471,6 +461,16 @@ public sealed class BsonSerializerFactory
             : serializer;
     }
 
+    /// <summary>The serializer for a value that <paramref name="converter"/> has already converted to its provider type.</summary>
+    internal static IBsonSerializer CreateProviderTypeSerializer(ValueConverter converter, IReadOnlyProperty property)
+    {
+        var serializer = CreateTypeSerializer(converter.ProviderClrType);
+
+        return property.GetBsonRepresentation() is { } bsonRepresentation
+            ? ApplyBsonRepresentation(bsonRepresentation, serializer)
+            : serializer;
+    }
+
     private static IBsonSerializer CreateValueConverterSerializer(ValueConverter converter, IReadOnlyProperty property)
     {
         if (converter.ModelClrType.IsNullableValueType())
@@ -483,12 +483,7 @@ public sealed class BsonSerializerFactory
                 }).HasConversion(x => x, y => y) becomes .HasConversion(new ValueConverter(x => x, y => y));");
         }
 
-        var typeSerializer = CreateTypeSerializer(converter.ProviderClrType);
-
-        if (property.GetBsonRepresentation() is { } bsonRepresentation)
-        {
-            typeSerializer = ApplyBsonRepresentation(bsonRepresentation, typeSerializer);
-        }
+        var typeSerializer = CreateProviderTypeSerializer(converter, property);
 
         var valueConverterSerializerType = typeof(ValueConverterSerializer<,>)
             .MakeGenericType(converter.ModelClrType, converter.ProviderClrType);
@@ -531,6 +526,20 @@ public sealed class BsonSerializerFactory
             _ => DateTimeSerializer.Instance
         };
 
+    /// <summary>
+    /// The serializer for a <see cref="DateTime"/> or nullable <see cref="DateTime"/> that is read back with <paramref name="kind"/>, where there is no property to take it
+    /// from. <see cref="DateTimeKind.Unspecified"/> gives the clock time that is stored; the driver's own serializer for it converts to local time first.
+    /// </summary>
+    internal static IBsonSerializer CreateDateTimeSerializer(Type type, DateTimeKind kind)
+    {
+        if (kind == DateTimeKind.Unspecified)
+            return ClockTimeSerializer.For(type, kind);
+
+        IBsonSerializer<DateTime> serializer = kind == DateTimeKind.Local ? DateTimeSerializer.LocalInstance : DateTimeSerializer.UtcInstance;
+
+        return type == typeof(DateTime?) ? new NullableSerializer<DateTime>(serializer) : serializer;
+    }
+
     private static IBsonSerializer GetNullableSerializer(Type elementType, IReadOnlyProperty? property)
         => CreateGenericSerializer(typeof(NullableSerializer<>), [elementType], CreateTypeSerializer(elementType, property));
 
@@ -549,13 +558,6 @@ public sealed class BsonSerializerFactory
         => navigation.IsCollection
             ? GetCollectionSerializer(navigation.ClrType, GetEntitySerializer(navigation.TargetEntityType))
             : GetEntitySerializer(navigation.TargetEntityType);
-
-    /// <summary>
-    /// The serializer of a <see cref="List{T}"/> of <paramref name="entityType"/> entities, for an array a navigation-less
-    /// <c>$lookup</c> produces (<see cref="GetNavigationSerializer"/> needs a navigation to derive the collection type from).
-    /// </summary>
-    internal IBsonSerializer GetEntityListSerializer(IEntityType entityType)
-        => GetCollectionSerializer(typeof(List<>).MakeGenericType(entityType.ClrType), GetEntitySerializer(entityType));
 
     private static IBsonSerializer GetCollectionSerializer(Type type, IBsonSerializer childSerializer)
     {
@@ -610,8 +612,7 @@ public sealed class BsonSerializerFactory
     {
         var serializer = CreateTypeSerializer(property);
 
-        if (property.IsPrimaryKey() && property.DeclaringType is IEntityType entityType
-                                    && entityType.FindPrimaryKey()?.Properties.Count > 1)
+        if (property.IsCompositeKeyPart())
         {
             return BsonSerializationInfo.CreateWithPath(
                 ["_id", property.GetElementName()], serializer, serializer.ValueType);

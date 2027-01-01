@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.EntityFrameworkCore.TestUtilities;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Tracking;
@@ -44,13 +45,17 @@ public class StoreGeneratedMongoTest(StoreGeneratedMongoTest.StoreGeneratedMongo
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
 
         protected override ITestStoreFactory TestStoreFactory
             => _testStoreFactory!;
+
+        // The base model configures 'Darwin.Species' and 'Darwin.MixedMetaphors' as relationships, but Species stays embedded (#461).
+        public override DbContextOptionsBuilder AddOptions(DbContextOptionsBuilder builder)
+            => base.AddOptions(builder.ConfigureWarnings(w => w.Ignore(MongoEventId.RelationshipToEmbeddedTypeIgnored)));
 
         protected override void OnModelCreating(ModelBuilder modelBuilder, DbContext context)
         {
@@ -455,13 +460,13 @@ public class StoreGeneratedMongoTest(StoreGeneratedMongoTest.StoreGeneratedMongo
 
 
 #if EF11
-    // Fails: Principal key not generated so dependent key is null EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
     public override Task Insert_update_and_delete_with_Uri_key()
-        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_Uri_key(), "Unable to track an entity of type 'UriDependentOptional' because its primary key property ");
+        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_Uri_key(), "Value is null");
 #else
-    // Fails: Principal key not generated so dependent key is null EF-X104
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104
     public override Task Insert_update_and_delete_with_Uri_key()
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Insert_update_and_delete_with_Uri_key(), "Unable to track an entity of type 'UriDependentOptional' because its primary key property ");
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.NotNullException>(() => base.Insert_update_and_delete_with_Uri_key(), "Value is null");
 #endif
 
 #if EF11
@@ -485,23 +490,23 @@ public class StoreGeneratedMongoTest(StoreGeneratedMongoTest.StoreGeneratedMongo
 #endif
 
 #if EF11
-    // Fails: Principal key not generated so dependent key is null EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
     public override Task Insert_update_and_delete_with_wrapped_Guid_key()
-        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_Guid_key(), "Unable to track an entity of type 'WrappedGuidClassDependentOptional' because its primary ");
+        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_Guid_key(), "Object reference not set");
 #else
-    // Fails: Principal key not generated so dependent key is null EF-X104
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104
     public override Task Insert_update_and_delete_with_wrapped_Guid_key()
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Insert_update_and_delete_with_wrapped_Guid_key(), "Unable to track an entity of type 'WrappedGuidClassDependentOptional' because its primary ");
+        => SpecFails.ThrowsAsync<global::System.NullReferenceException>(() => base.Insert_update_and_delete_with_wrapped_Guid_key(), "Object reference not set");
 #endif
 
 #if EF11
-    // Fails: Principal key not generated so dependent key is null EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
     public override Task Insert_update_and_delete_with_wrapped_Uri_key()
-        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_Uri_key(), "Unable to track an entity of type 'WrappedUriClassDependentOptional' because its primary k");
+        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_Uri_key(), "Object reference not set");
 #else
-    // Fails: Principal key not generated so dependent key is null EF-X104
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104
     public override Task Insert_update_and_delete_with_wrapped_Uri_key()
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Insert_update_and_delete_with_wrapped_Uri_key(), "Unable to track an entity of type 'WrappedUriClassDependentOptional' because its primary k");
+        => SpecFails.ThrowsAsync<global::System.NullReferenceException>(() => base.Insert_update_and_delete_with_wrapped_Uri_key(), "Object reference not set");
 #endif
 
 #if EF11
@@ -515,13 +520,13 @@ public class StoreGeneratedMongoTest(StoreGeneratedMongoTest.StoreGeneratedMongo
 #endif
 
 #if EF11
-    // Fails: Principal key not generated so dependent key is null EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104 (non-deterministic: depends on the graph traversal order) EF-X721
     public override Task Insert_update_and_delete_with_wrapped_string_key()
-        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_string_key(), "Unable to track an entity of type 'WrappedStringClassDependentOptional' because its primar");
+        => SpecFails.AnyOutcomeAsync(() => base.Insert_update_and_delete_with_wrapped_string_key(), "Object reference not set");
 #else
-    // Fails: Principal key not generated so dependent key is null EF-X104
+    // Fails: The dependents are embedded, where Id is an ordinary property, so no value is generated for it EF-X104
     public override Task Insert_update_and_delete_with_wrapped_string_key()
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Insert_update_and_delete_with_wrapped_string_key(), "Unable to track an entity of type 'WrappedStringClassDependentOptional' because its primar");
+        => SpecFails.ThrowsAsync<global::System.NullReferenceException>(() => base.Insert_update_and_delete_with_wrapped_string_key(), "Object reference not set");
 #endif
 
 #if EF11

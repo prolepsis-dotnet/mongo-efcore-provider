@@ -52,23 +52,24 @@ internal static class MongoValueRenderer
                 if (parameter.RuntimeEvaluator is { } evaluator)
                     placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
 
-                if (parameter.ExplicitSerializer is { } explicitSerializer)
-                    return placeholders.CreatePlaceholder(parameter.Name, explicitSerializer);
-
                 if (parameter.ArrayElementIndex is int elementIndex)
                     return placeholders.CreateArrayElementPlaceholder(
                         parameter.Name,
                         elementIndex,
-                        parameter.ForSerialization is null
+                        parameter.ExplicitSerializer
+                        ?? (parameter.ForSerialization is null
                             ? null
-                            : BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization).Serializer);
+                            : BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization).Serializer));
+
+                if (parameter.ExplicitSerializer is { } explicitSerializer)
+                    return placeholders.CreatePlaceholder(parameter.Name, explicitSerializer);
 
                 if (parameter.ForSerialization is null)
                     return placeholders.CreatePlaceholder(parameter.Name, serializer: null);
                 var info = BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization);
                 return parameter.ExtractFromEntityValue
-                    ? placeholders.CreateEntityMemberPlaceholder(parameter.Name, parameter.ForSerialization, info.Serializer)
-                    : placeholders.CreatePlaceholder(parameter.Name, info.Serializer);
+                    ? placeholders.CreateEntityMemberPlaceholder(parameter.Name, parameter.ForSerialization, info.Serializer, parameter.IsEntityKey)
+                    : placeholders.CreatePlaceholder(parameter.Name, info.Serializer, parameter.IsEntityKey);
 
             default:
                 throw new NativeTranslationNotSupportedException(
@@ -103,6 +104,9 @@ internal static class MongoValueRenderer
             }
             case MongoParameterExpression parameter:
             {
+                if (parameter.RuntimeEvaluator is { } evaluator)
+                    placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
+
                 // No backing property: only for a computed needle (TranslateInValuesRaw).
                 var elementSerializer = parameter.ForSerialization is not null
                     ? BsonSerializerFactory.GetPropertySerializationInfo(parameter.ForSerialization).Serializer
@@ -130,13 +134,33 @@ internal static class MongoValueRenderer
         }
     }
 
-    // A property-less constant has only its CLR type to go on; BsonValue.Create throws ArgumentException for one it
-    // cannot map (a Guid, ...). Scoped to this one call so it cannot mask other ArgumentExceptions.
+    /// <summary>
+    /// The BSON of a value that belongs to no property, as its type is stored by default. A stored value beside it
+    /// (<c>x.Key ?? key</c>) is default-serialized too, or the query is declined (<c>AllFieldsDefaultSerialized</c>).
+    /// </summary>
+    /// <exception cref="ArgumentException">The type has no BSON form.</exception>
+    internal static BsonValue SerializeByType(object? value)
+        => value switch
+        {
+            null => BsonNull.Value,
+            // BsonValue.Create makes it negative. A Decimal128 holds each of them, and has the same text.
+            ulong and > long.MaxValue and var large => new BsonDecimal128((decimal)large),
+            _ when NeedsTypeSerializer(value.GetType())
+                => BsonValueSerializer.SerializeNullAware(BsonSerializerFactory.CreateTypeSerializer(value.GetType()), value),
+            _ => BsonValue.Create(value)
+        };
+
+    /// <summary>Whether <see cref="BsonValue.Create(object)"/> can't send a value of this type, but the type's serializer can.</summary>
+    internal static bool NeedsTypeSerializer(Type type)
+        => type == typeof(Guid) || type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(TimeSpan) || type == typeof(DateTimeOffset);
+
+    // A property-less constant has only its CLR type to go on; SerializeByType throws ArgumentException for one it
+    // cannot map. Scoped to this one call so it cannot mask other ArgumentExceptions.
     private static BsonValue CreateBsonValue(object? value)
     {
         try
         {
-            return BsonValue.Create(value);
+            return SerializeByType(value);
         }
         catch (ArgumentException)
         {

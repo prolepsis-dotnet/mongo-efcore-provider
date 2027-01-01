@@ -37,6 +37,12 @@ internal sealed class PendingProjectionStaging
     public List<LookupExpression> BareCountStamps { get; } = [];
 
     /// <summary>
+    /// Lookups whose whole array a selected collection reads, stamped <see cref="LookupExpression.IsProjectedCollection"/> at commit, so that a
+    /// paged Include bound after it gets a lookup of its own.
+    /// </summary>
+    public List<LookupExpression> ProjectedCollections { get; } = [];
+
+    /// <summary>
     /// What each leaf reads of a lookup's array (a bare Count, a bare Any or the elements), applied at commit with <see cref="ApplyUses"/>: recording it
     /// earlier would change a lookup an earlier query operator already registered, even if this leaf then declines.
     /// </summary>
@@ -70,6 +76,17 @@ internal sealed class PendingProjectionStaging
     /// </summary>
     public List<(LookupExpression Lookup, string Alias)> ElementLeaves { get; } = [];
 
+    /// <summary>Takes back what was staged after <paramref name="mark"/>, for a value that is declined after all.</summary>
+    internal void RollBackTo((int Lookups, int Stamps, int Uses) mark)
+    {
+        Lookups.RemoveRange(mark.Lookups, Lookups.Count - mark.Lookups);
+        BareCountStamps.RemoveRange(mark.Stamps, BareCountStamps.Count - mark.Stamps);
+        LookupUses.RemoveRange(mark.Uses, LookupUses.Count - mark.Uses);
+    }
+
+    /// <summary>What is staged of referenced collections so far, for <see cref="RollBackTo"/>.</summary>
+    internal (int Lookups, int Stamps, int Uses) Mark => (Lookups.Count, BareCountStamps.Count, LookupUses.Count);
+
     /// <summary>Registers everything staged on <paramref name="mongoQ"/>. Call only after every gate has passed.</summary>
     public void CommitTo(MongoQueryExpression mongoQ)
     {
@@ -79,6 +96,8 @@ internal sealed class PendingProjectionStaging
             mongoQ.AddCorrelatedReducerLeaf(reducerLeaf);
         foreach (var lookupToStamp in BareCountStamps)
             lookupToStamp.IsBareCountSizeSource = true;
+        foreach (var projectedCollection in ProjectedCollections)
+            (projectedCollection.MergedInto ?? projectedCollection).IsProjectedCollection = true;
         ApplyUses(LookupUses);
         foreach (var (elementLookup, elementAlias) in ElementLeaves)
         {

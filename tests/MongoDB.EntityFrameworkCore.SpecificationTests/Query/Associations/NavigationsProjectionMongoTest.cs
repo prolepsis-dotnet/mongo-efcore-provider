@@ -37,9 +37,8 @@ public class NavigationsProjectionMongoTest(NavigationsMongoFixture fixture)
     public override Task Select_property_on_optional_associate(QueryTrackingBehavior queryTrackingBehavior)
         => base.Select_property_on_optional_associate(queryTrackingBehavior);
 
-    // Fails: Different exception type than the relational providers throw (NullReference / ExpressionNotSupported / NotSupported) EF-X853
     public override Task Select_value_type_property_on_null_associate_throws(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_value_type_property_on_null_associate_throws(queryTrackingBehavior));
+        => base.Select_value_type_property_on_null_associate_throws(queryTrackingBehavior);
 
     public override Task Select_nullable_value_type_property_on_null_associate(QueryTrackingBehavior queryTrackingBehavior)
         => base.Select_nullable_value_type_property_on_null_associate(queryTrackingBehavior);
@@ -68,13 +67,14 @@ public class NavigationsProjectionMongoTest(NavigationsMongoFixture fixture)
     public override Task Select_required_associate_via_optional_navigation(QueryTrackingBehavior queryTrackingBehavior)
         => SpecFails.ThrowsAsync(() => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior));
 
-    // Fails: Unmapped associate property: driver ExpressionNotSupportedException instead of EF InvalidOperationException EF-X854
+    // Fails: An unmapped associate property is refused EF-X854
     public override Task Select_unmapped_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
+        => SpecFails.TranslationFailedAsync(() => base.Select_unmapped_associate_scalar_property(queryTrackingBehavior));
 
-    // Fails: Untranslatable client method in projection: driver ExpressionNotSupportedException instead of client evaluation EF-X855
-    public override Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
-        => SpecFails.ThrowsAsync(() => base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior));
+    public override async Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
+    {
+        await base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior);
+    }
 
     // Fails: Query over associate documents in a separate collection cannot be translated (subquery/SelectMany/aggregate) EF-X852
     public override Task Select_associate_collection(QueryTrackingBehavior queryTrackingBehavior)

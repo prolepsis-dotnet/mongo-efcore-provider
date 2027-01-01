@@ -25,7 +25,6 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -33,8 +32,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// F5: a regex runs on the STORED value, so a string stored as a BSON ObjectId (<c>[BsonRepresentation(ObjectId)]</c>)
 /// cannot be searched with <c>StartsWith</c>/<c>EndsWith</c>/<c>Contains</c>/<c>Like</c>/<c>Regex.IsMatch</c>/case-folded
-/// equality. The native translator used to emit a regex that silently matched nothing (<c>[]</c>); it now declines, so
-/// NativeOnly throws and Native falls back to the driver-LINQ bridge, which refuses the function over the stored form (EF-465).
+/// equality. The native translator declines these rather than emit a regex that silently matches nothing (<c>[]</c>), so the
+/// query is refused.
 /// A plain string property of the same shapes still translates natively.
 /// </summary>
 public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -61,13 +60,12 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
         return database.OpenCollection<Doc>(name);
     }
 
-    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Doc> Create(TestCollection<Doc> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static List<string> Run(SingleEntityDbContext<Doc> db, Expression<Func<Doc, bool>> predicate)
@@ -75,31 +73,16 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
 
     private void AssertDeclined(Expression<Func<Doc, bool>> predicate)
     {
-        var collection = Seed();
+        using var db = Create(Seed());
 
-        using (var nativeOnly = Create(collection, MongoQueryProvider.NativeOnly))
-            Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly, predicate));
-
-        using var driver = Create(collection, MongoQueryProvider.DriverLinq);
-        var driverEx = Assert.ThrowsAny<Exception>(() => Run(driver, predicate));
-
-        using var native = Create(collection, MongoQueryProvider.Native);
-        var nativeEx = Assert.ThrowsAny<Exception>(() => Run(native, predicate));
-
-        Assert.IsType<NotSupportedException>(driverEx); // the bridge refuses the function over the stored form (EF-465)
-        Assert.Equal(driverEx.GetType(), nativeEx.GetType());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db, predicate));
     }
 
-    private void AssertNativeAndExpected(Expression<Func<Doc, bool>> predicate, string[] expected, bool driverSupported = true)
+    private void AssertNativeAndExpected(Expression<Func<Doc, bool>> predicate, string[] expected)
     {
         var collection = Seed();
-        foreach (var mode in driverSupported
-                     ? new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq }
-                     : new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(collection, mode);
-            Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
-        }
+        using var db = Create(collection);
+        Assert.Equal(expected, Run(db, predicate).OrderBy(x => x, StringComparer.Ordinal).ToArray());
     }
 
     [Fact] public void StartsWith_declines() => AssertDeclined(d => d.Id.StartsWith("507f"));
@@ -107,8 +90,6 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
     [Fact] public void Contains_declines() => AssertDeclined(d => d.Id.Contains("f1f7"));
     [Fact] public void ToLower_equality_declines() => AssertDeclined(d => d.Id.ToLower() == "507f1f77bcf86cd799439011");
 
-    // Every shape is refused by the driver-LINQ bridge with a NotSupportedException (it used to reach the driver, which raised the
-    // server's error or ExpressionNotSupportedException); Native falls back to it and gets the same exception as DriverLinq (never a silent []).
     [Fact]
     public void Like_declines()
         => AssertDeclined(d => EF.Functions.Like(d.Id, "507f%"));
@@ -136,7 +117,7 @@ public class NativeRepresentedStringMethodTests(TemporaryDatabaseFixture databas
     [Fact] public void Control_EndsWith() => AssertNativeAndExpected(d => d.Code.EndsWith("eta"), ["beta"]);
     [Fact] public void Control_Contains() => AssertNativeAndExpected(d => d.Code.Contains("lph"), ["Alpha"]);
     [Fact] public void Control_ToLower_equality() => AssertNativeAndExpected(d => d.Code.ToLower() == "alpha", ["Alpha"]);
-    [Fact] public void Control_Like() => AssertNativeAndExpected(d => EF.Functions.Like(d.Code, "Al%"), ["Alpha"], driverSupported: false);
+    [Fact] public void Control_Like() => AssertNativeAndExpected(d => EF.Functions.Like(d.Code, "Al%"), ["Alpha"]);
     [Fact] public void Control_Regex_IsMatch() => AssertNativeAndExpected(d => Regex.IsMatch(d.Code, "^Al"), ["Alpha"]);
 
     [Fact]

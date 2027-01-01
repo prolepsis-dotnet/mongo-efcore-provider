@@ -17,7 +17,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -54,7 +53,7 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         ExpressionConstant
     }
 
-    private (SingleEntityDbContext<Row> Db, Func<int> Compilations) CreateContext(MongoQueryProvider mode, string name)
+    private (SingleEntityDbContext<Row> Db, Func<int> Compilations) CreateContext(string name)
     {
         var collection = database.NewCollection<Row>(name);
         collection.Seed(
@@ -67,7 +66,6 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             b.LogTo(_ => compilations++, [CoreEventId.QueryCompilationStarting]);
         });
         return (db, () => compilations);
@@ -103,18 +101,12 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
     }
 
     [Theory]
-    [InlineData(MongoQueryProvider.Native, Source.InlineLiteral)]
-    [InlineData(MongoQueryProvider.Native, Source.Captured)]
-    [InlineData(MongoQueryProvider.Native, Source.ExpressionConstant)]
-    [InlineData(MongoQueryProvider.NativeOnly, Source.InlineLiteral)]
-    [InlineData(MongoQueryProvider.NativeOnly, Source.Captured)]
-    [InlineData(MongoQueryProvider.NativeOnly, Source.ExpressionConstant)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.InlineLiteral)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.Captured)]
-    [InlineData(MongoQueryProvider.DriverLinq, Source.ExpressionConstant)]
-    public void Filter_calling_user_code_over_mutable_state_is_evaluated_per_execution(MongoQueryProvider mode, Source source)
+    [InlineData(Source.InlineLiteral)]
+    [InlineData(Source.Captured)]
+    [InlineData(Source.ExpressionConstant)]
+    public void Filter_calling_user_code_over_mutable_state_is_evaluated_per_execution(Source source)
     {
-        var (db, compilations) = CreateContext(mode, $"uc_{source}_{mode}");
+        var (db, compilations) = CreateContext($"uc_{source}");
         using (db)
         {
             Policy.Allowed = ["WA"];
@@ -132,30 +124,30 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
-    public void Filter_over_a_constant_collection_selects_the_matching_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_over_a_constant_collection_selects_the_matching_rows()
     {
-        var (db, _) = CreateContext(mode, $"cf_{mode}");
+        var (db, _) = CreateContext("cf");
         using (db)
         {
             Assert.Equal([1, 3], Run(db.Entities.Where(r => new[] { "WA", "OR", "CA" }.Where(e => e != "OR").Contains(r.Region))));
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
-    public void Filter_over_a_constant_collection_that_removes_everything_matches_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void Filter_over_a_constant_collection_that_removes_everything_matches_nothing()
     {
-        var (db, _) = CreateContext(mode, $"ce_{mode}");
+        var (db, _) = CreateContext("ce");
         using (db)
         {
             Assert.Empty(Run(db.Entities.Where(r => new[] { "WA", "OR" }.Where(e => e == "nope").Contains(r.Region))));
         }
     }
 
-    [Theory, InlineData(MongoQueryProvider.Native), InlineData(MongoQueryProvider.NativeOnly), InlineData(MongoQueryProvider.DriverLinq)]
-    public void Negated_filter_over_a_constant_collection_selects_the_other_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Negated_filter_over_a_constant_collection_selects_the_other_rows()
     {
-        var (db, _) = CreateContext(mode, $"cn_{mode}");
+        var (db, _) = CreateContext("cn");
         using (db)
         {
             Assert.Equal([2], Run(db.Entities.Where(r => !new[] { "WA", "OR", "CA" }.Where(e => e != "OR").Contains(r.Region))));

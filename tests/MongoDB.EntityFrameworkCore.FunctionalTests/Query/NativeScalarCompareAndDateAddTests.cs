@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -56,9 +55,9 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     {
         var collection = Seed(nameof(Compare_over_ordered_primitives_goes_native_and_matches));
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 long l = 20;
                 double d = 2.0;
                 decimal m = 20m;
@@ -86,9 +85,9 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     {
         var collection = Seed(nameof(AddTicks_whole_milliseconds_goes_native));
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var target = Base.AddDays(1).AddMilliseconds(2);
                 return db.Entities.AsNoTracking()
                     .Where(x => x.When.AddTicks(20000L) == target)
@@ -101,7 +100,7 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     public void AddTicks_sub_millisecond_or_parameter_declines()
     {
         var collection = Seed(nameof(AddTicks_sub_millisecond_or_parameter_declines));
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         long ticks = 10000;
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Where(x => x.When.AddTicks(5L) > Base).Select(x => x.Id).ToList());
@@ -114,9 +113,9 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
     {
         var collection = Seed(nameof(Date_part_over_AddYears_and_AddMonths_goes_native));
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 // Row 3 is 2020-02-10: AddMonths(1).Month is 3, so only the January rows match.
                 return db.Entities.AsNoTracking()
                     .Where(x => x.When.AddYears(-1).Year == 2019 && x.When.AddMonths(1).Month == 2)
@@ -125,20 +124,19 @@ public class NativeScalarCompareAndDateAddTests(TemporaryDatabaseFixture databas
             [1, 2]);
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed(string testName)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection);
         db.Entities.AddRange(
             new Row { Id = 1, Big = 10, Dbl = 1.0, Dec = 10m, When = Base },
             new Row { Id = 2, Big = 20, Dbl = 2.0, Dec = 20m, When = Base.AddDays(1) },

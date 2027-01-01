@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// array must run after the <c>$lookup</c> but <see cref="MongoSelectDefinition.PipelineOps"/> are emitted before it, so the
 /// commit flips to <see cref="MongoSelectDefinition.PostJoinOps"/> exactly as the count-comparison binder does
 /// (<see cref="MongoSelectDefinition.MarkReferenceCollectionCountPredicateConfirmed"/>), which also makes
-/// <see cref="MongoSelectDefinition.Route"/> decline a later set op, projected Distinct, keyed GroupBy, join or unwind.
+/// <see cref="MongoSelectDefinition.Route"/> decline a later unwind.
 /// </remarks>
 internal static class NativeReferencedCollectionBinder
 {
@@ -116,13 +116,47 @@ internal static class NativeReferencedCollectionBinder
         stamps = staging.BareCountStamps;
         uses = staging.LookupUses;
 
-        // Only the plain root scan: after a terminal operator or over a join scope the lowering has no place for the flip.
-        if (mongoQ.Select.HasTerminalOperator || mongoQ.Select.JoinScope is not null)
+        // Only documents of the root, those of a set operation included: after another terminal operator or over a join scope the lowering has no place
+        // for the flip.
+        if (mongoQ.Select.HasTerminalOperatorOverEntities || mongoQ.Select.JoinScope is not null)
             return false;
 
+        return TryTranslate(mongoQ, outerParameter, body, valueMode, computesValue: valueMode, staging, out node);
+    }
+
+    /// <summary>
+    /// Translates a value or condition of one of the documents that a <c>GroupBy</c> groups. What it needs is added to <paramref name="staging"/>, which
+    /// the caller commits once the whole grouping is bound, or not at all if it is declined.
+    /// </summary>
+    internal static bool TryTranslateGrouped(
+        MongoQueryExpression mongoQ,
+        ParameterExpression outerParameter,
+        Expression body,
+        bool valueMode,
+        PendingProjectionStaging staging,
+        [NotNullWhen(true)] out MongoExpression? node)
+    {
+        var mark = staging.Mark;
+        if (TryTranslate(mongoQ, outerParameter, body, valueMode, computesValue: true, staging, out node))
+            return true;
+
+        staging.RollBackTo(mark);
+        return false;
+    }
+
+    private static bool TryTranslate(
+        MongoQueryExpression mongoQ,
+        ParameterExpression outerParameter,
+        Expression body,
+        bool valueMode,
+        bool computesValue,
+        PendingProjectionStaging staging,
+        [NotNullWhen(true)] out MongoExpression? node)
+    {
         var resolvedAny = false;
         var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, outerParameter)
         {
+            ComputesValue = computesValue,
             ReferencedCollectionResolver = source =>
             {
                 var resolved = NativeProjectionBinder.ResolveReferencedCollection(

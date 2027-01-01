@@ -15,114 +15,65 @@
 
 using System;
 using System.Collections.Generic;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 /// <summary>
-/// Shared multi-<see cref="MongoQueryProvider"/> assertions: "goes native and agrees with the driver-LINQ oracle", and
-/// "declines gracefully and the fallback is trustworthy".
+/// Shared assertions for a query that must be translated natively, or refused.
 /// </summary>
 /// <remarks>
-/// Owns only the mode orchestration. Each test class supplies a <c>run</c> delegate that creates its own context
-/// for a mode and reduces the query to a comparable list.
+/// Each test class supplies a <c>run</c> delegate that creates its own context and reduces the query to a comparable list.
 /// </remarks>
 internal static class NativeModeAssert
 {
     /// <summary>
-    /// Asserts the shape goes native (doesn't throw under <see cref="MongoQueryProvider.NativeOnly"/>) and matches the
-    /// driver-LINQ oracle exactly. Returns the results for further assertions.
+    /// Asserts the query is translated (doesn't throw) and returns its rows. This says nothing about whether the rows are right: the caller must compare all of them with a hand-written answer,
+    /// or use <see cref="NativeAndExpected{T}"/>.
     /// </summary>
-    /// <param name="run">Creates a context for the mode and reduces the query to a comparable list.</param>
+    /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="allowEmpty">
-    /// By default an empty result fails the assertion: two empty lists agree trivially, so parity over no rows proves
-    /// nothing (a filter that wrongly matches nothing in both modes would pass). Set only when the shape legitimately
-    /// returns no rows.
+    /// By default an empty result fails the assertion, because a filter that wrongly matches nothing looks the same. Set only when
+    /// the query legitimately returns no rows.
     /// </param>
-    internal static List<T> NativeAndParity<T>(Func<MongoQueryProvider, List<T>> run, bool allowEmpty = false)
+    internal static List<T> NativeRows<T>(Func<List<T>> run, bool allowEmpty = false)
     {
-        var nativeOnly = run(MongoQueryProvider.NativeOnly);
-        var driver = run(MongoQueryProvider.DriverLinq);
-
-        Assert.Equal(driver, nativeOnly);
+        var rows = run();
         if (!allowEmpty)
         {
-            Assert.True(nativeOnly.Count > 0,
-                "NativeAndParity compared two empty results, which proves nothing. Seed data the query returns, "
-                + "or pass allowEmpty: true if the shape legitimately returns no rows.");
+            Assert.True(rows.Count > 0,
+                "The query returned no rows, which proves little. Seed data the query returns, "
+                + "or pass allowEmpty: true if it legitimately returns no rows.");
         }
 
-        return nativeOnly;
+        return rows;
     }
 
     /// <summary>
-    /// Asserts the shape declines gracefully: <see cref="NativeTranslationNotSupportedException"/> under
-    /// <see cref="MongoQueryProvider.NativeOnly"/>, and <see cref="MongoQueryProvider.Native"/> results equal
-    /// <see cref="MongoQueryProvider.DriverLinq"/>'s.
+    /// Asserts the query has no native translation and is refused: <see cref="NativeTranslationNotSupportedException"/>.
     /// </summary>
-    /// <remarks>
-    /// Both halves matter: throwing alone doesn't distinguish a decline from a crash, and doesn't show the fallback
-    /// works. Unusable for shapes with no driver-LINQ oracle (SelectMany over reference collections, Intersect/Except,
-    /// correlated reducers); those classes keep their own variant.
-    /// </remarks>
-    internal static List<T> DeclinesCleanly<T>(Func<MongoQueryProvider, List<T>> run)
-    {
-        Assert.Throws<NativeTranslationNotSupportedException>(() => run(MongoQueryProvider.NativeOnly));
-
-        var native = run(MongoQueryProvider.Native);
-        var driver = run(MongoQueryProvider.DriverLinq);
-
-        Assert.Equal(driver, native);
-        return native;
-    }
+    internal static void Refused<T>(Func<List<T>> run)
+        => Assert.Throws<NativeTranslationNotSupportedException>(() => run());
 
     /// <summary>
-    /// Asserts the shape goes native (<see cref="MongoQueryProvider.NativeOnly"/>), that <see cref="MongoQueryProvider.Native"/>
-    /// agrees, and that both equal a hand-written <paramref name="expected"/>. Returns the NativeOnly results.
+    /// Asserts the query is translated and returns the hand-written <paramref name="expected"/> rows. Returns the rows.
     /// </summary>
-    /// <param name="run">Creates a context for the mode and reduces the query to a comparable list.</param>
+    /// <param name="run">Creates a context and reduces the query to a comparable list.</param>
     /// <param name="expected">The correct answer, written by hand (an independent oracle).</param>
-    /// <param name="driverKnownWrong">
-    /// Set when driver-LINQ returns a wrong answer for this shape (name the bug ID in a comment at the call site).
-    /// <see cref="MongoQueryProvider.DriverLinq"/> is then asserted to differ from <paramref name="expected"/>, so the
-    /// test fails loudly once the driver is fixed and the flag should be dropped. Otherwise DriverLinq must equal it.
-    /// </param>
-    /// <remarks>
-    /// Use instead of <see cref="NativeAndParity{T}"/> when the driver-LINQ oracle can't be trusted.
-    /// </remarks>
-    internal static List<T> NativeAndExpected<T>(
-        Func<MongoQueryProvider, List<T>> run,
-        List<T> expected,
-        bool driverKnownWrong = false)
+    internal static List<T> NativeAndExpected<T>(Func<List<T>> run, List<T> expected)
     {
-        var nativeOnly = run(MongoQueryProvider.NativeOnly);
-        var native = run(MongoQueryProvider.Native);
-        var driver = run(MongoQueryProvider.DriverLinq);
+        var rows = run();
+        Assert.Equal(expected, rows);
 
-        AssertLabeled("NativeOnly", () => Assert.Equal(expected, nativeOnly));
-        AssertLabeled("Native", () => Assert.Equal(expected, native));
-
-        if (driverKnownWrong)
-        {
-            AssertLabeled("DriverLinq (driverKnownWrong: the driver now returns the expected result; drop the flag)",
-                () => Assert.NotEqual(expected, driver));
-        }
-        else
-        {
-            AssertLabeled("DriverLinq", () => Assert.Equal(expected, driver));
-        }
-
-        return nativeOnly;
+        return rows;
     }
 
     /// <summary>
     /// Runs the same query twice with different parameter values and asserts each result, catching a parameter value
-    /// baked into a cached query plan. Covers one mode per call: call it once per mode (<c>NativeOnly</c>,
-    /// <c>Native</c>, <c>DriverLinq</c> — the three-mode rule), each with its own context.
+    /// baked into a cached query plan.
     /// </summary>
     /// <param name="runWithParam">
-    /// Builds the context (the caller chooses the mode) and runs the query with the given value.
+    /// Runs the query with the given value.
     /// </param>
     /// <remarks>
     /// <paramref name="runWithParam"/> must use ONE query shape: a single lambda capturing the parameter, not a

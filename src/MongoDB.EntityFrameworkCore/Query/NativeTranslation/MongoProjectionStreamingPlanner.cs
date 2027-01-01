@@ -146,7 +146,7 @@ internal static class MongoProjectionStreamingPlanner
     }
 
     /// <summary>An Include between two slots (<see cref="MongoStreamedIncludeExpression"/>), done by the row reader once both are read.</summary>
-    private sealed record StreamedInclude(string EntityAlias, string RelatedAlias, Microsoft.EntityFrameworkCore.Metadata.INavigation Navigation, bool SetLoaded);
+    private sealed record StreamedInclude(int EntitySlot, int RelatedSlot, Microsoft.EntityFrameworkCore.Metadata.INavigation Navigation, bool SetLoaded);
 
     private static bool IsEntitySerializer(IBsonSerializer serializer)
         => serializer.GetType().IsGenericType && serializer.GetType().GetGenericTypeDefinition() == typeof(MongoEntityLeafSerializer<>);
@@ -223,9 +223,10 @@ internal static class MongoProjectionStreamingPlanner
                 return entity;
             }
 
-            if (FindStreamedAlias(include.Entity) is { } entityAlias && FindStreamedAlias(include.Related) is { } relatedAlias)
+            // By slot, not by alias: an untracked projection that has an entity twice reads its document into two slots.
+            if (FindStreamedSlot(include.Entity) is { } entitySlot && FindStreamedSlot(include.Related) is { } relatedSlot)
             {
-                Includes.Add(new StreamedInclude(entityAlias, relatedAlias, include.Navigation, include.SetLoaded));
+                Includes.Add(new StreamedInclude(entitySlot, relatedSlot, include.Navigation, include.SetLoaded));
             }
             else
             {
@@ -235,8 +236,8 @@ internal static class MongoProjectionStreamingPlanner
             return node;
         }
 
-        // The alias of the streamed value a (binding-removed) expression reads: the taken-over read, possibly converted, or the entity an Include is on.
-        private static string? FindStreamedAlias(Expression expression)
+        // The slot of the streamed value a (binding-removed) expression reads: the taken-over read, possibly converted, or the entity an Include is on.
+        private int? FindStreamedSlot(Expression expression)
         {
             while (true)
             {
@@ -248,8 +249,12 @@ internal static class MongoProjectionStreamingPlanner
                     case MongoStreamedIncludeExpression nested:
                         expression = nested.Entity;
                         continue;
-                    case MethodCallExpression { Method.Name: StreamedValueName, Arguments: [_, ConstantExpression { Value: string alias }, ..] }:
-                        return alias;
+                    case MethodCallExpression
+                    {
+                        Method.Name: StreamedValueName,
+                        Arguments: [_, ConstantExpression { Value: string alias }, ConstantExpression { Value: IBsonSerializer serializer }, ..]
+                    }:
+                        return slots.FindIndex(s => s.Alias == alias && s.Serializer.Equals(serializer)) is >= 0 and var index ? index : null;
                     default:
                         return null;
                 }
@@ -380,16 +385,19 @@ internal static class MongoProjectionStreamingPlanner
                 ScalarProjectionName => Expression.Call(
                     ScalarProjectionMethod.MakeGenericMethod(type, slot.ValueType),
                     state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
-                    Expression.Constant(property.Serializer is MongoDB.Bson.Serialization.Serializers.BooleanSerializer)),
+                    Expression.Constant(
+                        property.NullReadsAsDefault || property.Serializer is MongoDB.Bson.Serialization.Serializers.BooleanSerializer)),
                 StreamedValueName when type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) => Expression.Call(
                     StreamedListMethod.MakeGenericMethod(type.GetGenericArguments()[0]), state, value),
                 StreamedValueName => Expression.Call(StreamedEntityMethod.MakeGenericMethod(type), state, value, node.Arguments[3]),
                 PropertyAtElementName => Expression.Call(
                     PropertyAtElementMethod.MakeGenericMethod(type, slot.ValueType),
-                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty))),
+                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
+                    Expression.Constant(property.NullReadsAsDefault)),
                 PropertyAtPathName => Expression.Call(
                     PropertyAtPathMethod.MakeGenericMethod(type, slot.ValueType),
-                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty))),
+                    state, value, Expression.Constant(alias), Expression.Constant(property!.Property, typeof(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyProperty)),
+                    Expression.Constant(property.NullReadsAsDefault)),
                 _ => Expression.Call(
                     ElementMethod.MakeGenericMethod(type, slot.ValueType),
                     state, value, Expression.Constant(alias)),
@@ -626,8 +634,8 @@ internal static class MongoProjectionStreamingPlanner
         // The Includes between slots, while the row's tracking is still deferred: a tracked row is wired when it is replayed (MongoIncludeFixups).
         foreach (var include in includes)
         {
-            var entityIndex = slots.FindIndex(s => s.Alias == include.EntityAlias);
-            var relatedIndex = slots.FindIndex(s => s.Alias == include.RelatedAlias);
+            var entityIndex = include.EntitySlot;
+            var relatedIndex = include.RelatedSlot;
             Expression related = values[relatedIndex];
             if (include.Navigation.IsCollection)
             {
@@ -672,7 +680,8 @@ internal static class MongoProjectionStreamingPlanner
     }
 
     // The loop over one document's elements, dispatching each on its name to the slot it fills. A slot whose alias is a dotted path
-    // (an owned collection under an owned reference, `Home.Notes`) is read from the sub-document its first segment names, one level down.
+    // (an owned collection under an owned reference, `Home.Notes`) is read from the sub-document its first segment names, one level down. When that
+    // sub-document is a slot itself (`new { b.Home, b.Home.Notes }`), each is read from a copy of it.
     private static Expression BuildNameLoop(
         List<(int Index, string[] Path)> entries, int depth, List<Slot> slots, ParameterExpression[] values, ParameterExpression[] states,
         ParameterExpression queryContext, ParameterExpression reader, ParameterExpression context)
@@ -683,14 +692,15 @@ internal static class MongoProjectionStreamingPlanner
         {
             var directs = group.Where(e => e.Path.Length == depth + 1).ToList();
             Expression body;
-            if (directs.Count == 1)
+            var nested = group.Where(e => e.Path.Length > depth + 1).ToList();
+            if (directs.Count == 1 && nested.Count == 0)
             {
                 var slot = directs[0];
                 body = ReadSlot(slots[slot.Index], values[slot.Index], states[slot.Index], queryContext, reader, context);
             }
-            else if (directs.Count > 1)
+            else if (directs.Count > 0)
             {
-                body = ReadSlotsFromCopy(directs.Select(d => d.Index).ToList(), slots, values, states, queryContext, reader);
+                body = ReadSlotsFromCopy(directs.Select(d => d.Index).ToList(), nested, depth, slots, values, states, queryContext, reader);
             }
             else
             {
@@ -698,7 +708,7 @@ internal static class MongoProjectionStreamingPlanner
                     Expression.Equal(Expression.Call(reader, GetCurrentBsonTypeMethod), Expression.Constant(BsonType.Document, typeof(BsonType))),
                     Expression.Block(
                         Expression.Call(reader, ReadStartDocumentMethod),
-                        BuildNameLoop(group.ToList(), depth + 1, slots, values, states, queryContext, reader, context),
+                        BuildNameLoop(nested, depth + 1, slots, values, states, queryContext, reader, context),
                         Expression.Call(reader, ReadEndDocumentMethod)),
                     Expression.Call(reader, SkipValueMethod));
             }
@@ -736,14 +746,30 @@ internal static class MongoProjectionStreamingPlanner
             nameof(BsonDeserializationContext.CreateRoot), [typeof(IBsonReader), typeof(Action<BsonDeserializationContext.Builder>)])!;
 
     // One sub-document read by several slots (an entity used twice, each use its own instance): copied once, then each slot reads its own reader
-    // over the copy. A null is every slot's null.
+    // over the copy, and so do the slots inside the sub-document together (nested, whose paths go on after depth). A null is every direct slot's
+    // null; what would be inside it is missing.
     private static Expression ReadSlotsFromCopy(
-        List<int> slotIndexes, List<Slot> slots, ParameterExpression[] values, ParameterExpression[] states,
+        List<int> slotIndexes, List<(int Index, string[] Path)> nested, int depth, List<Slot> slots, ParameterExpression[] values, ParameterExpression[] states,
         ParameterExpression queryContext, ParameterExpression reader)
     {
         var bytes = Expression.Variable(typeof(IByteBuffer), "copy");
         var reads = new List<Expression> { Expression.Assign(bytes, Expression.Call(reader, ReadRawBsonDocumentMethod)) };
         foreach (var index in slotIndexes)
+        {
+            AddCopyRead((copyReader, copyContext) => [ReadSlot(slots[index], values[index], states[index], queryContext, copyReader, copyContext)]);
+        }
+
+        if (nested.Count > 0)
+        {
+            AddCopyRead(
+                (copyReader, copyContext) =>
+                [
+                    Expression.Call(copyReader, ReadStartDocumentMethod),
+                    BuildNameLoop(nested, depth + 1, slots, values, states, queryContext, copyReader, copyContext)
+                ]);
+        }
+
+        void AddCopyRead(Func<ParameterExpression, ParameterExpression, IReadOnlyList<Expression>> read)
         {
             var copyReader = Expression.Variable(typeof(BsonBinaryReader), "copyReader");
             var copyContext = Expression.Variable(typeof(BsonDeserializationContext), "copyContext");
@@ -755,7 +781,7 @@ internal static class MongoProjectionStreamingPlanner
                         copyContext,
                         Expression.Call(CreateRootMethod, copyReader, Expression.Constant(null, typeof(Action<BsonDeserializationContext.Builder>)))),
                     Expression.Call(copyReader, ReadBsonTypeMethod),
-                    ReadSlot(slots[index], values[index], states[index], queryContext, copyReader, copyContext),
+                    Expression.Block(read(copyReader, copyContext)),
                     Expression.Call(copyReader, DisposeMethod)));
         }
 

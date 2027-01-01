@@ -119,7 +119,7 @@ internal sealed class MongoElementSelectorRewriter(
     private static bool IsPureFrameworkType(Type? type)
         => type == typeof(string) || type == typeof(Math) || type is { IsGenericType: true } && type.GetGenericTypeDefinition() == typeof(Nullable<>);
 
-    private static bool IsAnonymousType(Type type)
+    internal static bool IsAnonymousType(Type type)
         => type.Name.StartsWith("<>f__AnonymousType", StringComparison.Ordinal);
 
     private static NativeTranslationNotSupportedException Unsupported(Expression node)

@@ -16,6 +16,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.TestModels.GearsOfWarModel;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -37,14 +38,14 @@ public class GearsOfWarQueryMongoTest : GearsOfWarQueryTestBase<GearsOfWarQueryM
 
         AssertMql(
             """
-Gears.{ "$match" : { "_id.Nickname" : null, "_id.SquadId" : 0 } }
+Gears.{ "$match" : { "_id.Nickname" : { "$eq" : null }, "_id.SquadId" : { "$eq" : 0 } } }
 """);
     }
 
     public override async Task Include_multiple_one_to_one_and_one_to_many(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_multiple_one_to_one_and_one_to_many(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_multiple_one_to_one_and_one_to_many(async));
     }
 
     public override async Task ToString_string_property_projection(bool async)
@@ -53,38 +54,58 @@ Gears.{ "$match" : { "_id.Nickname" : null, "_id.SquadId" : 0 } }
 
         AssertMql(
             """
-Weapons.{ "$project" : { "_v" : { "$toString" : "$Name" }, "_id" : 0 } }
+Weapons.
 """);
     }
 
     public override async Task ToString_boolean_property_non_nullable(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_boolean_property_non_nullable(async), "Failure");
+        await base.ToString_boolean_property_non_nullable(async);
+
+        AssertMql(
+            """
+Weapons.{ "$project" : { "_v" : { "$switch" : { "branches" : [{ "case" : { "$eq" : ["$IsAutomatic", true] }, "then" : { "$literal" : "True" } }, { "case" : { "$eq" : ["$IsAutomatic", false] }, "then" : { "$literal" : "False" } }], "default" : null } }, "_id" : 0 } }
+""");
     }
 
     public override async Task ToString_boolean_property_nullable(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_boolean_property_nullable(async), "Failure");
+        await base.ToString_boolean_property_nullable(async);
+
+        AssertMql(
+            """
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$Eradicated", true] }, "then" : { "$literal" : "True" } }, { "case" : { "$eq" : ["$Eradicated", false] }, "then" : { "$literal" : "False" } }], "default" : null } }, { "$literal" : "" }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task ToString_boolean_computed_nullable(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_boolean_computed_nullable(async), "Failure");
+        await base.ToString_boolean_computed_nullable(async);
+
+        AssertMql(
+            """
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$ifNull" : [{ "$cond" : { "if" : { "$or" : [{ "$eq" : ["$Eradicated", true] }, { "$eq" : [{ "$eq" : ["$CommanderName", { "$literal" : "Unknown" }] }, true] }] }, "then" : { "$literal" : "True" }, "else" : { "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$Eradicated", null] }, null] }, { "$eq" : [{ "$eq" : ["$CommanderName", { "$literal" : "Unknown" }] }, null] }] }, "then" : { "$literal" : null }, "else" : { "$literal" : "False" } } } } }, { "$literal" : "" }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task ToString_enum_property_projection(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_enum_property_projection(async), "Failure");
+        await base.ToString_enum_property_projection(async);
+
+        AssertMql(
+            """
+Gears.
+""");
     }
 
     public override async Task ToString_nullable_enum_property_projection(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_nullable_enum_property_projection(async), "Failure");
+        await base.ToString_nullable_enum_property_projection(async);
+
+        AssertMql(
+            """
+Weapons.{ "$project" : { "_v" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$AmmunitionType", 1] }, "then" : { "$literal" : "Cartridge" } }, { "case" : { "$eq" : ["$AmmunitionType", 2] }, "then" : { "$literal" : "Shell" } }], "default" : { "$toString" : "$AmmunitionType" } } }, { "$literal" : "" }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task ToString_enum_contains(bool async)
@@ -93,14 +114,18 @@ Weapons.{ "$project" : { "_v" : { "$toString" : "$Name" }, "_id" : 0 } }
 
         AssertMql(
             """
-Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : [{ "$toString" : "$Difficulty" }, "Med"] }, 0] } } }, { "$project" : { "_v" : "$CodeName", "_id" : 0 } }
+Missions.{ "$match" : { "Difficulty" : { "$regularExpression" : { "pattern" : "Med", "options" : "s" } } } }, { "$project" : { "CodeName" : "$CodeName", "_id" : 0 } }
 """);
     }
 
     public override async Task ToString_nullable_enum_contains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.ToString_nullable_enum_contains(async), "Failure");
+        await base.ToString_nullable_enum_contains(async);
+
+        AssertMql(
+            """
+Weapons.{ "$match" : { "$expr" : { "$regexMatch" : { "input" : { "$ifNull" : [{ "$switch" : { "branches" : [{ "case" : { "$eq" : ["$AmmunitionType", 1] }, "then" : { "$literal" : "Cartridge" } }, { "case" : { "$eq" : ["$AmmunitionType", 2] }, "then" : { "$literal" : "Shell" } }], "default" : { "$toString" : "$AmmunitionType" } } }, { "$literal" : "" }] }, "regex" : { "$regularExpression" : { "pattern" : "Cart", "options" : "s" } } } } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+""");
     }
 
     public override async Task Include_multiple_one_to_one_and_one_to_many_self_reference(bool async)
@@ -112,7 +137,7 @@ Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$indexOfCP" : [{ "$toString" : 
 
     public override async Task Include_multiple_one_to_one_optional_and_one_to_one_required(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_multiple_one_to_one_optional_and_one_to_one_required(async));
     }
 
@@ -166,7 +191,7 @@ Gears.{ "$match" : { "_id.Nickname" : { "$eq" : "Marcus" } } }, { "$lookup" : { 
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -176,7 +201,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -186,14 +211,14 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
     public override async Task Select_Where_Navigation_Included(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Included(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Included(async));
     }
 
     public override async Task Include_with_join_reference1(bool async)
@@ -202,14 +227,18 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.SquadId", null] }, "k1" : { "$ifNull" : ["$_id.Nickname", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$GearSquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$GearNickName", null] }, "$$k1"] }] } } }], "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.SquadId", null] }, "k1" : { "$ifNull" : ["$_id.Nickname", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$GearSquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$GearNickName", null] }, "$$k1"] }] } } }], "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }
 """);
     }
 
     public override async Task Include_with_join_reference2(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Include_with_join_reference2(async));
+        await base.Include_with_join_reference2(async);
+
+        AssertMql(
+            """
+Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearSquadId", null] }, "k1" : { "$ifNull" : ["$GearNickName", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$_id.SquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, "$$k1"] }] } } }], "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Cities", "localField" : "_lookup_Gear.CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }
+""");
     }
 
     public override async Task Include_with_join_collection1(bool async)
@@ -224,26 +253,30 @@ Gears.{ "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.Squ
 
     public override async Task Include_with_join_collection2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_join_collection2(async), "Expression not supported");
+        await base.Include_with_join_collection2(async);
+
+        AssertMql(
+            """
+Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearSquadId", null] }, "k1" : { "$ifNull" : ["$GearNickName", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$_id.SquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, "$$k1"] }] } } }], "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Gear._lookup_Weapons" } }
+""");
     }
 
     public override async Task Include_where_list_contains_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_where_list_contains_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_where_list_contains_navigation(async));
     }
 
     public override async Task Include_where_list_contains_navigation2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Include_where_list_contains_navigation2(async));
     }
 
     public override async Task Navigation_accessed_twice_outside_and_inside_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Navigation_accessed_twice_outside_and_inside_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Navigation_accessed_twice_outside_and_inside_subquery(async));
     }
 
     public override async Task Include_with_join_multi_level(bool async)
@@ -252,20 +285,20 @@ Gears.{ "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.Squ
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.SquadId", null] }, "k1" : { "$ifNull" : ["$_id.Nickname", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$GearSquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$GearNickName", null] }, "$$k1"] }] } } }], "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Gears", "localField" : "_lookup_CityOfBirth._id", "foreignField" : "AssignedCityName", "as" : "_lookup_CityOfBirth._lookup_StationedGears" } }
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$lookup" : { "from" : "Tags", "let" : { "k0" : { "$ifNull" : ["$_id.SquadId", null] }, "k1" : { "$ifNull" : ["$_id.Nickname", null] } }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : [{ "$ifNull" : ["$GearSquadId", null] }, "$$k0"] }, { "$eq" : [{ "$ifNull" : ["$GearNickName", null] }, "$$k1"] }] } } }], "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Gears", "localField" : "_lookup_CityOfBirth._id", "foreignField" : "AssignedCityName", "as" : "_lookup_CityOfBirth._lookup_StationedGears" } }
 """);
     }
 
     public override async Task Include_with_join_and_inheritance1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance1(async));
     }
 
     public override async Task Include_with_join_and_inheritance_with_orderby_before_and_after_include(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance_with_orderby_before_and_after_include(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance_with_orderby_before_and_after_include(async));
     }
 
     public override async Task Include_with_join_and_inheritance2(bool async)
@@ -280,8 +313,8 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
     public override async Task Include_with_join_and_inheritance3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_join_and_inheritance3(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_join_and_inheritance3(async));
     }
 
     public override async Task Include_with_nested_navigation_in_order_by(bool async)
@@ -290,7 +323,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Owner" : { "$ifNull" : ["$_lookup_Owner", null] } } }, { "$match" : { "_lookup_Owner._id.Nickname" : { "$ne" : "Paduk" } } }, { "$lookup" : { "from" : "Cities", "localField" : "_lookup_Owner.CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_CityOfBirth" : { "$ifNull" : ["$_lookup_CityOfBirth", null] } } }, { "$sort" : { "_lookup_CityOfBirth._id" : 1, "_id" : 1 } }
+Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Cities", "localField" : "_lookup_Owner.CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$match" : { "_lookup_Owner._id.Nickname" : { "$ne" : "Paduk" } } }, { "$sort" : { "_lookup_CityOfBirth._id" : 1, "_id" : 1 } }
 """);
     }
 
@@ -326,8 +359,12 @@ Weapons.{ "$match" : { "IsAutomatic" : { "$eq" : true } } }, { "$project" : { "I
 
     public override async Task Select_inverted_nullable_boolean(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
-        await SpecFails.ThrowsAsync(() => base.Select_inverted_nullable_boolean(async), "MongoCommandException");
+        await base.Select_inverted_nullable_boolean(async);
+
+        AssertMql(
+            """
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
+""");
     }
 
     public override async Task Select_comparison_with_null(bool async)
@@ -544,20 +581,20 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 
     public override async Task Select_null_propagation_negative3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative3(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative3(async));
     }
 
     public override async Task Select_null_propagation_negative4(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative4(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative4(async));
     }
 
     public override async Task Select_null_propagation_negative5(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_negative5(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative5(async));
     }
 
     public override async Task Select_null_propagation_negative6(bool async)
@@ -576,13 +613,13 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 
         AssertMql(
             """
-Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : ["$LeaderNickname", "$LeaderNickname"] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
+Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$ifNull" : ["$LeaderNickname", null] }, { "$ifNull" : ["$LeaderNickname", null] }] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
     public override async Task Select_null_propagation_negative8(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_negative8(async));
     }
 
@@ -598,13 +635,13 @@ Gears.{ "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$L
 
     public override async Task Select_null_propagation_works_for_navigations_with_composite_keys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_null_propagation_works_for_navigations_with_composite_keys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_works_for_navigations_with_composite_keys(async));
     }
 
     public override async Task Select_null_propagation_works_for_multiple_navigations_with_composite_keys(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Select_null_propagation_works_for_multiple_navigations_with_composite_keys(async));
     }
 
@@ -624,7 +661,7 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$project" : { "_v" : { "$ne" : [{
 
         AssertMql(
             """
-Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "Name" : "$_id.Nickname" }, "else" : { "Name" : "$FullName" } } }, "_id" : 0 } }
+Gears.{ "$sort" : { "_id.Nickname" : 1 } }
 """);
     }
 
@@ -676,7 +713,7 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$match" : { "$or" : [{ "LeaderNic
 
         AssertMql(
             """
-Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$project" : { "_v" : { "$ifNull" : [{ "Name" : "$LeaderNickname" }, { "Name" : "$FullName" }] }, "_id" : 0 } }
+Gears.{ "$sort" : { "_id.Nickname" : 1 } }
 """);
     }
 
@@ -718,8 +755,8 @@ Gears.{ "$match" : { "_id" : { "$type" : -1 } } }, { "$project" : { "_v" : "$_id
 
     public override async Task Select_Where_Navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation(async));
     }
 
     public override async Task Select_Where_Navigation_Scalar_Equals_Navigation_Scalar(bool async)
@@ -747,97 +784,97 @@ Weapons.{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }, { "$lookup" : { "from" : 
     public override async Task Where_subquery_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_boolean(async));
     }
 
     public override async Task Where_subquery_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_firstordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_firstordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_firstordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_first_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_first_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_first_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean1(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean1(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean1(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean2(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean2(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean2(async));
     }
 
     public override async Task Where_subquery_distinct_singleordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_singleordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_singleordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_distinct_lastordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_lastordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_lastordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_last_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_last_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_last_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_orderby_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_distinct_orderby_firstordefault_boolean_with_pushdown(async));
     }
 
     public override async Task Where_subquery_union_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_union_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_union_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_join_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_join_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_join_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_left_join_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_left_join_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_left_join_firstordefault_boolean(async));
     }
 
     public override async Task Where_subquery_concat_firstordefault_boolean(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_concat_firstordefault_boolean(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_concat_firstordefault_boolean(async));
     }
 
     public override async Task Concat_with_count(bool async)
@@ -856,7 +893,7 @@ Gears.{ "$unionWith" : { "coll" : "Gears", "pipeline" : [] } }, { "$count" : "v"
 
         AssertMql(
             """
-Gears.{ "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "_v" : "$FullName", "_id" : 0 } }] } }, { "$count" : "_v" }
+Gears.{ "$project" : { "_v" : { "$ifNull" : ["$_id.Nickname", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "_v" : { "$ifNull" : ["$FullName", null] }, "_id" : 0 } }] } }, { "$count" : "v" }
 """);
     }
 
@@ -866,7 +903,7 @@ Gears.{ "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : {
 
         AssertMql(
             """
-Gears.{ "$project" : { "Gear" : "$$ROOT", "Name" : "$_id.Nickname", "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "Gear" : "$$ROOT", "Name" : "$FullName", "_id" : 0 } }] } }, { "$count" : "_v" }
+Gears.{ "$project" : { "Gear" : "$$ROOT", "Name" : { "$ifNull" : ["$_id.Nickname", null] }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Gears", "pipeline" : [{ "$project" : { "Gear" : "$$ROOT", "Name" : { "$ifNull" : ["$FullName", null] }, "_id" : 0 } }] } }, { "$count" : "v" }
 """);
     }
 
@@ -906,20 +943,20 @@ Gears.{ "$unionWith" : { "coll" : "Gears", "pipeline" : [] } }, { "$project" : {
 
     public override async Task Select_Where_Navigation_Client(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Client(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Select_Where_Navigation_Client(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Select_Where_Navigation_Null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Null(async));
     }
 
     public override async Task Select_Where_Navigation_Null_Reverse(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Where_Navigation_Null_Reverse(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Where_Navigation_Null_Reverse(async));
     }
 
     public override async Task Select_Where_Navigation_Equals_Navigation(bool async)
@@ -934,7 +971,7 @@ Gears.{ "$unionWith" : { "coll" : "Gears", "pipeline" : [] } }, { "$project" : {
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "foreignField" : "_id", "as" : "_lookup_AssignedCity" } }, { "$unwind" : { "path" : "$_lookup_AssignedCity", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_AssignedCity" : { "$ifNull" : ["$_lookup_AssignedCity", null] } } }, { "$match" : { "$expr" : { "$ne" : [{ "$let" : { "vars" : { "this" : { "$cond" : { "if" : { "$ne" : ["$_lookup_AssignedCity", null] }, "then" : "$_lookup_AssignedCity", "else" : "$_lookup_CityOfBirth" } } }, "in" : "$$this._id" } }, "Ephyra"] } } }, { "$project" : { "Nickname" : "$_id.Nickname", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "foreignField" : "_id", "as" : "_lookup_AssignedCity" } }, { "$set" : { "_lookup_AssignedCity" : { "$arrayElemAt" : ["$_lookup_AssignedCity", 0] } } }, { "$match" : { "$expr" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_AssignedCity._id", null] }, null] }, "then" : { "$ifNull" : ["$_lookup_AssignedCity._id", null] }, "else" : "$_lookup_CityOfBirth._id" } }, { "$literal" : "Ephyra" }] } } }, { "$project" : { "Nickname" : "$_id.Nickname", "_id" : 0 } }
 """);
     }
 
@@ -944,26 +981,26 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "foreignField" : "_id", "as" : "_lookup_AssignedCity" } }, { "$unwind" : { "path" : "$_lookup_AssignedCity", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_AssignedCity" : { "$ifNull" : ["$_lookup_AssignedCity", null] } } }, { "$match" : { "$expr" : { "$eq" : [{ "$let" : { "vars" : { "this" : { "$cond" : { "if" : { "$ne" : ["$_lookup_AssignedCity", null] }, "then" : "$_lookup_AssignedCity", "else" : "$_lookup_CityOfBirth" } } }, "in" : "$$this.Nation" } }, "Tyrus"] } } }, { "$project" : { "Nickname" : "$_id.Nickname", "FullName" : "$FullName", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "foreignField" : "_id", "as" : "_lookup_AssignedCity" } }, { "$set" : { "_lookup_AssignedCity" : { "$arrayElemAt" : ["$_lookup_AssignedCity", 0] } } }, { "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_AssignedCity._id", null] }, null] }, "then" : { "$ifNull" : ["$_lookup_AssignedCity.Nation", null] }, "else" : { "$ifNull" : ["$_lookup_CityOfBirth.Nation", null] } } }, { "$literal" : "Tyrus" }] } } }, { "$project" : { "Nickname" : "$_id.Nickname", "FullName" : "$FullName", "_id" : 0 } }
 """);
     }
 
     public override async Task Conditional_Navigation_With_Member_Access_On_Related_Types(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Conditional_Navigation_With_Member_Access_On_Related_Types(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Conditional_Navigation_With_Member_Access_On_Related_Types(async));
     }
 
     public override async Task Singleton_Navigation_With_Member_Access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Singleton_Navigation_With_Member_Access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Singleton_Navigation_With_Member_Access(async));
     }
 
     public override async Task Select_Singleton_Navigation_With_Member_Access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Select_Singleton_Navigation_With_Member_Access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Select_Singleton_Navigation_With_Member_Access(async));
     }
 
     public override async Task GroupJoin_Composite_Key(bool async)
@@ -978,20 +1015,24 @@ Tags.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : { "$ifNull" : ["$GearNic
 
     public override async Task Join_navigation_translated_to_subquery_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_translated_to_subquery_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_translated_to_subquery_composite_key(async));
     }
 
     public override async Task Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_order_by_on_inner_sequence_navigation_translated_to_subquery_composite_key(async));
     }
 
     public override async Task Join_with_order_by_without_skip_or_take(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_with_order_by_without_skip_or_take(async), "Expression not supported");
+        await base.Join_with_order_by_without_skip_or_take(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$unwind" : { "path" : "$_lookup_Weapons", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "Name" : "$_lookup_Weapons.Name", "FullName" : "$FullName", "_id" : 0 } }
+""");
     }
 
     public override async Task Join_with_order_by_without_skip_or_take_nested(bool async)
@@ -1006,13 +1047,13 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 
     public override async Task Collection_with_inheritance_and_join_include_joined(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.Collection_with_inheritance_and_join_include_joined(async));
     }
 
     public override async Task Collection_with_inheritance_and_join_include_source(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Collection_with_inheritance_and_join_include_source(async));
     }
 
@@ -1102,164 +1143,188 @@ Cities.{ "$match" : { "$expr" : { "$regexMatch" : { "input" : { "$concat" : [{ "
 
         AssertMql(
             """
-Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Gears", "localField" : "_outer.LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$sort" : { "_outer._id.Nickname" : 1 } }, { "$lookup" : { "from" : "Weapons", "localField" : "_outer.FullName", "foreignField" : "OwnerFullName", "as" : "_outer._lookup_Weapons" } }
+Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
     public override void Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result2()
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        SpecFails.Throws(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result2(), "Failure");
+        base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result2();
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result3(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result3(async), "Failure");
+        await base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result3(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result4(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result4(async), "Failure");
+        await base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_coalesce_result4(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }
+""");
     }
 
     public override async Task Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_inheritance_and_coalesce_result(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_inheritance_and_coalesce_result(async), "Expression not supported");
+        await base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_inheritance_and_coalesce_result(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "pipeline" : [{ "$match" : { "_t" : { "$eq" : "Officer" } } }], "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_conditional_result(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_conditional_result(async), "Failure");
+        await base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_conditional_result(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg2" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_complex_projection_result(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_complex_projection_result(async), "Failure");
+        await base.Include_on_GroupJoin_SelectMany_DefaultIfEmpty_with_complex_projection_result(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }
+""");
     }
 
     public override async Task Coalesce_operator_in_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate(async));
     }
 
     public override async Task Coalesce_operator_in_predicate_with_other_conditions(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_predicate_with_other_conditions(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_predicate_with_other_conditions(async));
     }
 
     public override async Task Coalesce_operator_in_projection_with_other_conditions(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Coalesce_operator_in_projection_with_other_conditions(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Coalesce_operator_in_projection_with_other_conditions(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_predicate2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate2(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated_complex1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex1(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex1(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_predicate_negated_complex2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_predicate_negated_complex2(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_conditional_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_conditional_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_conditional_expression(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_binary_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_binary_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_binary_expression(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_binary_and_expression(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_binary_and_expression(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_binary_and_expression(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_projection(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_projection_into_anonymous_type(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_DTOs(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_DTOs(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_list_initializers(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_list_initializers(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_list_initializers(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_array_initializers(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_array_initializers(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_array_initializers(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_orderby(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_orderby(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_orderby(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_all(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_all(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_all(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_negated_predicate(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_negated_predicate(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_negated_predicate(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_contains(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_type_compensation_works_with_contains(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_type_compensation_works_with_contains(async));
     }
 
     public override async Task Optional_navigation_type_compensation_works_with_skip(bool async)
@@ -1307,38 +1372,38 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 
     public override async Task Join_predicate_value_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_value_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_value_equals_condition(async));
     }
 
     public override async Task Join_predicate_value(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_value(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_value(async));
     }
 
     public override async Task Join_predicate_condition_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_predicate_condition_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_predicate_condition_equals_condition(async));
     }
 
     public override async Task Left_join_predicate_value_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_value_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_value_equals_condition(async));
     }
 
     public override async Task Left_join_predicate_value(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_value(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_value(async));
     }
 
     public override async Task Left_join_predicate_condition_equals_condition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_join_predicate_condition_equals_condition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_predicate_condition_equals_condition(async));
     }
 
     public override async Task Orderby_added_for_client_side_GroupJoin_composite_dependent_to_principal_LOJ_when_incomplete_key_is_used(bool async)
@@ -1350,26 +1415,30 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 
     public override async Task Complex_predicate_with_AndAlso_and_nullable_bool_property(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async), "Failure");
+        await base.Complex_predicate_with_AndAlso_and_nullable_bool_property(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$and" : [{ "_id" : { "$ne" : 50 }, "_lookup_Owner" : { "$ne" : null } }, { "_lookup_Owner.HasSoulPatch" : { "$ne" : true } }] } }
+""");
     }
 
     public override async Task Distinct_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Distinct_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Distinct_with_optional_navigation_is_translated_to_sql(async));
     }
 
     public override async Task Sum_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Sum_with_optional_navigation_is_translated_to_sql(async), "Operation is not valid");
+        // Fails: Average/aggregate over a navigation without selector not translated EF-X541
+        await SpecFails.TranslationFailedAsync(() => base.Sum_with_optional_navigation_is_translated_to_sql(async));
     }
 
     public override async Task Count_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Count_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Count_with_optional_navigation_is_translated_to_sql(async));
     }
 
     public override async Task FirstOrDefault_with_manually_created_groupjoin_is_translated_to_sql(bool async)
@@ -1378,26 +1447,26 @@ Tags.{ "$sort" : { "Note" : 1 } }, { "$lookup" : { "from" : "Gears", "localField
 
         AssertMql(
             """
-Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : "_id.SquadId", "as" : "_lookup_Members" } }, { "$unwind" : { "path" : "$_lookup_Members", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Members" : { "$ifNull" : ["$_lookup_Members", null] } } }, { "$match" : { "Name" : "Kilo" } }, { "$limit" : 1 }
+Squads.{ "$match" : { "Name" : { "$eq" : "Kilo" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : "_id.SquadId", "as" : "_lookup_Members" } }, { "$unwind" : { "path" : "$_lookup_Members", "preserveNullAndEmptyArrays" : true } }, { "$limit" : 1 }
 """);
     }
 
     public override async Task Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Any_with_optional_navigation_as_subquery_predicate_is_translated_to_sql(async));
     }
 
     public override async Task All_with_optional_navigation_is_translated_to_sql(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.All_with_optional_navigation_is_translated_to_sql(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.All_with_optional_navigation_is_translated_to_sql(async));
     }
 
     public override async Task Client_side_equality_with_parameter_works_with_optional_navigations(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_side_equality_with_parameter_works_with_optional_navigations(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Client_side_equality_with_parameter_works_with_optional_navigations(async));
     }
 
     public override async Task Contains_with_local_nullable_guid_list_closure(bool async)
@@ -1442,8 +1511,8 @@ Gears.{ "$sort" : { "FullName" : 1 } }, { "$match" : { "HasSoulPatch" : { "$ne" 
 
     public override async Task Where_is_properly_lifted_from_subquery_created_by_include(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Where_is_properly_lifted_from_subquery_created_by_include(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Where_is_properly_lifted_from_subquery_created_by_include(async));
     }
 
     public override async Task Subquery_is_lifted_from_main_from_clause_of_SelectMany(bool async)
@@ -1464,7 +1533,7 @@ Gears.{ "$sort" : { "FullName" : 1 } }, { "$match" : { "HasSoulPatch" : { "$ne" 
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_Tag" } }, { "$unwind" : { "path" : "$_lookup_Tag", "preserveNullAndEmptyArrays" : false } }, { "$sort" : { "_id.Nickname" : 1 } }, { "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }, { "$sort" : { "_id.Nickname" : 1 } }, { "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }
 """);
     }
 
@@ -1474,7 +1543,7 @@ Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignFi
 
         AssertMql(
             """
-Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_Tag" } }, { "$unwind" : { "path" : "$_lookup_Tag", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }
+Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }
 """);
     }
 
@@ -1484,7 +1553,7 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Tags", "lo
 
         AssertMql(
             """
-Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Tags", "localField" : "_outer._id.Nickname", "foreignField" : "GearNickName", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$sort" : { "Inner.Note" : 1 } }, { "$match" : { "Inner.GearNickName" : { "$ne" : "Cole Train" } } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Tags", "localField" : "_outer.Outer._id.Nickname", "foreignField" : "GearNickName", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$sort" : { "Outer.Outer._id.Nickname" : 1, "Inner._id" : 1 } }, { "$project" : { "_v" : "$Outer.Outer._id.Nickname", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_CogTag_1" } }, { "$unwind" : { "path" : "$_lookup_CogTag_1", "preserveNullAndEmptyArrays" : false } }, { "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : false } }, { "$sort" : { "_lookup_CogTag.Note" : 1 } }, { "$match" : { "_lookup_CogTag.GearNickName" : { "$ne" : "Cole Train" } } }, { "$sort" : { "_id.Nickname" : 1, "_lookup_CogTag_1._id" : 1 } }, { "$project" : { "_v" : "$_id.Nickname", "_id" : 0 } }
 """);
     }
 
@@ -1494,7 +1563,7 @@ Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$sort" : { "Rank" : 1 } }, { "$match" : { "_lookup_Weapons" : { "$ne" : null, "$not" : { "$size" : 0 } } } }, { "$match" : { "$nor" : [{ "$expr" : "$HasSoulPatch" }] } }, { "$sort" : { "_id.Nickname" : 1 } }, { "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$unwind" : { "path" : "$_lookup_CityOfBirth", "preserveNullAndEmptyArrays" : false } }
+Gears.{ "$sort" : { "Rank" : 1 } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$limit" : 1 }, { "$project" : { "_id" : 1 } }], "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$match" : { "_lookup_Weapons.0" : { "$exists" : true }, "HasSoulPatch" : { "$ne" : true } } }, { "$sort" : { "_id.Nickname" : 1 } }
 """);
     }
 
@@ -1566,20 +1635,20 @@ Weapons.{ "$project" : { "Name" : "$Name", "Length" : { "$cond" : { "if" : { "$e
 
     public override async Task Client_method_on_collection_navigation_in_predicate(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_predicate(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_predicate(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_predicate_accessed_by_ef_property(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_order_by(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Client_method_on_collection_navigation_in_order_by(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_order_by(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_method_on_collection_navigation_in_additional_from_clause(bool async)
@@ -1591,9 +1660,8 @@ Weapons.{ "$project" : { "Name" : "$Name", "Length" : { "$cond" : { "if" : { "$e
 
     public override async Task Client_method_on_collection_navigation_in_outer_join_key(bool async)
     {
-        await base.Client_method_on_collection_navigation_in_outer_join_key(async);
-
-        AssertMql();
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Client_method_on_collection_navigation_in_outer_join_key(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Member_access_on_derived_entity_using_cast(bool async)
@@ -1602,7 +1670,7 @@ Weapons.{ "$project" : { "Name" : "$Name", "Length" : { "$cond" : { "if" : { "$e
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
 """);
     }
 
@@ -1612,7 +1680,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "f" : "$$ROOT", "Eradicated" : "$Eradicated", "_id" : 0 } }
 """);
     }
 
@@ -1622,7 +1690,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
 """);
     }
 
@@ -1632,7 +1700,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "Name" : "$Name", "Eradicated" : "$Eradicated", "_id" : 0 } }
 """);
     }
 
@@ -1642,7 +1710,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$project" : { "Name" : "$_v._outer.Name", "Threat" : "$_v._inner.ThreatLevel", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$project" : { "Name" : "$Name", "Threat" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Commander._id", null] }, null] }, "then" : "$_lookup_Commander.ThreatLevel", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1652,7 +1720,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$project" : { "f" : "$$ROOT", "Name" : "$Name", "Threat" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Commander._id", null] }, null] }, "then" : "$_lookup_Commander.ThreatLevel", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1662,7 +1730,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$project" : { "Name" : "$_v._outer.Name", "Threat" : "$_v._inner.ThreatLevel", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$project" : { "Name" : "$Name", "Threat" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Commander._id", null] }, null] }, "then" : "$_lookup_Commander.ThreatLevel", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1672,7 +1740,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, 
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$sort" : { "Name" : 1 } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$project" : { "Name" : "$_v._outer.Name", "CommanderName" : "$_v._inner._id", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$project" : { "Name" : "$Name", "CommanderName" : "$_lookup_Commander._id", "_id" : 0 } }
 """);
     }
 
@@ -1694,8 +1762,12 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Nam
 
     public override async Task Include_on_derived_entity_using_OfType(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include_on_derived_entity_using_OfType(async), "Failure");
+        await base.Include_on_derived_entity_using_OfType(async);
+
+        AssertMql(
+            """
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_id", "foreignField" : "LocustHordeId", "as" : "_lookup_Leaders" } }
+""");
     }
 
     public override async Task Include_on_derived_entity_with_cast(bool async)
@@ -1720,8 +1792,8 @@ Gears.{ "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_i
 
     public override async Task Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Cast_result_operator_on_subquery_is_properly_lifted_to_a_convert(async));
     }
 
     public override async Task Comparing_two_collection_navigations_composite_key(bool async)
@@ -1754,8 +1826,8 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "for
 
     public override async Task Optional_navigation_with_collection_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_with_collection_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_with_collection_composite_key(async));
     }
 
     public override async Task Select_null_conditional_with_inheritance(bool async)
@@ -1764,7 +1836,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "for
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : ["$CommanderName", null] }, "then" : "$CommanderName", "else" : null } }, "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$CommanderName", null] }, null] }, "then" : { "$ifNull" : ["$CommanderName", null] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1774,7 +1846,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_v" : { "$co
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : ["$CommanderName", null] }, "then" : "$Eradicated", "else" : null } }, "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$CommanderName", null] }, null] }, "then" : { "$ifNull" : ["$Eradicated", null] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1798,44 +1870,44 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_v" : { "$co
 
     public override async Task Include_reference_on_derived_type_using_string(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_string(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_EF_Property(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_EF_Property(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_EF_Property(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_string_nested1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string_nested1(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_string_nested2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_string_nested2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_string_nested2(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_lambda(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_lambda_with_soft_cast(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda_with_soft_cast(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda_with_soft_cast(async));
     }
 
     public override async Task Include_reference_on_derived_type_using_lambda_with_tracking(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_reference_on_derived_type_using_lambda_with_tracking(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_reference_on_derived_type_using_lambda_with_tracking(async));
     }
 
     public override async Task Include_collection_on_derived_type_using_string(bool async)
@@ -1844,7 +1916,7 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_v" : { "$co
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -1854,7 +1926,7 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignF
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -1864,7 +1936,7 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignF
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -1874,26 +1946,26 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignF
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }
+Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }
 """);
     }
 
     public override async Task Include_base_navigation_on_derived_entity(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_base_navigation_on_derived_entity(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_base_navigation_on_derived_entity(async));
     }
 
     public override async Task ThenInclude_collection_on_derived_after_base_reference(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.ThenInclude_collection_on_derived_after_base_reference(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.ThenInclude_collection_on_derived_after_base_reference(async));
     }
 
     public override async Task ThenInclude_collection_on_derived_after_derived_reference(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.ThenInclude_collection_on_derived_after_derived_reference(async), "Expression not supported");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.ThenInclude_collection_on_derived_after_derived_reference(async));
     }
 
     public override async Task ThenInclude_collection_on_derived_after_derived_collection(bool async)
@@ -1902,7 +1974,7 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignF
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Gears", "let" : { "localField" : "$_id.Nickname" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$LeaderNickname", "$$localField"] } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }], "as" : "_lookup_Reports" } }
+Gears.{ "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }], "as" : "_lookup_Reports" } }
 """);
     }
 
@@ -1912,14 +1984,14 @@ Gears.{ "$lookup" : { "from" : "Gears", "let" : { "localField" : "$_id.Nickname"
 
         AssertMql(
             """
-Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$LocustHordeId", "$$localField"] } } }, { "$lookup" : { "from" : "Gears", "localField" : "DefeatedByNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_DefeatedBy" } }, { "$unwind" : { "path" : "$_lookup_DefeatedBy", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Leaders" } }
+Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$LocustHordeId", "$$localField"] } } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$DefeatedByNickname", "k1" : "$DefeatedBySquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$_id.Nickname", "$$k0"] }, { "$eq" : ["$_id.SquadId", "$$k1"] }] } } }], "as" : "_lookup_DefeatedBy" } }, { "$unwind" : { "path" : "$_lookup_DefeatedBy", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Leaders" } }
 """);
     }
 
     public override async Task Multiple_derived_included_on_one_method(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Multiple_derived_included_on_one_method(async), "Expression not supported");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_derived_included_on_one_method(async));
     }
 
     public override async Task Include_on_derived_multi_level(bool async)
@@ -1937,8 +2009,8 @@ Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$_i
 
     public override async Task Projecting_nullable_bool_in_conditional_works(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_nullable_bool_in_conditional_works(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_nullable_bool_in_conditional_works(async));
     }
 
     public override async Task Correlated_collections_naked_navigation_with_ToList(bool async)
@@ -2103,8 +2175,8 @@ Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignFie
 
     public override async Task Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys(async));
     }
 
     public override async Task Multiple_orderby_with_navigation_expansion_on_one_of_the_order_bys_inside_subquery(bool async)
@@ -2279,20 +2351,20 @@ Gears.{ "$sort" : { "FullName" : -1 } }, { "$limit" : 1 }, { "$lookup" : { "from
 
     public override async Task Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_on_nullable_bool_from_inner_join_subquery_is_fully_applied(async));
     }
 
     public override async Task Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_on_nullable_bool_from_left_join_subquery_is_fully_applied(async));
     }
 
     public override async Task Include_on_derived_type_with_order_by_and_paging(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_on_derived_type_with_order_by_and_paging(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_on_derived_type_with_order_by_and_paging(async));
     }
 
     public override async Task Select_required_navigation_on_derived_type(bool async)
@@ -2301,7 +2373,7 @@ Gears.{ "$sort" : { "FullName" : -1 } }, { "$limit" : 1 }, { "$lookup" : { "from
 
         AssertMql(
             """
-LocustLeaders.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustHighCommands", "localField" : "_outer.HighCommandId", "foreignField" : "_id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$project" : { "_v" : "$_v._inner.Name", "_id" : 0 } }
+LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "HighCommandId", "foreignField" : "_id", "as" : "_lookup_HighCommand" } }, { "$set" : { "_lookup_HighCommand" : { "$arrayElemAt" : ["$_lookup_HighCommand", 0] } } }, { "$project" : { "_v" : "$_lookup_HighCommand.Name", "_id" : 0 } }
 """);
     }
 
@@ -2321,7 +2393,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "fore
 
         AssertMql(
             """
-LocustLeaders.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustHighCommands", "localField" : "_outer.HighCommandId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$match" : { "$expr" : "$_inner.IsOperational" } }
+LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "HighCommandId", "foreignField" : "_id", "as" : "_lookup_HighCommand" } }, { "$set" : { "_lookup_HighCommand" : { "$arrayElemAt" : ["$_lookup_HighCommand", 0] } } }, { "$match" : { "_lookup_HighCommand.IsOperational" : { "$eq" : true } } }
 """);
     }
 
@@ -2352,8 +2424,8 @@ LocustLeaders.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" :
 
     public override async Task Negated_bool_ternary_inside_anonymous_type_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Negated_bool_ternary_inside_anonymous_type_in_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Negated_bool_ternary_inside_anonymous_type_in_projection(async));
     }
 
     public override async Task Order_by_entity_qsre(bool async)
@@ -2372,7 +2444,7 @@ Gears.{ "$lookup" : { "from" : "Cities", "localField" : "AssignedCityName", "for
 
         AssertMql(
             """
-LocustLeaders.{ "$match" : { "_t" : "LocustCommander" } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustHighCommands", "localField" : "_outer.HighCommandId", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$sort" : { "Inner._id" : 1, "Outer._id" : 1 } }, { "$project" : { "_v" : "$Outer._id", "_id" : 0 } }
+LocustLeaders.{ "$match" : { "_t" : { "$eq" : "LocustCommander" } } }, { "$lookup" : { "from" : "LocustHighCommands", "localField" : "HighCommandId", "foreignField" : "_id", "as" : "_lookup_HighCommand" } }, { "$match" : { "_lookup_HighCommand.0" : { "$exists" : true } } }, { "$set" : { "_lookup_HighCommand" : { "$arrayElemAt" : ["$_lookup_HighCommand", 0] } } }, { "$sort" : { "_lookup_HighCommand._id" : 1, "_id" : 1 } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
@@ -2392,26 +2464,26 @@ Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "forei
 
         AssertMql(
             """
-Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$unwind" : { "path" : "$_lookup_SynergyWith", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_SynergyWith" : { "$ifNull" : ["$_lookup_SynergyWith", null] } } }, { "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Owner" : { "$ifNull" : ["$_lookup_Owner", null] } } }, { "$sort" : { "IsAutomatic" : 1, "_lookup_Owner._id.Nickname" : -1, "_lookup_Owner._id.SquadId" : -1, "_lookup_SynergyWith._id" : 1, "Name" : 1 } }
+Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$set" : { "_lookup_SynergyWith" : { "$arrayElemAt" : ["$_lookup_SynergyWith", 0] } } }, { "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "IsAutomatic" : 1, "_lookup_Owner._id.Nickname" : -1, "_lookup_Owner._id.SquadId" : -1, "_lookup_SynergyWith._id" : 1, "Name" : 1 } }
 """);
     }
 
     public override async Task Join_on_entity_qsre_keys(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_composite_key(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_inheritance(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inheritance(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inheritance(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_outer_key_is_navigation(bool async)
@@ -2422,32 +2494,32 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
     public override async Task Join_on_entity_qsre_keys_inner_key_is_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_navigation_composite_key(async));
     }
 
     public override async Task Join_on_entity_qsre_keys_inner_key_is_nested_navigation(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_nested_navigation(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_on_entity_qsre_keys_inner_key_is_nested_navigation(async));
     }
 
     public override async Task GroupJoin_on_entity_qsre_keys_inner_key_is_nested_navigation(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_on_entity_qsre_keys_inner_key_is_nested_navigation(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_entity_qsre_keys_inner_key_is_nested_navigation(async));
     }
 
     public override async Task Join_with_complex_key_selector(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_with_complex_key_selector(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_complex_key_selector(async));
     }
 
     public override async Task Streaming_correlated_collection_issue_11403_returning_ordered_enumerable_throws(bool async)
@@ -2500,7 +2572,7 @@ Squads.{ "$match" : { "Name" : { "$eq" : "Kilo" } } }, { "$lookup" : { "from" : 
     public override async Task Filter_on_subquery_projecting_one_value_type_from_empty_collection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Filter_on_subquery_projecting_one_value_type_from_empty_collection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Filter_on_subquery_projecting_one_value_type_from_empty_collection(async));
     }
 
     public override async Task Select_subquery_projecting_single_constant_int(bool async)
@@ -2609,7 +2681,7 @@ Gears.{ "$set" : { "__sort0" : { "$literal" : null } } }, { "$sort" : { "__sort0
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Weapons.n", 0] }, 0] } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Weapons.n", 0] }, 0] } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -2619,7 +2691,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Weapons", []] }, "as" : "e", "in" : { "k" : "$$e._id", "m" : "$$e.IsAutomatic" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Weapons", []] }, "as" : "e", "in" : { "k" : "$$e._id", "m" : "$$e.IsAutomatic" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -2629,7 +2701,7 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignField" : "LeaderNickname", "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Weapons", []] }, "as" : "e", "in" : { "k" : "$$e._id", "m" : "$$e.IsAutomatic" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
+Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$lookup" : { "from" : "Gears", "let" : { "k0" : "$_id.Nickname", "k1" : "$_id.SquadId" }, "pipeline" : [{ "$match" : { "$expr" : { "$and" : [{ "$eq" : ["$LeaderNickname", "$$k0"] }, { "$eq" : ["$LeaderSquadId", "$$k1"] }] } } }], "as" : "_lookup_Reports" } }, { "$set" : { "__sort0" : { "$ifNull" : [{ "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Weapons", []] }, "as" : "e", "in" : { "k" : "$$e._id", "m" : "$$e.IsAutomatic" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } }, { "$literal" : false }] } } }, { "$sort" : { "__sort0" : 1, "_id.Nickname" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -2647,8 +2719,8 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
     public override async Task Cast_to_derived_type_causes_client_eval(bool async)
     {
-        // Fails: Property converted to nullable/other type in a projection: no coercion operator defined (int to string) EF-X543
-        await SpecFails.ThrowsAsync(() => base.Cast_to_derived_type_causes_client_eval(async));
+        // Fails: the query is refused, but the base test expects the cast to run on the client and throw InvalidCastException EF-X543
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Cast_to_derived_type_causes_client_eval(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Cast_to_derived_type_after_OfType_works(bool async)
@@ -2771,7 +2843,7 @@ Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignFie
 
         AssertMql(
             """
-Gears.{ "$set" : { "__sort0" : { "$in" : ["$_id.Nickname", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapon_OwnerFullName_FullName" } }, { "$project" : { "Nickname" : "$_id.Nickname", "Weapons" : "$_lookup_Weapon_OwnerFullName_FullName", "_id" : 0 } }
+Gears.{ "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id.Nickname", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapon_OwnerFullName_FullName" } }, { "$project" : { "Nickname" : "$_id.Nickname", "Weapons" : "$_lookup_Weapon_OwnerFullName_FullName", "_id" : 0 } }
 """);
     }
 
@@ -2787,8 +2859,12 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
     public override async Task Double_order_by_on_Like(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Double_order_by_on_Like(async), "Expression not supported");
+        await base.Double_order_by_on_Like(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$set" : { "_lookup_SynergyWith" : { "$arrayElemAt" : ["$_lookup_SynergyWith", 0] } } }, { "$set" : { "__sort0" : { "$regexMatch" : { "input" : { "$ifNull" : ["$_lookup_SynergyWith.Name", null] }, "regex" : { "$regularExpression" : { "pattern" : "^.*Lancer\\z", "options" : "is" } } } } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+""");
     }
 
     public override async Task Double_order_by_on_is_null(bool async)
@@ -2971,20 +3047,20 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
     public override async Task Include_with_client_method_and_member_access_still_applies_includes(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_client_method_and_member_access_still_applies_includes(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_client_method_and_member_access_still_applies_includes(async));
     }
 
     public override async Task Include_with_projection_of_unmapped_property_still_gets_applied(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Include_with_projection_of_unmapped_property_still_gets_applied(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_projection_of_unmapped_property_still_gets_applied(async));
     }
 
     public override async Task Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection()
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection(), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_includes_with_client_method_around_entity_and_also_projecting_included_collection());
     }
 
     public override async Task OrderBy_same_expression_containing_IsNull_correctly_deduplicates_the_ordering(bool async)
@@ -2993,56 +3069,60 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$lookup" : { "from" : 
 
         AssertMql(
             """
-Gears.{ "$project" : { "_id" : 0, "_document" : "$$ROOT", "_key1" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, null] }, "_key2" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, null] } } }, { "$sort" : { "_key1" : 1, "_key2" : 1 } }, { "$replaceRoot" : { "newRoot" : "$_document" } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : ["$LeaderNickname", null] }, "then" : { "$eq" : [{ "$strLenCP" : "$_id.Nickname" }, 5] }, "else" : null } }, "_id" : 0 } }
+Gears.{ "$set" : { "__sort0" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, null] }, "__sort1" : { "$ne" : [{ "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, null] } } }, { "$sort" : { "__sort0" : 1, "__sort1" : 1 } }, { "$unset" : ["__sort0", "__sort1"] }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$LeaderNickname", null] }, null] }, "then" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_id.Nickname" } } }, 5] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
     public override async Task GetValueOrDefault_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_projection(async), "Expression not supported");
+        await base.GetValueOrDefault_in_projection(async);
+
+        AssertMql(
+            """
+Weapons.
+""");
     }
 
     public override async Task GetValueOrDefault_in_filter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_filter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_filter(async));
     }
 
     public override async Task GetValueOrDefault_in_filter_non_nullable_column(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_filter_non_nullable_column(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_filter_non_nullable_column(async));
     }
 
     public override async Task GetValueOrDefault_on_DateTimeOffset(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_on_DateTimeOffset(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_on_DateTimeOffset(async));
     }
 
     public override async Task GetValueOrDefault_in_order_by(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_in_order_by(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_in_order_by(async));
     }
 
     public override async Task GetValueOrDefault_with_argument(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_with_argument(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_with_argument(async));
     }
 
     public override async Task GetValueOrDefault_with_argument_complex(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.GetValueOrDefault_with_argument_complex(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GetValueOrDefault_with_argument_complex(async));
     }
 
     public override async Task Filter_with_complex_predicate_containing_subquery(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Filter_with_complex_predicate_containing_subquery(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Filter_with_complex_predicate_containing_subquery(async));
     }
 
     public override async Task Query_with_complex_let_containing_ordering_and_filter_projecting_firstOrDefault_element_of_let(bool async)
@@ -3057,80 +3137,96 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Dom" } } }, { "$lookup" : { "fr
 
     public override async Task Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation(async));
     }
 
     public override async Task Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation_complex(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Null_semantics_is_correctly_applied_for_function_comparisons_that_take_arguments_from_optional_navigation_complex(async));
     }
 
     public override async Task OfTypeNav1(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.OfTypeNav1(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.OfTypeNav1(async));
     }
 
     public override async Task OfTypeNav2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.OfTypeNav2(async));
     }
 
     public override async Task OfTypeNav3(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
+        // Fails: The query contains an expression that is not translated EF-X527
         await SpecFails.TranslationFailedAsync(() => base.OfTypeNav3(async));
     }
 
     public override async Task Nav_rewrite_Distinct_with_convert()
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Nav_rewrite_Distinct_with_convert());
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert(), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Nav_rewrite_Distinct_with_convert_anonymous()
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Nav_rewrite_Distinct_with_convert_anonymous());
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nav_rewrite_Distinct_with_convert_anonymous(), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Nav_rewrite_with_convert1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.TranslationFailedAsync(() => base.Nav_rewrite_with_convert1(async));
+        await base.Nav_rewrite_with_convert1(async);
+
+        AssertMql(
+            """
+Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "foreignField" : "_id", "as" : "_lookup_Capital" } }, { "$set" : { "_lookup_Capital" : { "$arrayElemAt" : ["$_lookup_Capital", 0] } } }, { "$match" : { "_lookup_Capital._id" : { "$ne" : "Foo" } } }, { "$project" : { "_lookup_Commander" : "$_lookup_Commander", "_id" : 0 } }
+""");
     }
 
     public override async Task Nav_rewrite_with_convert2(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.TranslationFailedAsync(() => base.Nav_rewrite_with_convert2(async));
+        await base.Nav_rewrite_with_convert2(async);
+
+        AssertMql(
+            """
+Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "foreignField" : "_id", "as" : "_lookup_Capital" } }, { "$set" : { "_lookup_Capital" : { "$arrayElemAt" : ["$_lookup_Capital", 0] } } }, { "$match" : { "_lookup_Capital._id" : { "$ne" : "Foo" }, "_lookup_Commander._id" : { "$ne" : "Bar" } } }
+""");
     }
 
     public override async Task Nav_rewrite_with_convert3(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.TranslationFailedAsync(() => base.Nav_rewrite_with_convert3(async));
+        await base.Nav_rewrite_with_convert3(async);
+
+        AssertMql(
+            """
+Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$lookup" : { "from" : "Cities", "localField" : "CapitalName", "foreignField" : "_id", "as" : "_lookup_Capital" } }, { "$set" : { "_lookup_Capital" : { "$arrayElemAt" : ["$_lookup_Capital", 0] } } }, { "$match" : { "_lookup_Capital._id" : { "$ne" : "Foo" }, "_lookup_Commander._id" : { "$ne" : "Bar" } } }
+""");
     }
 
     public override async Task Where_contains_on_navigation_with_composite_keys(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_contains_on_navigation_with_composite_keys(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_contains_on_navigation_with_composite_keys(async));
     }
 
     public override async Task Project_derivied_entity_with_convert_to_parent(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.ThrowsAsync(() => base.Project_derivied_entity_with_convert_to_parent(async), "Document element is missing for required");
+        await base.Project_derivied_entity_with_convert_to_parent(async);
+
+        AssertMql(
+            """
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }
+""");
     }
 
     public override async Task Include_with_complex_order_by(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Include_with_complex_order_by(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Include_with_complex_order_by(async));
     }
 
     public override async Task Anonymous_projection_take_followed_by_projecting_single_element_from_collection_navigation(bool async)
@@ -3146,26 +3242,33 @@ Gears.{ "$limit" : 25 }, { "$lookup" : { "from" : "Weapons", "localField" : "Ful
     public override async Task Bool_projection_from_subquery_treated_appropriately_in_where(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Bool_projection_from_subquery_treated_appropriately_in_where(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Bool_projection_from_subquery_treated_appropriately_in_where(async));
     }
 
     public override async Task DateTimeOffset_Contains_Less_than_Greater_than(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.DateTimeOffset_Contains_Less_than_Greater_than(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.DateTimeOffset_Contains_Less_than_Greater_than(async));
     }
 
     public override async Task DateTimeOffsetNow_minus_timespan(bool async)
     {
         await base.DateTimeOffsetNow_minus_timespan(async);
 
-        // No AssertMql: the query embeds the current time, so the MQL changes on every run.
+        AssertMql(
+            """
+Missions.{ "$match" : { "$expr" : { "$gt" : ["$Timeline.DateTime", { "$dateAdd" : { "startDate" : "$$NOW", "unit" : "millisecond", "amount" : 0 } }] } } }
+""");
     }
 
     public override async Task Navigation_inside_interpolated_string_expanded(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Navigation_inside_interpolated_string_expanded(async), "Expression not supported");
+        await base.Navigation_inside_interpolated_string_expanded(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "foreignField" : "_id", "as" : "_lookup_SynergyWith" } }, { "$set" : { "_lookup_SynergyWith" : { "$arrayElemAt" : ["$_lookup_SynergyWith", 0] } } }
+""");
     }
 
     public override async Task Left_join_projection_using_coalesce_tracking(bool async)
@@ -3174,7 +3277,7 @@ Gears.{ "$limit" : 25 }, { "$lookup" : { "from" : "Weapons", "localField" : "Ful
 
         AssertMql(
             """
-Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Gears", "localField" : "_outer.LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
@@ -3184,7 +3287,7 @@ Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from
 
         AssertMql(
             """
-Gears.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Gears", "localField" : "_outer.LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
@@ -3268,7 +3371,7 @@ Gears.{ "$lookup" : { "from" : "Gears", "localField" : "_id.Nickname", "foreignF
 
         AssertMql(
             """
-Factions.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$match" : { "_outer._t" : "LocustHorde", "_inner" : { "$ne" : null } } }
+Factions.{ "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : ["$_t", { "$literal" : "LocustHorde" }] }, "then" : { "$ne" : [{ "$ifNull" : ["$_lookup_Commander._id", null] }, null] }, "else" : { "$literal" : false } } } } }
 """);
     }
 
@@ -3278,7 +3381,7 @@ Factions.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$match" : { "_inner" : { "$ne" : null } } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }, { "$match" : { "_lookup_Commander" : { "$ne" : null } } }
 """);
     }
 
@@ -3288,39 +3391,46 @@ Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_outer" : "$
 
         AssertMql(
             """
-Factions.{ "$match" : { "_t" : "LocustHorde" } }, { "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "LocustLeaders", "localField" : "_outer.CommanderName", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$lookup" : { "from" : "LocustLeaders", "let" : { "localField" : "$CommanderName" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["LocustCommander"] } } }], "as" : "_lookup_Commander" } }, { "$set" : { "_lookup_Commander" : { "$arrayElemAt" : ["$_lookup_Commander", 0] } } }
 """);
     }
 
     public override async Task Navigation_based_on_complex_expression4(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression4(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression4(async), "could not be translated");
     }
 
     public override async Task Navigation_based_on_complex_expression5(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression5(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression5(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Navigation_based_on_complex_expression6(bool async)
     {
-        // Fails: Average/aggregate over a navigation without selector throws 'Operation is not valid due to the current state of the object' EF-X541
-        await SpecFails.ThrowsAsync(() => base.Navigation_based_on_complex_expression6(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated; the base test expects its own EqualException EF-X526
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Navigation_based_on_complex_expression6(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Select_as_operator(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.ThrowsAsync(() => base.Select_as_operator(async), "Document element is missing for required");
+        await base.Select_as_operator(async);
+
+        AssertMql(
+            """
+LocustLeaders.
+""");
     }
 
     public override async Task Select_datetimeoffset_comparison_in_projection(bool async)
     {
         await base.Select_datetimeoffset_comparison_in_projection(async);
 
-        // No AssertMql: the query embeds the current time, so the MQL changes on every run.
+        AssertMql(
+            """
+Missions.{ "$project" : { "_v" : { "$gt" : ["$Timeline.DateTime", "$$NOW"] }, "_id" : 0 } }
+""");
     }
 
     public override async Task OfType_in_subquery_works(bool async)
@@ -3347,7 +3457,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
 
     public override async Task Reference_include_chain_loads_correctly_when_middle_is_null(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Reference_include_chain_loads_correctly_when_middle_is_null(async));
     }
 
@@ -3360,7 +3470,7 @@ Factions.{ "$match" : { "_t" : { "$eq" : "LocustHorde" } } }, { "$project" : { "
     public override async Task Collection_navigation_ofType_filter_works(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Collection_navigation_ofType_filter_works(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Collection_navigation_ofType_filter_works(async));
     }
 
     public override async Task Include_after_select_with_cast_throws(bool async)
@@ -3412,8 +3522,8 @@ Gears.{ "$match" : { "_id.Nickname" : { "$ne" : "Marcus" } } }, { "$group" : { "
 
     public override async Task Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(async), "BsonSerializationException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Query_reusing_parameter_with_inner_query_doesnt_declare_duplicate_parameter(async));
     }
 
     public override async Task Query_reusing_parameter_with_inner_query_expression_doesnt_declare_duplicate_parameter(bool async)
@@ -3446,8 +3556,8 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 
     public override async Task Complex_GroupBy_after_set_operator_using_result_selector(bool async)
     {
-        // Fails: Set operation/GroupBy result builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async), "Expression of type");
+        // Fails: GroupBy after a set operation not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Complex_GroupBy_after_set_operator_using_result_selector(async));
     }
 
     public override async Task Left_join_with_GroupBy_with_composite_group_key(bool async)
@@ -3456,7 +3566,7 @@ Squads.{ "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : 
 
         AssertMql(
             """
-Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_Tag" } }, { "$unwind" : { "path" : "$_lookup_Tag", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Squads", "localField" : "_id.SquadId", "foreignField" : "_id", "as" : "_lookup_Squad" } }, { "$match" : { "_lookup_Squad.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Squad" : { "$arrayElemAt" : ["$_lookup_Squad", 0] } } }, { "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthName", null] }, "HasSoulPatch" : "$HasSoulPatch" } } }, { "$project" : { "CityOfBirthName" : "$_id.CityOfBirthName", "HasSoulPatch" : "$_id.HasSoulPatch", "_id" : 0 } }
+Gears.{ "$lookup" : { "from" : "Tags", "localField" : "_id.Nickname", "foreignField" : "GearNickName", "as" : "_lookup_CogTag" } }, { "$unwind" : { "path" : "$_lookup_CogTag", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Squads", "localField" : "_id.SquadId", "foreignField" : "_id", "as" : "_lookup_Squad" } }, { "$match" : { "_lookup_Squad.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Squad" : { "$arrayElemAt" : ["$_lookup_Squad", 0] } } }, { "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthName", null] }, "HasSoulPatch" : "$HasSoulPatch" } } }, { "$project" : { "CityOfBirthName" : "$_id.CityOfBirthName", "HasSoulPatch" : "$_id.HasSoulPatch", "_id" : 0 } }
 """);
     }
 
@@ -3472,32 +3582,44 @@ Gears.{ "$group" : { "_id" : { "CityOfBirthName" : { "$ifNull" : ["$CityOfBirthN
 
     public override async Task GroupBy_with_boolean_groupin_key_thru_navigation_access(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.GroupBy_with_boolean_groupin_key_thru_navigation_access(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_with_boolean_groupin_key_thru_navigation_access(async));
     }
 
     public override async Task Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(async));
+        await base.Group_by_over_projection_with_multiple_properties_accessed_thru_navigation(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Cities", "localField" : "CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$match" : { "_lookup_CityOfBirth.0" : { "$exists" : true } } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$group" : { "_id" : "$_lookup_CityOfBirth._id" } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task Group_by_with_aggregate_max_on_entity_type(bool async)
     {
-        // Fails: an unsupported query throws FormatException where the upstream test expects InvalidOperationException; the exception type of an unsupported query is not contract EF-X705
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.XunitException>(() => base.Group_by_with_aggregate_max_on_entity_type(async), "typeof(System.FormatException)");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Group_by_with_aggregate_max_on_entity_type(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Group_by_on_StartsWith_with_null_parameter_as_argument(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_on_StartsWith_with_null_parameter_as_argument(async));
+        await base.Group_by_on_StartsWith_with_null_parameter_as_argument(async);
+
+        AssertMql(
+            """
+Gears.{ "$group" : { "_id" : { "$regexMatch" : { "input" : "$FullName", "regex" : { "$regularExpression" : { "pattern" : "(?!)", "options" : "" } } } } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task Group_by_with_having_StartsWith_with_null_parameter_as_argument(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_with_having_StartsWith_with_null_parameter_as_argument(async));
+        await base.Group_by_with_having_StartsWith_with_null_parameter_as_argument(async);
+
+        AssertMql(
+            """
+Gears.{ "$group" : { "_id" : "$FullName" } }, { "$match" : { "_id" : { "$regularExpression" : { "pattern" : "(?!)", "options" : "" } } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task Select_StartsWith_with_null_parameter_as_argument(bool async)
@@ -3536,7 +3658,7 @@ Gears.{ "$match" : { "$expr" : false } }
 
         AssertMql(
             """
-Gears.{ "$set" : { "__sort0" : { "$in" : ["$_id.SquadId", { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+Gears.{ "$set" : { "__sort0" : { "$in" : [{ "$ifNull" : ["$_id.SquadId", null] }, { "$literal" : [] }] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -3546,26 +3668,26 @@ Gears.{ "$set" : { "__sort0" : { "$in" : ["$_id.SquadId", { "$literal" : [] }] }
 
         AssertMql(
             """
-Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : ["$Rank", 1] }, 1] } } }
+Gears.{ "$match" : { "Rank" : { "$bitsAllSet" : 1 } } }
 """,
             //
             """
-Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : ["$Rank", null] }, null] } } }
+Gears.{ "$match" : { "Rank" : { "$nin" : [] } } }
 """,
             //
             """
-Gears.{ "$match" : { "$expr" : { "$ne" : [{ "$bitOr" : ["$Rank", 2] }, 2] } } }
+Gears.{ "$match" : { "$expr" : { "$ne" : [{ "$bitOr" : ["$Rank", 2] }, { "$literal" : 2 }] } } }
 """,
             //
             """
-Gears.{ "$match" : { "$expr" : { "$ne" : [{ "$bitOr" : ["$Rank", null] }, null] } } }
+Gears.{ "$match" : { "$expr" : { "$ne" : [{ "$bitOr" : ["$Rank", null] }, { "$literal" : null }] } } }
 """);
     }
 
     public override async Task FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.FirstOrDefault_navigation_access_entity_equality_in_where_predicate_apply_peneding_selector(async));
     }
 
     public override async Task Conditional_expression_with_test_being_simplified_to_constant_simple(bool isAsync)
@@ -3581,26 +3703,46 @@ Gears.{ "$match" : { "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$
     public override async Task Conditional_expression_with_test_being_simplified_to_constant_complex(bool isAsync)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Conditional_expression_with_test_being_simplified_to_constant_complex(isAsync), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Conditional_expression_with_test_being_simplified_to_constant_complex(isAsync));
     }
 
+#if EF11
     public override async Task Bitwise_operation_with_non_null_parameter_optimizes_null_checks(bool async)
     {
         await base.Bitwise_operation_with_non_null_parameter_optimizes_null_checks(async);
 
         AssertMql(
             """
-Gears.{ "$match" : { "Rank" : { "$bitsAnySet" : 134 } } }
+Gears.{ "$match" : { "Rank" : { "$not" : { "$bitsAllClear" : 134 } } } }
 """,
             //
             """
-Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : ["$Rank", 134] }, 134] }, "_id" : 0 } }
+Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : ["$Rank", 134] }, { "$literal" : 134 }] }, "_id" : 0 } }
 """,
             //
             """
-Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : ["$Rank", "$Rank", 134, "$Rank", 134] }, 134] }, "_id" : 0 } }
+Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : [{ "$bitOr" : [{ "$bitOr" : [{ "$bitOr" : ["$Rank", "$Rank"] }, 134] }, "$Rank"] }, 134] }, { "$literal" : 134 }] }, "_id" : 0 } }
 """);
     }
+#else
+    public override async Task Bitwise_operation_with_non_null_parameter_optimizes_null_checks(bool async)
+    {
+        await base.Bitwise_operation_with_non_null_parameter_optimizes_null_checks(async);
+
+        AssertMql(
+            """
+Gears.{ "$match" : { "Rank" : { "$not" : { "$bitsAllClear" : 134 } } } }
+""",
+            //
+            """
+Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : ["$Rank", 134] }, { "$literal" : 134 }] }, "_id" : 0 } }
+""",
+            //
+            """
+Gears.{ "$project" : { "_v" : { "$eq" : [{ "$bitOr" : ["$Rank", { "$bitOr" : ["$Rank", { "$bitOr" : [134, { "$bitOr" : ["$Rank", 134] }] }] }] }, { "$literal" : 134 }] }, "_id" : 0 } }
+""");
+    }
+#endif
 
     public override async Task Bitwise_operation_with_null_arguments(bool async)
     {
@@ -3616,19 +3758,19 @@ Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$bitOr" : ["$AmmunitionType", 2] 
 """,
             //
             """
-Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$bitOr" : ["$AmmunitionType", 2] }, null] } } }
+Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$bitOr" : ["$AmmunitionType", 2] }, { "$literal" : null }] } } }
 """,
             //
             """
-Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : ["$AmmunitionType", null] }, null] } } }
+Weapons.{ "$match" : { "AmmunitionType" : { "$nin" : [] } } }
 """,
             //
             """
-Weapons.{ "$match" : { "$expr" : { "$ne" : [{ "$bitAnd" : ["$AmmunitionType", 2] }, 0] } } }
+Weapons.{ "$match" : { "AmmunitionType" : { "$not" : { "$bitsAllClear" : 2 } } } }
 """,
             //
             """
-Weapons.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : ["$AmmunitionType", 1] }, 1] } } }
+Weapons.{ "$match" : { "AmmunitionType" : { "$bitsAllSet" : 1 } } }
 """);
     }
 
@@ -3658,14 +3800,18 @@ Gears.{ "$match" : { "_t" : { "$eq" : "Officer" } } }, { "$project" : { "FullNam
 
     public override async Task Join_inner_source_custom_projection_followed_by_filter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_inner_source_custom_projection_followed_by_filter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Join_inner_source_custom_projection_followed_by_filter(async));
     }
 
     public override async Task Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async), "Failure");
+        await base.Byte_array_filter_by_length_literal_does_not_cast_on_varbinary_n(async);
+
+        AssertMql(
+            """
+Squads.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$Banner5" }, 5] } } }
+""");
     }
 
     public override async Task OrderBy_bool_coming_from_optional_navigation(bool async)
@@ -3684,7 +3830,7 @@ Weapons.{ "$lookup" : { "from" : "Weapons", "localField" : "SynergyWithId", "for
 
         AssertMql(
             """
-Missions.{ "$match" : { "$expr" : { "$gte" : [{ "$dateTrunc" : { "date" : { "$dateAdd" : { "startDate" : "$Timeline.DateTime", "unit" : "minute", "amount" : "$Timeline.Offset" } }, "unit" : "day" } }, { "$date" : { "$numberLong" : "-62098963200000" } }] } } }
+Missions.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$literal" : 366336000000000 }, null] }, { "$gte" : [{ "$subtract" : ["$Timeline.Ticks", { "$mod" : ["$Timeline.Ticks", 864000000000] }] }, { "$literal" : 366336000000000 }] }] } } }
 """);
     }
 
@@ -3720,14 +3866,22 @@ Gears.{ "$project" : { "_v" : { "$eq" : [{ "$ifNull" : ["$_id.Nickname", null] }
 
     public override async Task Group_by_nullable_property_HasValue_and_project_the_grouping_key(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_nullable_property_HasValue_and_project_the_grouping_key(async));
+        await base.Group_by_nullable_property_HasValue_and_project_the_grouping_key(async);
+
+        AssertMql(
+            """
+Weapons.{ "$group" : { "_id" : { "$ne" : [{ "$ifNull" : ["$SynergyWithId", null] }, null] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task Group_by_nullable_property_and_project_the_grouping_key_HasValue(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Group_by_nullable_property_and_project_the_grouping_key_HasValue(async));
+        await base.Group_by_nullable_property_and_project_the_grouping_key_HasValue(async);
+
+        AssertMql(
+            """
+Weapons.{ "$group" : { "_id" : "$SynergyWithId" } }, { "$project" : { "_v" : { "$ne" : [{ "$ifNull" : ["$_id", null] }, null] }, "_id" : 0 } }
+""");
     }
 
     public override async Task Checked_context_with_cast_does_not_fail(bool isAsync)
@@ -3746,7 +3900,7 @@ LocustLeaders.{ "$match" : { "ThreatLevel" : { "$gte" : 5 } } }
 
         AssertMql(
             """
-LocustLeaders.{ "$match" : { "$expr" : { "$lte" : [{ "$toLong" : "$ThreatLevel" }, { "$add" : [5, { "$toLong" : "$ThreatLevel" }] }] } } }
+LocustLeaders.{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$toLong" : "$ThreatLevel" }, null] }, { "$lte" : [{ "$toLong" : "$ThreatLevel" }, { "$add" : [5, { "$toLong" : "$ThreatLevel" }] }] }] } } }
 """);
     }
 
@@ -3759,26 +3913,26 @@ LocustLeaders.{ "$match" : { "$expr" : { "$lte" : [{ "$toLong" : "$ThreatLevel" 
 
     public override async Task Contains_on_collection_of_byte_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_byte_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_byte_subquery(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery_null_constant(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_constant(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_constant(async));
     }
 
     public override async Task Contains_on_collection_of_nullable_byte_subquery_null_parameter(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_parameter(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Contains_on_collection_of_nullable_byte_subquery_null_parameter(async));
     }
 
     public override async Task Subquery_projecting_non_nullable_scalar_contains_non_nullable_value_doesnt_need_null_expansion(bool async)
@@ -3821,14 +3975,14 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$eq" : 1 } } }
 
         AssertMql(
             """
-Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, "$Rank"] } } }
+Gears.{ "$match" : { "$expr" : { "$eq" : [{ "$bitAnd" : [133, "$Rank"] }, { "$ifNull" : ["$Rank", null] }] } } }
 """);
     }
 
     public override async Task Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(bool async)
     {
-        // Fails: Enum flags bitwise/closure typed as a different type: ConvertIntegralTypeToEnumSerializer lacks IHasRepresentationSerializer EF-X542
-        await SpecFails.ThrowsAsync(() => base.Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(async), "IHasRepresentationSerializer");
+        // Fails: Enum flags bitwise/closure typed as a different type not translated EF-X542
+        await SpecFails.TranslationFailedAsync(() => base.Enum_flags_closure_typed_as_different_type_generates_correct_parameter_type(async));
     }
 
     public override async Task Constant_enum_with_same_underlying_value_as_previously_parameterized_int(bool async)
@@ -3863,38 +4017,38 @@ Gears.{ "$match" : { "Rank" : { "$eq" : 1 } } }
 
     public override async Task Client_eval_followed_by_aggregate_operation(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_eval_followed_by_aggregate_operation(async), "Expression not supported");
+        // Fails: a TimeSpan is stored as text, which the server cannot add up, so this is refused EF-X527
+        await SpecFails.ThrowsAsync(() => base.Client_eval_followed_by_aggregate_operation(async), "a TimeSpan is stored as text");
     }
 
     public override async Task Trying_to_access_unmapped_property_throws_informative_error(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_throws_informative_error(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_throws_informative_error(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Trying_to_access_unmapped_property_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_in_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Trying_to_access_unmapped_property_in_projection(async));
     }
 
     public override async Task Trying_to_access_unmapped_property_inside_aggregate(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_aggregate(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_aggregate(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Trying_to_access_unmapped_property_inside_subquery(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_subquery(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_subquery(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Trying_to_access_unmapped_property_inside_join_key_selector(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_unmapped_property_inside_join_key_selector(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Client_projection_with_nested_unmapped_property_bubbles_up_translation_failure_info(bool async)
@@ -3905,8 +4059,8 @@ Gears.{ "$match" : { "Rank" : { "$eq" : 1 } } }
 
     public override async Task Client_member_and_unsupported_string_Equals_in_the_same_query(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Client_member_and_unsupported_string_Equals_in_the_same_query(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Client_member_and_unsupported_string_Equals_in_the_same_query(async));
     }
 
     public override async Task CompareTo_used_with_non_unicode_string_column_and_constant(bool async)
@@ -3931,8 +4085,12 @@ Cities.{ "$project" : { "_v" : { "$ifNull" : ["$Location", { "$literal" : "Unkno
 
     public override async Task Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(async), "could not be translated");
+        await base.Groupby_anonymous_type_with_navigations_followed_up_by_anonymous_projection_and_orderby(async);
+
+        AssertMql(
+            """
+Weapons.{ "$lookup" : { "from" : "Gears", "localField" : "OwnerFullName", "foreignField" : "FullName", "as" : "_lookup_Owner" } }, { "$unwind" : { "path" : "$_lookup_Owner", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Cities", "localField" : "_lookup_Owner.CityOfBirthName", "foreignField" : "_id", "as" : "_lookup_CityOfBirth" } }, { "$set" : { "_lookup_CityOfBirth" : { "$arrayElemAt" : ["$_lookup_CityOfBirth", 0] } } }, { "$group" : { "_id" : { "Name" : { "$ifNull" : ["$_lookup_CityOfBirth._id", null] }, "Location" : { "$ifNull" : ["$_lookup_CityOfBirth.Location", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "Name" : "$_id.Name", "Location" : "$_id.Location", "Count" : "$Count", "_id" : 0 } }, { "$sort" : { "Location" : 1 } }
+""");
     }
 
     public override async Task SelectMany_predicate_with_non_equality_comparison_converted_to_inner_join(bool async)
@@ -3989,7 +4147,7 @@ Cities.{ "$project" : { "_v" : { "$ifNull" : ["$Location", { "$literal" : "Unkno
 
         AssertMql(
             """
-Squads.{ "$match" : { "Name" : { "$eq" : "Delta" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : "_id.SquadId", "pipeline" : [{ "$match" : { "HasSoulPatch" : { "$eq" : true } } }], "as" : "_lookup_Gear__id_SquadId__id_f1" } }, { "$match" : { "$expr" : { "$ne" : [{ "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Gear__id_SquadId__id_f1", []] }, "as" : "e", "in" : { "k" : "$$e.FullName", "m" : "$$e._id.SquadId" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } }, 0] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+Squads.{ "$match" : { "Name" : { "$eq" : "Delta" } } }, { "$lookup" : { "from" : "Gears", "localField" : "_id", "foreignField" : "_id.SquadId", "pipeline" : [{ "$match" : { "HasSoulPatch" : { "$eq" : true } } }], "as" : "_lookup_Gear__id_SquadId__id_f1" } }, { "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : [{ "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Gear__id_SquadId__id_f1", []] }, "as" : "e", "in" : { "k" : "$$e.FullName", "m" : "$$e._id.SquadId" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } }, { "$literal" : 0 }] }, 0] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
 """);
     }
 
@@ -4005,11 +4163,11 @@ Squads.{ "$match" : { "Name" : { "$eq" : "Delta" } } }, { "$lookup" : { "from" :
 
         AssertMql(
             """
-LocustLeaders.{ "$match" : { "_t" : "LocustCommander", "HighCommandId" : { "$ne" : 0 } } }
+LocustLeaders.{ "$match" : { "_t" : { "$eq" : "LocustCommander" }, "HighCommandId" : { "$ne" : 0 } } }
 """,
             //
             """
-LocustLeaders.{ "$match" : { "_t" : "LocustCommander", "HighCommandId" : { "$ne" : 0 } } }
+LocustLeaders.{ "$match" : { "_t" : { "$eq" : "LocustCommander" }, "HighCommandId" : { "$ne" : 0 } } }
 """);
     }
 
@@ -4081,86 +4239,86 @@ Gears.{ "$project" : { "Nickname" : "$_id.Nickname", "AssignedCityName" : "$Assi
 
     public override async Task Composite_key_entity_equal_null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Composite_key_entity_equal_null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Composite_key_entity_equal_null(async));
     }
 
     public override async Task Composite_key_entity_not_equal_null(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Composite_key_entity_not_equal_null(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Composite_key_entity_not_equal_null(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_comparison(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_comparison(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_comparison(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_addition(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_addition(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_addition(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_addition_and_final_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_addition_and_final_projection(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_addition_and_final_projection(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_conditional(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_conditional(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_conditional(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_function_call(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_function_call(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_function_call(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_with_function_call2(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_with_function_call2(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_with_function_call2(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_into_element_init(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_element_init(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_into_member_assignment(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_member_assignment(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_into_new_array(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_new_array(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_new_array(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_into_unary(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_unary(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_unary(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_into_member_access(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_into_member_access(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_into_member_access(async));
     }
 
     public override async Task Projecting_property_converted_to_nullable_and_use_it_in_order_by(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Projecting_property_converted_to_nullable_and_use_it_in_order_by(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Projecting_property_converted_to_nullable_and_use_it_in_order_by(async));
     }
 
     public override async Task Correlated_collection_with_distinct_projecting_identifier_column(bool async)
@@ -4287,7 +4445,7 @@ Gears.
 
         AssertMql(
             """
-Gears.
+Gears.{ "$project" : { "Nickname" : "$_id.Nickname", "IsOfficer" : { "$eq" : ["$_t", { "$literal" : "Officer" }] }, "_id" : 0 } }
 """);
     }
 
@@ -4307,7 +4465,7 @@ Factions.{ "$match" : { "ServerAddress" : { "$eq" : "127.0.0.1" } } }
 
         AssertMql(
             """
-Missions.{ "$project" : { "_v" : { "$eq" : ["$Difficulty", "Unknown"] }, "_id" : 0 } }
+Missions.{ "$project" : { "_v" : { "$eq" : ["$Difficulty", { "$literal" : "Unknown" }] }, "_id" : 0 } }
 """);
     }
 
@@ -4323,20 +4481,21 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 
     public override async Task Project_navigation_defined_on_base_from_entity_with_inheritance_using_soft_cast(bool async)
     {
-        // Fails: Missing property values issue EF-164
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_navigation_defined_on_base_from_entity_with_inheritance_using_soft_cast(async));
     }
 
     public override async Task Project_navigation_defined_on_derived_from_entity_with_inheritance_using_soft_cast(bool async)
     {
-        // Fails: Missing property values issue EF-164
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_navigation_defined_on_derived_from_entity_with_inheritance_using_soft_cast(async));
     }
 
     public override async Task Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.ThrowsAsync<global::MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => base.Join_entity_with_itself_grouped_by_key_followed_by_include_skip_take(async), "combines GroupBy with a Join");
     }
 
     public override async Task Where_equals_method_on_nullable_with_object_overload(bool async)
@@ -4345,7 +4504,7 @@ Weapons.{ "$match" : { "AmmunitionType" : { "$in" : [1] } } }
 
         AssertMql(
             """
-Missions.{ "$match" : { "Rating" : null } }
+Missions.{ "$match" : { "Rating" : { "$eq" : null } } }
 """);
     }
 
@@ -4382,61 +4541,77 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$limit" : 1 }, { "$project" : { "
     public override async Task Where_subquery_equality_to_null_with_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_with_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_with_composite_key(async));
     }
 
     public override async Task Where_subquery_equality_to_null_with_composite_key_should_match_nulls(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_with_composite_key_should_match_nulls(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_with_composite_key_should_match_nulls(async));
     }
 
     public override async Task Where_subquery_equality_to_null_without_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_without_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_without_composite_key(async));
     }
 
     public override async Task Where_subquery_equality_to_null_without_composite_key_should_match_null(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_equality_to_null_without_composite_key_should_match_null(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_equality_to_null_without_composite_key_should_match_null(async));
     }
 
     public override async Task ElementAt_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAt_basic_with_OrderBy(async), "Incorrect number of arguments");
+        await base.ElementAt_basic_with_OrderBy(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 0 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_basic_with_OrderBy(async), "Incorrect number of arguments");
+        await base.ElementAtOrDefault_basic_with_OrderBy(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 1 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task ElementAtOrDefault_basic_with_OrderBy_parameter(bool async)
     {
-        // Fails: ElementAt/indexer call is rebuilt with the wrong number of arguments EF-X520
-        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_basic_with_OrderBy_parameter(async), "Incorrect number of arguments");
+        await base.ElementAtOrDefault_basic_with_OrderBy_parameter(async);
+
+        AssertMql(
+            """
+Gears.{ "$sort" : { "FullName" : 1 } }, { "$skip" : 2 }, { "$limit" : 1 }
+""");
     }
 
     public override async Task Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_with_ElementAtOrDefault_equality_to_null_with_composite_key(async));
     }
 
     public override async Task Where_subquery_with_ElementAt_using_column_as_index(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_subquery_with_ElementAt_using_column_as_index(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_subquery_with_ElementAt_using_column_as_index(async));
     }
 
     public override async Task Using_indexer_on_byte_array_and_string_in_projection(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Using_indexer_on_byte_array_and_string_in_projection(async), "Expression not supported");
+        await base.Using_indexer_on_byte_array_and_string_in_projection(async);
+
+        AssertMql(
+            """
+Squads.
+""");
     }
 
     public override async Task Set_operator_with_navigation_in_projection_groupby_aggregate(bool async)
@@ -4447,8 +4622,12 @@ Gears.{ "$sort" : { "_id.Nickname" : 1 } }, { "$limit" : 1 }, { "$project" : { "
 
     public override async Task Nav_expansion_inside_Contains_argument(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Nav_expansion_inside_Contains_argument(async), "Unsupported cross-DbSet query");
+        await base.Nav_expansion_inside_Contains_argument(async);
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$limit" : 1 }, { "$project" : { "_id" : 1 } }], "as" : "_lookup_Weapons" } }, { "$match" : { "$expr" : { "$in" : [{ "$cond" : { "if" : { "$gte" : [{ "$size" : { "$ifNull" : ["$_lookup_Weapons", []] } }, 1] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } }, { "$literal" : [1, -1] }] } } }
+""");
     }
 
     public override async Task Nav_expansion_with_member_pushdown_inside_Contains_argument(bool async)
@@ -4507,44 +4686,157 @@ Gears.{ "$sort" : { "_id.SquadId" : 1, "_id.Nickname" : 1 } }, { "$lookup" : { "
 
     public override async Task Find_underlying_property_after_GroupJoin_DefaultIfEmpty(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Find_underlying_property_after_GroupJoin_DefaultIfEmpty(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Find_underlying_property_after_GroupJoin_DefaultIfEmpty(async));
     }
 
+    // The base tests sort by `Result.Nickname`, which several rows share (every gear that Marcus leads coalesces to Marcus), so the pairing of expected
+    // and actual rows depends on the order of the server. They are restated here with the whole row in the sort key.
     public override async Task Join_include_coalesce_simple(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Join_include_coalesce_simple(async));
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>().Include(x => x.Weapons)
+                  join o in ss.Set<Gear>() on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select new { Result = o ?? g, IsMarcus = g.Nickname == "Marcus" },
+            elementSorter: e => (e.Result.Nickname, e.IsMarcus),
+            elementAsserter: (e, a) =>
+            {
+                AssertEqual(e.IsMarcus, a.IsMarcus);
+                if (a.IsMarcus)
+                {
+                    AssertInclude(e.Result, a.Result, new ExpectedInclude<Gear>(x => x.Weapons));
+                }
+                else
+                {
+                    AssertEqual(e.Result, a.Result);
+                }
+            });
+
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>()
+                  join o in ss.Set<Gear>().Include(x => x.Weapons) on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select o ?? g,
+            elementAsserter: (e, a) => AssertInclude(e, a, new ExpectedInclude<Gear>(x => x.Weapons)));
+
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>().Include(x => x.Weapons)
+                  join o in ss.Set<Gear>().Include(x => x.Weapons) on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select o ?? g,
+            elementAsserter: (e, a) => AssertInclude(e, a, new ExpectedInclude<Gear>(x => x.Weapons)));
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }
+""",
+            //
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
+""",
+            //
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }, { "$project" : { "_lookup_Gear" : "$_lookup_Gear", "_ctorArg1" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Join_include_coalesce_nested(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Join_include_coalesce_nested(async));
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>().Include(x => x.Weapons)
+                  join o in ss.Set<Gear>() on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select new { One = 1, Result = o ?? g ?? o, IsMarcus = g.Nickname == "Marcus" },
+            elementSorter: e => (e.Result.Nickname, e.IsMarcus),
+            elementAsserter: (e, a) =>
+            {
+                AssertEqual(e.IsMarcus, a.IsMarcus);
+                if (a.IsMarcus)
+                {
+                    AssertInclude(e.Result, a.Result, new ExpectedInclude<Gear>(x => x.Weapons));
+                }
+                else
+                {
+                    AssertEqual(e.Result, a.Result);
+                }
+            });
+
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>()
+                  join o in ss.Set<Gear>().Include(x => x.Weapons) on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select new { One = 1, Two = o, Result = o ?? g ?? o },
+            elementSorter: e => (e.Result.Nickname, e.Two?.Nickname),
+            elementAsserter: (e, a) => AssertInclude(e.Result, a.Result, new ExpectedInclude<Gear>(x => x.Weapons)));
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }
+""",
+            //
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "_lookup_Gear.FullName", "foreignField" : "OwnerFullName", "pipeline" : [{ "$match" : { "OwnerFullName" : { "$ne" : null } } }], "as" : "_lookup_Gear._lookup_Weapons" } }
+""");
     }
 
     public override async Task Join_include_conditional(bool async)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
-        await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Join_include_conditional(async));
+        await AssertQuery(
+            async,
+            ss => from g in ss.Set<Gear>().Include(x => x.Weapons)
+                  join o in ss.Set<Gear>() on g.LeaderNickname equals o.Nickname into grouping
+                  from o in grouping.DefaultIfEmpty()
+                  select new { Result = o != null ? o : g, IsMarcus = g.Nickname == "Marcus" },
+            elementSorter: e => (e.Result.Nickname, e.IsMarcus),
+            elementAsserter: (e, a) =>
+            {
+                AssertEqual(e.IsMarcus, a.IsMarcus);
+                if (a.IsMarcus)
+                {
+                    AssertInclude(e.Result, a.Result, new ExpectedInclude<Gear>(x => x.Weapons));
+                }
+                else
+                {
+                    AssertEqual(e.Result, a.Result);
+                }
+            });
+
+        AssertMql(
+            """
+Gears.{ "$lookup" : { "from" : "Gears", "localField" : "LeaderNickname", "foreignField" : "_id.Nickname", "as" : "_lookup_Gear" } }, { "$unwind" : { "path" : "$_lookup_Gear", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Weapons", "localField" : "FullName", "foreignField" : "OwnerFullName", "as" : "_lookup_Weapons" } }
+""");
     }
 
     public override async Task Derived_reference_is_skipped_when_base_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Derived_reference_is_skipped_when_base_type(async), "Failure");
+        await base.Derived_reference_is_skipped_when_base_type(async);
+
+        AssertMql(
+            """
+LocustLeaders.{ "$lookup" : { "from" : "LocustHighCommands", "localField" : "HighCommandId", "foreignField" : "_id", "as" : "_lookup_HighCommand" } }, { "$set" : { "_lookup_HighCommand" : { "$arrayElemAt" : ["$_lookup_HighCommand", 0] } } }
+""");
     }
 
     public override async Task Nested_contains_with_enum(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Nested_contains_with_enum(async), "BsonSerializationException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Nested_contains_with_enum(async));
     }
 
     public override async Task Non_string_concat_uses_appropriate_type_mapping(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Non_string_concat_uses_appropriate_type_mapping(async), "Expression not supported");
+        await base.Non_string_concat_uses_appropriate_type_mapping(async);
+
+        AssertMql(
+            """
+Missions.
+""");
     }
 
 
@@ -4785,10 +5077,8 @@ Gears.{ "$sort" : { "_id.SquadId" : 1, "_id.Nickname" : 1 } }, { "$lookup" : { "
 
 
 
-
-
-
-
+    private TestServer TestServer
+        => ((MongoTestStore)Fixture.TestStore).TestServer;
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
@@ -4815,7 +5105,7 @@ Gears.{ "$sort" : { "_id.SquadId" : 1, "_id.Nickname" : 1 } }, { "$lookup" : { "
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

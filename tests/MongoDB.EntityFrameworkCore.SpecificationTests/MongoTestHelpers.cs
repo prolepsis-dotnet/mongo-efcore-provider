@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests;
 
@@ -27,6 +28,9 @@ public sealed class MongoTestHelpers : TestHelpers
     }
 
     public static MongoTestHelpers Instance { get; } = new();
+
+    // The provider's own events need these. With EF Core's test definitions, a model that logs one fails with an InvalidCastException.
+    public override LoggingDefinitions LoggingDefinitions { get; } = new MongoLoggingDefinitions();
 
     public override IServiceCollection AddProviderServices(IServiceCollection services)
         => services.AddEntityFrameworkMongoDB();

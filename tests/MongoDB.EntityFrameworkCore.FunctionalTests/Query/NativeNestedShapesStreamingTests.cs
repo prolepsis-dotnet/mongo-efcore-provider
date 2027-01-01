@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -109,10 +108,10 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private ShopContext Db(MongoQueryProvider mode, string suffix)
+    private ShopContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ShopContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options,
             suffix);
@@ -187,9 +186,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             var rows = categories.OrderBy(c => c.Id)
@@ -206,7 +205,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
         Assert.Equal("1:t1/xy+t2/,2:t3/z,3:", results[0]);
         Assert.Equal(tracked ? "entries=6" : "entries=0", results[1]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(
             streaming.Categories.AsNoTracking().Select(
                 c => new { c.Id, Articles = streaming.Articles.Include(a => a.Comments).Where(a => a.CategoryId == c.Id).ToList() }));
@@ -217,16 +216,16 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Categories.Where(c => db.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15)).OrderBy(c => c.Id)
                 .ToList().Select(c => c.Name).ToList();
         });
 
         Assert.Equal(["c1", "c2"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Where(c => streaming.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15)));
     }
 
@@ -237,9 +236,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             var rows = categories.Join(articles.Include(a => a.Comments), c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
@@ -249,7 +248,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["c1/t1/xy", "c1/t2/", "c2/t3/z"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Join(streaming.Articles.Include(a => a.Comments), c => c.Id, a => a.CategoryId, (c, a) => new { c, a }));
     }
 
@@ -258,9 +257,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Places.AsNoTracking().OrderBy(p => p.Id)
                 .Select(p => new { p.Title, p.Home.City, p.Home.Notes }).ToList()
                 .Select(r => r.Title + ":" + r.City + ":" + string.Join("+", r.Notes.Select(n => n.Text))).ToList();
@@ -268,7 +267,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["p1:Oslo:n1+n2", "p2:Rome:", "p3:Bern:n3"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Places.AsNoTracking().Select(p => new { p.Title, p.Home.City, p.Home.Notes }));
     }
 
@@ -277,9 +276,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Places.AsNoTracking().OrderBy(p => p.Id)
                 .Select(p => new { Days = p.Visits.Select(v => v.Days).ToList(), p.Visits }).ToList()
                 .Select(r => string.Join("+", r.Days) + ":" + string.Join("+", r.Visits.Select(v => v.Who))).ToList();
@@ -289,7 +288,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
 
         // The cursor reads an element of the array once, so it cannot both fuse the scalar Select and read the array whole; the Select reads the
         // stored values, never the constructed elements, so the DOM shaper serves the query (#121).
-        using var dom = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var dom = Db(suffix);
         var enumerator = ((IEnumerable)dom.Places.AsNoTracking().Select(p => new { Days = p.Visits.Select(v => v.Days).ToList(), p.Visits }))
             .GetEnumerator();
         try
@@ -307,14 +306,11 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            using var db = Db(mode, suffix);
-            var results = db.Places.AsNoTracking().SelectMany(p => p.Visits).ToList().OrderBy(v => v.Who).Select(v => v.Who + v.Days).ToList();
-            Assert.Equal(["a2", "b5", "c1"], results);
-        }
+        using var db = Db(suffix);
+        var results = db.Places.AsNoTracking().SelectMany(p => p.Visits).ToList().OrderBy(v => v.Who).Select(v => v.Who + v.Days).ToList();
+        Assert.Equal(["a2", "b5", "c1"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Places.AsNoTracking().SelectMany(p => p.Visits));
     }
 
@@ -325,9 +321,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             var rows = categories.Join(articles.Include(a => a.Category), c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
@@ -342,7 +338,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
         Assert.Equal("c1/t1/c1,c1/t2/c1,c2/t3/c2", results[0]);
         Assert.Equal(tracked ? "entries=5" : "entries=0", results[1]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(
             streaming.Categories.Join(streaming.Articles.Include(a => a.Category), c => c.Id, a => a.CategoryId, (c, a) => new { c, a }));
     }
@@ -354,9 +350,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var rows = categories.Include(c => c.Articles).Join(db.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a.Title })
                 .OrderBy(x => x.Title).ToList();
@@ -370,7 +366,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
         Assert.Equal("c1/t1/2,c1/t2/2,c2/t3/1", results[0]);
         Assert.Equal(tracked ? "entries=5" : "entries=0", results[1]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Include(c => c.Articles).Join(streaming.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a.Title }));
     }
 
@@ -379,16 +375,16 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Categories.Include(c => c.Articles).Where(c => db.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15))
                 .OrderBy(c => c.Id).ToList().Select(c => c.Name + ":" + c.Articles.Count).ToList();
         });
 
         Assert.Equal(["c1:2", "c2:1"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(
             streaming.Categories.Include(c => c.Articles).Where(c => streaming.Articles.Where(a => a.CategoryId == c.Id).Any(a => a.Views > 15)));
     }
@@ -398,9 +394,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var rows = db.Categories.AsNoTracking().Join(db.Articles.AsNoTracking(), c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
                 .Select(x => new { First = x.a, Second = x.a }).OrderBy(x => x.First.Id).ToList();
             return rows.Select(r => r.First.Title + r.Second.Title + ReferenceEquals(r.First, r.Second)).ToList();
@@ -408,7 +404,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["t1t1False", "t2t2False", "t3t3False"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(
             streaming.Categories.AsNoTracking().Join(streaming.Articles.AsNoTracking(), c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
                 .Select(x => new { First = x.a, Second = x.a }));
@@ -421,15 +417,15 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Categories.OrderBy(c => c.Id).Select(c => Describe(c)).ToList();
         });
 
         Assert.Equal(["c1#1", "c2#2", "c3#3"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Select(c => Describe(c)));
     }
 
@@ -438,9 +434,9 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Articles.GroupBy(a => a.CategoryId)
                 .Select(g => new Wrapper { Container = new Inner { Key = g.Key, Total = g.Sum(a => a.Views), Count = g.Count() } })
                 .ToList().OrderBy(w => w.Container.Key).Select(w => $"{w.Container.Key}:{w.Container.Total}:{w.Container.Count}").ToList();
@@ -448,7 +444,7 @@ public class NativeNestedShapesStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["1:25:2", "2:30:1"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(
             streaming.Articles.GroupBy(a => a.CategoryId)
                 .Select(g => new Wrapper { Container = new Inner { Key = g.Key, Total = g.Sum(a => a.Views), Count = g.Count() } }));

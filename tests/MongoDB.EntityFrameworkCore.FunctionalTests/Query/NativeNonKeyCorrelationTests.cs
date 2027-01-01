@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -119,19 +118,22 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     /// <summary>
     /// The count-predicate shapes reach the gate, so NativeOnly refuses them with
     /// <see cref="NativeTranslationNotSupportedException"/>. The others (reference <c>SelectMany</c>, correlated
-    /// reducer) have no driver-LINQ oracle and fail EF translation in every mode once the recognizer declines.
+    /// reducer) fail EF translation in every mode once the recognizer declines.
     /// </summary>
     private static bool IsCountPredicateShape(string shape)
         => shape is "WhereCount" or "NullableWhereCount" or "NoteGuardWhereCount";
 
-    /// <summary>The failure canonical <c>main</c> reports for <paramref name="shape"/> (EF8/EF9/EF10).</summary>
-    private static string MainFailureMessage(string shape)
-        => IsCountPredicateShape(shape) ? "Unsupported cross-DbSet query" : "could not be translated";
+    /// <summary>The <see cref="DecliningShapes"/> that EF itself rejects.</summary>
+    public static TheoryData<string> EfRejectedShapes =>
+    [
+        "SelectMany", "SelectManyReversed", "SelectManyConjunct", "Nested",
+        "NullableSelectMany", "NoteGuardFirstOrDefault"
+    ];
 
     [Theory, MemberData(nameof(DecliningShapes))]
     public void Non_key_correlation_declines_in_NativeOnly(string shape)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         if (IsCountPredicateShape(shape))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() => Run(db, shape, key: false));
@@ -143,23 +145,13 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
         }
     }
 
-    [Theory, MemberData(nameof(DecliningShapes))]
+    [Theory, MemberData(nameof(EfRejectedShapes))]
     public void Non_key_correlation_in_Native_matches_main(string shape)
     {
-        // Native falls back and fails as main does.
-        using var db = CreateContext(MongoQueryProvider.Native);
+        // Native fails as canonical main does (EF8/EF9/EF10).
+        using var db = CreateContext();
         var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape, key: false));
-        Assert.Contains(MainFailureMessage(shape), ex.Message);
-    }
-
-    [Theory, MemberData(nameof(DecliningShapes))]
-    public void Non_key_correlation_in_DriverLinq_matches_main(string shape)
-    {
-        // The count-predicate shapes were answered (wrongly) here too: the shared slot populator registers the count
-        // $lookup through the same matcher before routing.
-        using var db = CreateContext(MongoQueryProvider.DriverLinq);
-        var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape, key: false));
-        Assert.Contains(MainFailureMessage(shape), ex.Message);
+        Assert.Contains("could not be translated", ex.Message);
     }
 
     /// <summary>
@@ -167,22 +159,18 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     /// is a keyed array lookup on exactly the properties the predicate compares, so it is answered, and answered by the compared properties:
     /// the result differs from the key-bound one (<c>1:10, 2:20, 3:0</c>).
     /// </summary>
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Non_key_scalar_FirstOrDefault_is_answered_by_the_compared_properties(MongoQueryProvider mode)
+    [Fact]
+    public void Non_key_scalar_FirstOrDefault_is_answered_by_the_compared_properties()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["1:20", "2:0", "3:10"], Run(db, "FirstOrDefault", key: false));
         Assert.Equal(["1:20", "2:0", "3:10"], Run(db, "NullableFirstOrDefault", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Key_correlation_stays_native_and_correct(MongoQueryProvider mode)
+    [Fact]
+    public void Key_correlation_stays_native_and_correct()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["1-10", "1-11", "1-12", "2-20"], Run(db, "SelectMany", key: true));
         Assert.Equal(["1-10", "1-11", "1-12", "2-20"], Run(db, "SelectManyReversed", key: true));
         Assert.Equal(["1-11", "1-12", "2-20"], Run(db, "SelectManyConjunct", key: true));
@@ -196,62 +184,42 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Key_correlated_count_predicate_still_reads_key_rows_under_DriverLinq()
-    {
-        // Branch-only: main throws "Unsupported cross-DbSet query" here; the shared slot populator answers it.
-        using var db = CreateContext(MongoQueryProvider.DriverLinq);
-        Assert.Equal(["1", "2"], Run(db, "WhereCount", key: true));
-        Assert.Equal(["1", "2"], Run(db, "NullableWhereCount", key: true));
-    }
-
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Bare_projected_non_key_count_counts_by_the_written_correlation(MongoQueryProvider mode)
+    public void Bare_projected_non_key_count_counts_by_the_written_correlation()
     {
         // M35, finished. Main bound the single collection navigation whatever the correlation compared, so this returned the
         // key-correlated counts [3, 1, 0] where the correct answer is [1, 0, 3]. An earlier slice made it refuse; a correlation that
         // is not the navigation's foreign key is now a keyed `$lookup` built from exactly the properties the predicate compares
         // (customers have Code 2/3/1; the orders of customer 1 are 10, 11, 12 and of customer 2 is 20).
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["1", "0", "3"], Run(db, "BareCount", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Non_key_correlated_count_predicate_answers_from_the_written_correlation(MongoQueryProvider mode)
+    [Fact]
+    public void Non_key_correlated_count_predicate_answers_from_the_written_correlation()
     {
         // Code is not Id: customer 1 (Code 2) matches order 20, customer 2 (Code 3) matches nothing, customer 3 (Code 1) matches
         // orders 10..12. Binding the navigation instead would answer [1, 2].
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["1", "3"], Run(db, "WhereCount", key: false));
         Assert.Equal(["1", "3"], Run(db, "NullableWhereCount", key: false));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Bare_projected_key_count_is_correct(MongoQueryProvider mode)
+    [Fact]
+    public void Bare_projected_key_count_is_correct()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["3", "1", "0"], Run(db, "BareCount", key: true));
     }
 
     /// <summary>
     /// An alternate principal key (<c>HasPrincipalKey(c =&gt; c.Code)</c>): a correlation on <c>c.Code</c> is the
     /// navigation's principal key, so it binds natively and reads the Code-correlated rows (a key-by-Id binding would
-    /// read <c>1-12, 2-10, 2-11, 3-20</c>). Main throws for every spelling (see the class remarks), so no DriverLinq leg.
+    /// read <c>1-12, 2-10, 2-11, 3-20</c>).
     /// </summary>
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Alternate_principal_key_correlation_binds_natively_and_correctly(MongoQueryProvider mode)
+    [Fact]
+    public void Alternate_principal_key_correlation_binds_natively_and_correctly()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
         Assert.Equal(["1-10", "1-11", "2-20", "3-12"], Format(
             from c in db.ACustomers
             from o in db.AOrders.Where(o => o.CustomerCode == c.Code)
@@ -272,7 +240,7 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     public void Alternate_principal_key_entity_correlated_on_Id_declines()
     {
         // Id is not the navigation's principal key here: binding would read the Code-correlated rows.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Contains("could not be translated", Assert.Throws<InvalidOperationException>(() => Format(
             from c in db.ACustomers
             from o in db.AOrders.Where(o => o.CustomerCode == c.Id)
@@ -283,9 +251,9 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Composite_principal_key_correlation_declines()
     {
-        // NativeCorrelationMatcher proves a single principal-key property only; a composite key declines (and, with no
-        // driver-LINQ oracle for the reference SelectMany, fails translation, as on main).
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        // NativeCorrelationMatcher proves a single principal-key property only; a composite key declines, and the
+        // reference SelectMany fails translation.
+        using var db = CreateContext();
         Assert.Contains("could not be translated", Assert.Throws<InvalidOperationException>(() => Format(
             from c in db.KCustomers
             from o in db.KOrders.Where(o => o.CustomerCode == c.Code && o.CustomerRegion == c.Region)
@@ -405,13 +373,13 @@ public class NativeNonKeyCorrelationTests(TemporaryDatabaseFixture database)
     private static List<string> Format<T>(IQueryable<T> query, Func<T, string> format)
         => query.ToList().Select(format).OrderBy(s => s, StringComparer.Ordinal).ToList();
 
-    private Ctx CreateContext(MongoQueryProvider mode)
+    private Ctx CreateContext()
     {
         var prefix = TemporaryDatabaseFixtureBase.CreateCollectionName("F11") + Guid.NewGuid().ToString("N")[..8];
         Seed(prefix);
         return new Ctx(
             new DbContextOptionsBuilder<Ctx>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,

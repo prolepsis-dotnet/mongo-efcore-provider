@@ -56,7 +56,7 @@ public class MongoAggregationExpressionRendererTests
 
         var rendered = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
-        Assert.Equal(BsonValue.Create(BsonDocument.Parse("{ $eq: ['$Age', '$Score'] }")), rendered);
+        Assert.Equal(BsonValue.Create(BsonDocument.Parse("{ $eq: [{ $ifNull: ['$Age', null] }, { $ifNull: ['$Score', null] }] }")), rendered);
     }
 
     // Arithmetic operand → { $gt: [ { $add: ['$Age', '$Score'] }, 5 ] }
@@ -144,21 +144,24 @@ public class MongoAggregationExpressionRendererTests
 
     // Integer division
 
-    [Fact]
-    public void IntegerDivide_renders_as_trunc_over_divide()
+    // The server's $divide answers a double; LongDivide calculates with a Decimal128 because a double can't hold every long (#278).
+    [Theory]
+    [InlineData(nameof(MongoBinaryOperator.IntegerDivide), """{ "$toLong": { "$divide": ["$Age", "$Score"] } }""")]
+    [InlineData(nameof(MongoBinaryOperator.LongDivide), """{ "$toLong": { "$divide": [{ "$toDecimal": "$Age" }, "$Score"] } }""")]
+    public void Integer_division_renders_as_toLong_over_divide(string operatorName, string expected)
     {
         var age = GetProperty<Customer>("Age");
         var score = GetProperty<Customer>("Score");
 
         var rendered = MongoAggregationExpressionRenderer.Render(
             new MongoBinaryExpression(
-                MongoBinaryOperator.IntegerDivide,
+                Enum.Parse<MongoBinaryOperator>(operatorName),
                 new MongoFieldExpression(age, "Age"),
                 new MongoFieldExpression(score, "Score")),
             new PlaceholderTable());
 
         Assert.Equal(
-            BsonDocument.Parse("""{ "$trunc": { "$divide": ["$Age", "$Score"] } }"""),
+            BsonDocument.Parse(expected),
             rendered);
     }
 
@@ -326,7 +329,8 @@ public class MongoAggregationExpressionRendererTests
         var placeholders = new PlaceholderTable();
         var rendered = Assert.IsType<BsonDocument>(MongoAggregationExpressionRenderer.Render(node, placeholders));
         var operands = Assert.IsType<BsonArray>(rendered["$in"]);
-        Assert.Equal("$Status", operands[0]);
+        // A captured item may be null, so a missing Status reads as null.
+        Assert.Equal(BsonDocument.Parse("{ $ifNull: ['$Status', null] }"), operands[0]);
         var inArray = Assert.IsType<BsonArray>(Assert.IsType<BsonDocument>(operands[1])["$literal"]);
         Assert.Equal(2, inArray.Count);
         Assert.True(PlaceholderTable.TryGetPlaceholderIndex(inArray[0], out var index0));
@@ -429,6 +433,7 @@ public class MongoAggregationExpressionRendererTests
                      MongoBinaryOperator.Multiply,
                      MongoBinaryOperator.Divide,
                      MongoBinaryOperator.IntegerDivide,
+                     MongoBinaryOperator.LongDivide,
                      MongoBinaryOperator.Modulo
                  })
         {
@@ -549,12 +554,41 @@ public class MongoAggregationExpressionRendererTests
     [InlineData(typeof(short))]
     [InlineData(typeof(uint))]
     [InlineData(typeof(float))]
-    public void Convert_node_to_a_target_MQL_cannot_express_is_not_renderable(Type target)
+    public void A_cast_to_a_target_MQL_cannot_express_has_no_operator(Type target)
+        // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too). The translator asks this for a cast, so it declines.
+        => Assert.Null(MongoConvertExpression.ToOperatorFor(target));
+
+    private enum UIntEnum : uint { None }
+
+    private enum LongEnum : long { None }
+
+    [Theory]
+    [InlineData(typeof(float))]
+    [InlineData(typeof(ulong))]
+    [InlineData(typeof(UIntEnum))]
+    public void Convert_node_of_a_type_the_server_cannot_compute_with_is_not_renderable(Type type)
+        => Assert.False(MongoAggregationExpressionRenderer.CanRender(
+            new MongoConvertExpression(new MongoElementRefExpression("I", typeof(int)), type)));
+
+    [Theory]
+    [InlineData(typeof(byte), "$toInt")]
+    [InlineData(typeof(sbyte), "$toInt")]
+    [InlineData(typeof(short), "$toInt")]
+    [InlineData(typeof(short?), "$toInt")]
+    [InlineData(typeof(ushort), "$toInt")]
+    [InlineData(typeof(uint), "$toLong")]
+    [InlineData(typeof(uint?), "$toLong")]
+    [InlineData(typeof(DayOfWeek), "$toInt")]
+    [InlineData(typeof(DayOfWeek?), "$toInt")]
+    [InlineData(typeof(LongEnum), "$toLong")]
+    public void Read_of_a_stored_small_or_unsigned_integer_renders_as_the_type_it_is_computed_with(Type type, string expectedOperator)
     {
-        // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too), so declining is correct.
-        Assert.Null(MongoConvertExpression.ToOperatorFor(target));
-        Assert.False(MongoAggregationExpressionRenderer.CanRender(
-            new MongoConvertExpression(new MongoElementRefExpression("I", typeof(int)), target)));
+        var node = new MongoConvertExpression(new MongoElementRefExpression("I", type), type);
+
+        Assert.True(MongoAggregationExpressionRenderer.CanRender(node));
+        Assert.Equal(
+            new BsonDocument(expectedOperator, "$I"),
+            MongoAggregationExpressionRenderer.Render(node, new PlaceholderTable()).AsBsonDocument);
     }
 
     [Fact]
@@ -614,36 +648,17 @@ public class MongoAggregationExpressionRendererTests
         Assert.True(MongoAggregationExpressionRenderer.CanRender(new MongoOuterFieldExpression(status, "Status")));
     }
 
-    [Fact]
-    public void Renders_not_equal_null_lookup_check_as_ne_against_the_alias_field()
-    {
-        var node = new MongoLookupNullCheckExpression("_lookup_Manager", isNotNull: true);
-        var placeholders = new PlaceholderTable();
-
-        var rendered = MongoAggregationExpressionRenderer.Render(node, placeholders);
-
-        // $ifNull-wrapped: after $lookup+$unwind(preserveNullAndEmptyArrays), an unmatched row's alias field is
-        // missing, and aggregation $ne doesn't equate missing with null, so a bare comparison says "not null".
-        Assert.Equal(
-            new BsonDocument("$ne",
-                new BsonArray { new BsonDocument("$ifNull", new BsonArray { "$_lookup_Manager", BsonNull.Value }), BsonNull.Value }),
-            rendered);
-    }
-
-    [Fact]
-    public void Renders_equal_null_lookup_check_as_eq_against_the_alias_field()
-    {
-        var node = new MongoLookupNullCheckExpression("_lookup_Manager", isNotNull: false);
-        var placeholders = new PlaceholderTable();
-
-        var rendered = MongoAggregationExpressionRenderer.Render(node, placeholders);
-
-        // Same $ifNull wrap as the $ne case above.
-        Assert.Equal(
-            new BsonDocument("$eq",
-                new BsonArray { new BsonDocument("$ifNull", new BsonArray { "$_lookup_Manager", BsonNull.Value }), BsonNull.Value }),
-            rendered);
-    }
+    // The key tells whether there is a document, because a $lookup nested in one that isn't there creates it. A keyless entity may have no key.
+    // $ifNull-wrapped: the field of an unmatched row is missing, and aggregation $eq and $ne don't equate missing with null.
+    [Theory]
+    [InlineData(true, true, "$ne", "$_lookup_Manager._id")]
+    [InlineData(false, true, "$eq", "$_lookup_Manager._id")]
+    [InlineData(true, false, "$ne", "$_lookup_Manager")]
+    [InlineData(false, false, "$eq", "$_lookup_Manager")]
+    public void Renders_a_null_check_of_a_joined_document(bool isNotNull, bool hasKey, string op, string path)
+        => Assert.Equal(
+            new BsonDocument(op, new BsonArray { new BsonDocument("$ifNull", new BsonArray { path, BsonNull.Value }), BsonNull.Value }),
+            MongoAggregationExpressionRenderer.Render(new MongoLookupNullCheckExpression("_lookup_Manager", isNotNull, hasKey), new PlaceholderTable()));
 
     [Fact]
     public void CanRender_reports_true_for_a_lookup_null_check()
@@ -715,7 +730,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname"] }, 0] }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname"] }, 0] } } }""",
             result.ToJson());
     }
 
@@ -730,12 +745,12 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$gte" : [{ "$indexOfCP" : ["$Status", "$Status"] }, 0] }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Status", null] }, null] }, "then" : false, "else" : { "$gte" : [{ "$indexOfCP" : ["$Status", "$Status"] }, 0] } } }""",
             result.ToJson());
     }
 
     [Fact]
-    public void Renders_negated_field_to_field_ends_with_via_indexOfCP_and_strLenCP()
+    public void Renders_negated_field_to_field_ends_with_via_substrCP_and_strLenCP()
     {
         var status = GetProperty<Customer>("Status");
         var nickname = GetProperty<Customer>("Nickname");
@@ -746,7 +761,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$not" : [{ "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$indexOfCP" : ["$Status", "$Nickname", "$$start"] }, "$$start"] }] } } }] }""",
+            """{ "$not" : [{ "$cond" : { "if" : { "$or" : [{ "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, { "$eq" : [{ "$ifNull" : ["$Status", null] }, null] }] }, "then" : false, "else" : { "$let" : { "vars" : { "start" : { "$subtract" : [{ "$strLenCP" : "$Status" }, { "$strLenCP" : "$Nickname" }] } }, "in" : { "$and" : [{ "$gte" : ["$$start", 0] }, { "$eq" : [{ "$substrCP" : ["$Status", { "$max" : ["$$start", 0] }, { "$strLenCP" : "$Nickname" }] }, "$Nickname"] }] } } } } }] }""",
             result.ToJson());
     }
 
@@ -1064,7 +1079,7 @@ public class MongoAggregationExpressionRendererTests
         var result = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$cond" : { "if" : { "$eq" : ["$Status", "$Nickname"] }, "then" : { "$literal" : "match" }, "else" : { "$literal" : "$Year" } } }""",
+            """{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Status", null] }, { "$ifNull" : ["$Nickname", null] }] }, "then" : { "$literal" : "match" }, "else" : { "$literal" : "$Year" } } }""",
             result.ToJson());
     }
 
@@ -1285,7 +1300,7 @@ public class MongoAggregationExpressionRendererTests
     }
 
     [Fact]
-    public void Relational_comparison_over_non_nullable_operands_is_not_guarded()
+    public void Relational_comparison_guards_a_stored_field_even_when_non_nullable()
     {
         var age = GetProperty<Customer>("Age");
         var expr = new MongoBinaryExpression(
@@ -1295,7 +1310,8 @@ public class MongoAggregationExpressionRendererTests
 
         var rendered = MongoAggregationExpressionRenderer.Render(expr, new PlaceholderTable());
 
-        Assert.Equal("""{ "$lte" : ["$Age", 5] }""", rendered.ToJson());
+        // A document without Age reads null, and the aggregation dialect orders null below 5.
+        Assert.Equal("""{ "$and" : [{ "$gt" : ["$Age", null] }, { "$lte" : ["$Age", 5] }] }""", rendered.ToJson());
     }
 
     [Fact]

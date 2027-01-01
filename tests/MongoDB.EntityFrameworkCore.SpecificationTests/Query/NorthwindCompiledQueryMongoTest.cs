@@ -260,22 +260,10 @@ Customers.{ "$match" : { "_id" : { "$eq" : "ANATR" } } }
     // tree would likely make this query succeed; until then this pins the failure.
     public override void Multiple_queries()
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: two separately-compiled queries against different DbSets on the same context leak
-            // translation state between them (a pre-existing EF-216 cross-DbSet limitation); after the
-            // EF-233 fix this now surfaces as an ArgumentException from the driver-LINQ rebuild rather
-            // than the provider's own "Unsupported cross-DbSet query" guard.
-            Assert.Throws<ArgumentException>(() => base.Multiple_queries());
-    
-
-            return;
-        }
-
         var exception = SpecFails.Capture<InvalidOperationException>(() => base.Multiple_queries());
 
         // Asserts the message that GetProjectionIndex raises for an unflattened projection mapping; in particular,
-        // this must not be the driver-LINQ bridge's "Unsupported cross-DbSet query" guard.
+        // this must not be the "Unsupported cross-DbSet query" guard.
         Assert.Contains("was not flattened to a projection index", exception.Message);
         Assert.DoesNotContain("Unsupported cross-DbSet query", exception.Message);
     }

@@ -59,20 +59,48 @@ Customers.{ "$set" : { "__sort0" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" :
         => SpecFails.ThrowsAsync(() => base.Order_by_length_twice_followed_by_projection_of_naked_collection_navigation(async));
 
     // Fails: Subquery selection EF-X001
-    public override Task Sum_over_round_works_correctly_in_projection(bool async)
-        => SpecFails.ThrowsAsync(() => base.Sum_over_round_works_correctly_in_projection(async));
+    public override async Task Sum_over_round_works_correctly_in_projection(bool async)
+    {
+        await base.Sum_over_round_works_correctly_in_projection(async);
+
+        AssertMql(
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "OrderID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$toDecimal" : { "$round" : [{ "$ifNull" : ["$$e.UnitPrice", null] }, 2] } } } } }, "_id" : 0 } }
+""");
+    }
 
     // Fails: Subquery selection EF-X001
-    public override Task Sum_over_round_works_correctly_in_projection_2(bool async)
-        => SpecFails.ThrowsAsync(() => base.Sum_over_round_works_correctly_in_projection_2(async));
+    public override async Task Sum_over_round_works_correctly_in_projection_2(bool async)
+    {
+        await base.Sum_over_round_works_correctly_in_projection_2(async);
+
+        AssertMql(
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "OrderID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$toDecimal" : { "$round" : [{ "$multiply" : [{ "$ifNull" : ["$$e.UnitPrice", null] }, { "$ifNull" : ["$$e.UnitPrice", null] }] }, 2] } } } } }, "_id" : 0 } }
+""");
+    }
 
     // Fails: Subquery selection EF-X001
-    public override Task Sum_over_truncate_works_correctly_in_projection(bool async)
-        => SpecFails.ThrowsAsync(() => base.Sum_over_truncate_works_correctly_in_projection(async));
+    public override async Task Sum_over_truncate_works_correctly_in_projection(bool async)
+    {
+        await base.Sum_over_truncate_works_correctly_in_projection(async);
+
+        AssertMql(
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "OrderID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$toDecimal" : { "$trunc" : { "$ifNull" : ["$$e.UnitPrice", null] } } } } } }, "_id" : 0 } }
+""");
+    }
 
     // Fails: Subquery selection EF-X001
-    public override Task Sum_over_truncate_works_correctly_in_projection_2(bool async)
-        => SpecFails.ThrowsAsync(() => base.Sum_over_truncate_works_correctly_in_projection_2(async));
+    public override async Task Sum_over_truncate_works_correctly_in_projection_2(bool async)
+    {
+        await base.Sum_over_truncate_works_correctly_in_projection_2(async);
+
+        AssertMql(
+            """
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "OrderID" : "$_id", "Sum" : { "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$toDecimal" : { "$trunc" : { "$multiply" : [{ "$ifNull" : ["$$e.UnitPrice", null] }, { "$ifNull" : ["$$e.UnitPrice", null] }] } } } } } }, "_id" : 0 } }
+""");
+    }
 
     public override async Task Where_functions_nested(bool async)
     {

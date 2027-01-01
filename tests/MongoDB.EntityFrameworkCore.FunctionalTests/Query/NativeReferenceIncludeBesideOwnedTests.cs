@@ -21,8 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
-using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -30,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// A reference <c>Include</c> beside owned navigations on the root (<c>Item.Account</c> with the auto-included
 /// <c>Shipping</c>, <c>Tags</c> and <c>Lines</c> -> <c>Meta</c>/<c>Discounts</c>): EF nests the owned auto-includes and the
 /// reference include in one selector, and the owned siblings must be transparent to the recognizer. Each shape runs in
-/// <c>NativeOnly</c> (goes native), <c>Native</c> and <c>DriverLinq</c> (oracle), over rows and full nested owned data.
+/// <c>NativeOnly</c>, against literal rows with full nested owned data.
 /// </summary>
 public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -113,9 +111,9 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
         public DbSet<Reply> Replies { get; set; } = null!;
         public DbSet<Product> Products { get; set; } = null!;
 
-        public BesideDbContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+        public BesideDbContext(TemporaryDatabaseFixture database, string suffix)
             : base(new DbContextOptionsBuilder<BesideDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)
@@ -235,101 +233,91 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
             string.Join(";", (i.Lines ?? []).Select(l => $"{l.Sku}:{l.Meta?.Note ?? "-"}{(l.Product is null ? "" : "@" + l.Product.Name)}:" + string.Join(",", (l.Discounts ?? []).Select(d => d.Code)))),
             string.Join(",", (i.Replies ?? []).Select(r => r.Text).Order()));
 
-    // Runs `query` in every mode and returns the NativeOnly rows; Native and DriverLinq must produce the same rows.
-    // `expectNative` false means NativeOnly must refuse (a decline pin) while Native still answers like the oracle.
-    private string[] RunAllModes(string test, Func<BesideDbContext, IEnumerable<Item>> query, bool expectNative = true, bool ordered = true)
+    // The rows as they read with the reference Include on Account only, keyed by title.
+    private static readonly Dictionary<string, string> AccountRows = new()
+    {
+        ["t1"] = "t1|acme|air/-|x,y|s1:n1:d1,d2;s2:n2:d3|",
+        ["t2"] = "t2|globex|sea/-|||",
+        ["t3"] = "t3|acme|-||s3:-:|",
+        ["t4"] = "t4|-|rail/-|z|s4:n4:d4|",
+        ["t5"] = "t5|-|air/-|||"
+    };
+
+    private static string[] Expected(params string[] titles)
+        => titles.Select(t => AccountRows[t]).ToArray();
+
+    private string[] RunAndDescribe(string test, Func<BesideDbContext, IEnumerable<Item>> query)
     {
         var suffix = Seed(test);
 
-        string[] Run(MongoQueryProvider mode)
+        string[] Run()
         {
-            using var db = new BesideDbContext(database, suffix, mode);
-            var rows = query(db).Select(Describe);
-            return (ordered ? rows : rows.Order()).ToArray();
+            using var db = new BesideDbContext(database, suffix);
+            return query(db).Select(Describe).ToArray();
         }
 
-        var oracle = Run(MongoQueryProvider.DriverLinq);
-        Assert.Equal(oracle, Run(MongoQueryProvider.Native));
-
-        if (expectNative)
-        {
-            var native = Run(MongoQueryProvider.NativeOnly);
-            Assert.Equal(oracle, native);
-            return native;
-        }
-
-        Assert.ThrowsAny<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        return oracle;
+        return Run();
     }
 
     [Fact]
     public void Include_beside_owned_navigations_reads_every_level()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_reads_every_level),
             db => db.Items.Include(i => i.Account).OrderBy(i => i.Title).ToList());
 
-        Assert.Equal(
-            [
-                "t1|acme|air/-|x,y|s1:n1:d1,d2;s2:n2:d3|",
-                "t2|globex|sea/-|||",
-                "t3|acme|-||s3:-:|",
-                "t4|-|rail/-|z|s4:n4:d4|",
-                "t5|-|air/-|||"
-            ],
-            rows);
+        Assert.Equal(Expected("t1", "t2", "t3", "t4", "t5"), rows);
     }
 
     [Fact]
     public void Include_beside_owned_navigations_with_an_owned_predicate()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_an_owned_predicate),
             db => db.Items.Include(i => i.Account).Where(i => i.Shipping.Method == "air").OrderBy(i => i.Title).ToList());
 
-        Assert.Equal(["t1", "t5"], rows.Select(r => r.Split('|')[0]).ToArray());
+        Assert.Equal(Expected("t1", "t5"), rows);
     }
 
     [Fact]
     public void Include_beside_owned_navigations_with_a_non_owned_predicate()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_a_non_owned_predicate),
             db => db.Items.Include(i => i.Account).Where(i => i.Title != "t3").OrderBy(i => i.Title).ToList());
 
-        Assert.Equal(["t1", "t2", "t4", "t5"], rows.Select(r => r.Split('|')[0]).ToArray());
+        Assert.Equal(Expected("t1", "t2", "t4", "t5"), rows);
     }
 
     [Fact]
     public void Include_beside_owned_navigations_ordered_by_an_owned_member()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_ordered_by_an_owned_member),
             db => db.Items.Include(i => i.Account).OrderBy(i => i.Shipping.Method).ThenBy(i => i.Title).ToList());
 
         // Missing Shipping sorts first (t3), then air (t1, t5), rail, sea.
-        Assert.Equal(["t3", "t1", "t5", "t4", "t2"], rows.Select(r => r.Split('|')[0]).ToArray());
+        Assert.Equal(Expected("t3", "t1", "t5", "t4", "t2"), rows);
     }
 
     [Fact]
     public void Include_beside_owned_navigations_with_paging()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Include_beside_owned_navigations_with_paging),
             db => db.Items.Where(i => i.Title != "t4").Include(i => i.Account).OrderByDescending(i => i.Title).Skip(1).Take(2).ToList());
 
-        Assert.Equal(["t3", "t2"], rows.Select(r => r.Split('|')[0]).ToArray());
+        Assert.Equal(Expected("t3", "t2"), rows);
     }
 
     [Fact]
     public void Owned_Include_listed_before_the_reference_Include()
     {
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Owned_Include_listed_before_the_reference_Include),
             db => db.Items.Include(i => i.Shipping).Include(i => i.Lines).Include(i => i.Account).OrderBy(i => i.Title).ToList());
 
-        Assert.Equal(5, rows.Length);
-        Assert.StartsWith("t1|acme|air/-|x,y|s1:n1:d1,d2;s2:n2:d3|", rows[0]);
+        Assert.Equal(Expected("t1", "t2", "t3", "t4", "t5"), rows);
     }
 
     [Fact]
@@ -337,86 +325,68 @@ public class NativeReferenceIncludeBesideOwnedTests(TemporaryDatabaseFixture dat
     {
         var suffix = Seed(nameof(Include_beside_owned_navigations_tracked_and_no_tracking));
 
-        string[] Run(MongoQueryProvider mode, Func<IQueryable<Item>, IQueryable<Item>> shape)
+        string[] Run(Func<IQueryable<Item>, IQueryable<Item>> shape)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             return shape(db.Items.Include(i => i.Account).OrderBy(i => i.Title)).ToList().Select(Describe).ToArray();
         }
 
-        var oracle = Run(MongoQueryProvider.DriverLinq, q => q);
-        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, q => q));
-        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTracking()));
-        Assert.Equal(oracle, Run(MongoQueryProvider.NativeOnly, q => q.AsNoTrackingWithIdentityResolution()));
+        var expected = Expected("t1", "t2", "t3", "t4", "t5");
+        Assert.Equal(expected, Run(q => q));
+        Assert.Equal(expected, Run(q => q.AsNoTracking()));
+        Assert.Equal(expected, Run(q => q.AsNoTrackingWithIdentityResolution()));
     }
 
     [Fact]
     public void Owned_siblings_with_a_collection_Include_to_another_collection_go_native()
     {
         // A non-owned collection Include beside the reference Include and the owned siblings is the mixed reference/collection chain.
-        var rows = RunAllModes(
+        var rows = RunAndDescribe(
             nameof(Owned_siblings_with_a_collection_Include_to_another_collection_go_native),
-            db => db.Items.Include(i => i.Account).Include(i => i.Replies).OrderBy(i => i.Title).ToList(),
-            expectNative: true);
+            db => db.Items.Include(i => i.Account).Include(i => i.Replies).OrderBy(i => i.Title).ToList());
 
-        Assert.StartsWith("t1|acme|air/-|x,y|s1:n1:d1,d2;s2:n2:d3|r1,r2", rows[0]);
+        var expected = Expected("t1", "t2", "t3", "t4", "t5");
+        expected[0] += "r1,r2";
+        expected[1] += "r3";
+        Assert.Equal(expected, rows);
     }
 
     [Fact]
-    public void A_reference_hosted_by_the_owned_sibling_beside_the_reference_Include_answers_like_the_oracle()
+    public void A_reference_hosted_by_the_owned_sibling_beside_the_reference_Include_loads_the_carrier()
     {
         // Include(Account) beside Include(Shipping.Carrier): the second reference lives behind the owned hop, a non-embedded include
-        // nested past an embedded sibling. Whatever path it takes the rows must equal the driver-LINQ oracle, and the carrier must load
+        // nested past an embedded sibling. Whatever path it takes the carrier must load
         // (an admission that ignored the nested include would answer air/-).
-        var suffix = Seed(nameof(A_reference_hosted_by_the_owned_sibling_beside_the_reference_Include_answers_like_the_oracle));
+        var suffix = Seed(nameof(A_reference_hosted_by_the_owned_sibling_beside_the_reference_Include_loads_the_carrier));
 
-        string[] Run(MongoQueryProvider mode, bool thenInclude)
+        string[] Run(bool thenInclude)
         {
-            using var db = new BesideDbContext(database, suffix, mode);
+            using var db = new BesideDbContext(database, suffix);
             var query = thenInclude
                 ? db.Items.Include(i => i.Account).Include(i => i.Shipping).ThenInclude(s => s.Carrier)
                 : db.Items.Include(i => i.Account).Include(i => i.Shipping.Carrier);
             return query.OrderBy(i => i.Title).ToList().Select(Describe).ToArray();
         }
 
+        var expected = Expected("t1", "t2", "t3", "t4", "t5");
+        expected[0] = "t1|acme|air/fastco|x,y|s1:n1:d1,d2;s2:n2:d3|";
+
         foreach (var thenInclude in new[] { false, true })
         {
-            var oracle = Run(MongoQueryProvider.DriverLinq, thenInclude);
-            Assert.StartsWith("t1|acme|air/fastco|", oracle[0]);
-            Assert.Equal(oracle, Run(MongoQueryProvider.Native, thenInclude));
+            Assert.Equal(expected, Run(thenInclude));
         }
     }
 
     [Fact]
-    public void A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_loads_the_product()
+    public void A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_is_refused()
     {
-        // Include(Account) beside Lines.ThenInclude(Product): the product reference lives in an owned collection element. Whatever path
-        // the query takes, the product must load exactly as in the oracle: an admission that treated the owned collection as transparent
-        // would leave Product null.
-        var suffix = Seed(nameof(A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_loads_the_product));
+        // Include(Account) beside Lines.ThenInclude(Product): the product reference lives in an owned collection element. Native must
+        // refuse it rather than return rows whose Product is silently null (an admission treating the owned collection as transparent
+        // would).
+        var suffix = Seed(nameof(A_reference_hosted_by_an_owned_collection_element_beside_the_reference_Include_is_refused));
+        using var db = new BesideDbContext(database, suffix);
 
-        string[] Run(MongoQueryProvider mode)
-        {
-            using var db = new BesideDbContext(database, suffix, mode);
-            return db.Items.Include(i => i.Account).Include(i => i.Lines).ThenInclude(l => l.Product).OrderBy(i => i.Title).ToList()
-                .Select(Describe).ToArray();
-        }
-
-        // Driver-LINQ cannot translate a ThenInclude through an owned collection; Native must refuse it too rather than return rows
-        // whose Product is silently null (an admission treating the owned collection as transparent would).
-        string[]? oracle = null;
-        var oracleFailure = Record.Exception(() => oracle = Run(MongoQueryProvider.DriverLinq));
-        string[]? native = null;
-        var nativeFailure = Record.Exception(() => native = Run(MongoQueryProvider.Native));
-
-        if (oracleFailure is null)
-        {
-            Assert.Null(nativeFailure);
-            Assert.Contains("s1:n1@widget:", oracle![0]);
-            Assert.Equal(oracle, native);
-        }
-        else
-        {
-            Assert.NotNull(nativeFailure);
-        }
+        Assert.ThrowsAny<Exception>(() =>
+            db.Items.Include(i => i.Account).Include(i => i.Lines).ThenInclude(l => l.Product).OrderBy(i => i.Title).ToList());
     }
 }

@@ -46,7 +46,7 @@ public class OwnedNavigationsCollectionMongoTest(OwnedNavigationsMongoFixture fi
     public override Task Distinct_over_projected_nested_collection()
         => base.Distinct_over_projected_nested_collection();
 
-    // Fails: WRONG RESULTS: associate/collection equality or Distinct returns the wrong number of rows EF-X867
+    // Fails: on purpose. The test expects each list to be a different object, and owned objects are equal by their contents here #407
     public override Task Distinct_over_projected_filtered_nested_collection()
         => SpecFails.ThrowsAsync(() => base.Distinct_over_projected_filtered_nested_collection());
 
@@ -65,11 +65,10 @@ public class OwnedNavigationsCollectionMongoTest(OwnedNavigationsMongoFixture fi
     public override Task Index_out_of_bounds()
         => base.Index_out_of_bounds();
 
-    // Fails: GroupBy over an owned collection: driver ExpressionNotSupportedException EF-X859
+    // Fails: GroupBy over an owned collection is not translated EF-X859
     public override Task GroupBy()
-        => SpecFails.ThrowsAsync(() => base.GroupBy());
+        => SpecFails.TranslationFailedAsync(() => base.GroupBy());
 
-    // Fails: Nested aggregate over an owned collection inside a Select cannot be translated EF-X860
     public override Task Select_within_Select_within_Select_with_aggregates()
-        => SpecFails.ThrowsAsync(() => base.Select_within_Select_within_Select_with_aggregates());
+        => base.Select_within_Select_within_Select_with_aggregates();
 }

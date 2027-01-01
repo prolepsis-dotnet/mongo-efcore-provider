@@ -54,6 +54,7 @@ internal class MongoLoggingDefinitions : LoggingDefinitions
 
     public EventDefinitionBase? LogRecommendedMinMaxRangeMissing;
     public EventDefinitionBase? LogEncryptedNullablePropertyEncountered;
+    public EventDefinitionBase? LogRelationshipToEmbeddedTypeIgnored;
 
     public EventDefinitionBase? LogColumnAttributeWithTypeUsed;
 

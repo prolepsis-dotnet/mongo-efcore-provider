@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -35,7 +34,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <para>
 /// Field-to-field (<c>$expr</c>) term: the native translator declines, because <c>$toLower</c>/<c>$strcasecmp</c>
 /// fold ASCII only (<c>"ÉCOLE"</c> would not start with <c>"é"</c>) and collation can't be scoped to one
-/// operator. Driver-LINQ then throws <c>ExpressionNotSupportedException</c>, which is loud rather than wrong.
+/// operator, so the query is refused, which is loud rather than wrong.
 /// See <c>MongoExpressionTranslatorTests.Field_to_field_term_with_OrdinalIgnoreCase_reports_not_translatable</c>.
 /// </para>
 /// </summary>
@@ -114,15 +113,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
-
-        // Native falls back to driver-LINQ, which throws for this shape
-        // (see DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case).
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
     }
 
     public enum RegexKindUnderTest
@@ -146,25 +139,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         Assert.StartsWith(t, s, StringComparison.OrdinalIgnoreCase);
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => native.Entities.AsNoTracking()
-                .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
-                .Select(x => x.Label).ToList());
-    }
-
-    [Fact]
-    public void DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case()
-    {
-        // The native decline relies on driver-LINQ rejecting this shape (independent of data) rather than
-        // answering wrong.
-        var collection = Seed(
-            nameof(DriverLinq_field_to_field_OrdinalIgnoreCase_throws_for_every_case),
-            ("row", "Seattle", "Sea"));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        Assert.Throws<MongoDB.Driver.Linq.ExpressionNotSupportedException>(
-            () => driverLinq.Entities.AsNoTracking()
+        using var nativeOnly = CreateContext(collection);
+        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => nativeOnly.Entities.AsNoTracking()
                 .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
                 .Select(x => x.Label).ToList());
     }
@@ -180,7 +157,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             ("match", "École", ""),
             ("no-match", "Portland", ""));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var result = nativeOnly.Entities.AsNoTracking()
             .Where(x => x.S.Equals("éCOLE", StringComparison.OrdinalIgnoreCase))
             .Select(x => x.Label).ToList();
@@ -210,7 +187,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             ("match", "Seattle", ""),
             ("trailing-newline", "seattle\n", ""));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
             .Where(x => x.S.Equals("seattle", StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
         Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
@@ -225,9 +202,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Equals_OrdinalIgnoreCase_against_a_null_parameter_falls_back_and_matches_null_and_missing()
+    public void Equals_OrdinalIgnoreCase_against_a_null_parameter_matches_null_and_missing()
     {
-        var name = UniqueCollectionName(nameof(Equals_OrdinalIgnoreCase_against_a_null_parameter_falls_back_and_matches_null_and_missing));
+        var name = UniqueCollectionName(nameof(Equals_OrdinalIgnoreCase_against_a_null_parameter_matches_null_and_missing));
         var collection = database.OpenCollection<NullableRow>(name);
         collection.Seed([new NullableRow { Label = "value", S = "Seattle" }, new NullableRow { Label = "null", S = null }]);
         database.MongoDatabase.GetCollection<BsonDocument>(name)
@@ -235,30 +212,17 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         string? term = null;
 
-        // A parameter may be null per execution, which has no regex form, so the parameterized shape declines.
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
-                    .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).ToList());
-            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
-                    .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).ToList());
-
-            Assert.Equal(["value"], nativeOnly.Entities.AsNoTracking()
-                .Where(x => string.Equals(x.S, "SEATTLE", StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
-        }
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Equal(["missing", "null"], native.Entities.AsNoTracking()
+        term = null;
+        using var db = CreateContext(collection);
+        Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
             .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal));
-        Assert.Equal(["missing", "null"], native.Entities.AsNoTracking()
+        Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
             .Where(x => x.S!.Equals(term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal));
 
         term = "SEATTLE";
-        Assert.Equal(["value"], native.Entities.AsNoTracking()
+        Assert.Equal(["value"], db.Entities.AsNoTracking()
             .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
     }
 
@@ -266,19 +230,14 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     // exercise the translator.
     private static void AssertWhereMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        var nativeResult = native.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-            .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeResult);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S, string T)[] rows)
@@ -291,13 +250,12 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

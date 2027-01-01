@@ -37,7 +37,7 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
@@ -74,13 +74,13 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
     public override Task Complex_original_values_can_be_accessed_as_a_property_dictionary_using_IProperty()
         => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Complex_original_values_can_be_accessed_as_a_property_dictionary_using_IProperty());
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
+    // Fails: InvalidOperationException from query execution or materialization EF-X604
     public override Task Complex_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Complex_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty());
+        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Complex_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty());
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
+    // Fails: InvalidOperationException from query execution or materialization EF-X604
     public override Task Complex_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Complex_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty());
+        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Complex_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty());
 
     public override void Current_values_can_be_cloned()
         => base.Current_values_can_be_cloned();
@@ -306,13 +306,13 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
     public override Task Properties_for_original_values_returns_properties()
         => SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Properties_for_original_values_returns_properties());
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
+    // Fails: Query translates natively but returns different data than the expected result EF-X600
     public override Task Properties_for_store_values_returns_properties()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Properties_for_store_values_returns_properties());
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Properties_for_store_values_returns_properties());
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
+    // Fails: Query translates natively but returns different data than the expected result EF-X600
     public override Task Properties_for_store_values_returns_properties_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Properties_for_store_values_returns_properties_asynchronously());
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Properties_for_store_values_returns_properties_asynchronously());
 
     public override void Property_in_cloned_dictionary_cannot_be_set_to_instance_of_wrong_type()
         => base.Property_in_cloned_dictionary_cannot_be_set_to_instance_of_wrong_type();
@@ -386,37 +386,29 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
     public override Task Scalar_original_values_of_a_derived_object_can_be_accessed_as_a_property_dictionary()
         => base.Scalar_original_values_of_a_derived_object_can_be_accessed_as_a_property_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary());
+        => base.Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary_using_IProperty());
+        => base.Scalar_store_values_can_be_accessed_as_a_non_generic_property_dictionary_using_IProperty();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_as_a_property_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_as_a_property_dictionary());
+        => base.Scalar_store_values_can_be_accessed_as_a_property_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty());
+        => base.Scalar_store_values_can_be_accessed_as_a_property_dictionary_using_IProperty();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary());
+        => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary_using_IProperty());
+        => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_non_generic_property_dictionary_using_IProperty();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary());
+        => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty());
+        => base.Scalar_store_values_can_be_accessed_asynchronously_as_a_property_dictionary_using_IProperty();
 
     public override Task Scalar_store_values_of_a_derived_object_can_be_accessed_as_a_non_generic_property_dictionary()
         => base.Scalar_store_values_of_a_derived_object_can_be_accessed_as_a_non_generic_property_dictionary();
@@ -472,9 +464,8 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
     public override void Setting_current_values_from_cloned_values_sets_nullable_complex_property_to_null()
         => base.Setting_current_values_from_cloned_values_sets_nullable_complex_property_to_null();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override void Setting_store_values_does_not_change_current_or_original_values()
-        => SpecFails.Throws<global::System.FormatException>(() => base.Setting_store_values_does_not_change_current_or_original_values());
+        => base.Setting_store_values_does_not_change_current_or_original_values();
 
     public override void Shadow_property_in_current_values_cannot_be_set_to_instance_of_wrong_type()
         => base.Shadow_property_in_current_values_cannot_be_set_to_instance_of_wrong_type();
@@ -482,85 +473,65 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
     public override void Shadow_property_in_original_values_cannot_be_set_to_instance_of_wrong_type()
         => base.Shadow_property_in_original_values_cannot_be_set_to_instance_of_wrong_type();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_asynchronously_into_a_non_generic_cloned_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_asynchronously_into_a_non_generic_cloned_dictionary());
+        => base.Store_values_can_be_copied_asynchronously_into_a_non_generic_cloned_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_asynchronously_non_generic_property_dictionary_into_an_object()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_asynchronously_non_generic_property_dictionary_into_an_object());
+        => base.Store_values_can_be_copied_asynchronously_non_generic_property_dictionary_into_an_object();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_into_a_cloned_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_into_a_cloned_dictionary());
+        => base.Store_values_can_be_copied_into_a_cloned_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_into_a_cloned_dictionary_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_into_a_cloned_dictionary_asynchronously());
+        => base.Store_values_can_be_copied_into_a_cloned_dictionary_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_into_a_non_generic_cloned_dictionary()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_into_a_non_generic_cloned_dictionary());
+        => base.Store_values_can_be_copied_into_a_non_generic_cloned_dictionary();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_into_an_object()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_into_an_object());
+        => base.Store_values_can_be_copied_into_an_object();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_into_an_object_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_into_an_object_asynchronously());
+        => base.Store_values_can_be_copied_into_an_object_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_non_generic_property_dictionary_into_an_object()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_non_generic_property_dictionary_into_an_object());
+        => base.Store_values_can_be_copied_non_generic_property_dictionary_into_an_object();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_to_object_using_ToObject()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_to_object_using_ToObject());
+        => base.Store_values_can_be_copied_to_object_using_ToObject();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_copied_to_object_using_ToObject_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_copied_to_object_using_ToObject_asynchronously());
+        => base.Store_values_can_be_copied_to_object_using_ToObject_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state_asynchronously());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Deleted_state_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state_asynchronously());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Modified_state_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state_asynchronously());
+        => base.Store_values_can_be_read_and_set_for_an_object_in_the_Unchanged_state_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_or_set_for_a_Detached_object()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_or_set_for_a_Detached_object());
+        => base.Store_values_can_be_read_or_set_for_a_Detached_object();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_or_set_for_a_Detached_object_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_or_set_for_a_Detached_object_asynchronously());
+        => base.Store_values_can_be_read_or_set_for_a_Detached_object_asynchronously();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_or_set_for_an_object_in_the_Added_state()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_or_set_for_an_object_in_the_Added_state());
+        => base.Store_values_can_be_read_or_set_for_an_object_in_the_Added_state();
 
-    // Fails: Serialization/format error while translating or materializing EF-X602
     public override Task Store_values_can_be_read_or_set_for_an_object_in_the_Added_state_asynchronously()
-        => SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Store_values_can_be_read_or_set_for_an_object_in_the_Added_state_asynchronously());
+        => base.Store_values_can_be_read_or_set_for_an_object_in_the_Added_state_asynchronously();
 
     public override Task Store_values_for_derived_object_can_be_copied_into_an_object()
         => base.Store_values_for_derived_object_can_be_copied_into_an_object();
@@ -621,9 +592,8 @@ public class PropertyValuesMongoTest(PropertyValuesMongoTest.PropertyValuesMongo
 #pragma warning restore xUnit1024, xUnit1003, xUnit1026
 #endif
 
-    // Fails: Argument exception while translating or materializing EF-X603
     public override Task Values_can_be_reloaded_from_database_for_entity_in_any_state_with_inheritance(global::Microsoft.EntityFrameworkCore.EntityState state, bool async)
-        => SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Values_can_be_reloaded_from_database_for_entity_in_any_state_with_inheritance(state, async));
+        => base.Values_can_be_reloaded_from_database_for_entity_in_any_state_with_inheritance(state, async);
 
     public override void Values_in_cloned_dictionary_can_be_set_with_IProperty()
         => base.Values_in_cloned_dictionary_can_be_set_with_IProperty();

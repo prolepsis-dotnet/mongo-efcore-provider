@@ -1577,9 +1577,8 @@ public class OwnedEntityTests(TemporaryDatabaseFixture database)
             Assert.Equal(2, result.N);
 
             var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
-            // The driver's LINQ provider renders the count as a $map/$sum; the native translator as $filter/$size.
-            Assert.Contains(TestQueryProvider.IsDriverLinq ? "$map" : "$filter", message);
-            Assert.Contains(TestQueryProvider.IsDriverLinq ? "$sum" : "$size", message);
+            Assert.Contains("$filter", message);
+            Assert.Contains("$size", message);
         }
     }
 

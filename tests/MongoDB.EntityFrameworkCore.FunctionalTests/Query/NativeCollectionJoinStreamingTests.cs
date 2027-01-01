@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -63,10 +62,10 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
         }
     }
 
-    private ShopContext Db(MongoQueryProvider mode, string suffix)
+    private ShopContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ShopContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options,
             suffix);
@@ -110,9 +109,9 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var rows = categories.Join(db.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a }).OrderBy(x => x.a.Id).ToList();
             return new List<string>
@@ -127,7 +126,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
         Assert.Equal(tracked ? "shared=True" : "shared=False", results[1]);
         Assert.Equal(tracked ? "entries=5" : "entries=0", results[2]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Join(streaming.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a }));
     }
 
@@ -138,9 +137,9 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
             var inner = categories.Join(db.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
                 .Where(x => x.c.Name == "c1").Select(x => x.a).OrderBy(a => a.Id).ToList();
@@ -156,7 +155,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
         Assert.Equal("t1,t2", results[0]);
         Assert.Equal("c1,c2", results[1]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.Join(streaming.Articles, c => c.Id, a => a.CategoryId, (c, a) => a));
         AssertStreams(streaming.Categories.Join(streaming.Articles, c => c.Id, a => a.CategoryId, (c, a) => c));
     }
@@ -166,9 +165,9 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Categories.LeftJoin(db.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a })
                 .OrderBy(x => x.c.Id).ThenBy(x => x.a!.Id).ToList()
                 .Select(r => r.c.Name + "/" + (r.a?.Title ?? "-")).ToList();
@@ -176,7 +175,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
 
         Assert.Equal(["c1/t1", "c1/t2", "c2/t3", "c3/-"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Categories.LeftJoin(streaming.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a }));
     }
 }

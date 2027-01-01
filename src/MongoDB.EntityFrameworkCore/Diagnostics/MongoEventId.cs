@@ -61,6 +61,7 @@ public static class MongoEventId
         BulkDeleteFailed,
         BulkUpdateFailed,
         TransactionCommitRetrying,
+        RelationshipToEmbeddedTypeIgnored,
     }
 
     private static EventId MakeDatabaseCommandId(Id id)
@@ -228,6 +229,16 @@ public static class MongoEventId
     ///     <para>This event uses the <see cref="PropertyEventData" /> payload when used with a <see cref="DiagnosticSource" />.</para>
     /// </remarks>
     public static readonly EventId EncryptedNullablePropertyEncountered = MakeValidationId(Id.EncryptedNullablePropertyEncountered);
+
+    /// <summary>
+    /// A navigation was configured as a relationship with <c>HasOne</c> or <c>HasMany</c>, but the type it refers to is embedded, and
+    /// stays embedded.
+    /// </summary>
+    /// <remarks>
+    ///     <para>This event is in the <see cref="DbLoggerCategory.Model.Validation" /> category.</para>
+    ///     <para>This event uses the <see cref="NavigationEventData" /> payload when used with a <see cref="DiagnosticSource" />.</para>
+    /// </remarks>
+    public static readonly EventId RelationshipToEmbeddedTypeIgnored = MakeValidationId(Id.RelationshipToEmbeddedTypeIgnored);
 
     private static EventId MakeModelId(Id id)
         => new((int)id, DbLoggerCategory.Model.Name + "." + id);

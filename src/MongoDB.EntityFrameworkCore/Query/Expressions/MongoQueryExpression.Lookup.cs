@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -149,6 +150,15 @@ internal sealed partial class MongoQueryExpression
             return;
         }
 
+        // Dropping the lookup of another navigation would leave that one empty (#405). GetLookupAlias keeps them apart, so this is only a safeguard.
+        if (existing.Navigation is { } existingNavigation && lookup.Navigation is { } navigation && existingNavigation != navigation)
+        {
+            throw new InvalidOperationException(CoreStrings.TranslationFailedWithDetails(
+                $"DbSet<{lookup.TargetEntityType.ShortName()}>()",
+                $"The navigations '{existingNavigation.DeclaringEntityType.ShortName()}.{existingNavigation.Name}' and "
+                + $"'{navigation.DeclaringEntityType.ShortName()}.{navigation.Name}' would be loaded into one field."));
+        }
+
         // This instance is dropped below; anything holding it (a size expression) reads the survivor's array.
         lookup.MergedInto = existing;
 
@@ -172,9 +182,21 @@ internal sealed partial class MongoQueryExpression
                     && !lookup.HasOuterConditions
                     && !lookup.ExcludesNullLocalKey)),
             $"AddLookup would drop state of '{lookup.As}': only navigation lookups merge, and a correlated-array lookup must get a unique alias.");
-        if (!existing.HasPipeline && lookup.HasPipeline)
+
+        // One of the two would lose its filter, or gain the other's. A bare lookup can take a filter that is only on a nested collection: it
+        // reads the same elements. The binder registers a projected collection's bare lookup before the shaper adds its nested ones.
+        var onlyAddsToElements = (!existing.HasStagesAfterNarrowing || !lookup.HasStagesAfterNarrowing) && existing.KeepsEveryElement && lookup.KeepsEveryElement;
+        if ((existing.HasNativeOnlyStages || lookup.HasNativeOnlyStages)
+            && !onlyAddsToElements
+            && !existing.PipelineStages.SequenceEqual(lookup.PipelineStages))
         {
-            existing.PipelineStages.AddRange(lookup.PipelineStages);
+            throw new InvalidOperationException(CoreStrings.TranslationFailedWithDetails(
+                $"DbSet<{lookup.TargetEntityType.ShortName()}>()", "The query reads the collection both with and without a filter, or with two filters."));
+        }
+
+        if (!existing.HasStagesAfterNarrowing && lookup.HasStagesAfterNarrowing)
+        {
+            existing.PipelineStages.AddRange(existing.IsNarrowedToDerivedType ? lookup.StagesAfterNarrowing : lookup.PipelineStages);
             if (existing.PipelineKind == LookupPipelineKind.None)
             {
                 existing.PipelineKind = lookup.PipelineKind;
@@ -199,6 +221,25 @@ internal sealed partial class MongoQueryExpression
         }
 
         return alias;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="lookup"/> the array of a selected collection (<see cref="LookupExpression.IsProjectedCollection"/>) in the document at
+    /// <paramref name="ownerPath"/> (<c>""</c> for the root, else ending in a dot). It has every element, one document each, so it can't share the
+    /// alias of a paged Include or of a join that is unwound. The Include of a joined entity's collection may be in the join's own sub-pipeline,
+    /// where it isn't known whether there is one.
+    /// </summary>
+    internal void PlaceProjectedCollection(LookupExpression lookup, string ownerPath)
+    {
+        lookup.As = ownerPath + lookup.As;
+        lookup.IsProjectedCollection = true;
+
+        if (_pendingLookups.Concat(_joins.Select(j => j.Lookup).OfType<LookupExpression>()).Any(
+                l => (l.As == lookup.As && (l.IsPaged || l.ShouldUnwind))
+                     || (l is { ForceUnwind: true, Navigation.IsCollection: true } && ownerPath == $"{l.As}.")))
+        {
+            lookup.As = GetUnusedLookupAlias($"{lookup.As}_all", l => l.IsProjectedCollection && l.Navigation == lookup.Navigation);
+        }
     }
 
     /// <summary>The correlated-reducer projection leaves registered on this query, in projection order.</summary>
@@ -252,6 +293,17 @@ internal sealed partial class MongoQueryExpression
     }
 
     /// <summary>
+    /// Whether a row can lack the document a join puts at <paramref name="path"/> (<c>_inner</c>, or the alias of a <c>$lookup</c>), because
+    /// the join is left-outer. A path no join is known by counts as one that can be missing.
+    /// </summary>
+    internal bool IsJoinedDocumentOptional(string path)
+        => UsesDriverJoinFields
+            ? _joins.Any(j => j.IsLeftOuter)
+            : _pendingLookups.FirstOrDefault(l => l.As == path)?.PreserveNullAndEmptyArrays
+              ?? _joins.FirstOrDefault(j => j.Alias == path)?.IsLeftOuter
+              ?? true;
+
+    /// <summary>
     /// Whether this query involves join operations across multiple collections.
     /// </summary>
     public bool IsJoinQuery => _innerCollections.Count > 0;
@@ -264,7 +316,7 @@ internal sealed partial class MongoQueryExpression
     /// from the emission decision rather than tracked as mutable state: the driver's native LeftJoin
     /// is only used when there is at least one inner collection AND no <c>$lookup</c>+<c>$unwind</c>
     /// stage was registered (any forced-unwind lookup flattens the document to root-level
-    /// <c>_lookup_*</c> fields instead — see <see cref="Visitors.MongoEFToLinqTranslatingExpressionVisitor"/>'s
+    /// <c>_lookup_*</c> fields instead — see <c>Visitors.MongoEFToLinqTranslatingExpressionVisitor</c>'s
     /// <c>StripJoinForLookup</c> path). When this is <see langword="false"/>, every cross-collection
     /// projection reads its own root-level <c>_lookup_&lt;NavigationName&gt;</c> field.
     /// </para>

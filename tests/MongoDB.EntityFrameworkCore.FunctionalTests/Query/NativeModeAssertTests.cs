@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -45,9 +44,9 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
         var collection = Seed(nameof(NativeAndExpected_over_a_simple_where));
 
         var result = NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Score > 5).OrderBy(x => x.Title)
                     .Select(x => x.Title).ToList();
             },
@@ -57,49 +56,49 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     [Fact]
-    public void NativeAndParity_returns_the_rows_when_non_empty()
-    {
-        var collection = Seed(nameof(NativeAndParity_returns_the_rows_when_non_empty));
+    public void NativeAndExpected_fails_on_other_rows()
+        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeModeAssert.NativeAndExpected(() => new List<string> { "b" }, ["a"]));
 
-        var result = NativeModeAssert.NativeAndParity(mode => Titles(collection, mode, x => x.Score > 5));
+    [Fact]
+    public void NativeRows_returns_the_rows_when_non_empty()
+    {
+        var collection = Seed(nameof(NativeRows_returns_the_rows_when_non_empty));
+
+        var result = NativeModeAssert.NativeRows(() => Titles(collection, x => x.Score > 5));
 
         Assert.Equal(["ten"], result);
     }
 
     [Fact]
-    public void NativeAndParity_fails_when_both_modes_are_empty()
+    public void NativeRows_fails_on_an_empty_result()
     {
-        var collection = Seed(nameof(NativeAndParity_fails_when_both_modes_are_empty));
+        var collection = Seed(nameof(NativeRows_fails_on_an_empty_result));
 
         var ex = Assert.ThrowsAny<Xunit.Sdk.XunitException>(
-            () => NativeModeAssert.NativeAndParity(mode => Titles(collection, mode, x => x.Score > 100)));
+            () => NativeModeAssert.NativeRows(() => Titles(collection, x => x.Score > 100)));
 
         Assert.Contains("allowEmpty", ex.Message);
     }
 
     [Fact]
-    public void NativeAndParity_allows_empty_when_opted_in()
+    public void NativeRows_allows_empty_when_opted_in()
     {
-        var collection = Seed(nameof(NativeAndParity_allows_empty_when_opted_in));
+        var collection = Seed(nameof(NativeRows_allows_empty_when_opted_in));
 
-        var result = NativeModeAssert.NativeAndParity(
-            mode => Titles(collection, mode, x => x.Score > 100), allowEmpty: true);
+        var result = NativeModeAssert.NativeRows(
+            () => Titles(collection, x => x.Score > 100), allowEmpty: true);
 
         Assert.Empty(result);
     }
 
     [Fact]
-    public void NativeAndParity_still_fails_on_disagreement_even_with_allowEmpty()
-    {
-        Assert.ThrowsAny<Xunit.Sdk.XunitException>(
-            () => NativeModeAssert.NativeAndParity(
-                mode => mode == MongoQueryProvider.NativeOnly ? ["a"] : new List<string>(), allowEmpty: true));
-    }
+    public void Refused_fails_when_the_query_is_answered()
+        => Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => NativeModeAssert.Refused(() => new List<string> { "a" }));
 
     private static List<string> Titles(
-        TestCollection<Item> collection, MongoQueryProvider mode, System.Linq.Expressions.Expression<Func<Item, bool>> predicate)
+        TestCollection<Item> collection, System.Linq.Expressions.Expression<Func<Item, bool>> predicate)
     {
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
         return db.Entities.AsNoTracking().Where(predicate).OrderBy(x => x.Title).Select(x => x.Title).ToList();
     }
 
@@ -116,7 +115,6 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
                 b.LogTo(_ => compilations++, [CoreEventId.QueryCompilationStarting]);
             });
 
@@ -148,12 +146,11 @@ public class NativeModeAssertTests(TemporaryDatabaseFixture database) : IClassFi
         return database.OpenCollection<Item>(collectionName);
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

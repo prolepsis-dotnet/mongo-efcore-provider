@@ -121,6 +121,10 @@ internal static class ComplexTypeRefusals
            + "Evaluate the call before the update and pass the result in as a variable if one value for all documents is intended; "
            + "a distinct value per document needs SaveChanges or one update per document.";
 
+    internal static string BulkSetterClockValue(string setterTarget)
+        => $"The setter for '{setterTarget}' uses the current date and time, which the server supplies, but the property is stored in another "
+           + "form than the server's date. Read the date and time into a variable before the update and use the variable.";
+
     internal static string BulkSelfReferencingComplexValue(string complexPropertyName)
         => $"ExecuteUpdate cannot set the complex property '{complexPropertyName}' "
            + "from a value that reads the entity being updated. Set its scalar properties individually "
@@ -163,34 +167,18 @@ internal static class ComplexTypeRefusals
     internal static string ComplexTypeOfTypeNotSupported(string complexTypeName)
         => $"Complex type '{complexTypeName}' not supported in MongoDB.";
 
-    // Null-element refusal scanner (query fallback).
-    internal static string CollectionComparedWithNullOnDriverLinq(string collection)
-        => $"The query is not natively translatable and would run on driver-LINQ, which evaluates a comparison of the "
-           + $"complex collection '{collection}' with null incorrectly: its null filter also matches an array that "
-           + "contains a null element (and a missing or null array of a required collection, which reads as empty), so the "
-           + "fallback would return wrong rows. To test for a null or empty collection use '!c.Collection.Any()' or "
-           + "'c.Collection.Count == 0', which are translated natively; to tell null from empty, project the collection "
-           + "and test it on the client, or use MongoQueryProvider.DriverLinq to opt in to the driver-LINQ execution of this "
-           + "query.";
-
-    internal static string NullElementOnDriverLinq(string shape, string collection)
-        => $"The query is not natively translatable and would run on driver-LINQ, which evaluates {shape} over an "
-           + $"element of the complex collection '{collection}' incorrectly when the element is null (the members of "
-           + "a null element are missing, which the server orders below every value and does not equate with null), so "
-           + "the fallback would return wrong rows. Rewrite the element predicate to a natively translatable form, "
-           + "project the values you need and evaluate the condition on the client, or use MongoQueryProvider.DriverLinq to "
-           + "opt in to the driver-LINQ execution of this query.";
+    internal static string ComparedWithNullOnly(string propertyName, string complexTypeName)
+        => $"The complex property '{propertyName}' can't be compared with a value that isn't null: '{complexTypeName}' has a member, "
+           + "such as a collection, that can't be compared. Compare the properties you need instead.";
 
     // Bulk allow-list.
     internal static string BulkMisreadsNullElements(string shape, string collection)
-        => $"ExecuteUpdate and ExecuteDelete run their filter and SetProperty values on driver-LINQ, which evaluates {shape} "
-           + $"over an element of the complex collection '{collection}' differently from a query when the element is null "
-           + "(the members of a null element are missing, which the server orders below every value and does not equate with "
-           + "null) or when the collection is null, so the operation could update or delete rows the same query does not "
-           + "return. No document was modified. Inside a complex collection's element predicate a bulk operation supports "
-           + "'==' and '!=' between a member and a non-null value, a bool member and its negation, a non-nullable local "
-           + "list's Contains of a member, and '&&', '||' and '!' over those; select the keys with a query and update or "
-           + "delete by key, or use MongoQueryProvider.DriverLinq to opt in to the driver-LINQ evaluation.";
+        => $"ExecuteUpdate and ExecuteDelete don't support {shape} over an element of the complex collection '{collection}', "
+           + "because it isn't known to read a null element or a null collection as the same query does, so the operation could "
+           + "update or delete rows the query does not return. No document was modified. Inside a complex collection's element "
+           + "predicate a bulk operation supports '==' and '!=' between a member and a non-null value, a bool member and its "
+           + "negation, a non-nullable local list's Contains of a member, and '&&', '||' and '!' over those; select the keys with "
+           + "a query and update or delete by key.";
 
     // The "shape" fragments the bulk allow-list scan reports (spliced into BulkMisreadsNullElements).
     internal static string BulkUnboundElementLambdaShape(string printedLambda)

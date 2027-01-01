@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// <c>c == null</c> and <c>c == c</c> decline here (<see cref="TranslateComparisonCore"/>'s $$ROOT check handles them).
 /// One operand must be <see cref="SelfParam"/>; the other a constant, object initializer or query parameter of the
-/// same CLR type. Reference-navigation operands and two-sided join comparisons (EF-216) are out of scope.
+/// type of the same hierarchy. <see cref="TryTranslateJoinedEntityComparison"/> compares a reference or a joined entity.
 /// Rewritten, as relational does, to per-key comparisons: <c>Equal</c> is an AND, <c>NotEqual</c> its exact De Morgan
 /// complement (safe because <c>$eq</c>/<c>$ne</c> partition the value space). A constant comparand's key is read at
 /// translation time; a query-parameter comparand becomes a <see cref="MongoParameterExpression"/> with
@@ -46,23 +46,28 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// The <c>.Equals(...)</c> spelling, the only one available for composite-key types (C# synthesizes no
-    /// <c>==</c>). <c>!od.Equals(local)</c> arrives as a <c>Not</c> and is handled by the ordinary <c>Not</c> dispatch.
+    /// <c>==</c>), and <c>object.Equals(.., ..)</c>. <c>!od.Equals(local)</c> arrives as a <c>Not</c> and is handled by the ordinary <c>Not</c> dispatch.
     /// </summary>
     private bool TryTranslateEntityEqualityCall(MethodCallExpression call, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
 
-        if (call.Method.Name != nameof(Equals) || call.Object is null || call.Arguments.Count != 1)
-            return false;
-
-        return TryTranslateEntityEquality(call.Object, call.Arguments[0], isNotEqual: false, out result);
+        return call switch
+        {
+            { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] }
+                => TryTranslateEntityEquality(receiver, argument, isNotEqual: false, out result),
+            // Not a static method of the user that has this name.
+            { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } when call.Method.DeclaringType == typeof(object)
+                => TryTranslateEntityEquality(first, second, isNotEqual: false, out result),
+            _ => false
+        };
     }
 
     private bool TryTranslateEntityEquality(Expression leftSide, Expression rightSide, bool isNotEqual, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
 
-        if (SelfParam is null)
+        if (SelfParam is null || IsDowncastOfSelf(leftSide) || IsDowncastOfSelf(rightSide))
             return false;
 
         var left = Unwrap(leftSide);
@@ -88,25 +93,34 @@ internal sealed partial class MongoExpressionTranslator
         if (otherSide is ConstantExpression { Value: null })
             return false;
 
-        if (otherSide.Type != _scopeType.ClrType)
+        if (!IsOfHierarchy(otherSide.Type, ScopeEntityType))
             return false;
 
         result = CombineKeyComparisons(
             keyProperties,
             keyProperty =>
             {
-                if (!TryExtractEntityMemberValue(otherSide, keyProperty, out var valueExpr))
+                if (!TryExtractEntityKeyValue(otherSide, keyProperty, out var valueExpr))
                     return null;
 
                 return new MongoBinaryExpression(
                     isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
                     new MongoFieldExpression(keyProperty, GetPropertyFieldPath(keyProperty)),
-                    valueExpr);
+                    valueExpr) { ComparesEntityKey = true };
             },
             combineWithAnd: !isNotEqual);
 
         return result is not null;
     }
+
+    // `(Dog)a != dog`: the cast fails for a row of another type, so the key alone doesn't answer it.
+    private bool IsDowncastOfSelf(Expression node)
+        => MemberOwnerType.IsDowncast(node, out var row, out _) && IsSelfParamTheEntity(Unwrap(row));
+
+    // A type of the hierarchy that the entity is of: they share one key, so a dog can be compared with an animal.
+    private static bool IsOfHierarchy(Type type, IEntityType entityType)
+        => type == entityType.ClrType
+           || entityType.Model.FindEntityTypes(type).Any(e => e.GetRootType() == entityType.GetRootType());
 
     private static MongoExpression? CombineKeyComparisons(
         IReadOnlyList<IProperty> keyProperties, Func<IProperty, MongoExpression?> buildComparison, bool combineWithAnd)
@@ -126,6 +140,28 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         return combined;
+    }
+
+    // As TryExtractEntityMemberValue, also for a construction that does not set the key (`new Customer()`): the instance has its default.
+    private static bool TryExtractEntityKeyValue(Expression entityValue, IProperty key, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        if (TryExtractEntityMemberValue(entityValue, key, out result))
+        {
+            if (result is MongoParameterExpression parameter)
+                result = new MongoParameterExpression(parameter.Name, key, parameter.ExtractFromEntityValue) { IsEntityKey = true };
+
+            return true;
+        }
+
+        var construction = entityValue is MemberInitExpression memberInit
+                           && !memberInit.Bindings.Any(b => MemberMatchesProperty(b.Member, key))
+            ? memberInit.NewExpression
+            : entityValue as NewExpression;
+        if (construction is not { Constructor: { } constructor, Arguments.Count: 0 })
+            return false;
+
+        result = new MongoConstantExpression(key.GetGetter().GetClrValue(constructor.Invoke(null)), key);
+        return true;
     }
 
     private static bool TryExtractEntityMemberValue(Expression entityValue, IProperty property, [NotNullWhen(true)] out MongoExpression? result)
@@ -188,11 +224,11 @@ internal sealed partial class MongoExpressionTranslator
         result = null;
 
         if (SelfParam is null || !TryMatchContainsMethod(call, out var collection, out var item)
-            || !IsSelfParamTheEntity(Unwrap(item)))
+            || !IsSelfParamTheEntity(Unwrap(item)) || IsDowncastOfSelf(item))
             return false;
 
         var elementType = Unwrap(collection).Type.TryGetEnumerableElementType();
-        if (elementType != _scopeType.ClrType)
+        if (elementType is null || !IsOfHierarchy(elementType, ScopeEntityType))
             return false;
 
         var primaryKey = ScopeEntityType.FindPrimaryKey();
@@ -250,7 +286,12 @@ internal sealed partial class MongoExpressionTranslator
             var getter = keyProperty.GetGetter();
             var keys = new List<object?>();
             foreach (var item in items)
-                keys.Add(item is null ? null : getter.GetClrValue(item));
+            {
+                // An entity without a key is equal to no document, also to none at all, which a null item is.
+                var key = item is null ? null : getter.GetClrValue(item);
+                if (item is null || key is not null)
+                    keys.Add(key);
+            }
 
             return new MongoConstantExpression(keys, keyProperty);
         }

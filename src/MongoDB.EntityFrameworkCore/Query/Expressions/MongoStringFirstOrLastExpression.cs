@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -38,14 +39,23 @@ internal enum MongoStringFirstOrLastKind
 /// branches render as a one-character BSON string (the empty case as <c>"\0"</c>, not Int32 <c>0</c>), or a comparison
 /// against <c>'\0'</c> would cross BSON type brackets and answer false. Value-only: must never be admitted by
 /// <c>MongoQueryLanguageRenderer.IsQueryDialectRenderable</c>.
+/// <para>A cast to <c>char?</c> (<paramref name="isNullable"/>) gives null when <see cref="Source"/> is null (#406). A <c>char</c> can't be
+/// null, so without the cast a null source counts as an empty one.</para>
 /// </remarks>
-internal sealed class MongoStringFirstOrLastExpression(MongoExpression source, MongoStringFirstOrLastKind kind)
+internal sealed class MongoStringFirstOrLastExpression(MongoExpression source, MongoStringFirstOrLastKind kind, bool isNullable = false)
     : MongoExpression
 {
     public MongoExpression Source { get; } = source;
 
     public MongoStringFirstOrLastKind Kind { get; } = kind;
 
+    /// <summary>Whether the value is cast to <c>char?</c>.</summary>
+    public bool IsNullable { get; } = isNullable;
+
     /// <inheritdoc />
-    public override Type Type { get; } = typeof(char);
+    public override IEnumerable<MongoExpression> Children
+        => [Source];
+
+    /// <inheritdoc />
+    public override Type Type { get; } = isNullable ? typeof(char?) : typeof(char);
 }

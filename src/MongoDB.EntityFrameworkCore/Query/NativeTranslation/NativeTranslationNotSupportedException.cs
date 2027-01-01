@@ -18,13 +18,22 @@ using System;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Thrown by the native translator for an unsupported query shape; the compile-time gate falls back to driver-LINQ under
-/// <see cref="MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native"/>, and it propagates under <c>NativeOnly</c>.
-/// Internal: the exception type for an unsupported shape isn't public contract.
+/// Thrown by the native translator for an unsupported query shape. The caller gets it with the query and the reason (<see cref="QueryRefusal"/>).
 /// </summary>
-internal sealed class NativeTranslationNotSupportedException : Exception
+/// <remarks>
+/// An <see cref="InvalidOperationException"/>, as EF Core's own "could not be translated" is, so that a caller can catch it. The type
+/// itself is internal: the exception type for an unsupported shape isn't public contract.
+/// </remarks>
+internal sealed class NativeTranslationNotSupportedException : InvalidOperationException
 {
     public NativeTranslationNotSupportedException(string message) : base(message)
     {
     }
+
+    public NativeTranslationNotSupportedException(string message, Exception? innerException, bool isRefusal)
+        : base(message, innerException)
+        => IsRefusal = isRefusal;
+
+    /// <summary>Whether the message already has the query and the reason, as <see cref="QueryRefusal"/> writes it.</summary>
+    public bool IsRefusal { get; }
 }

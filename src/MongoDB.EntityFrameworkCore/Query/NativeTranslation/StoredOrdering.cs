@@ -15,6 +15,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
@@ -54,13 +56,22 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </remarks>
 internal static class StoredOrdering
 {
+    /// <summary>
+    /// A <c>TimeSpan</c> is stored as text by default (<c>"1.02:03:04"</c>), which does not order as the values do: <c>"2.00:00:00"</c>
+    /// is greater than <c>"11.00:00:00"</c>, and <c>"-01:00:00"</c> less than <c>"-02:00:00"</c> (#300). Equality is exact.
+    /// </summary>
+    internal static bool IsStoredAsTimeSpanText(IProperty property)
+        => property.ClrType.UnwrapNullableType() == typeof(TimeSpan)
+           && (StoredSerialization.HasDefaultKeySerialization(property)
+               || property.GetBsonRepresentation()?.BsonType == BsonType.String);
+
     /// <summary>Whether a relational comparison of <paramref name="property"/> against a (serialized) value gives the CLR answer.</summary>
     internal static bool PreservesClrOrdering(IProperty property)
         => PreservesClrOrderingByConstruction(property) || IsDeclaredOrderPreserving(property);
 
     /// <summary><see cref="PreservesClrOrdering"/> without a model declaration (<see cref="IsDeclaredOrderPreserving"/>).</summary>
     internal static bool PreservesClrOrderingByConstruction(IProperty property)
-        => StoredSerialization.HasDefaultKeySerialization(property)
+        => (StoredSerialization.HasDefaultKeySerialization(property) && !IsStoredAsTimeSpanText(property))
            || IsIdentityRepresentation(property)
            || IsExactlyOrderedRepresentation(property)
            || ClassifyNumericConversion(property) == NumericConversion.Widening;
@@ -149,6 +160,51 @@ internal static class StoredOrdering
     }
 
     /// <summary>
+    /// Whether <paramref name="property"/> is a number that a converter or a <c>BsonRepresentation</c> stores as a number of another type, which holds
+    /// it exactly (an <c>int</c> stored as a <c>Double</c>). Comparing and sorting can use the stored number, but a computed value can't: <c>9.0 / 2</c>
+    /// is <c>4.5</c>, and a sum has the stored type. Only for the types in <see cref="ComputationTypeOf"/>.
+    /// </summary>
+    internal static bool IsStoredAsOtherNumber(IProperty property)
+        => ComputationTypeOf(property.ClrType) is not null
+           && !StoredSerialization.HasDefaultKeySerialization(property)
+           && PreservesClrValueForComputation(property);
+
+    /// <summary>
+    /// <see cref="IsStoredAsOtherNumber"/> for an enum. The server only has to convert it where the value meets one that is stored in another way.
+    /// </summary>
+    internal static bool IsEnumStoredAsOtherNumber(IProperty property)
+        => MongoConvertExpression.NumberTypeOfEnum(property.ClrType) is not null
+           && !StoredSerialization.HasDefaultKeySerialization(property)
+           && StoresClrValue(property);
+
+    /// <summary>
+    /// The type that the server converts a stored number of type <paramref name="clrType"/> to before it computes with it, or
+    /// <see langword="null"/> if it can't. C# computes with a small integer as an <c>int</c>. The server has no unsigned types, so it computes
+    /// with a <c>uint</c> as a <c>long</c>. Not a <c>ulong</c>, <c>float</c> or enum (#482).
+    /// </summary>
+    internal static Type? ComputationTypeOf(Type clrType)
+    {
+        var type = clrType.UnwrapNullableType();
+        return type == typeof(int) || type == typeof(long) || type == typeof(double) || type == typeof(decimal) ? type
+            : FitsInt32(type) ? typeof(int)
+            : type == typeof(uint) ? typeof(long)
+            : null;
+    }
+
+    /// <summary>
+    /// Whether the stored value equals the CLR value: <see cref="PreservesClrValueForComputation"/>, or an integer or enum stored as
+    /// another type of number. A <c>double</c> stored as a decimal, or a <c>decimal</c> as a double, doesn't: the server holds 0.1 of
+    /// one and 0.1 of the other as different numbers.
+    /// </summary>
+    internal static bool StoresClrValue(IProperty property)
+        => PreservesClrValueForComputation(property)
+           || (property.GetBsonRepresentation()?.BsonType is BsonType.Int32 or BsonType.Int64 or BsonType.Double or BsonType.Decimal128
+               && property.GetValueConverter() == null
+               && property.GetTypeMapping().Converter == null
+               && property.ClrType.UnwrapNullableType() is var type
+               && (type.IsEnum || IsIntegral(type)));
+
+    /// <summary>
     /// Whether the stored value is exactly what <c>ToString()</c> of the CLR value produces: a non-nullable property with EF's built-in
     /// Guid/Number/EnumToStringConverter and no <c>BsonRepresentation</c>. So <c>x.P.ToString()</c> is the stored field itself. (A floating-point
     /// number is formatted by the converter with the invariant culture where <c>ToString()</c> uses the current one; the stored form is what the
@@ -175,6 +231,34 @@ internal static class StoredOrdering
     }
 
     /// <summary>
+    /// <see cref="IsStoredAsToString(IProperty)"/> for a <c>ToString()</c> of <paramref name="receiver"/>, which reads <paramref name="property"/>. A cast
+    /// to another type, as in <c>((int)x.Level).ToString()</c>, gives another text.
+    /// </summary>
+    internal static bool IsStoredAsToString(IProperty property, Expression receiver)
+    {
+        while (receiver is UnaryExpression { NodeType: ExpressionType.Convert } boxing
+               && (boxing.Type == typeof(object) || boxing.Type == typeof(ValueType) || boxing.Type == typeof(Enum)))
+        {
+            receiver = boxing.Operand;
+        }
+
+        return (receiver.Type == property.ClrType || receiver.Type == typeof(object)) && IsStoredAsToString(property);
+    }
+
+    /// <summary>Whether <paramref name="property"/> is an enum whose <c>ToString()</c> is the stored text (<see cref="IsStoredAsToString(IProperty)"/>).</summary>
+    internal static bool IsEnumStoredAsToString(IReadOnlyProperty property)
+        => property.ClrType.IsEnum && property is IProperty stored && IsStoredAsToString(stored);
+
+    /// <summary>
+    /// Whether <paramref name="property"/> is a <c>string</c> that a <c>BsonRepresentation</c> stores as an <c>ObjectId</c>. An <c>ObjectId</c> sorts
+    /// as its text does, which is always 24 hexadecimal digits in lower case.
+    /// </summary>
+    internal static bool IsStoredAsObjectIdText(IProperty property)
+        => property.ClrType == typeof(string)
+           && property.GetBsonRepresentation()?.BsonType == BsonType.ObjectId
+           && IsExactlyOrderedRepresentation(property);
+
+    /// <summary>
     /// Whether <c>$sum</c>/<c>$avg</c> over the stored value gives the CLR answer: stored as itself, or via EF's numeric casting converter
     /// (including integral narrowing). A <c>BsonRepresentation</c> is excluded: the server-side sum comes back as the represented BSON
     /// type (<c>Decimal128</c>, string, ...) and is not read back as the CLR type.
@@ -192,8 +276,43 @@ internal static class StoredOrdering
         {
             MongoFieldExpression field => PreservesClrOrderingForAggregateAndSort(field.Property),
             MongoOuterFieldExpression outerField => PreservesClrOrderingForAggregateAndSort(outerField.Property),
-            _ => MongoExpressionTranslator.AllFieldsDefaultSerialized(key)
+            // A TimeOfDay's ticks order as the values do.
+            _ => MongoDatePartExpression.IsTimeOfDay(key)
+                 || MongoExpressionTranslator.AllFieldsDefaultSerialized(key) && !IsTimeSpanText(key)
         };
+
+    /// <summary>
+    /// Whether <paramref name="value"/> is a <c>TimeSpan</c> the server has only as text (<see cref="IsStoredAsTimeSpanText"/>), so
+    /// its <c>$sort</c>, <c>$min</c> or <c>$max</c> would answer on the text. A property declared order-preserving is excluded.
+    /// </summary>
+    internal static bool IsTimeSpanText(MongoExpression value)
+    {
+        var property = value switch
+        {
+            MongoFieldExpression field => field.Property,
+            MongoOuterFieldExpression outerField => outerField.Property,
+            MongoElementRefExpression { ValueProperty: { } valueProperty } => valueProperty,
+            _ => null
+        };
+
+        if (property != null)
+        {
+            return IsStoredAsTimeSpanText(property) && !IsDeclaredOrderPreserving(property);
+        }
+
+        // A TimeOfDay is ticks; any other computed TimeSpan (`x.Flag ? x.Span : TimeSpan.Zero`) is text, as are a constant and what an earlier stage made. The type of a
+        // condition can be that of a captured value, which isn't known.
+        return !MongoDatePartExpression.IsTimeOfDay(value)
+               && value switch
+               {
+                   MongoConditionalExpression conditional => IsTimeSpanText(conditional.IfTrue) || IsTimeSpanText(conditional.IfFalse),
+                   MongoCoalesceExpression coalesce => IsTimeSpanText(coalesce.Left) || IsTimeSpanText(coalesce.Right),
+                   MongoParameterExpression parameter => (parameter.ValueType ?? parameter.Type).UnwrapNullableType() == typeof(TimeSpan),
+                   MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } => false,
+                   _ => value.Type.UnwrapNullableType() == typeof(TimeSpan)
+                        && (value is MongoConstantExpression or MongoElementRefExpression || value.Children.Any(IsTimeSpanText))
+               };
+    }
 
     /// <summary>
     /// A <c>BsonRepresentation</c> (no value converter) whose stored value is exactly the CLR value in a BSON type ordered the same way:
@@ -222,7 +341,8 @@ internal static class StoredOrdering
         return representation.BsonType switch
         {
             BsonType.Int32 => FitsInt32(clrType),
-            BsonType.Int64 => FitsInt64(clrType),
+            // A TimeSpan is stored as its ticks.
+            BsonType.Int64 => FitsInt64(clrType) || clrType == typeof(TimeSpan),
             BsonType.Double => FitsInt32(clrType) || clrType == typeof(uint) || clrType == typeof(float)
                                || clrType == typeof(double),
             BsonType.Decimal128 => FitsInt64(clrType) || clrType == typeof(ulong) || clrType == typeof(decimal),

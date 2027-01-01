@@ -92,9 +92,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$sort" : { "_id" : 1 } }, {
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X913
-    public override Task MinBy_no_data_subquery_reference_type(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MinBy_no_data_subquery_reference_type(async)) : base.MinBy_no_data_subquery_reference_type(async);
+    public override async Task MinBy_no_data_subquery_reference_type(bool async)
+    {
+        await base.MinBy_no_data_subquery_reference_type(async);
+
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$sort" : { "_id" : 1 } }, { "$limit" : 1 }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_lookup_Order_CustomerID__id_f1" : "$_lookup_Order_CustomerID__id_f1", "_id" : 0 } }
+""");
+    }
 
     public override async Task MinBy_no_data_subquery_value_type(bool async)
     {
@@ -147,9 +153,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$sort" : { "_id" : -1 } }, 
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X913
-    public override Task MaxBy_no_data_subquery_reference_type(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MaxBy_no_data_subquery_reference_type(async)) : base.MaxBy_no_data_subquery_reference_type(async);
+    public override async Task MaxBy_no_data_subquery_reference_type(bool async)
+    {
+        await base.MaxBy_no_data_subquery_reference_type(async);
+
+        AssertMql(
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$sort" : { "_id" : -1 } }, { "$limit" : 1 }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_lookup_Order_CustomerID__id_f1" : "$_lookup_Order_CustomerID__id_f1", "_id" : 0 } }
+""");
+    }
 
     public override async Task MaxBy_no_data_subquery_value_type(bool async)
     {
@@ -182,13 +194,25 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 """);
     }
 
-    // Fails under DriverLinq: MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException : The pro EF-X914
-    public override Task MinBy_over_nested_subquery(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MinBy_over_nested_subquery(async)) : base.MinBy_over_nested_subquery(async);
+    public override async Task MinBy_over_nested_subquery(bool async)
+    {
+        await base.MinBy_over_nested_subquery(async);
 
-    // Fails under DriverLinq: MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException : The pro EF-X914
-    public override Task MinBy_over_max_subquery(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MinBy_over_max_subquery(async)) : base.MinBy_over_max_subquery(async);
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "k" : { "$add" : [5, { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$$e._lookup_OrderDetail__id_OrderID__id", []] }, "as" : "ee", "in" : { "k" : "$$ee._id.ProductID", "m" : "$$ee._id.ProductID" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } }] }, "m" : "$$e._id" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
+
+    public override async Task MinBy_over_max_subquery(bool async)
+    {
+        await base.MinBy_over_max_subquery(async);
+
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "k" : { "$add" : [5, { "$max" : "$$e._lookup_OrderDetail__id_OrderID__id._id.ProductID" }] }, "m" : "$$e._id" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$lt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
 
     public override async Task MaxBy(bool async)
     {
@@ -220,13 +244,25 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 """);
     }
 
-    // Fails under DriverLinq: MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException : The pro EF-X914
-    public override Task MaxBy_over_nested_subquery(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MaxBy_over_nested_subquery(async)) : base.MaxBy_over_nested_subquery(async);
+    public override async Task MaxBy_over_nested_subquery(bool async)
+    {
+        await base.MaxBy_over_nested_subquery(async);
 
-    // Fails under DriverLinq: MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException : The pro EF-X914
-    public override Task MaxBy_over_sum_subquery(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.MaxBy_over_sum_subquery(async)) : base.MaxBy_over_sum_subquery(async);
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "k" : { "$add" : [5, { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$$e._lookup_OrderDetail__id_OrderID__id", []] }, "as" : "ee", "in" : { "k" : "$$ee._id.ProductID", "m" : "$$ee._id.ProductID" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$gt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } }] }, "m" : "$$e._id" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$gt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
+
+    public override async Task MaxBy_over_sum_subquery(bool async)
+    {
+        await base.MaxBy_over_sum_subquery(async);
+
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$set" : { "__sort0" : { "$let" : { "vars" : { "best" : { "$reduce" : { "input" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_Order_CustomerID__id_f1", []] }, "as" : "e", "in" : { "k" : { "$add" : [5, { "$sum" : "$$e._lookup_OrderDetail__id_OrderID__id._id.ProductID" }] }, "m" : "$$e._id" } } }, "initialValue" : null, "in" : { "$cond" : [{ "$or" : [{ "$eq" : ["$$value", null] }, { "$gt" : ["$$this.k", "$$value.k"] }] }, "$$this", "$$value"] } } } }, "in" : { "$ifNull" : ["$$best.m", null] } } } } }, { "$sort" : { "__sort0" : -1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 1 }
+""");
+    }
 
     public override async Task MaxBy_after_DefaultIfEmpty_does_not_throw(bool async)
     {
@@ -294,44 +330,32 @@ OrderDetails.{ "$match" : { "$expr" : { "$in" : [["$_id.OrderID", "$_id.ProductI
     {
         // Fails: Entity equality issue EF-202
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Contains_over_keyless_entity_throws(async), typeof(NotSupportedException));
+            () => base.Contains_over_keyless_entity_throws(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql(
-                """
-                Customers.{ "$limit" : 1 }
-                """);
-        }
-        else
-        {
-            AssertMql(
-                """
-                Customers.{ "$limit" : 1 }
-                """,
-                //
-                """
-                Customers.
-                """);
-        }
+        AssertMql(
+            """
+            Customers.{ "$limit" : 1 }
+            """);
     }
 
     public override async Task Enumerable_min_is_mapped_to_Queryable_1(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Enumerable_min_is_mapped_to_Queryable_1(async));
+        await base.Enumerable_min_is_mapped_to_Queryable_1(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Enumerable_min_is_mapped_to_Queryable_2(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Enumerable_min_is_mapped_to_Queryable_2(async));
+        await base.Enumerable_min_is_mapped_to_Queryable_2(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Average_with_unmapped_property_access_throws_meaningful_exception(bool async)
@@ -340,17 +364,7 @@ OrderDetails.{ "$match" : { "$expr" : { "$in" : [["$_id.OrderID", "$_id.ProductI
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Average_with_unmapped_property_access_throws_meaningful_exception(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Sum_over_empty_returns_zero(bool async)
@@ -436,13 +450,6 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Min_no_data_nullable(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Max over empty nullables issue EF-227
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Min_no_data_nullable(async), "Sequence contains no elements");
-            return;
-        }
-
         await base.Min_no_data_nullable(async);
 
         AssertMql(
@@ -453,13 +460,6 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Min_no_data_cast_to_nullable(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Max over empty nullables issue EF-227
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Min_no_data_cast_to_nullable(async), "Sequence contains no elements");
-            return;
-        }
-
         await base.Min_no_data_cast_to_nullable(async);
 
         AssertMql(
@@ -470,11 +470,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Min_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Min_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Min_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$min" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Max_no_data(bool async)
@@ -489,13 +493,6 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Max_no_data_nullable(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Max over empty nullables issue EF-227
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Max_no_data_nullable(async), "Sequence contains no elements");
-            return;
-        }
-
         await base.Max_no_data_nullable(async);
 
         AssertMql(
@@ -506,13 +503,6 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Max_no_data_cast_to_nullable(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Max over empty nullables issue EF-227
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Max_no_data_cast_to_nullable(async), "Sequence contains no elements");
-            return;
-        }
-
         await base.Max_no_data_cast_to_nullable(async);
 
         AssertMql(
@@ -523,11 +513,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Max_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Max_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Max_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$max" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Average_no_data(bool async)
@@ -562,11 +556,15 @@ Orders.{ "$match" : { "_id" : { "$eq" : -1 } } }, { "$group" : { "_id" : null, "
 
     public override async Task Average_no_data_subquery(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Average_no_data_subquery(async));
+        // No order has this key, and the result of the aggregate can't be null.
+        Assert.Contains(
+            "Nullable object",
+            (await Assert.ThrowsAsync<InvalidOperationException>(() => base.Average_no_data_subquery(async))).Message);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$match" : { "_id" : { "$eq" : -1 } } }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_v" : { "$avg" : "$_lookup_Order_CustomerID__id_f1._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Count_with_no_predicate(bool async)
@@ -595,17 +593,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_OrderBy_Count_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Where_Count_client_eval(bool async)
@@ -614,17 +602,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Where_Count_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Where_Count_client_eval_mixed(bool async)
@@ -633,17 +611,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Where_Count_client_eval_mixed(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Count_with_predicate_client_eval(bool async)
@@ -652,17 +620,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Count_with_predicate_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Count_with_predicate_client_eval_mixed(bool async)
@@ -671,17 +629,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Count_with_predicate_client_eval_mixed(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Where_Count_with_predicate_client_eval(bool async)
@@ -690,17 +638,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Where_Count_with_predicate_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_Where_Count_with_predicate_client_eval_mixed(bool async)
@@ -709,17 +647,7 @@ Orders.{ "$sort" : { "CustomerID" : 1 } }, { "$count" : "v" }
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.OrderBy_Where_Count_with_predicate_client_eval_mixed(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task OrderBy_client_Take(bool async)
@@ -963,13 +891,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Sum_on_float_column(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Truncation data loss issue EF-228
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Sum_on_float_column(async), typeof(TruncationException));
-            return;
-        }
-
         // Native $sum avoids the fallback's truncation (EF-228), so the result is correct.
         await base.Sum_on_float_column(async);
 
@@ -981,13 +902,6 @@ OrderDetails.{ "$match" : { "_id.ProductID" : { "$eq" : 1 } } }, { "$group" : { 
 
     public override async Task Sum_on_float_column_in_subquery(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Subquery selection EF-X001
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Sum_on_float_column_in_subquery(async), typeof(FormatException));
-            return;
-        }
-
         // The aggregate over the navigation collection is a `$lookup` array reduction; the base test checks the rows.
         await base.Sum_on_float_column_in_subquery(async);
 
@@ -1091,13 +1005,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Average_on_float_column(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Truncation data loss issue EF-228
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Average_on_float_column(async), typeof(TruncationException));
-            return;
-        }
-
         // Native $avg avoids the fallback's truncation (EF-228), so the result is correct.
         await base.Average_on_float_column(async);
 
@@ -1482,17 +1389,7 @@ Customers.{ "$sort" : { "ContactName" : 1 } }, { "$match" : { "City" : { "$eq" :
         await AssertTranslationFailed(() =>
             base.Contains_with_subquery_and_local_array_closure(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_with_local_uint_array_closure(bool async)
@@ -2062,17 +1959,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         await AssertTranslationFailed(() =>
             base.Contains_over_entityType_with_null_should_rewrite_to_identity_equality_subquery(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_entityType_with_null_in_projection(bool async)
@@ -2080,17 +1967,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         // Fails: Subquery selection EF-X001
         await AssertTranslationFailed(() =>
             base.Contains_over_entityType_with_null_in_projection(async));
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_scalar_with_null_should_rewrite_to_identity_equality_subquery(bool async)
@@ -2099,17 +1976,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         await AssertTranslationFailed(() =>
             base.Contains_over_scalar_with_null_should_rewrite_to_identity_equality_subquery(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_entityType_with_null_should_rewrite_to_identity_equality_subquery_negated(bool async)
@@ -2118,17 +1985,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         await AssertTranslationFailed(() =>
             base.Contains_over_entityType_with_null_should_rewrite_to_identity_equality_subquery_negated(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_entityType_with_null_should_rewrite_to_identity_equality_subquery_complex(bool async)
@@ -2137,17 +1994,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         await AssertTranslationFailed(() =>
             base.Contains_over_entityType_with_null_should_rewrite_to_identity_equality_subquery_complex(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_nullable_scalar_with_null_in_subquery_translated_correctly(bool async)
@@ -2176,17 +2023,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
 
         // Driver-LINQ logs the collection before rejecting the subquery; the native-only path rejects the
         // query before anything is logged.
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                OrderDetails.
-                """);
-        }
+        AssertMql();
     }
 
     public override async Task Contains_over_entityType_should_materialize_when_composite2(bool async)
@@ -2196,17 +2033,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
 
         // Driver-LINQ logs the collection before rejecting the subquery; the native-only path rejects the
         // query before anything is logged.
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                OrderDetails.
-                """);
-        }
+        AssertMql();
     }
 
     public override async Task String_FirstOrDefault_in_projection_does_not_do_client_eval(bool async)
@@ -2329,11 +2156,12 @@ Customers.{ "$count" : "v" }
 
     public override async Task Cast_before_aggregate_is_preserved(bool async)
     {
-        // Fails: Subquery selection EF-X001
-        await AssertTranslationFailed(() => base.Cast_before_aggregate_is_preserved(async));
+        await base.Cast_before_aggregate_is_preserved(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$avg" : "$_lookup_Orders._id" }, "_id" : 0 } }
+""");
     }
 
     public override async Task Collection_Last_member_access_in_projection_translated(bool async)
@@ -2425,7 +2253,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
 """);
     }
 
@@ -2435,7 +2263,7 @@ Customers.{ "$group" : { "_id" : "$Country", "_v" : { "$sum" : { "$cond" : { "if
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1.0 }, "else" : { "$literal" : 0.0 } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1.0 }, "else" : { "$literal" : 0.0 } } } } } }
 """);
     }
 
@@ -2445,7 +2273,7 @@ Customers.{ "$group" : { "_id" : null, "v" : { "$avg" : { "$cond" : { "if" : { "
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } }
 """);
     }
 
@@ -2475,7 +2303,7 @@ Customers.{ "$match" : { "City" : { "$in" : ["London", "Berlin"] } } }, { "$coun
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
 """);
     }
 
@@ -2485,7 +2313,7 @@ Customers.{ "$group" : { "_id" : null, "v" : { "$max" : { "_v" : { "$cond" : { "
 
         AssertMql(
             """
-Customers.{ "$group" : { "_id" : null, "v" : { "$min" : { "_v" : { "$cond" : { "if" : { "$in" : ["$City", { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
+Customers.{ "$group" : { "_id" : null, "v" : { "$min" : { "_v" : { "$cond" : { "if" : { "$in" : [{ "$ifNull" : ["$City", null] }, { "$literal" : ["London", "Berlin"] }] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } } } } }
 """);
     }
 
@@ -2559,8 +2387,7 @@ OrderDetails.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$toDecimal" : "$Di
 """);
 #else
         // Fails: Truncation data loss issue EF-228
-        // Returns 121.04000180587159838 instead of 121.040. Native and driver-LINQ render the same $toDecimal
-        // pipeline and hit the same precision bug in every mode.
+        // Returns 121.04000180587159838 instead of 121.040.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Type_casting_inside_sum(async), typeof(EqualException));
 
@@ -2582,9 +2409,7 @@ OrderDetails.{ "$group" : { "_id" : null, "v" : { "$sum" : { "$toDecimal" : "$Di
     private static Task AssertNoMultiCollectionQuerySupport(Func<Task> query)
         => MongoSpecTestHelpers.AssertNoMultiCollectionQuerySupportAsync(query);
 
-    // An unsupported GroupBy/aggregate shape must fail as a translation failure:
-    // NativeTranslationNotSupportedException under NativeOnly, or an EF InvalidOperationException / driver
-    // translation exception under Native. Data-assertion failures aren't accepted, so wrong-data regressions stay red.
+    // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 }

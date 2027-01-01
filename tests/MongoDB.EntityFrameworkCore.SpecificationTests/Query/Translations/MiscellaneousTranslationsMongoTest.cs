@@ -21,9 +21,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public MiscellaneousTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public MiscellaneousTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -32,29 +32,29 @@ public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestB
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Byte_Parse()
-        => SpecFails.ThrowsAsync(() => base.Byte_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Byte_Parse());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Decimal_Parse()
-        => SpecFails.ThrowsAsync(() => base.Decimal_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Decimal_Parse());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Double_Parse()
-        => SpecFails.ThrowsAsync(() => base.Double_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Double_Parse());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Short_Parse()
-        => SpecFails.ThrowsAsync(() => base.Short_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Short_Parse());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Int_Parse()
-        => SpecFails.ThrowsAsync(() => base.Int_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Int_Parse());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: Parse(ToString(b.Int EF-X800
+    // Fails: Parse of a string is not translated EF-X800
     public override Task Long_Parse()
-        => SpecFails.ThrowsAsync(() => base.Long_Parse());
+        => SpecFails.TranslationFailedAsync(() => base.Long_Parse());
 
 #endif
 
@@ -86,37 +86,37 @@ public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestB
     public override Task Random_new_Next_with_two_args()
         => SpecFails.ThrowsAsync(() => base.Random_new_Next_with_two_args());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToBoolean(b.Bool). EF-X802
+    // Fails: Convert.ToBoolean on a bool is not translated EF-X802
     public override Task Convert_ToBoolean()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToBoolean());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToBoolean());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToByte(b.Bool). EF-X803
+    // Fails: Convert.ToByte is not translated EF-X803
     public override Task Convert_ToByte()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToByte());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToByte());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToDecimal(b.Bool). EF-X804
+    // Fails: Convert.ToDecimal is not translated EF-X804
     public override Task Convert_ToDecimal()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToDecimal());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToDecimal());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToDouble(b.Bool). EF-X805
+    // Fails: Convert.ToDouble is not translated EF-X805
     public override Task Convert_ToDouble()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToDouble());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToDouble());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToIntN(b.Bool). EF-X806
+    // Fails: Convert.ToInt16, ToInt32 and ToInt64 are not translated EF-X806
     public override Task Convert_ToInt16()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToInt16());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToInt16());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToIntN(b.Bool). EF-X806
+    // Fails: Convert.ToInt16, ToInt32 and ToInt64 are not translated EF-X806
     public override Task Convert_ToInt32()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToInt32());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToInt32());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToIntN(b.Bool). EF-X806
+    // Fails: Convert.ToInt16, ToInt32 and ToInt64 are not translated EF-X806
     public override Task Convert_ToInt64()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToInt64());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToInt64());
 
-    // Fails: MongoDB.Driver.Linq.ExpressionNotSupportedException : Expression not supported: ToString(b.Bool). EF-X807
+    // Fails: Convert.ToString is not translated EF-X807
     public override Task Convert_ToString()
-        => SpecFails.ThrowsAsync(() => base.Convert_ToString());
+        => SpecFails.TranslationFailedAsync(() => base.Convert_ToString());
 
     public override Task Int_Compare_to_simple_zero()
         => base.Int_Compare_to_simple_zero();
@@ -129,8 +129,9 @@ public class MiscellaneousTranslationsMongoTest : MiscellaneousTranslationsTestB
             ? base.DateTime_Compare_to_simple_zero(compareTo)
             : SpecFails.ThrowsAsync(() => base.DateTime_Compare_to_simple_zero(compareTo));
 
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task TimeSpan_Compare_to_simple_zero(bool compareTo)
-        => base.TimeSpan_Compare_to_simple_zero(compareTo);
+        => SpecFails.TranslationFailedAsync(() => base.TimeSpan_Compare_to_simple_zero(compareTo));
 
     // <generated>
     // </generated>

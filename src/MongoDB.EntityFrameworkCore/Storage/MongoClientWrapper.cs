@@ -100,11 +100,6 @@ public class MongoClientWrapper : IMongoClientWrapper
     {
         log = () => { };
 
-        // Native reducers (First/Single/...) are non-Enumerable but carry a NativePipeline; they must take the
-        // cursor path below so EF Core's cardinality reduction runs. ExecuteScalar is driver-LINQ only.
-        if (executableQuery.Cardinality != ResultCardinality.Enumerable && executableQuery.NativePipeline is null)
-            return ExecuteScalar<T>(executableQuery);
-
         if (executableQuery.NativePipeline is { } stages)
         {
             // Set the log action before executing so the MQL is logged even if the server throws. Log the
@@ -136,9 +131,7 @@ public class MongoClientWrapper : IMongoClientWrapper
             return (IEnumerable<T>)cursor.ToEnumerable();
         }
 
-        var queryable = RequireProvider(executableQuery).CreateQuery<T>(executableQuery.Query);
-        log = () => _commandLogger.ExecutedMqlQuery(executableQuery);
-        return queryable;
+        throw new InvalidOperationException("The query has no native pipeline.");
     }
 
     /// <inheritdoc />
@@ -152,46 +145,6 @@ public class MongoClientWrapper : IMongoClientWrapper
     /// <inheritdoc />
     public async Task<IClientSessionHandle> StartSessionAsync(CancellationToken cancellationToken = default)
         => await Client.StartSessionAsync(null, cancellationToken).ConfigureAwait(false);
-
-    private IEnumerable<T> ExecuteScalar<T>(MongoExecutableQuery executableQuery)
-    {
-        T? result;
-        try
-        {
-            result = RequireProvider(executableQuery).Execute<T>(executableQuery.Query);
-        }
-        catch
-        {
-            _commandLogger.ExecutedMqlQuery(executableQuery);
-            throw;
-        }
-
-        _commandLogger.ExecutedMqlQuery(executableQuery);
-
-        if (result is null)
-        {
-            var underlyingType = Nullable.GetUnderlyingType(typeof(T));
-            if (underlyingType != null && IsSumQuery(executableQuery.Query))
-            {
-                // The driver's $group over zero input documents yields zero output documents, so a
-                // nullable Sum() comes back as default(T) (null). LINQ defines Sum() over an empty set
-                // as 0 even for nullable projections (unlike Average(), which stays undefined), so
-                // that empty-cursor result is coerced to the numeric zero here.
-                result = (T)Convert.ChangeType(0, underlyingType);
-            }
-        }
-
-        return [result];
-    }
-
-    // A query without a native pipeline is a driver-LINQ query, which always carries its provider.
-    private static IMongoQueryProvider RequireProvider(MongoExecutableQuery executableQuery)
-        => executableQuery.Provider
-           ?? throw new InvalidOperationException("A query with no native pipeline needs the driver's LINQ provider, and none was supplied.");
-
-    private static bool IsSumQuery(Expression query)
-        => query is MethodCallExpression { Method.Name: "Sum", Method.DeclaringType: var declaringType }
-           && declaringType == typeof(Queryable);
 
     private IMongoClient GetOrCreateMongoClient(MongoOptionsExtension? options, IServiceProvider serviceProvider)
     {

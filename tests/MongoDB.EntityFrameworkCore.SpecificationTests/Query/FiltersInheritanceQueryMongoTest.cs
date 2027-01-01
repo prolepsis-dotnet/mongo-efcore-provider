@@ -68,10 +68,9 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Kiwi" }, "CountryId" : { "$eq" : 1 } } 
     {
         await base.Can_use_is_kiwi_in_projection(async);
 
-        // Review finding: the projection runs on the driver-LINQ fallback (the whole document is fetched, no $project); NativeOnly refuses it ("Query projects a non-entity result").
         AssertMql(
             """
-Animals.
+Animals.{ "$project" : { "_v" : { "$eq" : ["$_t", { "$literal" : "Kiwi" }] }, "_id" : 0 } }
 """);
     }
 
@@ -189,7 +188,7 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Eagle" }, "_id" : { "$eq" : 1000019 } }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

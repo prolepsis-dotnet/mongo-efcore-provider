@@ -55,8 +55,8 @@ public class NonSharedPrimitiveCollectionsQueryMongoTest : NonSharedPrimitiveCol
 
     public override async Task Array_of_byte()
     {
-        // Fails: byte[] element collection: ByteArraySerializer is not an IBsonArraySerializer EF-X510
-        await SpecFails.ThrowsAsync(() => base.Array_of_byte(), "must implement IBsonArraySerializer");
+        // Fails: byte[] element collection not translated EF-X510
+        await SpecFails.TranslationFailedAsync(() => base.Array_of_byte());
     }
 
     public override async Task Array_of_double()
@@ -142,8 +142,8 @@ public class NonSharedPrimitiveCollectionsQueryMongoTest : NonSharedPrimitiveCol
 
     public override async Task Column_with_custom_converter()
     {
-        // Fails: Query over a primitive collection with a custom converter returns no rows instead of failing as the base expects EF-X509
-        await SpecFails.ThrowsAsync(() => base.Column_with_custom_converter(), "Sub-string not found");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Column_with_custom_converter(), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Parameter_with_inferred_value_converter()
@@ -153,7 +153,8 @@ public class NonSharedPrimitiveCollectionsQueryMongoTest : NonSharedPrimitiveCol
 
     public override async Task Constant_with_inferred_value_converter()
     {
-        await base.Constant_with_inferred_value_converter();
+        // Fails: Count over an inline list of converted values compared with a converted property is not translated #283
+        await SpecFails.TranslationFailedAsync(() => base.Constant_with_inferred_value_converter());
     }
 
     public override async Task Inline_collection_in_query_filter()
@@ -182,7 +183,7 @@ public class NonSharedPrimitiveCollectionsQueryMongoTest : NonSharedPrimitiveCol
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

@@ -43,7 +43,10 @@ internal static class NativeVectorSearchBinder
         if (call.Arguments[2] is UnaryExpression)
         {
             var preFilterLambda = call.Arguments[2].UnwrapLambdaFromQuote();
-            if (!new MongoExpressionTranslator(entityType, preFilterLambda.Parameters[0]).TryTranslate(preFilterLambda.Body, out preFilter))
+            if (!new MongoExpressionTranslator(entityType, preFilterLambda.Parameters[0]) { IsVectorSearchFilter = true }.TryTranslate(preFilterLambda.Body, out preFilter)
+                // The filter language has neither $elemMatch, which a value read from an array needs, nor $expr, which a computed value needs.
+                || NativeProjectionBinder.ReadsArrayValue(preFilter)
+                || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(preFilter))
             {
                 // The native predicate set is narrower than the bridge's; decline to driver-LINQ.
                 return false;

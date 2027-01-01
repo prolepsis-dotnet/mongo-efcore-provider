@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -70,9 +69,9 @@ public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IC
         public object Create(DbContext context, bool designTime) => Interlocked.Increment(ref _count);
     }
 
-    private sealed class Ctx(TemporaryDatabaseFixture database, string orders, string buyers, string regions, MongoQueryProvider mode)
+    private sealed class Ctx(TemporaryDatabaseFixture database, string orders, string buyers, string regions)
         : DbContext(new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, FreshModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -102,9 +101,9 @@ public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IC
     {
         var (orders, buyers, regions) = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = new Ctx(database, orders, buyers, regions, mode);
+                using var db = new Ctx(database, orders, buyers, regions);
                 return db.Orders.AsNoTracking()
                     .Include(o => o.Buyer).ThenInclude(b => b!.Address).ThenInclude(a => a!.Region)
                     .AsEnumerable()

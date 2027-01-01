@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -43,13 +44,25 @@ public class NorthwindGroupByQueryMongoTest : NorthwindGroupByQueryTestBase<
 
 #if EF11
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Property_Select_MaxBy(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Property_Select_MaxBy(async)) : base.GroupBy_Property_Select_MaxBy(async);
+    public override async Task GroupBy_Property_Select_MaxBy(bool async)
+    {
+        await base.GroupBy_Property_Select_MaxBy(async);
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Property_Select_MinBy(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Property_Select_MinBy(async)) : base.GroupBy_Property_Select_MinBy(async);
+        AssertMql(
+            """
+Orders.{ "$sort" : { "_id" : -1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }
+""");
+    }
+
+    public override async Task GroupBy_Property_Select_MinBy(bool async)
+    {
+        await base.GroupBy_Property_Select_MinBy(async);
+
+        AssertMql(
+            """
+Orders.{ "$sort" : { "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }
+""");
+    }
 
     public override async Task GroupBy_multiple_aggregates_sharing_same_navigation(bool async)
     {
@@ -84,12 +97,18 @@ public class NorthwindGroupByQueryMongoTest : NorthwindGroupByQueryTestBase<
     public override async Task GroupBy_ValueTuple_projection_joined_on_tuple_member(bool async)
     {
         // Fails: GroupBy with entire-entity/grouping-element projections is not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        await AssertTranslationFailed(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_ValueTuple_projection_joined_on_tuple_member(async));
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Select_Entire_Entity_Where(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_Where(async)) : base.GroupBy_Select_Entire_Entity_Where(async);
+    public override async Task GroupBy_Select_Entire_Entity_Where(bool async)
+    {
+        await base.GroupBy_Select_Entire_Entity_Where(async);
+
+        AssertMql(
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$match" : { "EmployeeID" : { "$eq" : 6 } } }
+""");
+    }
 
     public override async Task GroupBy_Select_Entire_Entity_Where_Select(bool async)
     {
@@ -111,9 +130,15 @@ Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$first" : "$$ROOT" } } }, { "$re
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Select_Entire_Entity_Order(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_Order(async)) : base.GroupBy_Select_Entire_Entity_Order(async);
+    public override async Task GroupBy_Select_Entire_Entity_Order(bool async)
+    {
+        await base.GroupBy_Select_Entire_Entity_Order(async);
+
+        AssertMql(
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$sort" : { "EmployeeID" : 1, "_id" : 1 } }
+""");
+    }
 
     public override async Task GroupBy_Select_Anonymous_Type_With_Entire_Entity(bool async)
     {
@@ -121,37 +146,40 @@ Orders.{ "$group" : { "_id" : "$_id", "_v" : { "$first" : "$$ROOT" } } }, { "$re
         await AssertTranslationFailed(() => base.GroupBy_Select_Anonymous_Type_With_Entire_Entity(async));
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Select_Entire_Entity_FirstOrDefault_Where(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_FirstOrDefault_Where(async)) : base.GroupBy_Select_Entire_Entity_FirstOrDefault_Where(async);
+    public override async Task GroupBy_Select_Entire_Entity_FirstOrDefault_Where(bool async)
+    {
+        await base.GroupBy_Select_Entire_Entity_FirstOrDefault_Where(async);
+
+        AssertMql(
+            """
+Orders.{ "$sort" : { "OrderDate" : -1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$match" : { "EmployeeID" : { "$eq" : 5 } } }
+""");
+    }
 
     public override async Task GroupBy_ResultSelector_Entire_Entity_Where(bool async)
     {
-        // Fails: GroupBy with entire-entity/grouping-element projections is not supported https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly refuses the driver-LINQ fallback that produces the materialization failure below.
-            await AssertTranslationFailed(() => base.GroupBy_ResultSelector_Entire_Entity_Where(async));
-        }
-        else
-        {
-            Assert.Contains(
-                "Document element is missing for required non-nullable property",
-                (await SpecFails.CaptureAsync<InvalidOperationException>(() => base.GroupBy_ResultSelector_Entire_Entity_Where(async))).Message);
-        }
+        // Not the base query, which is ambiguous: the last two orders of LACOR have the same date, and only one of them matches the filter. The server
+        // doesn't keep equal rows in order, so this one sorts by OrderID too.
+        await AssertQuery(
+            async,
+            ss => ss.Set<Order>()
+                .GroupBy(o => o.CustomerID, (k, es) => es.OrderByDescending(o => o.OrderDate).ThenBy(o => o.OrderID).First())
+                .Where(r => r.EmployeeID == 6u));
+
+        AssertMql(
+            """
+Orders.{ "$sort" : { "OrderDate" : -1, "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$match" : { "EmployeeID" : { "$eq" : 6 } } }
+""");
     }
 
     public override async Task GroupBy_Select_Entire_Entity_GroupBy(bool async)
     {
-        // Fails: a GroupBy over a group of whole documents is not supported natively; the driver-LINQ fallback answers it. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            await AssertTranslationFailed(() => base.GroupBy_Select_Entire_Entity_GroupBy(async));
-        }
-        else
-        {
-            await base.GroupBy_Select_Entire_Entity_GroupBy(async);
-        }
+        await base.GroupBy_Select_Entire_Entity_GroupBy(async);
+
+        AssertMql(
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] }, "EmployeeID" : { "$ifNull" : ["$EmployeeID", null] } }, "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$group" : { "_id" : "$EmployeeID", "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$Count", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Select_Entire_Entity_composite_key_Select(bool async)
@@ -164,33 +192,31 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 """);
     }
 
-    // Fails under DriverLinq: Expected a translation failure but the query threw System.InvalidOperationException: Document elemen EF-X910
+    // Fails: GroupBy over a Join is refused https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
     public override Task GroupBy_Select_Entire_Entity_OrderBy_navigation(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_OrderBy_navigation(async))
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_OrderBy_navigation(async));
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_OrderBy_navigation(async));
 
-    // The driver's LINQ runs this; the native translator refuses a GroupBy over a Join (its fallback answers wrongly).
+    // Fails: GroupBy over a Join is refused https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
     public override Task GroupBy_Select_Entire_Entity_Select_navigation_member(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? base.GroupBy_Select_Entire_Entity_Select_navigation_member(async)
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Select_navigation_member(async));
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Select_navigation_member(async));
 
-    // Fails under DriverLinq: Expected a translation failure but the query threw Xunit.Sdk.EqualException: Assert.Equal() Failure: EF-X912
+    // Fails: GroupBy over a Join is refused https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
     public override Task GroupBy_Select_Entire_Entity_Where_navigation(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_Where_navigation(async))
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Where_navigation(async));
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Where_navigation(async));
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Select_Entire_Entity_Select_referenced_twice(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Select_Entire_Entity_Select_referenced_twice(async)) : base.GroupBy_Select_Entire_Entity_Select_referenced_twice(async);
+    public override async Task GroupBy_Select_Entire_Entity_Select_referenced_twice(bool async)
+    {
+        await base.GroupBy_Select_Entire_Entity_Select_referenced_twice(async);
 
-    // The driver's LINQ runs this; the native translator refuses a GroupBy over a Join (its fallback answers wrongly).
+        AssertMql(
+            """
+Orders.{ "$sort" : { "_id" : 1 } }, { "$group" : { "_id" : "$CustomerID", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }, { "$project" : { "First" : "$$ROOT", "Second" : "$$ROOT", "_id" : 0 } }
+""");
+    }
+
+    // Fails: GroupBy over a Join is refused https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/16
     public override Task GroupBy_Select_Entire_Entity_Join(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq
-            ? base.GroupBy_Select_Entire_Entity_Join(async)
-            : MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Join(async));
+        => MongoSpecTestHelpers.AssertKnownGapAsync(() => base.GroupBy_Select_Entire_Entity_Join(async));
 
 #endif
 
@@ -219,7 +245,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_v" : { "$avg" : "$_id" } } }, { "
 
     public override async Task GroupBy_Property_Select_Average_with_group_enumerable_projected(bool async)
     {
-        await SpecFails.ThrowsAsync<Exception>(() => base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async));
+        await base.GroupBy_Property_Select_Average_with_group_enumerable_projected(async);
 
         AssertMql(
         );
@@ -405,20 +431,12 @@ Orders.{ "$group" : { "_id" : { "Name" : { "$literal" : "CustomerID" }, "Value" 
 
     public override async Task GroupBy_aggregate_projecting_conditional_expression(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_projecting_conditional_expression(async));
+        await base.GroupBy_aggregate_projecting_conditional_expression(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.{ "$group" : { "_id" : "$OrderDate", "__agg0" : { "$sum" : 1 }, "__agg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : 1, "else" : 0 } } } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$__agg0", 0] }, "then" : 1, "else" : { "$divide" : ["$__agg1", "$__agg0"] } } }, "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Orders.{ "$group" : { "_id" : "$OrderDate", "_nestedAgg0" : { "$sum" : 1 }, "_nestedAgg1" : { "$sum" : { "$cond" : { "if" : { "$eq" : [{ "$mod" : ["$_id", 2] }, 0] }, "then" : { "$literal" : 1 }, "else" : { "$literal" : 0 } } } }, "_nestedAgg2" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "SomeValue" : { "$cond" : { "if" : { "$eq" : ["$_nestedAgg0", 0] }, "then" : { "$literal" : 1 }, "else" : { "$toLong" : { "$divide" : ["$_nestedAgg1", "$_nestedAgg2"] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_aggregate_projecting_conditional_expression_based_on_group_key(bool async)
@@ -1033,12 +1051,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id" }, "Aggregate" : { "$sum" : {
 
     public override async Task GroupBy_conditional_properties(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_conditional_properties(async), typeof(ArgumentException));
+        await base.GroupBy_conditional_properties(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "OrderMonth" : { "$literal" : null }, "Customer" : { "$ifNull" : ["$CustomerID", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "OrderMonth" : "$_id.OrderMonth", "Customer" : "$_id.Customer", "Count" : "$Count", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_empty_key_Aggregate(bool async)
@@ -1123,11 +1141,12 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id", "EmployeeID" : { "$ifNull" :
 
     public override async Task SelectMany_GroupBy_Aggregate(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.SelectMany_GroupBy_Aggregate(async));
+        await base.SelectMany_GroupBy_Aggregate(async);
 
         AssertMql(
-        );
+            """
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$unwind" : { "path" : "$_lookup_Orders", "preserveNullAndEmptyArrays" : false } }, { "$group" : { "_id" : "$_lookup_Orders.EmployeeID", "c" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "c" : "$c", "_id" : 0 } }
+""");
     }
 
     public override async Task Join_GroupBy_Aggregate(bool async)
@@ -1158,17 +1177,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
         // The rejection happens after the outer collection is logged, so a partial pipeline is captured.
         await AssertTranslationFailed(() => base.Join_complex_GroupBy_Aggregate(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task GroupJoin_GroupBy_Aggregate(bool async)
@@ -1182,7 +1191,6 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
 
     public override async Task GroupJoin_GroupBy_Aggregate_2(bool async)
     {
-
         await base.GroupJoin_GroupBy_Aggregate_2(async);
 
         AssertMql(
@@ -1193,7 +1201,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_GroupBy_Aggregate_3(bool async)
     {
-
         await base.GroupJoin_GroupBy_Aggregate_3(async);
 
         AssertMql(
@@ -1204,7 +1211,6 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task GroupJoin_GroupBy_Aggregate_4(bool async)
     {
-
         await base.GroupJoin_GroupBy_Aggregate_4(async);
 
         AssertMql(
@@ -1215,7 +1221,6 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task GroupJoin_GroupBy_Aggregate_5(bool async)
     {
-
         await base.GroupJoin_GroupBy_Aggregate_5(async);
 
         AssertMql(
@@ -1226,7 +1231,6 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task GroupBy_optional_navigation_member_Aggregate(bool async)
     {
-
         await base.GroupBy_optional_navigation_member_Aggregate(async);
 
         AssertMql(
@@ -1243,17 +1247,7 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
         // The rejection happens after the outer collection is logged, so a partial pipeline is captured.
         await AssertTranslationFailed(() => base.GroupJoin_complex_GroupBy_Aggregate(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Self_join_GroupBy_Aggregate(bool async)
@@ -1298,7 +1292,6 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$group" : { "_id" : "$Cu
 
     public override async Task GroupBy_principal_key_property_optimization(bool async)
     {
-
         await base.GroupBy_principal_key_property_optimization(async);
 
         AssertMql(
@@ -1319,7 +1312,6 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 
     public override async Task GroupBy_complex_key_aggregate(bool async)
     {
-
         await base.GroupBy_complex_key_aggregate(async);
 
         AssertMql(
@@ -1383,26 +1375,17 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "Sum
         await AssertTranslationFailed(() =>
             base.GroupBy_aggregate_Contains(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task GroupBy_aggregate_Pushdown(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown(async));
+        await base.GroupBy_aggregate_Pushdown(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_aggregate_using_grouping_key_Pushdown(bool async)
@@ -1418,20 +1401,22 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 }, "Max" : 
 
     public override async Task GroupBy_aggregate_Pushdown_followed_by_projecting_Length(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown_followed_by_projecting_Length(async));
+        await base.GroupBy_aggregate_Pushdown_followed_by_projecting_Length(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_aggregate_Pushdown_followed_by_projecting_constant(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_aggregate_Pushdown_followed_by_projecting_constant(async));
+        await base.GroupBy_aggregate_Pushdown_followed_by_projecting_constant(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$gt" : ["$__agg0", 10] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }, { "$limit" : 20 }, { "$skip" : 4 }
+""");
     }
 
     public override async Task GroupBy_filter_key(bool async)
@@ -1548,8 +1533,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
     public override async Task Join_GroupBy_Aggregate_in_subquery(bool async)
     {
         // Declines: the inner subquery joins a grouped source; the wrong-data verdict is propagated from the
-        // intermediate query (MongoSelectDefinition.PropagateFallbackWrongDataFrom). Without it the driver-LINQ
-        // fallback returns 0 rows instead of 133.
+        // intermediate query (MongoSelectDefinition.PropagateFallbackWrongDataFrom).
         await AssertTranslationFailed(() => base.Join_GroupBy_Aggregate_in_subquery(async));
 
         AssertMql();
@@ -1566,12 +1550,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
 
     public override async Task GroupBy_with_result_selector(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_with_result_selector(async), typeof(ArgumentException));
+        await base.GroupBy_with_result_selector(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : "$_id" }, "Min" : { "$min" : "$_id" }, "Max" : { "$max" : "$_id" }, "Avg" : { "$avg" : "$_id" } } }, { "$project" : { "Sum" : "$Sum", "Min" : "$Min", "Max" : "$Max", "Avg" : "$Avg", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Sum_constant(bool async)
@@ -1643,11 +1627,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID" } }, { "$match" : { "$expr" : { "$ne
 
     public override async Task GroupBy_Where_Average(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Average(async));
+        await base.GroupBy_Where_Average(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$avg" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Count(bool async)
@@ -1672,65 +1657,72 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 
     public override async Task GroupBy_Where_Max(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Max(async));
+        await base.GroupBy_Where_Max(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$max" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Min(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Min(async));
+        await base.GroupBy_Where_Min(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$min" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Sum(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Sum(async));
+        await base.GroupBy_Where_Sum(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$lt" : ["$_id", 10300] }, "then" : "$_id", "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$sum" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Count_with_predicate(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Count_with_predicate(async));
+        await base.GroupBy_Where_Count_with_predicate(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg3" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Where_Count(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Where_Count(async));
+        await base.GroupBy_Where_Where_Count(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg4" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Select_Where_Count(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Select_Where_Count(async));
+        await base.GroupBy_Where_Select_Where_Count(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg4" : { "$push" : { "OrderDate" : "$OrderDate", "_id" : "$_id" } } } }, { "$project" : { "_v" : { "$size" : { "$filter" : { "input" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg4", []] }, "as" : "e", "cond" : { "$and" : [{ "$gt" : [{ "$ifNull" : ["$$e._id", null] }, null] }, { "$lt" : [{ "$ifNull" : ["$$e._id", null] }, 10300] }] } } }, "as" : "e", "cond" : { "$and" : [{ "$ne" : [{ "$ifNull" : ["$$e.OrderDate", null] }, null] }, { "$eq" : [{ "$year" : { "$ifNull" : ["$$e.OrderDate", null] } }, 1997] }] } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_Where_Select_Where_Select_Min(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Where_Select_Where_Select_Min(async));
+        await base.GroupBy_Where_Select_Where_Select_Min(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", null] } }, "_nestedAgg1" : { "$push" : { "$cond" : { "if" : { "$and" : [{ "$lt" : ["$_id", 10300] }, { "$and" : [{ "$ne" : [{ "$ifNull" : ["$OrderDate", null] }, null] }, { "$eq" : [{ "$year" : "$OrderDate" }, 1997] }] }] }, "then" : { "$ifNull" : ["$_id", null] }, "else" : "$$REMOVE" } } } } }, { "$project" : { "_v" : { "$min" : { "$ifNull" : ["$_nestedAgg1", []] } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_multiple_Count_with_predicate(bool async)
@@ -1797,123 +1789,83 @@ Orders.{ "$group" : { "_id" : { "OrderID" : "$_id", "CustomerID" : { "$ifNull" :
         // Fails: GroupBy issue EF-149
         await AssertTranslationFailed(() => base.GroupBy_with_aggregate_containing_complex_where(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task GroupBy_Shadow(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Shadow(async));
+        await base.GroupBy_Shadow(async);
 
         AssertMql(
-        );
+            """
+Employees.{ "$match" : { "Title" : { "$eq" : "Sales Representative" }, "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$Title", "_v" : { "$first" : { "$ifNull" : ["$Title", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Document element is missing for required non-nullable property 'X EF-X909
-    public override Task GroupBy_Shadow2(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.GroupBy_Shadow2(async)) : base.GroupBy_Shadow2(async);
+    public override async Task GroupBy_Shadow2(bool async)
+    {
+        await base.GroupBy_Shadow2(async);
+
+        AssertMql(
+            """
+Employees.{ "$match" : { "Title" : { "$eq" : "Sales Representative" }, "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$Title", "_v" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_v" } }
+""");
+    }
 
     public override async Task GroupBy_Shadow3(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_Shadow3(async));
+        await base.GroupBy_Shadow3(async);
 
         AssertMql(
-        );
+            """
+Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$group" : { "_id" : "$_id", "_v" : { "$first" : { "$ifNull" : ["$Title", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_list(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_list(async));
+        await base.GroupBy_select_grouping_list(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : "$_elements", "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg2" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$ifNull" : ["$_nestedAgg2", []] }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_array(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_array(async));
+        await base.GroupBy_select_grouping_array(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : "$_elements", "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg2" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$ifNull" : ["$_nestedAgg2", []] }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_composed_list(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.GroupBy_select_grouping_composed_list(async));
+        await base.GroupBy_select_grouping_composed_list(async);
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$filter" : { "input" : "$_elements", "as" : "e", "cond" : { "$eq" : [{ "$indexOfCP" : ["$$e._id", "A"] }, 0] } } }, "_id" : 0 } }
-            """);
-        }
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$filter" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "as" : "e", "cond" : { "$regexMatch" : { "input" : { "$ifNull" : ["$$e._id", null] }, "regex" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_select_grouping_composed_list_2(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        // The driver-LINQ fallback pipeline uses $sortArray (server 5.2+); on older servers the
-        // aggregate command itself is rejected ("Unknown expression $sortArray") rather than
-        // failing at translation time, so that failure mode needs to be accepted too.
-        if (Fixture.TestServer.SupportsSortArray)
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
         {
-            await AssertTranslationFailed(() => base.GroupBy_select_grouping_composed_list_2(async));
-        }
-        else
-        {
-            await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-                () => base.GroupBy_select_grouping_composed_list_2(async),
-                typeof(ArgumentException), typeof(FormatException), typeof(MongoCommandException));
+            return;
         }
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.{ "$group" : { "_id" : "$City", "_elements" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$sortArray" : { "input" : "$_elements", "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
-            """);
-        }
+        await base.GroupBy_select_grouping_composed_list_2(async);
+
+        AssertMql(
+            """
+Customers.{ "$group" : { "_id" : "$City", "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "List" : { "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task Select_GroupBy_SelectMany(bool async)
@@ -1949,7 +1901,7 @@ Orders.{ "$group" : { "_id" : { "CustomerID" : { "$ifNull" : ["$CustomerID", nul
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : "$CustomerID", "Average" : { "$addToSet" : "$_id" }, "Count" : { "$addToSet" : "$EmployeeID" }, "LongCount" : { "$addToSet" : "$EmployeeID" }, "Max" : { "$addToSet" : "$OrderDate" }, "Min" : { "$addToSet" : "$OrderDate" }, "Sum" : { "$addToSet" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Average" : { "$avg" : "$Average" }, "Count" : { "$size" : "$Count" }, "LongCount" : { "$size" : "$LongCount" }, "Max" : { "$max" : "$Max" }, "Min" : { "$min" : "$Min" }, "Sum" : { "$sum" : "$Sum" }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : "$CustomerID", "Average" : { "$addToSet" : "$_id" }, "Count" : { "$addToSet" : { "$ifNull" : ["$EmployeeID", null] } }, "LongCount" : { "$addToSet" : { "$ifNull" : ["$EmployeeID", null] } }, "Max" : { "$addToSet" : "$OrderDate" }, "Min" : { "$addToSet" : "$OrderDate" }, "Sum" : { "$addToSet" : "$_id" } } }, { "$project" : { "Key" : "$_id", "Average" : { "$avg" : "$Average" }, "Count" : { "$size" : "$Count" }, "LongCount" : { "$size" : "$LongCount" }, "Max" : { "$max" : "$Max" }, "Min" : { "$min" : "$Min" }, "Sum" : { "$sum" : "$Sum" }, "_id" : 0 } }
 """);
     }
 
@@ -2083,7 +2035,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : "$CustomerID", "__agg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$not" : [{ "$gt" : ["$__agg0", 1] }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : "$CustomerID", "__allAgg0" : { "$sum" : 1 } } }, { "$match" : { "$expr" : { "$not" : [{ "$gt" : ["$__allAgg0", 1] }] } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 
@@ -2108,13 +2060,6 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Count" : { "$sum" : 1 }, "LastOrde
 
     public override async Task GroupBy_nominal_type_count(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: GroupBy issue EF-149
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupBy_nominal_type_count(async));
-            return;
-        }
-
         await base.GroupBy_nominal_type_count(async);
 
         AssertMql(
@@ -2159,7 +2104,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Orders.{ "$group" : { "_id" : { }, "_nestedAgg1" : { "$sum" : "$_id" } } }, { "$project" : { "Container" : { "Name" : { "$literal" : "TotalAmount" }, "Value" : "$_nestedAgg1" }, "_id" : 0 } }
+Orders.{ "$group" : { "_id" : { }, "_nestedAgg1" : { "$sum" : { "$toDecimal" : "$_id" } } } }, { "$project" : { "Container" : { "Name" : { "$literal" : "TotalAmount" }, "Value" : "$_nestedAgg1" }, "_id" : 0 } }
 """);
     }
 
@@ -2175,13 +2120,6 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
 
     public override async Task GroupBy_with_group_key_access_thru_nested_navigation(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: GroupBy issue EF-149
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.GroupBy_with_group_key_access_thru_nested_navigation(async));
-            return;
-        }
-
         await base.GroupBy_with_group_key_access_thru_nested_navigation(async);
 
         AssertMql(
@@ -2195,17 +2133,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
         // Fails: GroupBy issue EF-149
         await AssertTranslationFailed(() => base.GroupBy_with_group_key_being_navigation(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            OrderDetails.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Orders", "localField" : "_outer._id.OrderID", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$group" : { "_id" : "$Inner", "__agg0" : { "$sum" : "$Outer._id.OrderID" } } }, { "$project" : { "Key" : "$_id", "Aggregate" : "$__agg0", "_id" : 0 } }
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task GroupBy_with_group_key_being_nested_navigation(bool async)
@@ -2282,7 +2210,6 @@ Customers.{ "$group" : { "_id" : "$City", "_orderAgg0" : { "$sum" : 1 }, "Count"
 
     public override async Task GroupBy_Min_Where_optional_relationship(bool async)
     {
-
         // Post-group Where over a keyed GroupBy's projected Count alias: the confirmed-join GroupBy runs the same way
         // in every mode and EF version, so this asserts data and MQL directly.
         await base.GroupBy_Min_Where_optional_relationship(async);
@@ -2295,14 +2222,13 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task GroupBy_Min_Where_optional_relationship_2(bool async)
     {
-
         // Post-group Where over a keyed GroupBy's projected Count alias: the confirmed-join GroupBy runs the same way
         // in every mode and EF version, so this asserts data and MQL directly.
         await base.GroupBy_Min_Where_optional_relationship_2(async);
 
         AssertMql(
             """
-Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$group" : { "_id" : "$_lookup_Customer._id", "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$Count", "_id" : 0 } }, { "$match" : { "$or" : [{ "$expr" : { "$lt" : ["$Count", 2] } }, { "$expr" : { "$gt" : ["$Count", 2] } }] } }
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$group" : { "_id" : "$_lookup_Customer._id", "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$Count", "_id" : 0 } }, { "$match" : { "$or" : [{ "$expr" : { "$and" : [{ "$gt" : ["$Count", null] }, { "$lt" : ["$Count", 2] }] } }, { "$expr" : { "$gt" : ["$Count", 2] } }] } }
 """);
     }
 
@@ -2413,17 +2339,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Data" : { "$push" : { "$ifNull" : 
         // Fails: GroupBy issue EF-149
         await AssertTranslationFailed(() => base.GroupBy_with_grouping_key_using_Like(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task GroupBy_with_grouping_key_DateTime_Day(bool async)
@@ -2507,11 +2423,12 @@ Orders.{ "$match" : { "CustomerID" : { "$regularExpression" : { "pattern" : "^A"
 
     public override async Task Key_plus_key_in_projection(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await AssertTranslationFailed(() => base.Key_plus_key_in_projection(async));
+        await base.Key_plus_key_in_projection(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$group" : { "_id" : "$_id", "Average" : { "$avg" : "$_id" } } }, { "$project" : { "Value" : { "$add" : ["$_id", "$_id"] }, "Average" : "$Average", "_id" : 0 } }
+""");
     }
 
     public override async Task Group_by_with_arithmetic_operation_inside_aggregate(bool async)
@@ -2571,7 +2488,12 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
 
     public override async Task GroupBy_scalar_aggregate_in_set_operation(bool async)
     {
-        await AssertNoMultiCollectionQuerySupport(() => base.GroupBy_scalar_aggregate_in_set_operation(async));
+        await base.GroupBy_scalar_aggregate_in_set_operation(async);
+
+        AssertMql(
+            """
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "options" : "s" } } } }, { "$project" : { "CustomerID" : "$_id", "Sequence" : { "$literal" : 0 }, "_id" : 0 } }, { "$unionWith" : { "coll" : "Orders", "pipeline" : [{ "$group" : { "_id" : "$CustomerID" } }, { "$project" : { "CustomerID" : { "$ifNull" : ["$_id", null] }, "Sequence" : { "$literal" : 1 }, "_id" : 0 } }] } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }
+""");
     }
 
     public override async Task Select_uncorrelated_collection_with_groupby_when_outer_is_distinct(bool async)
@@ -2599,17 +2521,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
         await AssertTranslationFailed(() =>
             base.Select_correlated_collection_after_GroupBy_aggregate_when_identifier_changes(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Select_correlated_collection_after_GroupBy_aggregate_when_identifier_changes_to_complex(bool async)
@@ -2618,28 +2530,14 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
         await AssertTranslationFailed(() =>
             base.Select_correlated_collection_after_GroupBy_aggregate_when_identifier_changes_to_complex(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Orders.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Complex_query_with_group_by_in_subquery5(bool async)
     {
-        // Fails: GroupBy issue EF-149. The accepted types stay widened here: the driver tries to BSON-serialize
-        // the un-inlined MongoQuery<Customer,Customer> subquery constant and fails in BsonClassMap.Freeze(), so
-        // a translation error surfaces as a serialization one. The exception type of an unsupported shape isn't
-        // contract.
+        // Fails: GroupBy issue EF-149
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Complex_query_with_group_by_in_subquery5(async),
-            typeof(ArgumentException), typeof(FormatException), typeof(BsonSerializationException));
+            () => base.Complex_query_with_group_by_in_subquery5(async));
 
         AssertMql();
     }
@@ -2836,14 +2734,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "Sum" : { "$sum" : { "$add" : ["$_i
     private static async Task AssertGroupByUnsupported(Func<Task> query)
         => await AssertTranslationFailed(query);
 
-    // Shadows the base helper: an unsupported GroupBy shape must fail as a translation failure.
-    // NativeOnly throws NativeTranslationNotSupportedException; under Native the driver-LINQ fallback throws an
-    // EF InvalidOperationException or a driver ExpressionNotSupportedException / ArgumentException /
-    // FormatException. ArgumentException (e.g. GroupJoin_GroupBy_Aggregate*, GroupBy_skip_0_take_0_aggregate)
-    // and FormatException (fallback deserialization in several GroupBy_* shapes) are needed — narrowing the set
-    // fails ~21 tests. Xunit assertion exceptions are not accepted, so a fallback wrong-data regression still
-    // fails.
+    // An unsupported shape must fail as a translation failure. Data-assertion failures aren't accepted, so wrong data stays red.
     protected new static Task AssertTranslationFailed(Func<Task> query)
-        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            query, typeof(ArgumentException), typeof(FormatException));
+        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 }

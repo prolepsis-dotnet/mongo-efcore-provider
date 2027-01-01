@@ -48,5 +48,9 @@ internal sealed class MongoCompositeKeyInExpression : MongoExpression
     public bool Negated { get; }
 
     /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [Values];
+
+    /// <inheritdoc />
     public override Type Type => typeof(bool);
 }

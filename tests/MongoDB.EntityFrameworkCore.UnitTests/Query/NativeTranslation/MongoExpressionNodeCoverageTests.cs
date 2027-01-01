@@ -17,9 +17,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
@@ -34,7 +37,7 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// Seven hand-rolled <c>switch</c> dispatchers cover the hierarchy (two dialect renderers, their two
 /// classifiers, the negator, the field-prefix rewriter, the serialization-safety predicate), with no compiler
 /// exhaustiveness check. A missing arm falls open to <c>$expr</c> in the query renderer, throws in the
-/// aggregation renderer, and falls open to <see langword="true"/> in the serialization predicate.
+/// aggregation renderer, and declines in the others.
 /// </para>
 /// <para>
 /// Every concrete subtype is discovered by reflection. A new node type fails
@@ -47,6 +50,11 @@ namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 /// <see cref="Every_node_the_query_dialect_classifier_admits_renders_in_that_dialect"/> and
 /// <see cref="Every_node_CanRender_admits_actually_renders_in_the_aggregation_dialect"/> assert the real contract:
 /// a classifier never admits a node its renderer would throw on.
+/// </para>
+/// <para>
+/// A walker that asks something of a whole tree uses <see cref="MongoExpression.Children"/>, which
+/// <see cref="Children_are_all_the_nodes_that_a_node_holds"/> checks for every node type;
+/// <see cref="A_node_type_that_a_safety_check_does_not_know_is_not_safe"/> covers the checks that also need a rule for each node.
 /// </para>
 /// </remarks>
 public class MongoExpressionNodeCoverageTests
@@ -71,8 +79,7 @@ public class MongoExpressionNodeCoverageTests
     /// <summary>
     /// Resolves a property of the owned collection-element type. With <paramref name="valueConverted"/> every
     /// scalar carries a value converter, which makes the <see cref="SerializationSafetyConverted"/> column
-    /// discriminating: a node with a recursing arm reports <c>false</c>, a node with no arm falls open to
-    /// <c>true</c>.
+    /// discriminating: a node whose value depends on how its operands are stored reports <c>false</c>.
     /// </summary>
     private static IProperty PostProperty(string propertyName, bool valueConverted)
     {
@@ -124,6 +131,8 @@ public class MongoExpressionNodeCoverageTests
         var flagField = new MongoFieldExpression(flag, "Flag", nullSafeOperands);
         var headingField = new MongoFieldExpression(heading, "Heading", nullSafeOperands);
         var rankConstant = new MongoConstantExpression(5, rank);
+        var tagElement = new MongoArrayElementInfo(typeof(string), StringSerializer.Instance, tags, null, IsDefaultSerialized: !valueConverted);
+        var tagArray = MongoArrayExpression.ForPath("Tags", isOuter: false, tagElement);
 
         var samples = new MongoExpression[]
         {
@@ -150,6 +159,11 @@ public class MongoExpressionNodeCoverageTests
                 headingField, new MongoConstantExpression(new[] { "a", "b" }, heading), negated: false),
             new MongoArrayContainsExpression(
                 new MongoFieldExpression(tags, "Tags"), new MongoConstantExpression("a", null), negated: false),
+            tagArray,
+            new MongoArrayItemExpression(tagArray, new MongoConstantExpression(1, null), tagElement),
+            new MongoArrayAggregateExpression("$max", tagArray, typeof(string)),
+            MongoArrayAnyExpression.Contains(tagArray, new MongoConstantExpression("a", null)),
+            new MongoCurrentElementExpression(tagElement),
             new MongoArrayReduceExpression("$avg", "Total", typeof(double)),
             new MongoMappedArrayReduceExpression(
                 "$sum", "Posts", new MongoBinaryExpression(MongoBinaryOperator.Multiply, rankField, rankConstant), typeof(int)),
@@ -166,10 +180,16 @@ public class MongoExpressionNodeCoverageTests
             new MongoDatePartExpression(new MongoFieldExpression(when, "When", nullSafeOperands), MongoDatePart.Year),
             new MongoDateAddExpression(
                 new MongoFieldExpression(when, "When", nullSafeOperands), MongoDateAddUnit.Minute, new MongoConstantExpression(5, null)),
+            ConstructedDate(new MongoFieldExpression(when, "When", nullSafeOperands)),
             new MongoDateTimeOffsetLocalExpression(new MongoFieldExpression(stamp, "Stamp", nullSafeOperands)),
+            new MongoClockExpression(),
+            new MongoClockOffsetExpression(new MongoClockExpression(), new MongoConstantExpression(60, null)),
+            new MongoTimeZoneExpression(new MongoClockExpression(), MongoTimeZoneOperation.ToClockTime, "Europe/London"),
             new MongoConcatExpression([headingField, new MongoConstantExpression("x", heading)]),
             new MongoStringIndexOfExpression(headingField, new MongoConstantExpression("x", heading)),
+            new MongoValueTextExpression(flagField, typeof(bool)),
             new MongoStringLengthExpression(headingField),
+            new MongoInstantExpression(headingField),
             new MongoMathExpression(MongoMathFunction.Abs, [rankField], typeof(int)),
             new MongoTrimExpression(headingField, MongoTrimSide.Both, chars: null),
             new MongoSubstringExpression(headingField, new MongoConstantExpression(1, null), length: null),
@@ -183,6 +203,19 @@ public class MongoExpressionNodeCoverageTests
         };
 
         return samples.ToDictionary(s => s.GetType());
+
+        // `new DateTime(p.When.Year, p.When.Month, 1)`
+        static MongoExpression ConstructedDate(MongoExpression date)
+        {
+            Assert.True(
+                MongoConstructedDateExpression.TryCreate(
+                    [
+                        new MongoDatePartExpression(date, MongoDatePart.Year), new MongoDatePartExpression(date, MongoDatePart.Month),
+                        new MongoConstantExpression(1, null)
+                    ],
+                    out var constructed));
+            return constructed;
+        }
     }
 
     // Dispatcher probes
@@ -267,6 +300,134 @@ public class MongoExpressionNodeCoverageTests
         // A sample for a type that no longer exists would be a stale row that can never fail.
         var stale = samples.Keys.Except(AllConcreteNodeTypes()).Select(t => t.Name).ToList();
         Assert.True(stale.Count == 0, $"Sample(s) for non-existent node type(s): {string.Join(", ", stale)}.");
+    }
+
+    /// <summary>
+    /// A walker over <see cref="MongoExpression.Children"/> can't see a node that isn't listed there, so every field that can hold one is
+    /// either a child or named in <see cref="NotChildren"/>.
+    /// </summary>
+    [Fact]
+    public void Children_are_all_the_nodes_that_a_node_holds()
+    {
+        var wrong = new List<string>();
+        var checkedFields = 0;
+        foreach (var type in AllConcreteNodeTypes())
+        {
+            var fields = type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            foreach (var field in fields.Where(f => CanHoldNode(f.FieldType, []) && !NotChildren.Contains($"{type.Name}.{NameOf(f)}")))
+            {
+                if (HoldChild(field.FieldType) is not { } held)
+                {
+                    wrong.Add($"{type.Name}.{NameOf(field)}: a {field.FieldType.Name} can hold a node; teach {nameof(HoldChild)} to make one");
+                    continue;
+                }
+
+                // Its constructor hasn't run, so the other lists are null.
+                var node = (MongoExpression)RuntimeHelpers.GetUninitializedObject(type);
+                foreach (var list in fields)
+                {
+                    if (list.FieldType == typeof(IReadOnlyList<MongoExpression>))
+                        list.SetValue(node, Array.Empty<MongoExpression>());
+                    else if (list.FieldType == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>))
+                        list.SetValue(node, Array.Empty<(string, MongoExpression)>());
+                }
+
+                field.SetValue(node, held.Value);
+                checkedFields++;
+                if (!node.Children.Any(child => ReferenceEquals(child, held.Child)))
+                    wrong.Add($"{type.Name}.{NameOf(field)} is not in {nameof(MongoExpression.Children)}");
+            }
+        }
+
+        Assert.True(wrong.Count == 0, string.Join("\n", wrong));
+        Assert.True(checkedFields > 50, $"Only {checkedFields} fields were found.");
+        Assert.All(BuildSamples().Values, sample => Assert.DoesNotContain(null, sample.Children));
+    }
+
+    // What describes a node rather than being an operand of it.
+    private static readonly HashSet<string> NotChildren =
+    [
+        // The shape of the array's elements; the selector that makes them is the array's Argument.
+        "MongoArrayExpression.Element", "MongoArrayItemExpression.Value", "MongoCurrentElementExpression.Element",
+        "MongoArrayReduceExpression.Element",
+        // The $lookup stage that the array comes from.
+        "MongoSizeExpression.CountSource",
+        // The LINQ form.
+        "MongoDocumentConstructionExpression.OriginalExpression"
+    ];
+
+    private static string NameOf(FieldInfo field)
+        => field.Name.StartsWith('<') ? field.Name[1..field.Name.IndexOf('>')] : field.Name;
+
+    private static bool CanHoldNode(Type type, HashSet<Type> visited)
+    {
+        if (type.IsAssignableTo(typeof(MongoExpression)) || type.IsAssignableFrom(typeof(MongoExpression)) && type != typeof(object))
+            return true;
+
+        if (type.IsArray)
+            return CanHoldNode(type.GetElementType()!, visited);
+
+        if (type.IsAssignableTo(typeof(Delegate)) || type.IsEnum || !visited.Add(type))
+            return false;
+
+        return type.IsGenericType && type.GetGenericArguments().Any(argument => CanHoldNode(argument, visited))
+               || type.Assembly == typeof(MongoExpression).Assembly
+               && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Any(f => CanHoldNode(f.FieldType, visited));
+    }
+
+    private static (object Value, MongoExpression Child)? HoldChild(Type type)
+    {
+        if (type.IsAssignableTo(typeof(MongoExpression)))
+        {
+            var child = (MongoExpression)RuntimeHelpers.GetUninitializedObject(type.IsAbstract ? typeof(MongoClockExpression) : type);
+            return (child, child);
+        }
+
+        var item = new MongoClockExpression();
+        return type == typeof(IReadOnlyList<MongoExpression>) ? (new MongoExpression[] { item }, item)
+            : type == typeof(IReadOnlyList<(string MemberName, MongoExpression Value)>) ? (new (string, MongoExpression)[] { ("A", item) }, item)
+            : null;
+    }
+
+    private sealed class UnknownExpression(Type type, params MongoExpression[] children) : MongoExpression
+    {
+        public override IEnumerable<MongoExpression> Children
+            => children;
+
+        public override Type Type
+            => type;
+    }
+
+    /// <summary>A new node type declines a query until someone has decided what it means, and hides nothing that is below it.</summary>
+    [Fact]
+    public void A_node_type_that_a_safety_check_does_not_know_is_not_safe()
+    {
+        var unknown = new UnknownExpression(typeof(DateTime));
+
+        Assert.False(MongoExpressionTranslator.AllFieldsDefaultSerialized(unknown));
+        Assert.False(NativeProjectionBinder.IsArrayFreeComputedSubtree(unknown));
+        Assert.False(MongoGroupElementTranslator.PropagatesMissingAsNull(unknown));
+        Assert.False(MongoAggregationExpressionRenderer.CanRender(unknown));
+        Assert.False(MongoQueryLanguageRenderer.IsQueryDialectRenderable(unknown));
+        Assert.True(NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(unknown));
+
+        var samples = BuildSamples();
+        foreach (var array in new[] { typeof(MongoArrayExpression), typeof(MongoArrayItemExpression), typeof(MongoArrayAggregateExpression), typeof(MongoArrayAnyExpression) })
+            Assert.True(NativeProjectionBinder.ReadsArrayValue(new UnknownExpression(typeof(int), samples[array])));
+
+        Assert.True(MongoClockExpression.IsReadBy(new UnknownExpression(typeof(int), new MongoClockExpression())));
+        Assert.False(MongoClockExpression.IsReadBy(new UnknownExpression(typeof(int), samples[typeof(MongoFieldExpression)])));
+    }
+
+    /// <summary><c>x.Stamp.UtcDateTime</c> is a field of the document that a <see cref="DateTimeOffset"/> is stored as by default.</summary>
+    [Fact]
+    public void An_element_ref_is_stored_as_its_property_is()
+    {
+        Assert.True(MongoExpressionTranslator.AllFieldsDefaultSerialized(InstantOf(valueConverted: false)));
+        Assert.False(MongoExpressionTranslator.AllFieldsDefaultSerialized(InstantOf(valueConverted: true)));
+
+        static MongoElementRefExpression InstantOf(bool valueConverted)
+            => new("Stamp.DateTime", typeof(DateTime), valueProperty: PostProperty(nameof(Post.Stamp), valueConverted));
     }
 
     [Fact]
@@ -437,17 +598,61 @@ public class MongoExpressionNodeCoverageTests
     /// to driver-LINQ) for nodes with no prefixing rule.
     /// </item>
     /// <item>
-    /// In the <c>(converted)</c> column only arm-bearing node kinds report <c>false</c>. Of those that fall open to
-    /// <c>true</c>, <c>In</c>, <c>Size</c> and <c>ArrayContains</c> are deliberate (see
-    /// <c>AllFieldsDefaultSerialized</c>), and <c>Constant</c>, <c>Parameter</c>, <c>ElementRef</c> and
-    /// <c>ArrayReduce</c> carry no backing <see cref="Microsoft.EntityFrameworkCore.Metadata.IProperty"/>. The
-    /// rest (<c>ComputedIn</c>, <c>FilteredSize</c>, <c>ElemMatch</c>, <c>Quantifier</c>, <c>Regex</c>,
-    /// <c>DocumentConstruction</c>) are undocumented omissions in the one dispatcher that fails open.
+    /// In the <c>(converted)</c> column a <c>true</c> is deliberate: the node reads no property (<c>Constant</c>, <c>Clock</c>, an
+    /// <c>ElementRef</c> without a value property), or it answers a bool or a count that doesn't depend on how the property is stored
+    /// (see the arms of <c>AllFieldsDefaultSerialized</c>). A node without an arm is <c>false</c>.
     /// </item>
     /// </list>
     /// </remarks>
     private static readonly Dictionary<string, string> ExpectedMatrix = new(StringComparer.Ordinal)
     {
+        ["MongoArrayAggregateExpression|Agg.CanRender"] = "true",
+        ["MongoArrayAggregateExpression|Agg.Render"] = "rendered",
+        ["MongoArrayAggregateExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoArrayAggregateExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoArrayAggregateExpression|Negator.TryNegate"] = "false",
+        ["MongoArrayAggregateExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoArrayAggregateExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoArrayAggregateExpression|QL.Render"] = "rendered",
+
+        // Safe over converted elements by construction: an item is serialized as the elements are, and a predicate is checked when it is built.
+        ["MongoArrayAnyExpression|Agg.CanRender"] = "true",
+        ["MongoArrayAnyExpression|Agg.Render"] = "rendered",
+        ["MongoArrayAnyExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoArrayAnyExpression|AllFieldsDefaultSerialized(converted)"] = "true",
+        ["MongoArrayAnyExpression|Negator.TryNegate"] = "true",
+        ["MongoArrayAnyExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoArrayAnyExpression|QL.IsQueryDialectRenderable"] = "true",
+        ["MongoArrayAnyExpression|QL.Render"] = "rendered",
+
+        ["MongoArrayExpression|Agg.CanRender"] = "true",
+        ["MongoArrayExpression|Agg.Render"] = "rendered",
+        ["MongoArrayExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoArrayExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoArrayExpression|Negator.TryNegate"] = "false",
+        ["MongoArrayExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoArrayExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoArrayExpression|QL.Render"] = "rendered",
+
+        ["MongoArrayItemExpression|Agg.CanRender"] = "true",
+        ["MongoArrayItemExpression|Agg.Render"] = "rendered",
+        ["MongoArrayItemExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoArrayItemExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoArrayItemExpression|Negator.TryNegate"] = "false",
+        ["MongoArrayItemExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoArrayItemExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoArrayItemExpression|QL.Render"] = "rendered",
+
+        // No path of its own to prefix; the array expression that owns it carries it over unvisited.
+        ["MongoCurrentElementExpression|Agg.CanRender"] = "true",
+        ["MongoCurrentElementExpression|Agg.Render"] = "rendered",
+        ["MongoCurrentElementExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoCurrentElementExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoCurrentElementExpression|Negator.TryNegate"] = "false",
+        ["MongoCurrentElementExpression|PrefixRewriter.Rewrite"] = "declined",
+        ["MongoCurrentElementExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoCurrentElementExpression|QL.Render"] = "rendered",
+
         ["MongoArrayContainsExpression|Agg.CanRender"] = "true",
         ["MongoArrayContainsExpression|Agg.Render"] = "rendered",
         ["MongoArrayContainsExpression|AllFieldsDefaultSerialized"] = "true",
@@ -474,7 +679,7 @@ public class MongoExpressionNodeCoverageTests
         ["MongoBinaryExpression|Agg.CanRender"] = "true",
         ["MongoBinaryExpression|Agg.Render"] = "rendered",
         ["MongoBinaryExpression|AllFieldsDefaultSerialized"] = "true",
-        ["MongoBinaryExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoBinaryExpression|AllFieldsDefaultSerialized(converted)"] = "true",
         ["MongoBinaryExpression|Negator.TryNegate"] = "true",
         ["MongoBinaryExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoBinaryExpression|QL.IsQueryDialectRenderable"] = "true",
@@ -488,6 +693,15 @@ public class MongoExpressionNodeCoverageTests
         ["MongoComputedInExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoComputedInExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoComputedInExpression|QL.Render"] = "rendered",
+
+        ["MongoValueTextExpression|Agg.CanRender"] = "true",
+        ["MongoValueTextExpression|Agg.Render"] = "rendered",
+        ["MongoValueTextExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoValueTextExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoValueTextExpression|Negator.TryNegate"] = "false",
+        ["MongoValueTextExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoValueTextExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoValueTextExpression|QL.Render"] = "rendered",
 
         ["MongoConcatExpression|Agg.CanRender"] = "true",
         ["MongoConcatExpression|Agg.Render"] = "rendered",
@@ -516,6 +730,34 @@ public class MongoExpressionNodeCoverageTests
         ["MongoCoalesceExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoCoalesceExpression|QL.Render"] = "rendered",
 
+        // "$$NOW" is an ordinary string in the query dialect, so IsQueryDialectRenderable must stay false.
+        ["MongoClockExpression|Agg.CanRender"] = "true",
+        ["MongoClockExpression|Agg.Render"] = "rendered",
+        ["MongoClockExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoClockExpression|AllFieldsDefaultSerialized(converted)"] = "true",
+        ["MongoClockExpression|Negator.TryNegate"] = "false",
+        ["MongoClockExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoClockExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoClockExpression|QL.Render"] = "rendered",
+
+        ["MongoClockOffsetExpression|Agg.CanRender"] = "true",
+        ["MongoClockOffsetExpression|Agg.Render"] = "rendered",
+        ["MongoClockOffsetExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoClockOffsetExpression|AllFieldsDefaultSerialized(converted)"] = "true",
+        ["MongoClockOffsetExpression|Negator.TryNegate"] = "false",
+        ["MongoClockOffsetExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoClockOffsetExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoClockOffsetExpression|QL.Render"] = "rendered",
+
+        ["MongoTimeZoneExpression|Agg.CanRender"] = "true",
+        ["MongoTimeZoneExpression|Agg.Render"] = "rendered",
+        ["MongoTimeZoneExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoTimeZoneExpression|AllFieldsDefaultSerialized(converted)"] = "true",
+        ["MongoTimeZoneExpression|Negator.TryNegate"] = "false",
+        ["MongoTimeZoneExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoTimeZoneExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoTimeZoneExpression|QL.Render"] = "rendered",
+
         ["MongoConstantExpression|Agg.CanRender"] = "true",
         ["MongoConstantExpression|Agg.Render"] = "rendered",
         ["MongoConstantExpression|AllFieldsDefaultSerialized"] = "true",
@@ -543,6 +785,16 @@ public class MongoExpressionNodeCoverageTests
         ["MongoDateAddExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoDateAddExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoDateAddExpression|QL.Render"] = "rendered",
+
+        // Like MongoDatePartExpression, whose values are its parts.
+        ["MongoConstructedDateExpression|Agg.CanRender"] = "true",
+        ["MongoConstructedDateExpression|Agg.Render"] = "rendered",
+        ["MongoConstructedDateExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoConstructedDateExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoConstructedDateExpression|Negator.TryNegate"] = "false",
+        ["MongoConstructedDateExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoConstructedDateExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoConstructedDateExpression|QL.Render"] = "rendered",
 
         ["MongoDatePartExpression|Agg.CanRender"] = "true",
         ["MongoDatePartExpression|Agg.Render"] = "rendered",
@@ -645,9 +897,9 @@ public class MongoExpressionNodeCoverageTests
         ["MongoLookupNullCheckExpression|Agg.Render"] = "rendered",
         ["MongoLookupNullCheckExpression|AllFieldsDefaultSerialized"] = "true",
         ["MongoLookupNullCheckExpression|AllFieldsDefaultSerialized(converted)"] = "true",
-        ["MongoLookupNullCheckExpression|Negator.TryNegate"] = "false",
+        ["MongoLookupNullCheckExpression|Negator.TryNegate"] = "true",
         ["MongoLookupNullCheckExpression|PrefixRewriter.Rewrite"] = "declined",
-        ["MongoLookupNullCheckExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoLookupNullCheckExpression|QL.IsQueryDialectRenderable"] = "true",
         ["MongoLookupNullCheckExpression|QL.Render"] = "rendered",
 
         // Produced only as the Left conjunct of a translator-built AndAlso beside an $expr sibling. Renders in both
@@ -772,6 +1024,16 @@ public class MongoExpressionNodeCoverageTests
         ["MongoStringLengthExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoStringLengthExpression|QL.Render"] = "rendered",
 
+        // The instant of a stored DateTimeOffset, computed from its elements; no query-dialect form, no negator arm.
+        ["MongoInstantExpression|Agg.CanRender"] = "true",
+        ["MongoInstantExpression|Agg.Render"] = "rendered",
+        ["MongoInstantExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoInstantExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoInstantExpression|Negator.TryNegate"] = "false",
+        ["MongoInstantExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoInstantExpression|QL.IsQueryDialectRenderable"] = "false",
+        ["MongoInstantExpression|QL.Render"] = "rendered",
+
         // Math/MathF operators over raw BSON; no query-dialect form (QL.Render's default arm wraps in $expr), no
         // negator arm.
         ["MongoMappedArrayReduceExpression|Agg.CanRender"] = "true",
@@ -822,10 +1084,11 @@ public class MongoExpressionNodeCoverageTests
         ["MongoReplaceExpression|QL.Render"] = "rendered",
 
         // $cmp over raw BSON; no query-dialect form (QL.Render wraps in $expr), no negator arm.
+        // Safe over converted operands by construction: it answers a number, and that its operands are stored alike is checked when it is built.
         ["MongoStringCompareExpression|Agg.CanRender"] = "true",
         ["MongoStringCompareExpression|Agg.Render"] = "rendered",
         ["MongoStringCompareExpression|AllFieldsDefaultSerialized"] = "true",
-        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "false",
+        ["MongoStringCompareExpression|AllFieldsDefaultSerialized(converted)"] = "true",
         ["MongoStringCompareExpression|Negator.TryNegate"] = "false",
         ["MongoStringCompareExpression|PrefixRewriter.Rewrite"] = "rendered",
         ["MongoStringCompareExpression|QL.IsQueryDialectRenderable"] = "false",

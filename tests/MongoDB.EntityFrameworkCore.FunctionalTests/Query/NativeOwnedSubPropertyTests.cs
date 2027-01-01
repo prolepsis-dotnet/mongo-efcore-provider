@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -33,7 +32,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -41,7 +40,6 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -58,8 +56,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     {
         public string City { get; set; } = "";
 
-        // Deliberately NULLABLE: the absent-owned agreement test needs a leaf for which both read paths
-        // agree on null (a REQUIRED leaf throws on the native path — see the projection agreement test).
+        // Deliberately NULLABLE: the absent-owned projection test needs a leaf that reads null.
         public string? Nickname { get; set; }
 
         public bool IsPrimary { get; set; }
@@ -103,7 +100,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Owned_subproperty_equality_goes_native()
     {
         var collection = SeedPeople(nameof(Owned_subproperty_equality_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var names = db.Entities.AsNoTracking().Where(p => p.Home.City == "NYC").ToList().Select(p => p.Name).ToList();
 
@@ -114,7 +111,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Nested_owned_subproperty_equality_goes_native()
     {
         var collection = SeedPeople(nameof(Nested_owned_subproperty_equality_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var names = db.Entities.AsNoTracking()
             .Where(p => p.Home.Geo.Country == "US").OrderBy(p => p.Name).ToList()
@@ -127,7 +124,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Owned_bare_bool_subproperty_goes_native()
     {
         var collection = SeedPeople(nameof(Owned_bare_bool_subproperty_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var names = db.Entities.AsNoTracking().Where(p => p.Home.IsPrimary).ToList().Select(p => p.Name).ToList();
 
@@ -138,7 +135,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Owned_subproperty_orderby_goes_native()
     {
         var collection = SeedPeople(nameof(Owned_subproperty_orderby_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var names = db.Entities.AsNoTracking()
             .Where(p => p.Name != "Cid").OrderBy(p => p.Home.City).ToList()
@@ -148,27 +145,23 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Owned_subproperty_predicate_matches_driver_linq_including_absent_owned()
+    public void Owned_subproperty_predicate_excludes_absent_owned()
     {
-        var collection = SeedPeople(nameof(Owned_subproperty_predicate_matches_driver_linq_including_absent_owned));
+        var collection = SeedPeople(nameof(Owned_subproperty_predicate_excludes_absent_owned));
 
-        using var native = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
-        var nativeNames = native.Entities.AsNoTracking()
-            .Where(p => p.Home.City == "NYC").Select(p => p.Name).OrderBy(n => n).ToList();
-        var driverNames = driver.Entities.AsNoTracking()
+        var names = db.Entities.AsNoTracking()
             .Where(p => p.Home.City == "NYC").Select(p => p.Name).OrderBy(n => n).ToList();
 
-        Assert.Equal(driverNames, nativeNames);
-        Assert.Equal(["Ann"], nativeNames);
+        Assert.Equal(["Ann"], names);
     }
 
     [Fact]
     public void Owned_subproperty_dto_projection_goes_native()
     {
         var collection = SeedPeople(nameof(Owned_subproperty_dto_projection_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var rows = db.Entities.AsNoTracking()
             .Where(p => p.Name != "Cid")
@@ -185,7 +178,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     public void Nested_owned_subproperty_dto_projection_goes_native()
     {
         var collection = SeedPeople(nameof(Nested_owned_subproperty_dto_projection_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, PersonModel);
+        using var db = CreateContext(collection, PersonModel);
 
         var rows = db.Entities.AsNoTracking()
             .Where(p => p.Name == "Ann")
@@ -197,23 +190,18 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Owned_subproperty_projection_matches_driver_linq_including_absent_owned()
+    public void Owned_nullable_subproperty_projection_reads_null_for_absent_owned()
     {
-        var collection = SeedPeople(nameof(Owned_subproperty_projection_matches_driver_linq_including_absent_owned));
-        using var native = CreateContext(collection, MongoQueryProvider.Native, PersonModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, PersonModel);
+        var collection = SeedPeople(nameof(Owned_nullable_subproperty_projection_reads_null_for_absent_owned));
+        using var db = CreateContext(collection, PersonModel);
 
-        // Cid has no Home; through a nullable leaf both paths agree on null. The required-leaf case diverges and is
-        // pinned by the next test.
-        var nativeRows = native.Entities.AsNoTracking()
-            .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.Nickname }).ToList();
-        var driverRows = driver.Entities.AsNoTracking()
+        // Cid has no Home; a nullable leaf reads null. The required-leaf case is pinned by the next test.
+        var rows = db.Entities.AsNoTracking()
             .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.Nickname }).ToList();
 
         Assert.Equal(
-            driverRows.Select(r => (r.Name, r.Nickname)),
-            nativeRows.Select(r => (r.Name, r.Nickname)));
-        Assert.Equal(new[] { "Big Apple" , null, null }, nativeRows.Select(r => r.Nickname).ToArray());
+            [("Ann", "Big Apple"), ("Bob", (string?)null), ("Cid", (string?)null)],
+            rows.Select(r => (r.Name, r.Nickname)));
     }
 
     // Required-leaf half of the case above. Cid has no Home, yet Home is required and Location.City non-nullable.
@@ -227,16 +215,15 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
         var collection = SeedPeople(
             nameof(Owned_required_subproperty_projection_over_absent_owned_reads_default_but_whole_entity_throws));
 
-        using (var probe = CreateContext(collection, MongoQueryProvider.Native, PersonModel))
+        using (var probe = CreateContext(collection, PersonModel))
         {
             var homeNav = probe.Model.FindEntityType(typeof(Person))!.FindNavigation(nameof(Person.Home))!;
             Assert.True(homeNav.ForeignKey.IsRequiredDependent);
             Assert.False(homeNav.TargetEntityType.FindProperty(nameof(Location.City))!.IsNullable);
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode, PersonModel);
+            using var db = CreateContext(collection, PersonModel);
             var rows = db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name).Select(p => new { p.Name, p.Home.City }).ToList();
 
@@ -244,9 +231,8 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
         }
 
         // ...and the whole-entity read rejects this data in every mode, and stays strict.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode, PersonModel);
+            using var db = CreateContext(collection, PersonModel);
 
             var ex = Assert.Throws<InvalidOperationException>(
                 () => db.Entities.AsNoTracking().OrderBy(p => p.Name).ToList());
@@ -284,18 +270,14 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Converted_owned_subproperty_projection_matches_driver_linq()
+    public void Converted_owned_subproperty_projection_returns_the_converted_value()
     {
-        var collection = SeedCoded(nameof(Converted_owned_subproperty_projection_matches_driver_linq));
-        using var native = CreateContext(collection, MongoQueryProvider.Native, CodedModel);
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, CodedModel);
+        var collection = SeedCoded(nameof(Converted_owned_subproperty_projection_returns_the_converted_value));
+        using var db = CreateContext(collection, CodedModel);
 
-        var nativeCode = native.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
-        var driverCode = driver.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
+        var code = db.Entities.AsNoTracking().Select(c => new { c.Home.Code }).Single().Code;
 
-        // Both must return the converted CLR value "NYC", not the stored "NYC!"; a value-converted leaf must make
-        // Native fall back.
-        Assert.Equal("NYC", driverCode);
-        Assert.Equal(driverCode, nativeCode);
+        // The converted CLR value "NYC", not the stored "NYC!".
+        Assert.Equal("NYC", code);
     }
 }

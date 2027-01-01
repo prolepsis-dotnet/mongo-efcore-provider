@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Infrastructure;
 
@@ -28,14 +27,14 @@ public class LoggingMongoTest : LoggingTestBase
 {
     protected override DbContextOptionsBuilder CreateOptionsBuilder(IServiceCollection services)
         => new DbContextOptionsBuilder()
-            .UseMongoDB("mongodb://localhost:27017", "LoggingMongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly))
+            .UseMongoDB("mongodb://localhost:27017", "LoggingMongoTest")
             .UseInternalServiceProvider(services.AddEntityFrameworkMongoDB().BuildServiceProvider(validateScopes: true));
 
     protected override TestLogger CreateTestLogger()
         => new TestLogger<MongoLoggingDefinitions>();
 
     protected override string DefaultOptions
-        => "DatabaseName=LoggingMongoTest QueryProvider=NativeOnly ";
+        => "DatabaseName=LoggingMongoTest ";
 
     protected override string ProviderName
         => typeof(MongoOptionsExtension).Assembly.GetName().Name!;
@@ -48,7 +47,7 @@ public class LoggingMongoTest : LoggingTestBase
 public class ModelBuilding101MongoTest : ModelBuilding101TestBase
 {
     protected override DbContextOptionsBuilder ConfigureContext(DbContextOptionsBuilder optionsBuilder)
-        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest", o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native));
+        => optionsBuilder.UseMongoDB("mongodb://localhost:27017", "ModelBuilding101MongoTest");
 
     // Fails: Join-class foreign key discovery is ambiguous EF-X401
     public override void ManyToManyWithNavsToJoinClassTest()
@@ -73,7 +72,7 @@ public class MongoServiceCollectionExtensionsTest : EntityFrameworkServiceCollec
 public class SeedingMongoTest : SeedingTestBase
 {
     protected override TestStore TestStore
-        => MongoTestStore.Create("SeedingTest", TestServer.GetOrInitializeTestServerAsync(MongoCondition.None).GetAwaiter().GetResult(), pinDefaultQueryProvider: true);
+        => MongoTestStore.Create("SeedingTest", TestServer.GetOrInitializeTestServerAsync(MongoCondition.None).GetAwaiter().GetResult());
 
     protected override SeedingContext CreateContextWithEmptyDatabase(string testId)
     {
@@ -84,7 +83,7 @@ public class SeedingMongoTest : SeedingTestBase
     private class SeedingMongoContext(string testId, TestServer testServer) : SeedingContext(testId)
     {
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
-            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId), o => o.UseQueryProvider(global::MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native));
+            => optionsBuilder.UseMongoDB(testServer.Client, TestDatabaseNamer.GetUniqueDatabaseName("Seeding" + TestId));
     }
 }
 
@@ -110,14 +109,14 @@ public class SharedTypeQueryMongoTest
     protected override string StoreName { get; } = TestDatabaseNamer.GetUniqueDatabaseName("SharedTypeQuery");
 #endif
 
-    // Fails: Subqueries across DbSets in a query filter are not supported EF-X001
+    // Fails: a query filter that searches a shared-type entity set is not translated #283
     public override async Task Can_use_shared_type_entity_type_in_query_filter(bool async)
-        => await SpecFails.ThrowsAsync<InvalidOperationException>(() => base.Can_use_shared_type_entity_type_in_query_filter(async), "Unsupported cross-DbSet query between");
+        => await SpecFails.TranslationFailedAsync(() => base.Can_use_shared_type_entity_type_in_query_filter(async));
 
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

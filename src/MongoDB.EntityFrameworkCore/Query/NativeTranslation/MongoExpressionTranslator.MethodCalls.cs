@@ -24,6 +24,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;           // QueryableMethods
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.EntityFrameworkCore.Extensions;        // GetDocumentPath(), IsEmbedded()
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Serializers;       // BsonSerializerFactory
@@ -111,33 +113,52 @@ internal sealed partial class MongoExpressionTranslator
         };
 
         if (mqlOperator is null
-            || (call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable))
-            || call.Arguments.Count != 2)
+            || (call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable)))
         {
             return false;
         }
 
-        var argument = call.Arguments[1];
+        // c.Orders.Select(o => o.Total).Sum()
+        var selecting = call.Arguments.Count == 1
+            && UnwrapAsQueryable(call.Arguments[0]) is MethodCallExpression { Method.Name: nameof(Enumerable.Select), Arguments.Count: 2 } select
+            && (select.Method.DeclaringType == typeof(Enumerable) || select.Method.DeclaringType == typeof(Queryable))
+                ? select
+                : call;
+        if (selecting.Arguments.Count != 2)
+            return false;
+
+        var argument = selecting.Arguments[1];
         if (argument is UnaryExpression { NodeType: ExpressionType.Quote } quote)
             argument = quote.Operand;
 
         if (argument is not LambdaExpression { Parameters.Count: 1 } lambda)
             return false;
 
-        source = UnwrapAsQueryable(call.Arguments[0]);
+        source = UnwrapAsQueryable(selecting.Arguments[0]);
         selector = lambda;
         return true;
     }
 
+    // `c.Orders.Max(o => o.PlacedAt)`: a Min or Max that returns a stored value of the referenced elements, which a constant beside it is
+    // serialized like.
+    private MongoExpression? TranslateReferencedElementReduction(Expression node)
+        => ReferencedCollectionResolver is not null
+           && UnwrapNullableValue(node) is MethodCallExpression { Method.Name: nameof(Enumerable.Min) or nameof(Enumerable.Max) } call
+           && TryMatchElementAggregateMethod(call, out var mqlOperator, out var source, out var selector)
+           && TranslateReferencedArrayAggregate(call, mqlOperator, source, selector) is MongoArrayReduceExpression { Element: not null } reduction
+            ? reduction
+            : null;
+
     /// <summary>
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of one numeric element property over a referenced collection, as the
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of one element property over a referenced collection, as the
     /// array operator over the looked-up array path (<c>{ $sum: "$_lookup_Orders.Total" }</c>). An empty array gives
     /// <c>0</c> for <c>$sum</c> and <c>null</c> for the others (LINQ's answer for a nullable result; a non-nullable
     /// result reads that <c>null</c> strictly and throws, as LINQ does).
     /// </summary>
     /// <remarks>
     /// Only the referenced-collection resolver feeds this; owned collections stay declined. The selector must be one
-    /// numeric property stored as itself, so the server's reduction is the CLR one (<see cref="StoredOrdering"/>).
+    /// property stored as itself, so the server's reduction is the CLR one (<see cref="StoredOrdering"/>): a number, or for <c>Min</c> and
+    /// <c>Max</c> anything else that has an order (a date, text, an enum), because the result is one of the stored values.
     /// </remarks>
     private MongoExpression? TranslateReferencedArrayAggregate(
         MethodCallExpression call, string mqlOperator, Expression source, LambdaExpression selector)
@@ -148,10 +169,8 @@ internal sealed partial class MongoExpressionTranslator
         // The aggregate reads the elements.
         referenced.RecordUse?.Invoke(ReferencedUse.Array);
 
-        var body = selector.Body;
-        while (body is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion)
-            body = conversion.Operand;
-
+        // A cast that can change the number (`(int)o.Total`) is computed for each element.
+        var body = UnwrapValuePreservingCasts(selector.Body);
         if (!body.TryGetMemberOrEFProperty(out var receiver, out var name)
             || !ReferenceEquals(receiver.RemoveConvert(), selector.Parameters[0])
             || referenced.ElementType.FindProperty(name) is not { } property
@@ -160,59 +179,69 @@ internal sealed partial class MongoExpressionTranslator
             return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
         }
 
-        var underlying = Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType;
+        var underlying = property.ClrType.UnwrapNullableType();
+        var returnsElement = mqlOperator is "$min" or "$max"
+            && StoredSerialization.HasDefaultKeySerialization(property) && call.Type.UnwrapNullableType() == underlying;
         if (underlying != typeof(int) && underlying != typeof(long) && underlying != typeof(double)
-            && underlying != typeof(decimal) && underlying != typeof(float))
+            && underlying != typeof(decimal) && underlying != typeof(float)
+            // The server would compare the documents that DateTimeOffsets are stored as, not the instants (#324).
+            && !(returnsElement && typeof(IComparable).IsAssignableFrom(underlying) && underlying != typeof(DateTimeOffset)))
         {
-            return null;
+            return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
         }
 
         var preserved = mqlOperator is "$sum" or "$avg"
             ? StoredOrdering.PreservesClrValueForNumericReduction(property)
             : StoredOrdering.PreservesClrOrderingForAggregateAndSort(property);
         if (!preserved || (property.GetValueConverter() is not null && !StoredSerialization.HasDefaultKeySerialization(property)))
-            return null;
+            return TranslateReferencedComputedAggregate(call, mqlOperator, referenced, selector);
 
-        return new MongoArrayReduceExpression(
-            mqlOperator, $"{referenced.ArrayPath}.{LookupExpression.GetFieldPath(property)}", call.Type);
+        var field = new MongoFieldExpression(property, LookupExpression.GetFieldPath(property));
+        var reduced = ExactDecimal.EnsureReduced(mqlOperator, field, call.Type);
+        return ReferenceEquals(reduced, field)
+            ? new MongoArrayReduceExpression(
+                mqlOperator, $"{referenced.ArrayPath}.{field.ElementName}", call.Type,
+                returnsElement ? ForProperty(property, property.ClrType) : null)
+            : new MongoMappedArrayReduceExpression(mqlOperator, referenced.ArrayPath, reduced, call.Type);
     }
 
     /// <summary>
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of ARITHMETIC over the element (<c>c.Orders.Sum(o =&gt; o.Price * o.Qty)</c>), as the
-    /// reduction of a per-element <c>$map</c> over the looked-up array (<see cref="MongoMappedArrayReduceExpression"/>).
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c> of a value computed from the element (<c>c.Orders.Sum(o =&gt; o.Paid ? o.Total : 0)</c>,
+    /// <c>c.Orders.Max(o =&gt; o.PlacedAt.Month)</c>), as the reduction of a per-element <c>$map</c> over the looked-up array
+    /// (<see cref="MongoMappedArrayReduceExpression"/>).
     /// </summary>
     /// <remarks>
-    /// Only numeric arithmetic over the element's own default-stored numeric properties, constants and query parameters (and numeric casts
-    /// of them): anything else (a string <c>Length</c>, a conditional, a date part, a member of another entity) declines, because the
-    /// native read of a null or missing operand differs from LINQ's and these are exactly the cases where it would be read as 0. Division
-    /// follows the result type (<c>MapArithmeticOperator</c>): integer division truncates per element, as C# does.
+    /// The reduction skips an element whose value is null, as EF Core's aggregates do, and <c>$min</c>, <c>$max</c> and <c>$avg</c> of nothing else are
+    /// null, which a non-nullable result reads strictly. So a null may reach the reduction, but not be taken for something else on the way
+    /// (<c>Math.Max(null, 1)</c>): that declines. <c>Min</c> and <c>Max</c> also take text, dates and bools.
     /// </remarks>
     private MongoExpression? TranslateReferencedComputedAggregate(
         MethodCallExpression call, string mqlOperator, ReferencedCollectionSource referenced, LambdaExpression selector)
     {
-        var underlying = Nullable.GetUnderlyingType(call.Type) ?? call.Type;
-        if (underlying != typeof(int) && underlying != typeof(long) && underlying != typeof(double)
-            && underlying != typeof(decimal) && underlying != typeof(float))
+        var underlying = call.Type.UnwrapNullableType();
+        if (!IsNumericClrType(underlying)
+            && !(mqlOperator is "$min" or "$max" && (underlying == typeof(string) || underlying == typeof(DateTime) || underlying == typeof(bool) || underlying.IsEnum)))
         {
             return null;
         }
 
-        var elementTranslator = new MongoExpressionTranslator(referenced.ElementType, selector.Parameters[0]);
-        if (!elementTranslator.TryTranslateValue(selector.Body, out var element)
-            || element is not (MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoUnaryExpression)
-            || !IsNumericArithmeticOverElement(element, mqlOperator is "$sum" or "$avg"))
+        if (!TryCreateElementPredicateTranslator(selector, referenced.ElementType, out var elementTranslator, out _, readsMissingAsNull: true)
+            || !elementTranslator.TryTranslateValue(selector.Body, out var element)
+            || !MongoAggregationExpressionRenderer.CanRender(element)
+            || MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(selector.ReturnType, element) == NonNullableValueRead.Decline)
         {
             return null;
         }
 
-        return new MongoMappedArrayReduceExpression(mqlOperator, referenced.ArrayPath, element, call.Type);
+        return new MongoMappedArrayReduceExpression(
+            mqlOperator, referenced.ArrayPath, ExactDecimal.EnsureReduced(mqlOperator, element, call.Type), call.Type);
     }
 
     /// <summary>
     /// <c>c.Orders.MinBy(o =&gt; key).Member</c> / <c>MaxBy</c> over a referenced collection, as nav-expansion lowers it:
     /// <c>Where(Orders, correlation).OrderBy(o =&gt; key).Select(o =&gt; o.Member).FirstOrDefault()</c>. The value is the member of the element
     /// with the smallest (largest) key, the first of them on a tie (<see cref="MongoMappedArrayReduceExpression.MinByOperator"/>); an empty
-    /// group answers <see langword="null"/>, where LINQ throws for a non-nullable result (as the aggregates here do).
+    /// group answers <see langword="null"/>, or the default of a type that isn't nullable.
     /// </summary>
     /// <remarks>
     /// The key is translated in the element's own scope and may read the collections its element is correlated with
@@ -240,8 +269,7 @@ internal sealed partial class MongoExpressionTranslator
             }
             || orderDeclaring != typeof(Queryable)
             || keyArgument.UnwrapLambdaFromQuote() is not { Parameters.Count: 1 } keyLambda
-            || !NativeCorrelationMatcher.TryMatchRootWhereChain(UnwrapAsQueryable(source), out var root, out _)
-            || root.EntityType.BaseType is not null)
+            || !NativeCorrelationMatcher.TryMatchRootWhereChain(UnwrapAsQueryable(source), out var root, out _))
         {
             return null;
         }
@@ -285,20 +313,25 @@ internal sealed partial class MongoExpressionTranslator
         // The selected element's key and member are read from the elements.
         referenced.RecordUse?.Invoke(ReferencedUse.Array);
 
-        return new MongoMappedArrayReduceExpression(
+        var selected = new MongoMappedArrayReduceExpression(
             orderMethod.Name == nameof(Queryable.OrderBy)
                 ? MongoMappedArrayReduceExpression.MinByOperator
                 : MongoMappedArrayReduceExpression.MaxByOperator,
             referenced.ArrayPath, key, call.Type, member);
+
+        // `Select(o => o.Quantity).FirstOrDefault()` is 0 for no elements. EF makes the selector nullable for `MinBy(..).Quantity`.
+        return call.Type.IsValueType && !call.Type.IsNullableValueType()
+            ? new MongoCoalesceExpression(selected, new MongoConstantExpression(Activator.CreateInstance(call.Type), forSerialization: null))
+            : selected;
     }
 
     // A translator for a lambda over an element of a referenced collection, which resolves the collections its element is correlated with
     // (`Where(OrderDetails, d => d.OrderID == o.OrderID)`) to keyed lookups collected into `collector`, to be run inside the element's
-    // array. Only a plain correlation resolves: no extra filter, no condition on a side, no derived target.
+    // array. Only a plain correlation resolves: no extra filter, no condition on a side.
     private static MongoExpressionTranslator CreateElementScopeTranslator(
         IEntityType elementType, ParameterExpression parameter, List<LookupExpression> collector)
     {
-        var translator = new MongoExpressionTranslator(elementType, parameter);
+        var translator = new MongoExpressionTranslator(elementType, parameter) { IsElementScope = true };
         translator.ReferencedCollectionWithNestedResolver
             = (source, subLookups) => ResolveElementScopeCollection(elementType, parameter, source, subLookups, collector);
         translator.ReferencedCollectionResolver = source => ResolveElementScopeCollection(elementType, parameter, source, [], collector);
@@ -314,7 +347,6 @@ internal sealed partial class MongoExpressionTranslator
     {
         if (!NativeCorrelationMatcher.TryMatchRootWhereChain(source, out var root, out var wheres)
             || wheres.Count != 1
-            || root.EntityType.BaseType is not null
             || !NativeCorrelationMatcher.TryMatchCorrelation(
                 wheres[0].Body, elementType, parameter, root.EntityType, out var keyParts, out var conditions)
             || !conditions.IsEmpty)
@@ -340,26 +372,24 @@ internal sealed partial class MongoExpressionTranslator
         return new ReferencedCollectionSource(lookup.As, root.EntityType);
     }
 
-    private static bool IsNumericArithmeticOverElement(MongoExpression expression, bool numericReduction)
-        => expression switch
+    // Leaves out the casts that keep the number: to a nullable or wider type, and between an enum and its number.
+    private static Expression UnwrapValuePreservingCasts(Expression expression)
+    {
+        while (expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } cast)
         {
-            MongoFieldExpression field
-                => !field.Property.IsShadowProperty()
-                   && IsNumericClrType(field.Property.ClrType)
-                   && StoredSerialization.HasDefaultKeySerialization(field.Property)
-                   && (numericReduction
-                       ? StoredOrdering.PreservesClrValueForNumericReduction(field.Property)
-                       : StoredOrdering.PreservesClrOrderingForAggregateAndSort(field.Property)),
-            // A parameter carries no static type here (no property supplies its serialization context), but it is an operand of numeric
-            // arithmetic, which the translator builds only from numeric operands.
-            MongoParameterExpression => true,
-            MongoConstantExpression => IsNumericClrType(expression.Type),
-            MongoBinaryExpression { IsArithmetic: true } binary
-                => IsNumericArithmeticOverElement(binary.Left, numericReduction) && IsNumericArithmeticOverElement(binary.Right, numericReduction),
-            MongoConvertExpression convert
-                => IsNumericClrType(convert.Type) && IsNumericArithmeticOverElement(convert.Operand, numericReduction),
-            _ => false
-        };
+            var from = NumberType(cast.Operand.Type);
+            var to = NumberType(cast.Type);
+            if (from != to && !IsWideningNumericConvert(from, to))
+                break;
+
+            expression = cast.Operand;
+        }
+
+        return expression;
+
+        static Type NumberType(Type type)
+            => type.UnwrapNullableType() is { IsEnum: true } enumType ? Enum.GetUnderlyingType(enumType) : type.UnwrapNullableType();
+    }
 
     private static bool IsNumericClrType(Type type)
     {
@@ -438,8 +468,8 @@ internal sealed partial class MongoExpressionTranslator
     /// <summary>
     /// Builds the translator for an embedded-collection element predicate over <paramref name="elementType"/> (an owned
     /// element's entity type or a complex collection's complex type): single-scope when uncorrelated, two-scope
-    /// (<paramref name="isCorrelated"/>) when its sole free parameter is this translator's own <see cref="SelfParam"/>
-    /// or, on a two-scope translator, its outer parameter. Any other correlation declines.
+    /// (<paramref name="isCorrelated"/>) when its free parameters are documents that <see cref="TryGetEnclosingScopes"/> knows. Any other
+    /// correlation declines.
     /// </summary>
     /// <remarks>
     /// The identity guard is load-bearing: single-scope <see cref="TryResolveMember"/> resolves by name, so an enclosing
@@ -447,35 +477,43 @@ internal sealed partial class MongoExpressionTranslator
     /// </remarks>
     private bool TryCreateElementPredicateTranslator(
         LambdaExpression predicate, ITypeBase elementType,
-        [NotNullWhen(true)] out MongoExpressionTranslator? translator, out bool isCorrelated)
+        [NotNullWhen(true)] out MongoExpressionTranslator? translator, out bool isCorrelated, bool readsMissingAsNull = false)
     {
         translator = null;
-        isCorrelated = ReferencesEnclosingScope(predicate.Body, predicate.Parameters[0], out var freeParam);
+        isCorrelated = ReferencesEnclosingScope(predicate.Body, predicate.Parameters[0], out var freeParams);
         if (!isCorrelated)
         {
-            translator = new MongoExpressionTranslator(elementType);
+            translator = new MongoExpressionTranslator(elementType) { ReadsMissingAsNull = readsMissingAsNull };
             return true;
         }
 
-        // EF-446: on a two-scope translator the root is the established outer parameter (MongoOuterFieldExpression
-        // resolves at document root at any depth); a correlation to an intermediate scope still declines. A single-scope
-        // root must be this translator's own ENTITY scope: a correlation from inside a complex element scope has no outer
-        // entity to resolve against (and its SelfParam is null there anyway); declines.
-        var rootParam = SelfParam ?? _outerParam;
-        var rootEntityType = SelfParam is not null ? _scopeType as IEntityType : _outerEntityType;
-        if (rootParam is null || rootEntityType is null || freeParam is null || !ReferenceEquals(freeParam, rootParam))
+        if (!TryGetEnclosingScopes(freeParams, out var outerScopes))
             return false;
 
-        // innerPrefix null, not "": the renderer prepends the element scope's variable itself.
-        translator = new MongoExpressionTranslator(
-            elementType, outerParam: rootParam, outerEntityType: rootEntityType, innerPrefix: null);
+        translator = new MongoExpressionTranslator(elementType, outerScopes) { ReadsMissingAsNull = readsMissingAsNull };
         return true;
     }
 
     /// <summary>
+    /// The documents that a lambda over the elements of an array may read besides its element, if <paramref name="read"/>, its free parameters, are
+    /// among them. Each is read from the root of the row, at any depth (<see cref="MongoOuterFieldExpression"/>, EF-446).
+    /// </summary>
+    /// <remarks>
+    /// Those are the documents of a joined row, or the one that <see cref="SelfParam"/> or <see cref="RowParam"/> stands for, or on a translator for an element the ones that it
+    /// has itself; an element in between declines. The document must be an ENTITY: a correlation from inside a complex element scope has none to resolve
+    /// against. One that a left join can leave out declines, because its members would be missing and not null.
+    /// </remarks>
+    private bool TryGetEnclosingScopes(IReadOnlyList<ParameterExpression> read, [NotNullWhen(true)] out IReadOnlyList<JoinedScope>? scopes)
+    {
+        scopes = IsElementScope ? null
+            : (SelfParam ?? RowParam) is not { } row ? _outerScopes
+            : _joinedScopes ?? (ResolveScopeEntityType(row) is IEntityType entityType ? [new JoinedScope(row, entityType, Path: null, MayBeMissing: false)] : null);
+        return scopes is { } known && read.All(parameter => known.Any(s => !s.MayBeMissing && ReferenceEquals(s.Parameter, parameter)));
+    }
+
+    /// <summary>
     /// True when <paramref name="body"/> references a free parameter other than <paramref name="elementParameter"/>
-    /// (is correlated with an enclosing scope); <paramref name="found"/> is the sole free parameter, or
-    /// <see langword="null"/> if none or more than one.
+    /// (is correlated with an enclosing scope); <paramref name="found"/> are the free parameters.
     /// </summary>
     /// <remarks>
     /// Scope is decided by identity, not name: an outer-rooted <c>o.Name</c> would otherwise silently bind to the
@@ -484,11 +522,11 @@ internal sealed partial class MongoExpressionTranslator
     /// <see cref="NativeQueryParameter.TryGetQueryParameterName"/>), are not free.
     /// </remarks>
     private static bool ReferencesEnclosingScope(
-        Expression body, ParameterExpression elementParameter, out ParameterExpression? found)
+        Expression body, ParameterExpression elementParameter, out IReadOnlyList<ParameterExpression> found)
     {
         var visitor = new FreeParameterVisitor(elementParameter);
         visitor.Visit(body);
-        found = visitor.FoundParameter;
+        found = visitor.FoundParameters;
         return visitor.FoundFreeParameter;
     }
 
@@ -501,9 +539,8 @@ internal sealed partial class MongoExpressionTranslator
 
         public bool FoundFreeParameter { get; private set; }
 
-        // Null for two or more: a multi-parameter body must not pass a caller's ReferenceEquals check, or the second
-        // parameter's members would resolve by name against the element scope (wrong rows).
-        public ParameterExpression? FoundParameter => _distinctFree.Count == 1 ? _distinctFree[0] : null;
+        // A caller must know every one: the members of another would resolve by name against the element scope (wrong rows).
+        public IReadOnlyList<ParameterExpression> FoundParameters => _distinctFree;
 
         protected override Expression VisitLambda<T>(Expression<T> node)
         {
@@ -671,9 +708,137 @@ internal sealed partial class MongoExpressionTranslator
             return new MongoConstantExpression(ch.ToString(), forSerialization: null);
 
         if (node.Type == typeof(char) && NativeQueryParameter.TryGetQueryParameterName(node, out var name))
-            return new MongoParameterExpression(name, forSerialization: null);
+            return new MongoParameterExpression(name, forSerialization: null, valueType: node.Type, explicitSerializer: CharAsString);
 
         return null;
+    }
+
+    /// <summary>
+    /// A character as a one-character string: a constant, a captured value, a character of a string, or a choice between those.
+    /// <see langword="null"/> for anything else, such as a stored <see cref="char"/>.
+    /// </summary>
+    internal static MongoExpression? AsCharString(MongoExpression value)
+        => value switch
+        {
+            MongoConstantExpression { ForSerialization: null, Value: char ch } => new MongoConstantExpression(ch.ToString(), forSerialization: null),
+            MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null, ValueType: { } type } parameter
+                when type.UnwrapNullableType() == typeof(char)
+                => new MongoParameterExpression(
+                    parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: type,
+                    runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: CharAsString),
+            MongoConstantExpression { Value: null } or MongoStringFirstOrLastExpression => value,
+            MongoConditionalExpression conditional
+                when AsCharString(conditional.IfTrue) is { } ifTrue && AsCharString(conditional.IfFalse) is { } ifFalse
+                => new MongoConditionalExpression(conditional.Test, ifTrue, ifFalse),
+            MongoCoalesceExpression coalesce when AsCharString(coalesce.Left) is { } left && AsCharString(coalesce.Right) is { } right
+                => new MongoCoalesceExpression(left, right),
+            _ => null
+        };
+
+    /// <summary>
+    /// If one of the two values that <c>?:</c> or <c>??</c> chooses from is a character of a string (<see cref="IsCharAsString"/>), sends a
+    /// constant or captured character in the other one as text too. A stored <see cref="char"/> stays a number: the result can still be
+    /// projected, but nothing on the server may compare it (<see cref="MixesCharForms"/>).
+    /// </summary>
+    internal static void StoreCharsAlike(ref MongoExpression first, ref MongoExpression second)
+    {
+        if (IsCharAsString(first))
+            second = AsCharString(second) ?? second;
+        else if (IsCharAsString(second))
+            first = AsCharString(first) ?? first;
+    }
+
+    /// <summary>
+    /// Whether a value is text in one row and a number in another (<c>x.Flag ? x.Name.FirstOrDefault() : x.Grade</c>), so that the server can't
+    /// sort, group or compare it.
+    /// </summary>
+    internal static bool MixesCharForms(MongoExpression value)
+    {
+        return value switch
+        {
+            MongoConditionalExpression conditional => Mixes(conditional.IfTrue, conditional.IfFalse),
+            MongoCoalesceExpression coalesce => Mixes(coalesce.Left, coalesce.Right),
+            _ => false
+        };
+
+        static bool Mixes(MongoExpression first, MongoExpression second)
+            => MixesCharForms(first) || MixesCharForms(second)
+               || ((IsCharAsString(first) || IsCharAsString(second)) && !(IsText(first) && IsText(second)));
+
+        static bool IsText(MongoExpression value)
+            => value switch
+            {
+                MongoConditionalExpression conditional => IsText(conditional.IfTrue) && IsText(conditional.IfFalse),
+                MongoCoalesceExpression coalesce => IsText(coalesce.Left) && IsText(coalesce.Right),
+                MongoConstantExpression { Value: null or string } => true,
+                MongoParameterExpression parameter => ReferenceEquals(parameter.ExplicitSerializer, CharAsString),
+                _ => IsCharAsString(value)
+            };
+    }
+
+    /// <summary>
+    /// The text of a value of <paramref name="type"/>, the type that it has in the query, null for a null. <c>$toString</c> writes the stored form, which is another text than .NET's for a
+    /// <see cref="bool"/>, an enum and a <see cref="char"/> (#298). The format of a number or a date is the server's own, which is accepted.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> if the server can't write the text: that of a stored <see cref="char"/>, or of an enum with flags. A final <c>Select</c>
+    /// computes those on the client.
+    /// </returns>
+    private static MongoExpression? TextOf(MongoExpression value, Type type)
+    {
+        if (IsBoxType(type) && value is MongoConstantExpression { Value: { } boxed })
+            type = boxed.GetType();
+
+        type = type.UnwrapNullableType();
+        if (type != typeof(bool) && type != typeof(char) && !type.IsEnum)
+            return new MongoConvertExpression(value, typeof(string));
+
+        switch (value)
+        {
+            case MongoConstantExpression { Value: null }:
+                return value;
+            // The client has these, so .NET writes them.
+            case MongoConstantExpression { ForSerialization: null, Value: { } constant }:
+                return new MongoConstantExpression((type.IsEnum ? Enum.ToObject(type, constant) : constant).ToString(), forSerialization: null);
+            case MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } parameter:
+                return new MongoParameterExpression(
+                    parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: parameter.ValueType,
+                    runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: BoxedTextSerializer.Instance);
+            // Each branch on its own: one may be a value that the client has.
+            case MongoConditionalExpression conditional:
+                return TextOf(conditional.IfTrue, type) is { } ifTrue && TextOf(conditional.IfFalse, type) is { } ifFalse
+                    ? new MongoConditionalExpression(conditional.Test, ifTrue, ifFalse)
+                    : null;
+            case MongoCoalesceExpression coalesce:
+                return TextOf(coalesce.Left, type) is { } left && TextOf(coalesce.Right, type) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+        }
+
+        if (type == typeof(char))
+            return IsCharAsString(value) ? value : null;
+
+        return MongoValueTextExpression.CanWrite(type) ? new MongoValueTextExpression(value, type) : null;
+    }
+
+    // Any type but that of a value or a text: object, IFormattable, Enum.
+    internal static bool IsBoxType(Type type)
+        => !type.IsValueType && type != typeof(string);
+
+    /// <summary>
+    /// A captured value in a concatenation, as .NET's text: the server would write the stored form of a <see cref="bool"/>, an enum or a <see cref="char"/>, and also
+    /// of a date that is captured as an <see cref="object"/> or an interface. The server writes a number in its own format.
+    /// </summary>
+    private sealed class BoxedTextSerializer : SerializerBase<object?>
+    {
+        public static readonly BoxedTextSerializer Instance = new();
+
+        public override void Serialize(
+            Bson.Serialization.BsonSerializationContext context, Bson.Serialization.BsonSerializationArgs args, object? value)
+            => Bson.Serialization.Serializers.BsonValueSerializer.Instance.Serialize(
+                context, args, value is null || IsNumericType(value.GetType())
+                    ? MongoValueRenderer.SerializeByType(value)
+                    : new BsonString(value.ToString()));
     }
 
     // IndexOf(string|char[, int]) -> $indexOfCP (code points); StringComparison and count overloads fall through.
@@ -749,6 +914,15 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // The number of bytes of a byte[], which is stored as binary data and not as an array. The preprocessor has made `Count()` and `Any()` of it a `Length`.
+    private static bool TryMatchByteLength(Expression node, [NotNullWhen(true)] out Expression? receiver)
+    {
+        receiver = node is UnaryExpression { NodeType: ExpressionType.ArrayLength, Operand: var array } && array.Type == typeof(byte[])
+            ? array
+            : null;
+        return receiver is not null;
+    }
+
     // string.FirstOrDefault()/LastOrDefault() bind to the static Enumerable.*<char>(string) overloads with no cast
     // wrapper. Predicated overloads and non-char sources fall through.
     private static bool TryMatchStringFirstOrLastMethod(
@@ -803,6 +977,13 @@ internal sealed partial class MongoExpressionTranslator
 
         if (!TryTranslateValue(call.Arguments[0], out var separator))
             return false;
+
+        if (call.Arguments[0].Type == typeof(char))
+        {
+            separator = AsCharString(separator);
+            if (separator is null)
+                return false;
+        }
 
         // Coalesce the separator too: a null one would null the whole $concat.
         separator = new MongoCoalesceExpression(separator, new MongoConstantExpression(string.Empty, forSerialization: null));
@@ -1026,8 +1207,100 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
-    // Integral receivers only: $toString formats floating-point, decimal, bool and date differently from .NET.
-    private static bool TryMatchIntegralToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
+    /// <summary>
+    /// Whether a final <c>Select</c> should compute this on the client, where the server would not answer as .NET does: <c>ToString()</c>
+    /// of a number that isn't a whole one, or of a Guid (the server's own format; a Guid only from MongoDB 8.0), and a test of a string's
+    /// first character (no match for an empty string, which .NET throws on). A filter, a sort or a bulk write has to use the server's.
+    /// </summary>
+    /// <param name="expression">The value.</param>
+    /// <param name="orConcatenatesOtherText">
+    /// Whether to include a concatenation of a value that isn't text, a character or a whole number. As a value of its own the server writes it.
+    /// </param>
+    internal static bool BelongsOnClientInSelect(Expression expression, bool orConcatenatesOtherText = false)
+    {
+        var finder = new ClientInSelectFinder(orConcatenatesOtherText);
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    /// <summary>
+    /// <see cref="BelongsOnClientInSelect(Expression, bool)"/> for a <c>Select</c> of <paramref name="query"/>. If no operator reads its rows, also for a
+    /// text that is split: .NET throws for a part that isn't there and for a null text, where the server answers null.
+    /// </summary>
+    internal static bool BelongsOnClientInSelect(MongoQueryExpression query, Expression expression, bool orConcatenatesOtherText = false)
+    {
+        var finder = new ClientInSelectFinder(orConcatenatesOtherText, orSplits: query.AllowsComputedLeafBesideDocument);
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    /// <summary>Whether <paramref name="expression"/> splits a text in a <c>Select</c> of <paramref name="query"/> whose rows no operator reads.</summary>
+    internal static bool SplitsInFinalSelect(MongoQueryExpression query, Expression expression)
+    {
+        if (!query.AllowsComputedLeafBesideDocument)
+            return false;
+
+        var finder = new SplitFinder();
+        finder.Visit(expression);
+        return finder.Found;
+    }
+
+    private sealed class SplitFinder : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= IsSplit(node);
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+            => node;
+    }
+
+    private sealed class ClientInSelectFinder(bool orConcatenatesOtherText, bool orSplits = false) : System.Linq.Expressions.ExpressionVisitor
+    {
+        public bool Found { get; private set; }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            Found |= TryMatchServerTextToString(node, out var receiver) && !IsIntegerType(receiver.Type) && !receiver.Type.UnwrapNullableType().IsEnum
+                     && receiver.Type.UnwrapNullableType() != typeof(bool)
+                     || orSplits && IsSplit(node)
+                     || orConcatenatesOtherText
+                     && node.Method.DeclaringType == typeof(string)
+                     && node.Method.Name == nameof(string.Concat)
+                     && node.Arguments.Any(HasOtherText);
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            Found |= node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+                     && (TryMatchFirstCharacter(node.Left, out _) || TryMatchFirstCharacter(node.Right, out _))
+                     || orConcatenatesOtherText
+                     && node.NodeType == ExpressionType.Add
+                     && node.Type == typeof(string)
+                     && (HasOtherText(node.Left) || HasOtherText(node.Right));
+            return base.VisitBinary(node);
+        }
+
+        private static bool HasOtherText(Expression operand)
+        {
+            var type = NativeProjectionBinder.UnwrapContainerElementBoxing(operand).Type.UnwrapNullableType();
+            return type != typeof(string) && type != typeof(char) && (type.IsEnum || !IsIntegerType(type));
+        }
+
+        // EF's own nodes can't be walked into, and hold no call of the query's.
+        protected override Expression VisitExtension(Expression node)
+            => node;
+    }
+
+    // Numbers, Guids, bools and enums (see TextOf). A server's format for a number is its own (`1e+16`, and a float as the double it is stored
+    // as), which is accepted, but not beside .NET's for the same type: a final Select has the client write it, and that takes no nullable one.
+    // Not dates, whose text depends on the culture, nor a char, which has none on the server. A Guid needs MongoDB 8.0; an older server rejects it.
+    private static bool TryMatchServerTextToString(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
         if (node is not MethodCallExpression { Method.Name: nameof(ToString), Object: { } obj, Arguments.Count: 0 })
@@ -1036,9 +1309,9 @@ internal sealed partial class MongoExpressionTranslator
         // Unsigned types are admitted: their default serializers store them exactly (overflow is rejected at
         // SaveChanges, not wrapped), so $toString never sees a wrapped negative (NativeComputedReceiverRegexTests).
         // A non-default serialization declines at the call site (AllFieldsDefaultSerialized).
-        // IsIntegerType unwraps Nullable<T>, so a nullable receiver is declined explicitly.
-        var type = obj.Type;
-        if (type.IsNullableValueType() || !IsIntegerType(type))
+        var type = obj.Type.UnwrapNullableType();
+        if (!(IsIntegerType(type) || type == typeof(bool) || type.IsEnum
+              || !obj.Type.IsNullableValueType() && (IsNumericType(type) || type == typeof(Guid))))
             return false;
 
         receiver = obj;

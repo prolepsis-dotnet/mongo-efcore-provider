@@ -22,9 +22,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations.Operators;
 
-public class MiscellaneousOperatorTranslationsMongoTest : MiscellaneousOperatorTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class MiscellaneousOperatorTranslationsMongoTest : MiscellaneousOperatorTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public MiscellaneousOperatorTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public MiscellaneousOperatorTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 

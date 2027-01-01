@@ -26,7 +26,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -2193,8 +2192,7 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         Assert.Equal(["a", "b", "c"], check.Entities.Select(e => e.name).ToList().Order().ToList());
     }
 
-    // A Join the native translator would turn into a $lookup runs through the driver's LINQ provider under MongoQueryProvider.DriverLinq,
-    // with the inner collection as a second source that must also be bound to the shared transaction's session.
+    // A Join is a $lookup, and its read of the inner collection must also be in the shared transaction's session.
 
     private class JoinLeft
     {
@@ -2214,8 +2212,7 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         : DbContext(new DbContextOptionsBuilder<JoinContext>()
             .UseMongoDB(
                 fixture.Client,
-                fixture.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(MongoQueryProvider.DriverLinq))
+                fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

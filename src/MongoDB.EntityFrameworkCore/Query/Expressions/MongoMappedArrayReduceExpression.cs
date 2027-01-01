@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -65,6 +66,10 @@ internal sealed class MongoMappedArrayReduceExpression : MongoExpression
 
     /// <summary>The per-element value, with element-relative field paths.</summary>
     public MongoExpression ElementExpression { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => ResultExpression is null ? [ElementExpression] : [ElementExpression, ResultExpression];
 
     /// <inheritdoc />
     public override Type Type { get; }

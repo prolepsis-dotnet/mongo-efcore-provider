@@ -108,7 +108,7 @@ public class MongoQueryExpressionApplyProjectionTests
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
             MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
-        queryExpression.Select.MarkNotNativelyRepresentable();
+        queryExpression.Select.MarkNotNativelyRepresentable("test");
 
         Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
 
@@ -232,7 +232,7 @@ public class MongoQueryExpressionApplyProjectionTests
         MakeProjectionRoute(queryExpression);
         SimulateArrayLeafProjectionRegistration(queryExpression);
         RemapToNamedMember(queryExpression, entityType);
-        queryExpression.Select.MarkNotNativelyRepresentable();
+        queryExpression.Select.MarkNotNativelyRepresentable("test");
         Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
 
         queryExpression.ApplyProjection();

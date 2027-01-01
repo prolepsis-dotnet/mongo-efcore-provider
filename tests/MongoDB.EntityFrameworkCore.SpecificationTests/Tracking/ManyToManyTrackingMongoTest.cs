@@ -40,7 +40,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }
@@ -74,7 +74,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship(bool modifyLeft, bool modifyRight, bool useJoin, bool useNavs)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship(modifyLeft, modifyRight, useJoin, useNavs), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship(modifyLeft, modifyRight, useJoin, useNavs));
 #endif
 
 #if EF11
@@ -84,7 +84,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_composite_additional_pk_with_navs(bool modifyLeft, bool modifyRight, bool useJoin, bool useNavs)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_composite_additional_pk_with_navs(modifyLeft, modifyRight, useJoin, useNavs), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_composite_additional_pk_with_navs(modifyLeft, modifyRight, useJoin, useNavs));
 #endif
 
 #if EF11
@@ -94,7 +94,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_composite_with_navs(bool modifyLeft, bool modifyRight, bool useJoin, bool useNavs)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_composite_with_navs(modifyLeft, modifyRight, useJoin, useNavs), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_composite_with_navs(modifyLeft, modifyRight, useJoin, useNavs));
 #endif
 
 #if EF11
@@ -104,7 +104,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_self(bool modifyLeft, bool modifyRight, bool useJoin)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_self(modifyLeft, modifyRight, useJoin), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_self(modifyLeft, modifyRight, useJoin));
 #endif
 
 #if EF11
@@ -114,7 +114,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_shared(bool modifyLeft, bool modifyRight, bool useJoin)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_shared(modifyLeft, modifyRight, useJoin), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_shared(modifyLeft, modifyRight, useJoin));
 #endif
 
 #if EF11
@@ -124,7 +124,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_shared_with_payload(bool modifyLeft, bool modifyRight, bool useJoin)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_shared_with_payload(modifyLeft, modifyRight, useJoin), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_shared_with_payload(modifyLeft, modifyRight, useJoin));
 #endif
 
 #if EF11
@@ -134,7 +134,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_with_inheritance(bool modifyLeft, bool modifyRight, bool useJoin)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_with_inheritance(modifyLeft, modifyRight, useJoin), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_with_inheritance(modifyLeft, modifyRight, useJoin));
 #endif
 
 #if EF11
@@ -144,7 +144,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Cross-document navigation access issue EF-216
     public override Task Can_add_and_remove_a_new_relationship_with_payload(bool modifyLeft, bool modifyRight, bool useJoin, bool useNavs)
-        => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_add_and_remove_a_new_relationship_with_payload(modifyLeft, modifyRight, useJoin, useNavs), "Unsupported cross-DbSet query between 'Microsoft.EntityFrameworkCore.TestModels.ManyToMany");
+        => SpecFails.TranslationFailedAsync(() => base.Can_add_and_remove_a_new_relationship_with_payload(modifyLeft, modifyRight, useJoin, useNavs));
 #endif
 
 #if EF11
@@ -494,35 +494,17 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
         => SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.Can_insert_many_to_many_with_suspected_dangling_join_unidirectional(async, useTrackGraph, useDetectChanges));
 #endif
 
-#if EF11
-    // Fails: Indexer (shared-type entity) property access is not translated by the driver EF-X113 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: Indexer (shared-type entity) property access is not translated EF-X113
     public override Task Can_insert_update_delete_proxyable_shared_type_entity_type()
-        => SpecFails.AnyOutcomeAsync(() => base.Can_insert_update_delete_proxyable_shared_type_entity_type(), "Expression not supported: p.get_Item(\"Id\").");
-#else
-    // Fails: Indexer (shared-type entity) property access is not translated by the driver EF-X113
-    public override Task Can_insert_update_delete_proxyable_shared_type_entity_type()
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Can_insert_update_delete_proxyable_shared_type_entity_type(), "Expression not supported: p.get_Item(\"Id\").");
-#endif
+        => SpecFails.TranslationFailedAsync(() => base.Can_insert_update_delete_proxyable_shared_type_entity_type());
 
-#if EF11
-    // Fails: Bulk write failure (duplicate _id) when saving entities with default int keys EF-X105 (non-deterministic: depends on the graph traversal order) EF-X721
-    public override Task Can_insert_update_delete_proxyable_shared_type_entity_type_unidirectional()
-        => SpecFails.AnyOutcomeAsync(() => base.Can_insert_update_delete_proxyable_shared_type_entity_type_unidirectional(), "A bulk write operation resulted in one or more errors. WriteErrors: [ { Category : \"Duplic");
-#else
-    // Fails: Bulk write failure (duplicate _id) when saving entities with default int keys EF-X105
+    // Fails: Indexer (shared-type entity) property access is not translated EF-X113
     public override Task Can_insert_update_delete_proxyable_shared_type_entity_type_unidirectional()
         => SpecFails.TranslationFailedAsync(() => base.Can_insert_update_delete_proxyable_shared_type_entity_type_unidirectional());
-#endif
 
-#if EF11
-    // Fails: Indexer (shared-type entity) property access is not translated by the driver EF-X113 (non-deterministic: depends on the graph traversal order) EF-X721
+    // Fails: Indexer (shared-type entity) property access is not translated EF-X113
     public override Task Can_insert_update_delete_shared_type_entity_type()
-        => SpecFails.AnyOutcomeAsync(() => base.Can_insert_update_delete_shared_type_entity_type(), "Expression not supported: j.get_Item(\"OneId\") because dictionary serializer class MongoDB.");
-#else
-    // Fails: Indexer (shared-type entity) property access is not translated by the driver EF-X113
-    public override Task Can_insert_update_delete_shared_type_entity_type()
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.Linq.ExpressionNotSupportedException>(() => base.Can_insert_update_delete_shared_type_entity_type(), "Expression not supported: j.get_Item(\"OneId\") because dictionary serializer class MongoDB.");
-#endif
+        => SpecFails.TranslationFailedAsync(() => base.Can_insert_update_delete_shared_type_entity_type());
 
 #if EF11
     // Fails: Many-to-many join entity is modelled as owned, cannot be saved or queried on its own EF-X112 (non-deterministic: depends on the graph traversal order) EF-X721

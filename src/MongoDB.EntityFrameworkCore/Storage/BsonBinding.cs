@@ -14,6 +14,8 @@
  */
 
 using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
@@ -25,6 +27,7 @@ using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Options;
 using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Storage;
@@ -135,20 +138,21 @@ internal static class BsonBinding
     /// <summary>
     /// Create the expression which reads a bare scalar projection leaf like <see cref="CreateGetValueExpression(Expression, string?, IProperty, Type)"/>, but
     /// via <see cref="GetScalarProjectionValueAtElement{T}"/>: a missing element of a required property reads
-    /// <see langword="default"/>.
+    /// <see langword="default"/>, and so does a null one with <paramref name="nullReadsAsDefault"/>.
     /// </summary>
     internal static Expression CreateGetScalarProjectionValueExpression(
         Expression bsonDocExpression,
         string name,
         IProperty property,
-        Type mappedType)
+        Type mappedType,
+        bool nullReadsAsDefault = false)
         => Expression.Call(
             null,
             GetScalarProjectionValueAtElementMethodInfo.MakeGenericMethod(
                 property.IsNullable ? mappedType.MakeNullable() : mappedType),
             bsonDocExpression,
             Expression.Constant(name),
-            Expression.Constant(new PropertyReadInfo(property)));
+            Expression.Constant(new PropertyReadInfo(property, nullReadsAsDefault)));
 
     /// <summary>
     /// A read of a value the streaming projection reader has already produced for <paramref name="name"/> with <paramref name="serializer"/>
@@ -176,8 +180,14 @@ internal static class BsonBinding
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
             .Single(mi => mi.Name == nameof(GetBsonArray));
 
-    private static BsonArray? GetBsonArray(BsonDocument document, string name)
+    private static BsonArray? GetBsonArray(BsonDocument? document, string name)
     {
+        // As in GetBsonDocument: what would hold the array is absent.
+        if (document == null)
+        {
+            return null;
+        }
+
         // A dotted name is normally a root-relative path (see TryGetValueAtPath), but before path walking it was read as
         // one literal key, so fall back to the literal key when the walk misses.
         if (!TryGetValueAtPath(document, name, out var bsonValue)
@@ -225,6 +235,13 @@ internal static class BsonBinding
         return true;
     }
 
+    /// <summary>
+    /// Finds the value of a projected <paramref name="alias"/>. The alias of a leaf beside an owned document or array is its dotted path, which
+    /// <c>$project</c> renders as nested documents.
+    /// </summary>
+    internal static bool TryGetAliasValue(BsonDocument document, string alias, out BsonValue? value)
+        => document.TryGetValue(alias, out value) || (alias.Contains('.') && TryGetValueAtPath(document, alias, out value));
+
     private static MethodCallExpression CreateGetBsonDocument(
         Expression bsonDocExpression, string name, bool required, ITypeBase declaredType)
         => Expression.Call(null, GetBsonDocumentMethodInfo, bsonDocExpression, Expression.Constant(name),
@@ -235,8 +252,14 @@ internal static class BsonBinding
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
             .Single(mi => mi.Name == nameof(GetBsonDocument));
 
-    private static BsonDocument? GetBsonDocument(BsonDocument parent, string name, bool required, ITypeBase declaredType)
+    private static BsonDocument? GetBsonDocument(BsonDocument? parent, string name, bool required, ITypeBase declaredType)
     {
+        // As in GetPropertyValue: the owning entity is absent, and so is everything it owns.
+        if (parent == null)
+        {
+            return null;
+        }
+
         var value = parent.GetValue(name, BsonNull.Value);
         if (value == BsonNull.Value && required)
         {
@@ -250,6 +273,22 @@ internal static class BsonBinding
     private static MethodCallExpression
         CreateGetPropertyValue(Expression bsonDocExpression, Expression propertyExpression, Type resultType) =>
         Expression.Call(null, GetPropertyValueMethodInfo.MakeGenericMethod(resultType), bsonDocExpression, propertyExpression);
+
+    /// <summary>
+    /// Create the expression which reads <paramref name="property"/> as a value that is <see langword="null"/> when there is no document, even if
+    /// the property is not nullable. Any other value is the one that the entity has: a stored null of a property that can't be null is its default value.
+    /// </summary>
+    internal static MethodCallExpression CreateGetNullablePropertyValue(Expression bsonDocExpression, IProperty property)
+        => property.ClrType.IsValueType && !property.ClrType.IsNullableValueType()
+            ? Expression.Call(
+                null, GetPropertyValueOrNullMethodInfo.MakeGenericMethod(property.ClrType), bsonDocExpression, Expression.Constant(new PropertyReadInfo(property)))
+            : CreateGetPropertyValue(bsonDocExpression, Expression.Constant(new PropertyReadInfo(property)), property.ClrType);
+
+    private static readonly MethodInfo GetPropertyValueOrNullMethodInfo
+        = typeof(BsonBinding).GetMethod(nameof(GetPropertyValueOrNull), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    private static T? GetPropertyValueOrNull<T>(BsonDocument? document, PropertyReadInfo property) where T : struct
+        => document == null ? null : GetPropertyValue<T>(document, property);
 
     private static MethodCallExpression CreateGetPropertyValueAtElement(
         Expression bsonDocExpression,
@@ -267,37 +306,45 @@ internal static class BsonBinding
         Expression.Call(null, GetElementValueMethodInfo.MakeGenericMethod(type), bsonDocExpression, Expression.Constant(name));
 
     /// <summary>
-    /// A <c>float</c> (or <c>float?</c>) serializer that narrows a BSON double to a <c>float</c> with rounding instead
+    /// A serializer for <c>float</c> or <c>double</c> (or the nullable form) that rounds a number it can't hold exactly, instead
     /// of throwing <see cref="TruncationException"/>, but still throws on overflow.
     /// </summary>
     /// <remarks>
     /// For an aliased server-computed value (an <c>$avg</c> accumulator, arithmetic), which the server returns as a
     /// double that is generally not exactly representable as a <c>float</c>. The BCL narrows the same way: LINQ to
     /// objects accumulates a <c>float</c> <c>Average</c> in <c>double</c> and casts the result to <c>float</c>.
+    /// A <c>double</c> can be a long on the server, because a widening cast is dropped: <c>(double)x.Long</c> rounds above 2^53 (#278).
     /// </remarks>
-    internal static IBsonSerializer CreateNarrowingFloatSerializer(Type type)
+    internal static IBsonSerializer CreateRoundingSerializer(Type type)
     {
-        var single = new SingleSerializer(BsonType.Double, new RepresentationConverter(allowOverflow: false, allowTruncation: true));
+        var converter = new RepresentationConverter(allowOverflow: false, allowTruncation: true);
+        if (type.UnwrapNullableType() == typeof(double))
+        {
+            var @double = new DoubleSerializer(BsonType.Double, converter);
+            return type == typeof(double) ? @double : new NullableSerializer<double>(@double);
+        }
+
+        var single = new SingleSerializer(BsonType.Double, converter);
         return type == typeof(float) ? single : new NullableSerializer<float>(single);
     }
 
     /// <summary>
-    /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, but when <paramref name="dateTimeKindSource"/>
-    /// is non-null a <see cref="DateTime"/> reads back with that property's configured <see cref="DateTimeKind"/>.
+    /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, but when <paramref name="dateTimeKind"/>
+    /// is non-null a <see cref="DateTime"/> reads back with that kind.
     /// </summary>
     /// <remarks>
-    /// For an element holding the unchanged stored value of <paramref name="dateTimeKindSource"/> whose alias has no
-    /// backing property of its own (a <c>$group</c> key or <c>$min</c>/<c>$max</c> output, a cast leaf). Only the
-    /// kind is taken from the property; the serializer is still the one for <paramref name="type"/>, so nullability
+    /// For an element holding the unchanged stored value of a property whose alias has no
+    /// backing property of its own (a <c>$group</c> key or <c>$min</c>/<c>$max</c> output, a cast leaf), or a date
+    /// constructed in the query. The serializer is still the one for <paramref name="type"/>, so nullability
     /// follows <paramref name="type"/> rather than the property. The serializer is built once here, at shaper
     /// compile time, not per row.
     /// </remarks>
     internal static MethodCallExpression CreateGetElementValue(
-        Expression bsonDocExpression, string name, Type type, IReadOnlyProperty? dateTimeKindSource) =>
-        dateTimeKindSource == null
+        Expression bsonDocExpression, string name, Type type, DateTimeKind? dateTimeKind) =>
+        dateTimeKind == null
             ? CreateGetElementValue(bsonDocExpression, name, type)
             : CreateGetElementValue(
-                bsonDocExpression, name, type, BsonSerializerFactory.CreateTypeSerializer(type, dateTimeKindSource));
+                bsonDocExpression, name, type, BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value));
 
     /// <summary>
     /// As <see cref="CreateGetElementValue(Expression, string, Type)"/>, reading the element through
@@ -323,16 +370,16 @@ internal static class BsonBinding
 
     /// <summary>
     /// As <see cref="CreateGetElementValueAtPath(Expression, string[], Type)"/>, honouring
-    /// <paramref name="dateTimeKindSource"/>'s configured <see cref="DateTimeKind"/> as
-    /// <see cref="CreateGetElementValue(Expression, string, Type, IReadOnlyProperty?)"/> does.
+    /// <paramref name="dateTimeKind"/> as
+    /// <see cref="CreateGetElementValue(Expression, string, Type, DateTimeKind?)"/> does.
     /// </summary>
     internal static MethodCallExpression CreateGetElementValueAtPath(
-        Expression bsonDocExpression, string[] path, Type type, IReadOnlyProperty? dateTimeKindSource) =>
-        dateTimeKindSource == null
+        Expression bsonDocExpression, string[] path, Type type, DateTimeKind? dateTimeKind) =>
+        dateTimeKind == null
             ? CreateGetElementValueAtPath(bsonDocExpression, path, type)
             : Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
                 Expression.Constant(path),
-                Expression.Constant(BsonSerializerFactory.CreateTypeSerializer(type, dateTimeKindSource), typeof(IBsonSerializer)));
+                Expression.Constant(BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value), typeof(IBsonSerializer)));
 
     /// <summary>
     /// Create the expression which reads a value nested under one or more parent documents, walking
@@ -345,14 +392,14 @@ internal static class BsonBinding
     /// reads whole, un-projected documents.
     /// </remarks>
     internal static MethodCallExpression CreateGetPropertyValueAtPath(
-        Expression bsonDocExpression, string[] path, IProperty property, Type mappedType)
+        Expression bsonDocExpression, string[] path, IProperty property, Type mappedType, bool nullReadsAsDefault = false)
         => Expression.Call(
             null,
             GetPropertyValueAtPathMethodInfo.MakeGenericMethod(
                 property.IsNullable ? mappedType.MakeNullable() : mappedType),
             bsonDocExpression,
             Expression.Constant(path),
-            Expression.Constant(new PropertyReadInfo(property)));
+            Expression.Constant(new PropertyReadInfo(property, nullReadsAsDefault)));
 
     private static readonly MethodInfo GetPropertyValueAtPathMethodInfo
         = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
@@ -455,44 +502,6 @@ internal static class BsonBinding
     }
 
     /// <summary>
-    /// Create the expression which reads <paramref name="property"/> like <see cref="GetPropertyValue{T}"/>, but yields
-    /// <paramref name="placeholder"/> instead of throwing when the element is absent from the document.
-    /// </summary>
-    /// <remarks>
-    /// Only for an owner key the shaped document legitimately lacks, where the value is unobservable (see
-    /// <c>MongoProjectionBindingRemovingExpressionVisitor.OwnerKeyMayBeAbsent</c>). The placeholder must be non-null
-    /// so the materializer's null-key check doesn't turn the owned entity into <see langword="null"/>.
-    /// </remarks>
-    internal static MethodCallExpression CreateGetPropertyValueOrPlaceholder(
-        Expression bsonDocExpression, IReadOnlyProperty property, Type resultType, object placeholder)
-        => Expression.Call(
-            null,
-            GetPropertyValueOrPlaceholderMethodInfo.MakeGenericMethod(resultType),
-            bsonDocExpression,
-            Expression.Constant(new PropertyReadInfo(property)),
-            Expression.Constant(placeholder, resultType));
-
-    private static readonly MethodInfo GetPropertyValueOrPlaceholderMethodInfo
-        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
-            .Single(mi => mi.Name == nameof(GetPropertyValueOrPlaceholder));
-
-    internal static T? GetPropertyValueOrPlaceholder<T>(BsonDocument? document, PropertyReadInfo property, T placeholder)
-    {
-        if (document == null)
-        {
-            return default;
-        }
-
-        if (!TryReadElementValue(document, property.ElementName, property.ElementPath, property.Serializer, property.NominalType, out T? value))
-        {
-            return placeholder;
-        }
-
-        ThrowIfNullForRequired(value, property.Property);
-        return value;
-    }
-
-    /// <summary>
     /// Create the expression which reads a looked-up reference's document as <see langword="null"/> when it holds no key, which is what
     /// <c>$lookup</c> leaves for a parent that matched nothing but holds a lookup of its own (see <see cref="ReferenceDocumentOrNull"/>).
     /// </summary>
@@ -512,12 +521,82 @@ internal static class BsonBinding
     internal static BsonDocument? ReferenceDocumentOrNull(BsonDocument? document, string keyElementName)
         => document != null && document.Contains(keyElementName) ? document : null;
 
+    /// <summary>
+    /// If <paramref name="document"/> is a joined entity's document (<see cref="CreateReferenceDocumentOrNull"/>), or one it owns, get the form of
+    /// it to read a value that can't be <see langword="null"/> from, which does not pass off a join that matched nothing as a default value.
+    /// </summary>
+    internal static bool TryRequireJoinedDocument(Expression document, [NotNullWhen(true)] out Expression? required)
+    {
+        required = null;
+        if (document is not MethodCallExpression call)
+        {
+            return false;
+        }
+
+        if (call.Method == ReferenceDocumentOrNullMethodInfo)
+        {
+            required = Expression.Call(null, RequireReferenceDocumentMethodInfo, call.Arguments);
+            return true;
+        }
+
+        if (call.Method != GetBsonDocumentMethodInfo)
+        {
+            return false;
+        }
+
+        if (call.Arguments[0] is MethodCallExpression owner && owner.Method == ReferenceDocumentOrNullMethodInfo)
+        {
+            // An absent owned document reads as default values, so the owner has to be checked.
+            required = call.Update(null, [Expression.Call(null, RequireReferenceDocumentMethodInfo, owner.Arguments), .. call.Arguments.Skip(1)]);
+            return true;
+        }
+
+        if (!TryRequireJoinedDocument(call.Arguments[0], out var requiredOwner))
+        {
+            return false;
+        }
+
+        required = call.Update(null, [requiredOwner, .. call.Arguments.Skip(1)]);
+        return true;
+    }
+
+    private static readonly MethodInfo RequireReferenceDocumentMethodInfo
+        = typeof(BsonBinding).GetMethod(nameof(RequireReferenceDocument), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    internal static BsonDocument RequireReferenceDocument(BsonDocument? document, string keyElementName)
+        => ReferenceDocumentOrNull(document, keyElementName)
+           ?? throw new InvalidOperationException(RuntimeNullableValueMessage.Text);
+
+    /// <summary>
+    /// Create the expression which reads an array of a joined entity's document, or <see langword="null"/> when the join matched no document
+    /// (see <see cref="ReferenceDocumentOrNull"/>).
+    /// </summary>
+    internal static MethodCallExpression CreateGetJoinedBsonArray(Expression bsonDocExpression, IReadOnlyProperty keyProperty, string name)
+    {
+        var key = new PropertyReadInfo(keyProperty);
+        return Expression.Call(
+            null,
+            GetJoinedBsonArrayMethodInfo,
+            bsonDocExpression,
+            Expression.Constant(key.ElementPath?[0] ?? key.ElementName),
+            Expression.Constant(name));
+    }
+
+    private static readonly MethodInfo GetJoinedBsonArrayMethodInfo
+        = typeof(BsonBinding).GetMethod(nameof(GetJoinedBsonArray), BindingFlags.Static | BindingFlags.NonPublic)!;
+
+    internal static BsonArray? GetJoinedBsonArray(BsonDocument? document, string keyElementName, string name)
+        => ReferenceDocumentOrNull(document, keyElementName) is { } joined ? GetBsonArray(joined, name) : null;
+
     internal static T? GetPropertyValueAtElement<T>(BsonDocument document, string elementName, PropertyReadInfo property)
     {
         // Intentionally drop any ElementPath from the source serialization info: in a projection the
         // value lives at the flat alias name in the projected document, not at the property's original
         // (possibly nested, e.g. ["_id", name] for a composite key) path. Re-introducing the path here
         // would break aliased projections of composite-key parts.
+        if (property.NullReadsAsDefault && (!document.TryGetValue(elementName, out var stored) || stored.IsBsonNull))
+            return default;
+
         if (TryReadElementValue(document, elementName, null, property.Serializer, property.NominalType, out T? value))
         {
             ThrowIfNullForRequired(value, property.Property);
@@ -546,22 +625,72 @@ internal static class BsonBinding
         // BooleanSerializer, which reads null as false, as driver-LINQ did (this mirrors the driver; a value-converted
         // bool has a ValueConverterSerializer, not a BooleanSerializer, so it takes the throwing branch; see
         // MongoAggregationExpressionRenderer.DriverReadsNullAsDefault).
-        if (!property.Property.IsNullable && document.TryGetValue(elementName, out var raw) && raw.IsBsonNull
+        TryGetAliasValue(document, elementName, out var raw);
+        if (property.NullReadsAsDefault && raw is { IsBsonNull: true })
+            return default;
+
+        if (!property.Property.IsNullable && raw is { IsBsonNull: true }
             && property.Serializer is not BooleanSerializer)
         {
             throw new InvalidOperationException(
                 $"Document element '{elementName}' is null for required non-nullable property '{property.Property.Name}'.");
         }
 
-        return TryReadElementValue(document, elementName, null, property.Serializer, property.NominalType, out T? value) ? value : default;
+        return TryReadRawValue(elementName, raw, property.Serializer, property.NominalType, out T? value) ? value : default;
     }
 
     internal static T? GetElementValueAtPath<T>(BsonDocument document, string[] path)
         => ReadElementValueAtPath<T>(document, path, TypeSerializer<T>.Instance);
 
-    // `serializer` is BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource), built at compile time.
+    // `serializer` is BsonSerializerFactory.CreateDateTimeSerializer(typeof(T), dateTimeKind), built at compile time.
     internal static T? GetKindAwareElementValueAtPath<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
         => ReadElementValueAtPath<T>(document, path, serializer);
+
+    /// <summary>Reads the values of an array, each through <paramref name="serializer"/>. A missing array has none.</summary>
+    internal static MethodCallExpression CreateGetItemValues(Expression bsonDocExpression, string[] path, Type itemType, IBsonSerializer serializer)
+        => Expression.Call(
+            null, GetItemValuesMethodInfo.MakeGenericMethod(itemType), bsonDocExpression, Expression.Constant(path),
+            Expression.Constant(serializer, typeof(IBsonSerializer)));
+
+    /// <summary>Reads the documents of an array. A missing array has none.</summary>
+    internal static MethodCallExpression CreateGetItemDocuments(Expression bsonDocExpression, string[] path)
+        => Expression.Call(null, GetItemDocumentsMethodInfo, bsonDocExpression, Expression.Constant(path));
+
+    private static readonly MethodInfo GetItemValuesMethodInfo
+        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Single(mi => mi.Name == nameof(GetItemValues));
+
+    private static readonly MethodInfo GetItemDocumentsMethodInfo
+        = typeof(BsonBinding).GetMethods(BindingFlags.Static | BindingFlags.NonPublic)
+            .Single(mi => mi.Name == nameof(GetItemDocuments));
+
+    internal static IEnumerable<T?> GetItemValues<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
+    {
+        foreach (var item in GetItems(document, path))
+        {
+            if (item == BsonNull.Value && !typeof(T).IsNullableType())
+            {
+                throw new InvalidOperationException("Nullable object must have a value.");
+            }
+
+            TryReadRawValue(path[^1], item, serializer, typeof(T), out T? value);
+            yield return value;
+        }
+    }
+
+    internal static IEnumerable<BsonDocument> GetItemDocuments(BsonDocument document, string[] path)
+        => GetItems(document, path).Select(item => item.AsBsonDocument);
+
+    private static IEnumerable<BsonValue> GetItems(BsonDocument document, string[] path)
+    {
+        BsonValue? current = document;
+        foreach (var name in path)
+        {
+            current = current is BsonDocument owner && owner.TryGetValue(name, out var value) ? value : null;
+        }
+
+        return current as BsonArray ?? [];
+    }
 
     private static T? ReadElementValueAtPath<T>(BsonDocument document, string[] path, IBsonSerializer serializer)
     {
@@ -577,15 +706,15 @@ internal static class BsonBinding
     internal static T? GetElementValue<T>(BsonDocument document, string elementName)
         => ReadElementValue<T>(document, elementName, TypeSerializer<T>.Instance);
 
-    // `serializer` is built at compile time: BsonSerializerFactory.CreateTypeSerializer(typeof(T), dateTimeKindSource),
-    // or BsonSerializerFactory.CreateTimeOfDaySerializer for a native TimeOfDay leaf.
+    // `serializer` is built at compile time: BsonSerializerFactory.CreateDateTimeSerializer(typeof(T), dateTimeKind).
     internal static T? GetKindAwareElementValue<T>(BsonDocument document, string elementName, IBsonSerializer serializer)
         => ReadElementValue<T>(document, elementName, serializer);
 
     private static T? ReadElementValue<T>(BsonDocument document, string elementName, IBsonSerializer serializer)
     {
         var type = typeof(T);
-        if (TryReadElementValue(document, elementName, null, serializer, type, out T? value) || type.IsNullableType())
+        TryGetAliasValue(document, elementName, out var rawValue);
+        if (TryReadRawValue(elementName, rawValue, serializer, type, out T? value) || type.IsNullableType())
         {
             return value;
         }
@@ -620,6 +749,12 @@ internal static class BsonBinding
             }
         }
 
+        return TryReadRawValue(elementName, rawValue, serializer, nominalType, out value);
+    }
+
+    private static bool TryReadRawValue<T>(
+        string? elementName, BsonValue? rawValue, IBsonSerializer serializer, Type nominalType, out T? value)
+    {
         if (rawValue == BsonNull.Value)
         {
             value = default;
@@ -770,9 +905,10 @@ internal static class BsonBinding
 /// </summary>
 internal sealed class PropertyReadInfo
 {
-    public PropertyReadInfo(IReadOnlyProperty property)
+    public PropertyReadInfo(IReadOnlyProperty property, bool nullReadsAsDefault = false)
     {
         Property = property;
+        NullReadsAsDefault = nullReadsAsDefault;
         var info = BsonSerializerFactory.GetPropertySerializationInfo(property);
         // The driver throws from ElementName when the info has a path (a composite-key part), so read only the one that is set.
         ElementPath = info.ElementPath?.ToArray();
@@ -782,6 +918,13 @@ internal sealed class PropertyReadInfo
     }
 
     public IReadOnlyProperty Property { get; }
+
+    /// <summary>
+    /// Whether a null value is read as <c>default</c> also when the property is required: the rows of another operand of a set operation are read
+    /// through it too (<see cref="Query.NativeTranslation.MongoProjectedAliasScope.AnOperandCanGiveNull"/>).
+    /// </summary>
+    public bool NullReadsAsDefault { get; }
+
     public string? ElementName { get; }
     public string[]? ElementPath { get; }
     public IBsonSerializer Serializer { get; }

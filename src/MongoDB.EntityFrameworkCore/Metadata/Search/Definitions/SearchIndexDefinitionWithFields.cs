@@ -37,6 +37,10 @@ public abstract class SearchIndexDefinitionWithFields : SearchIndexDefinitionBas
 {
     private IMutableEntityType? _entityType;
 
+    // The members that names were taken from. Their element names can still change until the model is finalized.
+    private readonly Dictionary<ISearchIndexDefinition, IMutablePropertyBase> _fieldMembers = new();
+    private readonly Dictionary<string, IMutablePropertyBase> _storedSourceMembers = new(StringComparer.Ordinal);
+
     /// <summary>
     /// The entity type for which the search index is being defined. May be an owned entity type when defining indexes on
     /// properties of embedded (nested) entity types.
@@ -59,6 +63,42 @@ public abstract class SearchIndexDefinitionWithFields : SearchIndexDefinitionBas
     }
 
     /// <summary>
+    /// Takes the element names that the model ended up with, here and in nested definitions. They can have been configured after the
+    /// search index was.
+    /// </summary>
+    internal void ResolveElementNames()
+    {
+        foreach (var (definition, member) in _fieldMembers)
+        {
+            (definition as SearchIndexDefinitionBase)?.Rename(GetElementName(member));
+        }
+
+        ResolveStoredSource(IncludedFieldNames);
+        ResolveStoredSource(ExcludedFieldNames);
+
+        if (_entityType != null)
+        {
+            ContainingElementName = _entityType.GetContainingElementName();
+        }
+
+        foreach (var nested in FieldDefinitions.OfType<SearchIndexDefinitionWithFields>())
+        {
+            nested.ResolveElementNames();
+        }
+
+        void ResolveStoredSource(IList<string> names)
+        {
+            for (var i = 0; i < names.Count; i++)
+            {
+                if (_storedSourceMembers.TryGetValue(names[i], out var member))
+                {
+                    names[i] = GetElementName(member);
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Clears the build-time <see cref="IMutableEntityType"/> reference on this definition and recursively on any
     /// nested <see cref="SearchIndexDefinitionWithFields"/> field definitions, so that the persisted model annotation
     /// does not capture a build-time mutable entity-type reference across model finalization.
@@ -66,6 +106,8 @@ public abstract class SearchIndexDefinitionWithFields : SearchIndexDefinitionBas
     internal void ClearEntityType()
     {
         _entityType = null;
+        _fieldMembers.Clear();
+        _storedSourceMembers.Clear();
         foreach (var nested in FieldDefinitions.OfType<SearchIndexDefinitionWithFields>())
         {
             nested.ClearEntityType();
@@ -131,15 +173,43 @@ public abstract class SearchIndexDefinitionWithFields : SearchIndexDefinitionBas
     public TDefinition GetOrAddFieldDefinition<TDefinition>(IMutablePropertyBase member)
         where TDefinition : ISearchIndexDefinition, new()
     {
-        var elementName = member switch
+        // By member first: its element name can have changed since the definition was added.
+        foreach (var (existing, existingMember) in _fieldMembers)
         {
-            IProperty property => property.GetElementName(),
-            INavigationBase navigationBase => navigationBase.TargetEntityType.GetContainingElementName()!,
+            if (existingMember == member && existing is TDefinition typedDefinition)
+            {
+                return typedDefinition;
+            }
+        }
+
+        var definition = GetOrAddFieldDefinition<TDefinition>(GetElementName(member));
+        _fieldMembers[definition] = member;
+        return definition;
+    }
+
+    /// <summary>
+    /// Adds the element of a property to those to store source for, or to those to exclude.
+    /// </summary>
+    internal void StoreSourceFor(IMutableProperty property, bool store)
+    {
+        var fieldName = GetElementName(property);
+        _storedSourceMembers[fieldName] = property;
+
+        IncludeAll = null;
+        var names = store ? IncludedFieldNames : ExcludedFieldNames;
+        if (!names.Contains(fieldName))
+        {
+            names.Add(fieldName);
+        }
+    }
+
+    private static string GetElementName(IReadOnlyPropertyBase member)
+        => member switch
+        {
+            IReadOnlyProperty property => property.GetElementName(),
+            IReadOnlyNavigationBase navigationBase => navigationBase.TargetEntityType.GetContainingElementName()!,
             _ => throw new NotSupportedException($"Member {member.GetType()} is not supported.")
         };
-
-        return GetOrAddFieldDefinition<TDefinition>(elementName);
-    }
 
     /// <summary>
     /// Finds the definition for the field with the given name If none is found, then a new instance is created and returned.

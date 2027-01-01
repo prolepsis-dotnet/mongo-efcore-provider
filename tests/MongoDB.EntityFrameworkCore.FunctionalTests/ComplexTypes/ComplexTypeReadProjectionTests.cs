@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -32,8 +31,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private static readonly MongoQueryProvider[] AllModes = [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
-
     public class RStop
     {
         public string City { get; set; } = null!;
@@ -79,14 +76,13 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
         }
     }
 
-    private static DbContextOptions Options(TemporaryDatabaseFixture database, MongoQueryProvider mode, QueryTrackingBehavior tracking)
+    private static DbContextOptions Options(TemporaryDatabaseFixture database, QueryTrackingBehavior tracking)
     {
         var builder = new DbContextOptionsBuilder<RContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(tracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return builder.Options;
     }
 
@@ -127,40 +123,24 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
 
     private static string Show(List<RStop>? stops) => stops is null ? "null" : stops.Count.ToString();
 
-    /// <summary>NativeOnly returns the answer or declines cleanly; Native and DriverLinq return the answer.</summary>
-    private static void AssertRows(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run, params string[] expected)
+    private static void AssertRows(Func<QueryTrackingBehavior, List<string>> run, params string[] expected)
     {
-        foreach (var mode in AllModes)
+        foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
-            {
-                List<string> rows;
-                try
-                {
-                    rows = run(mode, tracking);
-                }
-                catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-                {
-                    continue;
-                }
-
-                Assert.True(
-                    expected.SequenceEqual(rows),
-                    $"{mode}/{tracking}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
-            }
+            var rows = run(tracking);
+            Assert.True(
+                expected.SequenceEqual(rows),
+                $"{tracking}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", rows)}]");
         }
     }
 
-    /// <summary>Every mode refuses: the fallback cannot read the chosen value back either, so there are no rows to compare.</summary>
-    private static void AssertConditionalRefused(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
+    /// <summary>The chosen value cannot be read back, so the query is refused.</summary>
+    private static void AssertConditionalRefused(Func<QueryTrackingBehavior, List<string>> run)
     {
-        foreach (var mode in AllModes)
+        foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
         {
-            foreach (var tracking in new[] { QueryTrackingBehavior.NoTracking, QueryTrackingBehavior.TrackAll })
-            {
-                var ex = Assert.Throws<NotSupportedException>(() => run(mode, tracking));
-                Assert.Contains("chooses between two whole complex values", ex.Message);
-            }
+            var ex = Assert.Throws<NotSupportedException>(() => run(tracking));
+            Assert.Contains("chooses between two whole complex values", ex.Message);
         }
     }
 
@@ -168,9 +148,9 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
     public void Required_complex_collection_stored_missing_or_null_reads_empty_from_the_root()
     {
         var c = SeedRecs(nameof(Required_complex_collection_stored_missing_or_null_reads_empty_from_the_root));
-        AssertRows((mode, tracking) =>
+        AssertRows(tracking =>
         {
-            using var db = new RContext(Options(database, mode, tracking), c.Recs, c.Kids);
+            using var db = new RContext(Options(database, tracking), c.Recs, c.Kids);
             return [.. db.Recs.OrderBy(r => r.Name).Select(r => r.Stops).ToList().Select(Show)];
         }, "1", "0", "0", "0");
     }
@@ -180,9 +160,9 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
     {
         // The navigation target EXISTS: a member missing from a present document is ordinary data and reads empty, as on the root.
         var c = SeedRecs(nameof(Required_complex_collection_stored_missing_or_null_reads_empty_through_a_navigation));
-        AssertRows((mode, tracking) =>
+        AssertRows(tracking =>
         {
-            using var db = new RContext(Options(database, mode, tracking), c.Recs, c.Kids);
+            using var db = new RContext(Options(database, tracking), c.Recs, c.Kids);
             return [.. db.Kids.OrderBy(k => k.Tag).Select(k => k.Rec!.Stops).ToList().Select(Show)];
         }, "1", "0", "0", "0");
     }
@@ -191,30 +171,29 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
     public void Required_complex_collection_stored_missing_or_null_reads_empty_from_an_inner_join_side()
     {
         var c = SeedRecs(nameof(Required_complex_collection_stored_missing_or_null_reads_empty_from_an_inner_join_side));
-        AssertRows((mode, tracking) =>
+        AssertRows(tracking =>
         {
-            using var db = new RContext(Options(database, mode, tracking), c.Recs, c.Kids);
+            using var db = new RContext(Options(database, tracking), c.Recs, c.Kids);
             return [.. db.Kids.Join(db.Recs, k => k.RecId, r => r.Id, (k, r) => new { k.Tag, r.Stops })
                 .OrderBy(x => x.Tag).ToList().Select(x => $"{x.Tag}:{Show(x.Stops)}")];
         }, "k1:1", "k2:0", "k3:0", "k4:0");
     }
 
     [Fact]
-    public void Conditional_between_two_whole_complex_values_is_refused_in_every_mode()
+    public void Conditional_between_two_whole_complex_values_is_refused()
     {
-        // Used to fail with "Cannot deserialize a 'Boolean' from BsonType 'Document'" (the staged test collided with the value).
-        var c = SeedRecs(nameof(Conditional_between_two_whole_complex_values_is_refused_in_every_mode));
-        AssertConditionalRefused((mode, tracking) =>
+        var c = SeedRecs(nameof(Conditional_between_two_whole_complex_values_is_refused));
+        AssertConditionalRefused(tracking =>
         {
-            using var db = new RContext(Options(database, mode, tracking), c.Recs, c.Kids);
+            using var db = new RContext(Options(database, tracking), c.Recs, c.Kids);
             return [.. db.Recs.OrderBy(r => r.Name).Select(r => r.Name == "a1" || r.Name == "a3" ? r.Home : r.Other)
                 .ToList().Select(s => s.City)];
         });
 
         // A conditional over leaves, and a coalesce of complex values, are served: choose per property or with ??.
-        AssertRows((mode, tracking) =>
+        AssertRows(tracking =>
         {
-            using var db = new RContext(Options(database, mode, tracking), c.Recs, c.Kids);
+            using var db = new RContext(Options(database, tracking), c.Recs, c.Kids);
             return [.. db.Recs.OrderBy(r => r.Name).Select(r => r.Name == "a1" || r.Name == "a3" ? r.Home.City : r.Other.City).ToList()];
         }, "Ha1", "Oa2", "Ha3", "Oa4");
     }
@@ -250,7 +229,6 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void Conditional_between_complex_values_of_a_derived_and_a_base_type_is_refused_not_answered_with_one_branch()
     {
-        // Used to return the base value for every row ([2, 1, 4]) in Native and DriverLinq.
         var collection = database.NewCollection<TAnimal>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Conditional_between_complex_values_of_a_derived_and_a_base_type_is_refused_not_answered_with_one_branch))
             + Guid.NewGuid().ToString("N")[..6]);
@@ -262,13 +240,12 @@ public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) :
             db.SaveChanges();
         }
 
-        AssertConditionalRefused((mode, tracking) =>
+        AssertConditionalRefused(tracking =>
         {
             using var db = SingleEntityDbContext.Create(collection, ConfigureAnimals, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.UseQueryTrackingBehavior(tracking);
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             return [.. db.Entities.OrderBy(a => a.Name).Select(a => a is TDog ? ((TDog)a).Kennel : a.Base).ToList().Select(i => i.N.ToString())];
         });

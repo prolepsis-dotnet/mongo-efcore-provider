@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -69,20 +68,20 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private BlogContext Context(MongoQueryProvider mode, string suffix)
+    private BlogContext Context(string suffix)
         => new(
             new DbContextOptionsBuilder<BlogContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
             suffix);
 
     // Categories 1-3; twelve articles with ragged ratings (several null) so a nullable key has a null group.
-    private BlogContext Seed(MongoQueryProvider mode)
+    private BlogContext Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.Native, suffix))
+        using (var seed = Context(suffix))
         {
             seed.Categories.AddRange(
                 new Category { Id = 1, Name = "news" }, new Category { Id = 2, Name = "tech" }, new Category { Id = 3, Name = "misc" });
@@ -103,7 +102,7 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
             seed.SaveChanges();
         }
 
-        return Context(mode, suffix);
+        return Context(suffix);
     }
 
     private static Type CursorRowType<T>(IQueryable<T> query)
@@ -130,33 +129,24 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     private static void AssertDom<T>(IQueryable<T> query)
         => Assert.Equal(typeof(BsonDocument), CursorRowType(query));
 
-    // The grouping's values, in a form both modes can be compared in (rows are ordered by the caller).
-    private List<string> Run<T>(MongoQueryProvider mode, Func<BlogContext, IQueryable<T>> query, Func<T, string> format, out Type rowType)
+    // Runs natively, asserts which reader is used, and returns the formatted rows.
+    private List<string> NativeRows<T>(
+        Func<BlogContext, IQueryable<T>> query, Func<T, string> format, bool streams = true)
     {
-        using var db = Seed(mode);
+        using var db = Seed();
         var q = query(db);
-        rowType = CursorRowType(q);
-        return q.AsEnumerable().Select(format).ToList();
-    }
-
-    private List<string> NativeAndParity<T>(
-        Func<BlogContext, IQueryable<T>> query, Func<T, string> format, bool streams = true, bool unordered = false)
-    {
-        var native = Run(MongoQueryProvider.NativeOnly, query, format, out var rowType);
-        var driver = Run(MongoQueryProvider.DriverLinq, query, format, out _);
-
-        Assert.Equal(unordered ? driver.Order().ToList() : driver, unordered ? native.Order().ToList() : native);
-        Assert.NotEmpty(native);
+        var rowType = CursorRowType(q);
+        var rows = q.AsEnumerable().Select(format).ToList();
 
         var streamed = MongoProjectedRowState.IsRowType(rowType);
         Assert.True(streamed == streams, streams ? $"Expected streaming, cursor yields {rowType}." : $"Expected the DOM shaper, cursor yields {rowType}.");
-        return native;
+        return rows;
     }
 
     [Fact]
-    public void Count_and_accumulators_by_a_scalar_key_stream_and_match_driver_linq()
+    public void Count_and_accumulators_by_a_scalar_key_stream()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().GroupBy(a => a.CategoryId)
                 .Select(g => new { g.Key, N = g.Count(), Sum = g.Sum(a => a.Views), Min = g.Min(a => a.Views), Max = g.Max(a => a.Views), Avg = g.Average(a => a.Views) })
                 .OrderBy(r => r.Key),
@@ -167,32 +157,31 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Composite_key_streams_and_matches_driver_linq()
+    public void Composite_key_streams()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().GroupBy(a => new { a.CategoryId, a.AuthorId })
                 .Select(g => new { g.Key.CategoryId, g.Key.AuthorId, N = g.Count() })
                 .OrderBy(r => r.CategoryId).ThenBy(r => r.AuthorId),
             r => $"{r.CategoryId}/{r.AuthorId}:{r.N}");
 
-        Assert.Equal(6, results.Count);
-        Assert.Equal(12, results.Sum(r => int.Parse(r[(r.IndexOf(':') + 1)..])));
+        Assert.Equal(["1/1:2", "1/2:2", "2/1:2", "2/2:2", "3/1:2", "3/2:2"], results);
     }
 
     [Fact]
-    public void Nullable_key_has_a_null_group_that_reads_back_as_null_in_both_modes()
+    public void Nullable_key_has_a_null_group_that_reads_back_as_null()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().GroupBy(a => a.Rating).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key),
             r => $"{r.Key?.ToString() ?? "<null>"}:{r.N}");
 
-        Assert.Contains("<null>:3", results);
+        Assert.Equal(["<null>:3", "3:3", "4:3", "5:3"], results);
     }
 
     [Fact]
-    public void Having_filter_over_the_groups_streams_and_matches_driver_linq()
+    public void Having_filter_over_the_groups_streams()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Where(g => g.Sum(a => a.Views) > 250)
                 .Select(g => new { g.Key, Total = g.Sum(a => a.Views) }).OrderBy(r => r.Key),
             r => $"{r.Key}:{r.Total}");
@@ -201,9 +190,9 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Filter_before_the_grouping_streams_and_matches_driver_linq()
+    public void Filter_before_the_grouping_streams()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().Where(a => a.Views > 40).GroupBy(a => a.AuthorId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key),
             r => $"{r.Key}:{r.N}");
 
@@ -211,30 +200,31 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Ordering_and_paging_over_the_groups_stream_and_match_driver_linq()
+    public void Ordering_and_paging_over_the_groups_stream()
     {
-        NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().GroupBy(a => a.Id % 6).Select(g => new { g.Key, Total = g.Sum(a => a.Views) })
                 .OrderByDescending(r => r.Total).ThenBy(r => r.Key).Skip(1).Take(3),
             r => $"{r.Key}:{r.Total}");
+
+        Assert.Equal(["5:160", "4:140", "3:120"], results);
     }
 
     [Fact]
-    public void Joined_key_streams_and_matches_driver_linq()
+    public void Joined_key_streams()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             // No server-side ordering: an OrderBy after a grouping over a join scope is not translated natively.
             db => db.Articles.AsNoTracking().GroupBy(a => a.Category!.Name).Select(g => new { g.Key, N = g.Count(), Views = g.Sum(a => a.Views) }),
-            r => $"{r.Key}:{r.N}:{r.Views}",
-            unordered: true);
+            r => $"{r.Key}:{r.N}:{r.Views}");
 
         Assert.Equal(["misc:4:260", "news:4:300", "tech:4:220"], results.Order().ToList());
     }
 
     [Fact]
-    public void List_valued_group_element_streams_as_a_list_slot_and_matches_driver_linq()
+    public void List_valued_group_element_streams_as_a_list_slot()
     {
-        var results = NativeAndParity(
+        var results = NativeRows(
             db => db.Articles.AsNoTracking().Where(a => a.Id <= 6).GroupBy(a => a.AuthorId).Select(g => new { g.Key, Titles = g.Select(a => a.Title).ToList() }).OrderBy(r => r.Key),
             r => $"{r.Key}:{string.Join(',', r.Titles.Order())}");
 
@@ -244,40 +234,35 @@ public class NativeStreamingGroupByTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Empty_grouping_yields_no_rows_and_a_scalar_count_of_groups_still_works()
     {
-        using var db = Seed(MongoQueryProvider.NativeOnly);
+        using var db = Seed();
 
         Assert.Empty(db.Articles.AsNoTracking().Where(a => a.Views > 1000).GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).ToList());
         Assert.Equal(3, db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Count());
     }
 
     [Fact]
-    public async Task Async_read_of_a_streaming_grouping_matches_and_first_works_in_native_mode()
+    public async Task Async_read_of_a_streaming_grouping_matches_and_first_works()
     {
-        using (var db = Seed(MongoQueryProvider.NativeOnly))
-        {
-            var grouped = db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key);
-            Assert.Equal(["1:4", "2:4", "3:4"], (await grouped.ToListAsync()).Select(r => $"{r.Key}:{r.N}"));
-        }
+        using var db = Seed();
 
-        // First() over a grouping is not translated natively (NativeOnly refuses it), so Native runs it through the driver.
-        using (var db = Seed(MongoQueryProvider.Native))
-        {
-            Assert.Equal(1, db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key).First().Key);
-        }
+        var grouped = db.Articles.AsNoTracking().GroupBy(a => a.CategoryId).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.Key);
+        Assert.Equal(["1:4", "2:4", "3:4"], (await grouped.ToListAsync()).Select(r => $"{r.Key}:{r.N}"));
+
+        Assert.Equal(1, grouped.First().Key);
     }
 
     [Fact]
     public void Malformed_accumulator_input_fails_only_its_own_group_row_when_it_is_reached()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Context(MongoQueryProvider.Native, suffix))
+        using (var seed = Context(suffix))
         {
             seed.Articles.AddRange(
                 new Article { Id = 1, Views = 1, CategoryId = 1 }, new Article { Id = 2, Views = 2, CategoryId = 2 }, new Article { Id = 3, Views = 3, CategoryId = 3 });
             seed.SaveChanges();
         }
 
-        using var db = Context(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Context(suffix);
         var articles = db.Database.GetService<MongoDB.EntityFrameworkCore.Storage.IMongoClientWrapper>().GetCollection<BsonDocument>("Articles" + suffix);
         articles.UpdateOne(new BsonDocument("_id", 3), new BsonDocument("$set", new BsonDocument("CategoryId", "not an int")));
 

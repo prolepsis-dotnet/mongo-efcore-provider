@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
@@ -49,6 +50,9 @@ public class MongoDatabaseWrapper : Database
     private readonly IDiagnosticsLogger<DbLoggerCategory.Database.Transaction> _transactionLogger;
     private readonly TransactionOptions _transactionOptions = new();
 
+    // The callers' transactions that this context saved row versions in and that had not ended when last looked at.
+    private readonly HashSet<MongoTransaction> _callersTransactions = [];
+
     /// <summary>
     /// Creates a <see cref="MongoDatabaseWrapper"/> with the required dependencies, client wrapper and logging options.
     /// </summary>
@@ -81,16 +85,33 @@ public class MongoDatabaseWrapper : Database
     /// <returns>Number of documents affected during saving changes.</returns>
     public override int SaveChanges(IList<IUpdateEntry> entries)
     {
+        var renumbering = new OwnedItemRenumbering();
+        try
+        {
+            return SaveChanges(entries, renumbering);
+        }
+        catch
+        {
+            renumbering.Undo();
+            throw;
+        }
+    }
+
+    private int SaveChanges(IList<IUpdateEntry> entries, OwnedItemRenumbering renumbering)
+    {
         MongoTransactionEnlistmentManager.EnsureNoAmbientTransaction();
+        _callersTransactions.RemoveWhere(t => t.SettleSavedRowVersions());
 
         var rootEntries = GetAllChangedRootEntries(entries);
-        var updates = MongoUpdate.CreateAll(rootEntries).ToList();
+        var updates = MongoUpdate.CreateAll(rootEntries, renumbering).ToList();
         AddEntriesPromotedDuringSave(entries);
 
         // Explicit transaction mode
         if (_transactionManager.CurrentTransaction is MongoTransaction mongoTransaction)
         {
-            return WriteBatches(updates, mongoTransaction.ActiveSession);
+            var affected = WriteBatches(updates, mongoTransaction.ActiveSession);
+            AddSavedRowVersions(mongoTransaction, updates);
+            return affected;
         }
 
         using var session = _mongoClient.StartSession();
@@ -128,16 +149,34 @@ public class MongoDatabaseWrapper : Database
     /// <returns>Task that when resolved contains the number of documents affected during saving changes.</returns>
     public override async Task<int> SaveChangesAsync(IList<IUpdateEntry> entries, CancellationToken cancellationToken = default)
     {
+        var renumbering = new OwnedItemRenumbering();
+        try
+        {
+            return await SaveChangesAsync(entries, renumbering, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            renumbering.Undo();
+            throw;
+        }
+    }
+
+    private async Task<int> SaveChangesAsync(
+        IList<IUpdateEntry> entries, OwnedItemRenumbering renumbering, CancellationToken cancellationToken)
+    {
         MongoTransactionEnlistmentManager.EnsureNoAmbientTransaction();
+        _callersTransactions.RemoveWhere(t => t.SettleSavedRowVersions());
 
         var rootEntries = GetAllChangedRootEntries(entries);
-        var updates = MongoUpdate.CreateAll(rootEntries).ToList();
+        var updates = MongoUpdate.CreateAll(rootEntries, renumbering).ToList();
         AddEntriesPromotedDuringSave(entries);
 
         // Explicit transaction mode
         if (_transactionManager.CurrentTransaction is MongoTransaction mongoTransaction)
         {
-            return await WriteBatchesAsync(updates, mongoTransaction.ActiveSession, cancellationToken).ConfigureAwait(false);
+            var affected = await WriteBatchesAsync(updates, mongoTransaction.ActiveSession, cancellationToken).ConfigureAwait(false);
+            AddSavedRowVersions(mongoTransaction, updates);
+            return affected;
         }
 
         using var session = await _mongoClient.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -179,6 +218,15 @@ public class MongoDatabaseWrapper : Database
         return result;
     }
 
+    private void AddSavedRowVersions(MongoTransaction transaction, List<MongoUpdate> updates)
+    {
+        transaction.AddSavedRowVersions(updates);
+        if (transaction.BelongsToCaller)
+        {
+            _callersTransactions.Add(transaction);
+        }
+    }
+
     private int WriteBatches(IEnumerable<MongoUpdate> updates, IClientSessionHandle session)
     {
         var stopwatch = new Stopwatch();
@@ -214,7 +262,7 @@ public class MongoDatabaseWrapper : Database
                 throw concurrencyException;
             }
 
-            documentsAffected += AssertWritesApplied(batch, result, collection.CollectionNamespace);
+            documentsAffected += AssertWritesApplied(batch, result, collection, session);
             _updateLogger.ExecutedBulkWrite(stopwatch.Elapsed, collection.CollectionNamespace, result.InsertedCount,
                 result.DeletedCount, result.ModifiedCount);
         }
@@ -261,7 +309,7 @@ public class MongoDatabaseWrapper : Database
                 throw concurrencyException;
             }
 
-            documentsAffected += await AssertWritesAppliedAsync(batch, result, collection.CollectionNamespace, cancellationToken)
+            documentsAffected += await AssertWritesAppliedAsync(batch, result, collection, session, cancellationToken)
                 .ConfigureAwait(false);
             _updateLogger.ExecutedBulkWrite(stopwatch.Elapsed, collection.CollectionNamespace, result.InsertedCount,
                 result.DeletedCount, result.ModifiedCount);
@@ -276,7 +324,8 @@ public class MongoDatabaseWrapper : Database
     /// </summary>
     /// <param name="batch">The <see cref="MongoUpdateBatch"/> containing details of the updates that were sent to the server.</param>
     /// <param name="result">The <see cref="BulkWriteResult{TDocument}"/> containing the results of the bulk write operation.</param>
-    /// <param name="collectionNamespace">The <see class="CollectionNamespace"/> used to build the exception message on failure.</param>
+    /// <param name="collection">The collection written to.</param>
+    /// <param name="session">The session the writes ran in.</param>
     /// <returns>
     /// Number of documents affected by the bulk write operation. When a conflict was suppressed by an interceptor
     /// (<see cref="ISaveChangesInterceptor.ThrowingConcurrencyException"/>) the operations that did not apply are counted as
@@ -287,11 +336,13 @@ public class MongoDatabaseWrapper : Database
     /// suppresses the exception.
     /// </exception>
     private int AssertWritesApplied(MongoUpdateBatch batch, BulkWriteResult<BsonDocument> result,
-        CollectionNamespace collectionNamespace)
+        IMongoCollection<BsonDocument> collection, IClientSessionHandle session)
     {
-        var exception = CreateConcurrencyException(batch, result, collectionNamespace, out var entries, out var unapplied);
+        var exception = CreateConcurrencyException(batch, result, collection.CollectionNamespace, out var entries, out var unapplied);
         if (exception != null)
         {
+            var tokensBefore = GetConcurrencyTokens(batch);
+
             // Like the relational providers: log CoreEventId.OptimisticConcurrencyException (which also runs
             // ISaveChangesInterceptor.ThrowingConcurrencyException) and throw unless an interceptor suppressed it.
             var interception = _updateLogger.OptimisticConcurrencyException(
@@ -299,6 +350,12 @@ public class MongoDatabaseWrapper : Database
             if (!interception.IsSuppressed)
             {
                 throw exception;
+            }
+
+            if (MayHaveUnstoredRowVersions(batch, result, out var updates))
+            {
+                var stored = result.MatchedCount == 0 ? [] : FindDocuments(collection, session, updates).ToList();
+                ForgetUnstoredRowVersions(updates, stored, result.MatchedCount, tokensBefore);
             }
         }
 
@@ -309,21 +366,88 @@ public class MongoDatabaseWrapper : Database
     /// The async counterpart of <see cref="AssertWritesApplied"/>, so asynchronous save-changes interceptors run.
     /// </summary>
     private async Task<int> AssertWritesAppliedAsync(MongoUpdateBatch batch, BulkWriteResult<BsonDocument> result,
-        CollectionNamespace collectionNamespace, CancellationToken cancellationToken)
+        IMongoCollection<BsonDocument> collection, IClientSessionHandle session, CancellationToken cancellationToken)
     {
-        var exception = CreateConcurrencyException(batch, result, collectionNamespace, out var entries, out var unapplied);
+        var exception = CreateConcurrencyException(batch, result, collection.CollectionNamespace, out var entries, out var unapplied);
         if (exception != null)
         {
+            var tokensBefore = GetConcurrencyTokens(batch);
             var interception = await _updateLogger.OptimisticConcurrencyExceptionAsync(
                 _currentDbContext.Context, entries, exception, null, cancellationToken).ConfigureAwait(false);
             if (!interception.IsSuppressed)
             {
                 throw exception;
             }
+
+            if (MayHaveUnstoredRowVersions(batch, result, out var updates))
+            {
+                var stored = result.MatchedCount == 0
+                    ? []
+                    : await FindDocuments(collection, session, updates).ToListAsync(cancellationToken).ConfigureAwait(false);
+                ForgetUnstoredRowVersions(updates, stored, result.MatchedCount, tokensBefore);
+            }
         }
 
         return CountAffected(result, unapplied);
     }
+
+    // A save whose conflict was suppressed counts as successful, so EF Core accepts the row versions generated for it, including those of
+    // the updates that were not stored (see RowVersion.GetUnknownRowVersion for what goes wrong then).
+    private static bool MayHaveUnstoredRowVersions(
+        MongoUpdateBatch batch, BulkWriteResult<BsonDocument> result, out List<MongoUpdate> updates)
+    {
+        updates = batch.Updates.Where(u => u.IsUpdate).ToList();
+        return result.MatchedCount < updates.Count && updates.Any(u => u.RowVersions.Any());
+    }
+
+    private static IFindFluent<BsonDocument, BsonDocument> FindDocuments(
+        IMongoCollection<BsonDocument> collection, IClientSessionHandle session, IEnumerable<MongoUpdate> updates)
+        => collection.WithReadPreference(ReadPreference.Primary)
+            .Find(session, Builders<BsonDocument>.Filter.In("_id", updates.Select(u => u.DocumentId)));
+
+    // The result of a bulk write says how many updates matched, not which, so that is worked out from the documents. The version alone does
+    // not tell: the other writer has usually stored the same one. If that gives another number than the server did (someone else stored
+    // exactly the same values, or changed a document since), it is not known which were stored. An update that was stored is then treated as
+    // if it was not, which makes its next save a conflict but overwrites nothing.
+    private static void ForgetUnstoredRowVersions(
+        List<MongoUpdate> updates, List<BsonDocument> documents, long storedCount, Dictionary<IUpdateEntry, List<object?>> tokensBefore)
+    {
+        var documentsById = documents.ToDictionary(d => d["_id"]);
+        var stored = updates.Where(u => documentsById.TryGetValue(u.DocumentId, out var document) && u.IsStoredIn(document)).ToHashSet();
+        if (stored.Count != storedCount)
+        {
+            stored.Clear();
+        }
+
+        foreach (var update in updates.Where(u => !stored.Contains(u)))
+        {
+            // The interceptor can have dealt with the conflict. An entity it reloaded, or set to unchanged, no longer has the generated version.
+            // One that it gave other original values has seen the document they came from, so it gets the version of that.
+            var entry = update.Entry;
+            if (entry.EntityState == EntityState.Unchanged)
+            {
+                continue;
+            }
+
+            var isRebased = entry.EntityState == EntityState.Modified
+                            && !StructuralComparisons.StructuralEqualityComparer.Equals(
+                                GetConcurrencyTokens(entry).ToArray(), tokensBefore[entry].ToArray());
+            foreach (var property in update.RowVersions)
+            {
+                entry.SetStoreGeneratedValue(
+                    property, isRebased ? entry.GetOriginalValue(property) : RowVersion.GetUnknownRowVersion(property));
+            }
+        }
+    }
+
+    private static Dictionary<IUpdateEntry, List<object?>> GetConcurrencyTokens(MongoUpdateBatch batch)
+        => batch.Updates.Where(u => u.IsUpdate).ToDictionary(u => u.Entry, u => GetConcurrencyTokens(u.Entry));
+
+    // A new entity that replaces a document has no original values.
+    private static List<object?> GetConcurrencyTokens(IUpdateEntry entry)
+        => entry.EntityState == EntityState.Added
+            ? []
+            : entry.EntityType.GetProperties().Where(p => p.IsConcurrencyToken).Select(p => entry.GetOriginalValue(p)).ToList();
 
     // 'unapplied' is non-zero only when an interceptor suppressed a conflict: like the relational providers, the suppressed
     // operations are then counted as if they had been applied.
@@ -475,10 +599,19 @@ public class MongoDatabaseWrapper : Database
     }
 
     /// <summary>
-    /// Adds any entries that were promoted to Modified during save preparation
-    /// (root entity promotion and FK cascade from ordinal key reassignment)
+    /// Adds any entries that were changed during save preparation (root entity promotion and ordinal key reassignment)
     /// into the entries list so EF Core's AcceptAllChanges will reset them after save.
     /// </summary>
+    /// <remarks>
+    /// Reassigning the ordinal of an item leaves three kinds of entries that EF Core did not ask to save:
+    /// <list type="bullet">
+    /// <item>What the item owns is Modified, as its foreign key changed.</item>
+    /// <item>The item itself can still be Unchanged. Its new ordinal is only store-generated until it is accepted, and an object assigned
+    /// to the item later would get it as such, and lose it when it is saved.</item>
+    /// <item>An owned object that was replaced is Deleted. EF Core accepts it with the new one, which has the same key, but not after the
+    /// key of the new one has changed. It would then be saved again, with its document.</item>
+    /// </list>
+    /// </remarks>
     private static void AddEntriesPromotedDuringSave(IList<IUpdateEntry> entries)
     {
         if (entries.Count == 0) return;
@@ -486,13 +619,22 @@ public class MongoDatabaseWrapper : Database
         var existingEntries = new HashSet<IUpdateEntry>(entries);
         var stateManager = ((InternalEntityEntry)entries[0]).StateManager;
 
-        foreach (var entry in stateManager.GetEntriesForState(modified: true))
+        foreach (var entry in stateManager.GetEntriesForState(modified: true, deleted: true, unchanged: true))
         {
-            if (!existingEntries.Contains(entry) && !entry.EntityType.IsDocumentRoot())
+            if (!existingEntries.Contains(entry) && !entry.EntityType.IsDocumentRoot() && IsChangedDuringSave(entry))
             {
                 entries.Add(entry);
             }
         }
+
+        static bool IsChangedDuringSave(InternalEntityEntry entry)
+            => entry.EntityState switch
+            {
+                EntityState.Deleted => entry.SharedIdentityEntry == null,
+                EntityState.Unchanged => entry.EntityType.FindPrimaryKey()!.Properties
+                    .Any(p => entry.FlaggedAsStoreGenerated(p.GetIndex())),
+                _ => true
+            };
     }
 
     private static IUpdateEntry GetRootEntry(InternalEntityEntry entry)

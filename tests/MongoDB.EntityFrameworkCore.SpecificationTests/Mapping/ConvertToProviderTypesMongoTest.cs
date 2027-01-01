@@ -100,9 +100,8 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 #endif
 
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override Task Can_query_using_any_data_type_nullable_shadow()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_data_type_nullable_shadow(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_data_type_nullable_shadow();
 #endif
 
 #if !EF11
@@ -111,15 +110,14 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
 #endif
 
 #if !EF11
-    // Fails: Query over converted property fails binding ValueConverterSerializer EF-X303
     public override Task Can_query_using_any_nullable_data_type()
-        => SpecFails.Async<global::System.ArgumentException>(() => base.Can_query_using_any_nullable_data_type(), "Expression of type 'MongoDB.EntityFrameworkCore.Serializers.ValueConve");
+        => base.Can_query_using_any_nullable_data_type();
 #endif
 
 #if !EF11
-    // Fails: System.InvalidCastException : Unable to cast object of type 'X' to type 'X'. EF-X908
+    // Fails: Query over a converted property not translated EF-X303
     public override Task Can_query_using_any_nullable_data_type_as_literal()
-        => SpecFails.ThrowsAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
+        => SpecFails.TranslationFailedAsync(() => base.Can_query_using_any_nullable_data_type_as_literal());
 #endif
 
 #if !EF11
@@ -158,7 +156,7 @@ public class ConvertToProviderTypesMongoTest(ConvertToProviderTypesMongoTest.Con
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

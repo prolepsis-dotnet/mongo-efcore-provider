@@ -306,6 +306,38 @@ public class MongoExpressionTranslatorTests
         Assert.Equal(paramName, mongoParam.Name);
     }
 
+    private class Message
+    {
+        public ObjectId Id { get; set; }
+        public DateTimeOffset Sent { get; set; }
+    }
+
+    // Asserted here rather than by a query's result, which is the same without the kind on a machine whose local time is UTC.
+    [Fact]
+    public void Unspecified_value_compared_with_UtcDateTime_is_utc()
+    {
+        var translator = NewTranslator(GetEntityType<Message>());
+        var unspecified = new DateTime(2026, 7, 4, 10, 30, 0);
+        var message = Expression.Parameter(typeof(Message), "m");
+        var utcDateTime = Expression.Property(Expression.Property(message, nameof(Message.Sent)), nameof(DateTimeOffset.UtcDateTime));
+
+        Assert.True(translator.TryTranslate(Expression.Equal(utcDateTime, Expression.Constant(unspecified)), out var withConstant));
+        var constant = Assert.IsType<DateTime>(Assert.IsType<MongoConstantExpression>(((MongoBinaryExpression)withConstant).Right).Value);
+        Assert.Equal((unspecified.Ticks, DateTimeKind.Utc), (constant.Ticks, constant.Kind));
+
+        const string paramName = "__at_0";
+        Expression efParam = new QueryParameterExpression(paramName, typeof(DateTime));
+        Assert.True(translator.TryTranslate(Expression.LessThan(efParam, utcDateTime), out var withParameter));
+        var evaluator = Assert.IsType<MongoParameterExpression>(((MongoBinaryExpression)withParameter).Left).RuntimeEvaluator;
+        Assert.NotNull(evaluator);
+        var value = Assert.IsType<DateTime>(evaluator(new Dictionary<string, object?> { [paramName] = unspecified }));
+        Assert.Equal((unspecified.Ticks, DateTimeKind.Utc), (value.Ticks, value.Kind));
+
+        // A Local value keeps its kind, and is sent as the instant it is.
+        var local = DateTime.SpecifyKind(unspecified, DateTimeKind.Local);
+        Assert.Equal(DateTimeKind.Local, Assert.IsType<DateTime>(evaluator(new Dictionary<string, object?> { [paramName] = local })).Kind);
+    }
+
     // EF hoists a predicate subtree that doesn't reference the source (e.g. `data.Contains(x + "c")`) into one
     // bool parameter; it must translate like a literal true/false root, not decline.
 
@@ -401,15 +433,19 @@ public class MongoExpressionTranslatorTests
         Assert.IsType<MongoBinaryExpression>(result);
     }
 
-    // A negated conjunction with a field-to-field (aggregation-only) leaf has no exact query-dialect De Morgan
-    // complement, and a $not wrap would change rows for missing/null fields, so the whole predicate declines.
+    // A $not around a conjunction with a field-to-field (aggregation-only) leaf would change rows for missing/null fields, so each side is
+    // negated in its own dialect.
     [Fact]
-    public void Negated_mixed_dialect_conjunction_declines()
+    public void Negated_mixed_dialect_conjunction_negates_each_side()
     {
         var translator = NewTranslator(GetEntityType<Customer>());
         Expression<Func<Customer, bool>> predicate = c => !(c.Age == c.Score && c.NullableAge == 1);
 
-        Assert.False(translator.TryTranslate(predicate.Body, out _));
+        Assert.True(translator.TryTranslate(predicate.Body, out var result));
+        var or = Assert.IsType<MongoBinaryExpression>(result);
+        Assert.Equal(MongoBinaryOperator.OrElse, or.Operator);
+        Assert.IsType<MongoUnaryExpression>(or.Left);
+        Assert.Equal(MongoBinaryOperator.NotEqual, Assert.IsType<MongoBinaryExpression>(or.Right).Operator);
     }
 
     [Fact]
@@ -1012,18 +1048,19 @@ public class MongoExpressionTranslatorTests
         Assert.Equal("Tags", containsExpr.Field.ElementName);
     }
 
-    // A field item with a field collection: neither the array-contains arm nor the $in arm represents it.
+    // A field item with a field collection: { Tags: value } needs a value, so this is an aggregation $in.
     [Fact]
-    public void Array_field_contains_field_item_still_declines()
+    public void Array_field_contains_field_item_is_an_aggregation_membership_test()
     {
         var entityType = GetOwnedBlogEntityType();
         var translator = NewTranslator(entityType);
         var body = PredicateBody<OwnedBlog>(b => b.Tags.Contains(b.Title));
 
-        var translated = translator.TryTranslate(body, out var result);
-
-        Assert.False(translated);
-        Assert.Null(result);
+        Assert.True(translator.TryTranslate(body, out var result));
+        var contains = Assert.IsType<MongoArrayAnyExpression>(result);
+        Assert.Equal("Tags", contains.Array.Path);
+        Assert.Equal("Title", Assert.IsType<MongoFieldExpression>(contains.Item).ElementName);
+        Assert.False(MongoQueryLanguageRenderer.IsQueryDialectRenderable(result));
     }
 
     // A whole-collection value converter has no per-element serializer, so this declines rather than compare
@@ -1322,7 +1359,7 @@ public class MongoExpressionTranslatorTests
     }
 
     // Modulo maps straight to $mod (as driver-LINQ does). Integer division uses C#'s truncating semantics
-    // (IntegerDivide → $trunc of $divide), deliberately differing from driver-LINQ.
+    // (IntegerDivide → $toLong of $divide), deliberately differing from driver-LINQ.
 
     [Fact]
     public void Translates_integral_divide_operand_as_IntegerDivide()
@@ -2016,13 +2053,13 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void TryTranslateValue_string_concat_with_bool_operand_translates() // accepted divergence, matches driver-LINQ — see NativeStringConcatTests
+    public void TryTranslateValue_string_concat_with_bool_operand_translates() // "True", where $toString gives "true"
     {
         var (translator, body) = BuildValueBody<Order>(o => o.Tag + o.Flag);
         Assert.True(translator.TryTranslateValue(body, out var expr));
         var concat = Assert.IsType<MongoConcatExpression>(expr);
-        var converted = Assert.IsType<MongoConvertExpression>(concat.Operands[1]);
-        Assert.Equal(typeof(string), converted.Type);
+        var text = Assert.IsType<MongoValueTextExpression>(concat.Operands[1]);
+        Assert.Equal(["True", "False"], text.Texts.Select(t => t.Text));
     }
 
     [Fact]
@@ -2259,13 +2296,15 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void Owned_collection_Any_with_field_to_field_element_predicate_is_declined()
+    public void Owned_collection_Any_with_field_to_field_element_predicate_is_a_quantifier_over_the_array()
     {
-        // Field-to-field has no query-dialect form and $expr can't be used inside $elemMatch, so this declines.
+        // Field-to-field has no query-dialect form and $expr can't be used inside $elemMatch.
         var translator = NewTranslator(GetOwnedBlogEntityType());
         var body = PredicateBody<OwnedBlog>(b => b.Posts.Any(p => p.Rank > p.Other));
 
-        Assert.False(translator.TryTranslate(body, out _));
+        Assert.True(translator.TryTranslate(body, out var result));
+        Assert.Equal(
+            MongoExpressionTranslator.MongoQuantifierKind.Any, Assert.IsType<MongoQuantifierExpression>(result).Kind);
     }
 
     [Fact]
@@ -2284,14 +2323,17 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void Primitive_collection_Any_is_declined_by_the_quantifier_matcher()
+    public void Primitive_collection_Any_tests_the_elements_themselves()
     {
-        // Tags is a primitive collection property, not a navigation, so the path resolver declines. Defensive:
-        // EF rewrites this Any into Contains before the native translator sees it.
+        // Tags is a primitive collection property, not a navigation, so its elements have no members to resolve.
         var translator = NewTranslator(GetOwnedBlogEntityType());
         var body = PredicateBody<OwnedBlog>(b => b.Tags.Any(t => t == "x"));
 
-        Assert.False(translator.TryTranslate(body, out _));
+        Assert.True(translator.TryTranslate(body, out var result));
+        var any = Assert.IsType<MongoArrayAnyExpression>(result);
+        Assert.Equal("Tags", any.Array.Path);
+        Assert.IsType<MongoCurrentElementExpression>(Assert.IsType<MongoBinaryExpression>(any.Predicate).Left);
+        Assert.True(MongoQueryLanguageRenderer.IsQueryDialectRenderable(result));
     }
 
     [Fact]
@@ -2489,10 +2531,13 @@ public class MongoExpressionTranslatorTests
     }
 
     [Fact]
-    public void Owned_collection_All_over_a_field_to_field_element_predicate_declines()
+    public void Owned_collection_All_over_a_field_to_field_element_predicate_is_a_quantifier_over_the_array()
     {
-        // No exact complement for field-to-field, and $expr inside $elemMatch is a server error, so decline.
-        Assert.Null(TryTranslateBlogPredicate(b => b.Posts.All(p => p.Rank > p.Other)));
+        // No $elemMatch holds a field-to-field comparison, negated or not.
+        var result = TryTranslateBlogPredicate(b => b.Posts.All(p => p.Rank > p.Other));
+
+        Assert.Equal(
+            MongoExpressionTranslator.MongoQuantifierKind.All, Assert.IsType<MongoQuantifierExpression>(result).Kind);
     }
 
     [Fact]

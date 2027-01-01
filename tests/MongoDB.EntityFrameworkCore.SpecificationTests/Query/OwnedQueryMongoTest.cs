@@ -105,7 +105,7 @@ OwnedPerson.{ "$count" : "v" }
 
         AssertMql(
             """
-OwnedPerson.{ "$sort" : { "_id" : 1 } }
+OwnedPerson.{ "$sort" : { "_id" : 1 } }, { "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" } }
 """);
     }
 
@@ -115,7 +115,7 @@ OwnedPerson.{ "$sort" : { "_id" : 1 } }
 
         AssertMql(
             """
-OwnedPerson.{ "$sort" : { "_id" : 1 } }
+OwnedPerson.{ "$sort" : { "_id" : 1 } }, { "$project" : { "PersonAddress.Country" : "$PersonAddress.Country", "_id" : "$_id" } }
 """);
     }
 
@@ -161,8 +161,8 @@ OwnedPerson.{ "$match" : { "PersonAddress.Country.Name" : { "$eq" : "USA" } } },
 
     public override async Task SelectMany_with_result_selector(bool async)
     {
-        // Fails: The server rejects the generated pipeline (MongoCommandException) EF-X601
-        await SpecFails.ThrowsAsync<global::MongoDB.Driver.MongoCommandException>(() => base.SelectMany_with_result_selector(async));
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.SelectMany_with_result_selector(async), "is not stored in the document");
     }
 
     public override async Task Set_throws_for_owned_type(bool async)
@@ -212,7 +212,7 @@ OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Cou
 
         AssertMql(
             """
-OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Country.PlanetId", "foreignField" : "_id", "as" : "_lookup_Planet" } }, { "$unwind" : { "path" : "$_lookup_Planet", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Planet._id", "_id" : 0 } }
+OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Country.PlanetId", "foreignField" : "_id", "as" : "_lookup_Planet" } }, { "$unwind" : { "path" : "$_lookup_Planet", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_Planet._id", null] }, null] }, "then" : "$_lookup_Planet._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -242,8 +242,12 @@ OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Cou
 
     public override async Task Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference(bool async)
     {
-        // Fails: Wrong results for owned-collection operators (ElementAt/Union/...) EF-X515
-        await SpecFails.ThrowsAsync(() => base.Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference(async), "Values differ");
+        await base.Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference(async);
+
+        AssertMql(
+            """
+OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Country.PlanetId", "foreignField" : "_id", "as" : "_lookup_Planet" } }, { "$unwind" : { "path" : "$_lookup_Planet", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Star", "localField" : "_lookup_Planet.StarId", "foreignField" : "_id", "as" : "_lookup_Star" } }, { "$set" : { "_lookup_Star" : { "$arrayElemAt" : ["$_lookup_Star", 0] } } }, { "$project" : { "_lookup_Star" : "$_lookup_Star", "_id" : 0 } }
+""");
     }
 
     public override async Task Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference_and_scalar(bool async)
@@ -258,8 +262,12 @@ OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Cou
 
     public override async Task Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference_in_predicate_and_projection(bool async)
     {
-        // Fails: Wrong results for owned-collection operators (ElementAt/Union/...) EF-X515
-        await SpecFails.ThrowsAsync(() => base.Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference_in_predicate_and_projection(async), "Values differ");
+        await base.Navigation_rewrite_on_owned_reference_followed_by_regular_entity_and_another_reference_in_predicate_and_projection(async);
+
+        AssertMql(
+            """
+OwnedPerson.{ "$lookup" : { "from" : "Planet", "localField" : "PersonAddress.Country.PlanetId", "foreignField" : "_id", "as" : "_lookup_Planet" } }, { "$unwind" : { "path" : "$_lookup_Planet", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Star", "localField" : "_lookup_Planet.StarId", "foreignField" : "_id", "as" : "_lookup_Star" } }, { "$set" : { "_lookup_Star" : { "$arrayElemAt" : ["$_lookup_Star", 0] } } }, { "$match" : { "_lookup_Star.Name" : { "$eq" : "Sol" } } }, { "$project" : { "_lookup_Star" : "$_lookup_Star", "_id" : 0 } }
+""");
     }
 
     public override async Task Query_with_OfType_eagerly_loads_correct_owned_navigations(bool async)
@@ -284,7 +292,7 @@ Fink.{ "$limit" : 2 }, { "$lookup" : { "from" : "Barton", "localField" : "Barton
 
         AssertMql(
             """
-OwnedPerson.
+OwnedPerson.{ "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" } }
 """);
     }
 
@@ -294,7 +302,7 @@ OwnedPerson.
 
         AssertMql(
             """
-OwnedPerson.
+OwnedPerson.{ "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" } }
 """);
     }
 
@@ -306,8 +314,8 @@ OwnedPerson.
 
     public override async Task Unmapped_property_projection_loads_owned_navigations(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Unmapped_property_projection_loads_owned_navigations(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Unmapped_property_projection_loads_owned_navigations(async));
     }
 
     public override async Task Client_method_skip_loads_owned_navigations(bool async)
@@ -378,20 +386,20 @@ OwnedPerson.
 
     public override async Task Can_query_on_indexer_properties(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_query_on_indexer_properties(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_query_on_indexer_properties(async));
     }
 
     public override async Task Can_query_on_owned_indexer_properties(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_query_on_owned_indexer_properties(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_query_on_owned_indexer_properties(async));
     }
 
     public override async Task Can_query_on_indexer_property_when_property_name_from_closure(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_query_on_indexer_property_when_property_name_from_closure(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_query_on_indexer_property_when_property_name_from_closure(async));
     }
 
     public override async Task Can_project_indexer_properties(bool async)
@@ -436,26 +444,26 @@ OwnedPerson.
 
     public override async Task Can_OrderBy_indexer_properties(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_OrderBy_indexer_properties(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_OrderBy_indexer_properties(async));
     }
 
     public override async Task Can_OrderBy_indexer_properties_converted(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_OrderBy_indexer_properties_converted(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_OrderBy_indexer_properties_converted(async));
     }
 
     public override async Task Can_OrderBy_owned_indexer_properties(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_OrderBy_owned_indexer_properties(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_OrderBy_owned_indexer_properties(async));
     }
 
     public override async Task Can_OrderBy_owned_indexer_properties_converted(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_OrderBy_owned_indexer_properties_converted(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_OrderBy_owned_indexer_properties_converted(async));
     }
 
     public override async Task Can_group_by_indexer_property(bool async)
@@ -484,8 +492,8 @@ OwnedPerson.
 
     public override async Task Can_join_on_indexer_property_on_query(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_join_on_indexer_property_on_query(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_join_on_indexer_property_on_query(async));
     }
 
     public override async Task Projecting_indexer_property_ignores_include(bool async)
@@ -504,14 +512,14 @@ OwnedPerson.
 
     public override async Task Indexer_property_is_pushdown_into_subquery(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Indexer_property_is_pushdown_into_subquery(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Indexer_property_is_pushdown_into_subquery(async));
     }
 
     public override async Task Can_query_indexer_property_on_owned_collection(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Can_query_indexer_property_on_owned_collection(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Can_query_indexer_property_on_owned_collection(async));
     }
 
     public override async Task NoTracking_Include_with_cycles_throws(bool async)
@@ -523,14 +531,14 @@ OwnedPerson.
 
     public override async Task NoTracking_Include_with_cycles_does_not_throw_when_performing_identity_resolution(bool async, bool useAsTracking)
     {
-        // Fails: InvalidOperationException from query execution or materialization EF-X604
+        // Fails: Owned-collection operators (SelectMany/GroupBy/equality/...) not translated EF-X513
         await SpecFails.ThrowsAsync<global::System.InvalidOperationException>(() => base.NoTracking_Include_with_cycles_does_not_throw_when_performing_identity_resolution(async, useAsTracking));
     }
 
     public override async Task Trying_to_access_non_existent_indexer_property_throws_meaningful_exception(bool async)
     {
-        // Fails: Provider throws a different exception type than the base test expects EF-X518
-        await SpecFails.ThrowsAsync(() => base.Trying_to_access_non_existent_indexer_property_throws_meaningful_exception(async), "Exception type was not an exact match");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Trying_to_access_non_existent_indexer_property_throws_meaningful_exception(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task GroupBy_with_multiple_aggregates_on_owned_navigation_properties(bool async)
@@ -565,14 +573,14 @@ OwnedPerson.
 
     public override async Task Filter_on_indexer_using_closure(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Filter_on_indexer_using_closure(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Filter_on_indexer_using_closure(async));
     }
 
     public override async Task Filter_on_indexer_using_function_argument(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.Filter_on_indexer_using_function_argument(async), "Expression not supported");
+        // Fails: Owned indexer properties / owned-collection element expressions not translated EF-X514
+        await SpecFails.TranslationFailedAsync(() => base.Filter_on_indexer_using_function_argument(async));
     }
 
     public override async Task Simple_query_entity_with_owned_collection(bool async)
@@ -593,8 +601,8 @@ Star.
 
     public override async Task Left_join_on_entity_with_owned_navigations_complex(bool async)
     {
-        // Fails: Left join on entity with owned navigations throws ArgumentNullException (key) EF-X521
-        await SpecFails.ThrowsAsync(() => base.Left_join_on_entity_with_owned_navigations_complex(async), "Parameter 'key'");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Left_join_on_entity_with_owned_navigations_complex(async));
     }
 
     public override async Task GroupBy_aggregate_on_owned_navigation_in_aggregate_selector(bool async)
@@ -621,32 +629,32 @@ OwnedPerson.{ "$group" : { "_id" : "$_id", "Sum" : { "$sum" : "$PersonAddress.Co
 
     public override async Task Any_with_predicate_over_owned_collection(bool async)
     {
-        // Fails: Wrong results for owned-collection operators (ElementAt/Union/...) EF-X515
-        await SpecFails.ThrowsAsync(() => base.Any_with_predicate_over_owned_collection(async), "Values differ");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.Any_with_predicate_over_owned_collection(async), "is not stored in the document");
     }
 
     public override async Task Contains_over_owned_collection(bool async)
     {
-        // Fails: Owned collection Contains over indexer property builds an invalid expression EF-X520
-        await SpecFails.ThrowsAsync(() => base.Contains_over_owned_collection(async), "Incorrect number of arguments");
+        // Fails: Owned collection Contains over indexer property not translated EF-X520
+        await SpecFails.TranslationFailedAsync(() => base.Contains_over_owned_collection(async));
     }
 
     public override async Task ElementAt_over_owned_collection(bool async)
     {
-        // Fails: Wrong results for owned-collection operators (ElementAt/Union/...) EF-X515
-        await SpecFails.ThrowsAsync(() => base.ElementAt_over_owned_collection(async), "Values differ");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.ElementAt_over_owned_collection(async), "is not stored in the document");
     }
 
     public override async Task ElementAtOrDefault_over_owned_collection(bool async)
     {
-        // Fails: Server aggregate error for owned-collection element access EF-X516
-        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_over_owned_collection(async), "Command aggregate failed");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.ElementAtOrDefault_over_owned_collection(async), "is not stored in the document");
     }
 
     public override async Task OrderBy_ElementAt_over_owned_collection(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.OrderBy_ElementAt_over_owned_collection(async), "Expression not supported");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.OrderBy_ElementAt_over_owned_collection(async), "is not stored in the document");
     }
 
     public override async Task Skip_Take_over_owned_collection(bool async)
@@ -657,8 +665,8 @@ OwnedPerson.{ "$group" : { "_id" : "$_id", "Sum" : { "$sum" : "$PersonAddress.Co
 
     public override async Task FirstOrDefault_over_owned_collection(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
-        await SpecFails.ThrowsAsync(() => base.FirstOrDefault_over_owned_collection(async), "Expression not supported");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.FirstOrDefault_over_owned_collection(async), "is not stored in the document");
     }
 
     public override async Task Distinct_over_owned_collection(bool async)
@@ -669,11 +677,9 @@ OwnedPerson.{ "$group" : { "_id" : "$_id", "Sum" : { "$sum" : "$PersonAddress.Co
 
     public override async Task Union_over_owned_collection(bool async)
     {
-        // Fails: Wrong results for owned-collection operators (ElementAt/Union/...) EF-X515
-        await SpecFails.ThrowsAsync(() => base.Union_over_owned_collection(async), "Values differ");
+        // Fails: The generated key of an owned element is not stored, so a query that reads it is refused EF-X515
+        await SpecFails.ThrowsAsync(() => base.Union_over_owned_collection(async), "is not stored in the document");
     }
-
-
 
 
 
@@ -723,7 +729,7 @@ OwnedPerson.{ "$group" : { "_id" : "$_id", "Sum" : { "$sum" : "$PersonAddress.Co
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

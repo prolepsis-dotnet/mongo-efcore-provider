@@ -68,6 +68,12 @@ internal sealed class JoinInfo(IEntityType innerEntityType, bool isLeftOuter)
     public bool IsNativelyEligible { get; set; }
 
     /// <summary>
+    /// Whether the join would be <see cref="IsNativelyEligible"/> but for its key, which a sibling of the type it is read from also stores, so a row of
+    /// that type finds a document too. Only an Include may use it: its fix-up skips the rows of other types.
+    /// </summary>
+    public bool IsEligibleForIncludeOnly { get; set; }
+
+    /// <summary>
     /// Whether this join is a left-outer join over a reference navigation, which neither drops nor multiplies rows.
     /// <see langword="false"/> when no <see cref="Lookup"/> was resolved (fail closed).
     /// </summary>
@@ -76,7 +82,7 @@ internal sealed class JoinInfo(IEntityType innerEntityType, bool isLeftOuter)
     /// <summary>
     /// Whether paging written BEFORE this join must stay ahead of its <c>$lookup</c> rather than be deferred past it:
     /// the join can multiply rows (a collection or navigation-less join) or drop them (an inner join onto an optional
-    /// or principal-side reference). Deferred, it would page the joined rows, not the outer rows.
+    /// or principal-side reference, or onto one that only a derived type has). Deferred, it would page the joined rows, not the outer rows.
     /// </summary>
     /// <remarks>
     /// The one inner join that may still defer is a required dependent-side reference: only dangling data can drop a
@@ -87,5 +93,8 @@ internal sealed class JoinInfo(IEntityType innerEntityType, bool isLeftOuter)
         // A filtered inner drops rows however the foreign key is declared.
         => Lookup is { HasInnerPredicate: true }
            || Lookup?.Navigation is not { IsCollection: false } navigation
-           || (!IsLeftOuter && !(navigation.IsOnDependent && navigation.ForeignKey.IsRequired));
+           || (!IsLeftOuter
+               && (!(navigation.IsOnDependent && navigation.ForeignKey.IsRequired)
+                   // `Animals.Take(3).OfType<Dog>().Select(d => d.Kennel.Name)`: the page can hold animals that have no such reference.
+                   || navigation.DeclaringEntityType.BaseType is not null));
 }
