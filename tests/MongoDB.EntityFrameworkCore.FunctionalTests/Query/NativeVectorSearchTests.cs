@@ -27,7 +27,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -38,9 +37,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// Data assertions pin order (or a score), never a row count alone: a dropped <c>$vectorSearch</c> stage returns
-/// the right number of rows in insertion order, so the seed is inserted deliberately out of score order. Routing is
-/// proven by <see cref="MongoQueryProvider.NativeOnly"/> succeeding (or throwing for a decline), never by MQL shape,
-/// since both paths emit a structurally identical stage.
+/// the right number of rows in insertion order, so the seed is inserted deliberately out of score order.
 /// </remarks>
 public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     : IClassFixture<AtlasTemporaryDatabaseFixture>
@@ -56,12 +53,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     // this order.
     private static readonly string[] InsertionOrder = ["D", "C", "A", "B", "E"];
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Bare_vector_search_returns_score_order(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Bare_vector_search_returns_score_order()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var labels = db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
@@ -75,12 +70,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.NotEqual(InsertionOrder.Take(4), labels);
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Pre_filter_restricts_and_preserves_score_order(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Pre_filter_restricts_and_preserves_score_order()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // Flag is true on B, C and E. The pre-filter runs inside $vectorSearch, so score order is preserved.
         var labels = db.Docs
@@ -91,63 +84,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Equal(["B", "C", "E"], labels);
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native, MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native, MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly)]
-    public void Per_query_provider_can_be_set_before_vector_search(MongoQueryProvider contextMode, MongoQueryProvider queryProvider)
-    {
-        using var db = CreateContext(contextMode);
-
-        var labels = db.Docs
-            .WithQueryProvider(queryProvider)
-            .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-            .ToList()
-            .Select(e => e.Label)
-            .ToList();
-
-        Assert.Equal(ScoreOrder.Take(4), labels);
-    }
-
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native, MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq)]
-    public void Per_query_provider_can_be_set_before_vector_search_with_pre_filter(
-        MongoQueryProvider contextMode, MongoQueryProvider queryProvider)
-    {
-        using var db = CreateContext(contextMode);
-
-        var labels = db.Docs
-            .WithQueryProvider(queryProvider)
-            .VectorSearch(e => e.Embedding, e => e.Flag, QueryVector, limit: 4)
-            .ToList()
-            .Select(e => e.Label);
-
-        Assert.Equal(["B", "C", "E"], labels);
-    }
-
     [AtlasFact]
-    public void Per_query_provider_can_be_chained_before_vector_search()
+    public void Exact_search_returns_score_order()
     {
-        using var db = CreateContext(MongoQueryProvider.Native);
-
-        var labels = db.Docs
-            .WithQueryProvider(MongoQueryProvider.NativeOnly)
-            .WithQueryProvider(MongoQueryProvider.NativeOnly)
-            .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-            .ToList()
-            .Select(e => e.Label);
-
-        Assert.Equal(ScoreOrder.Take(4), labels);
-    }
-
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Exact_search_returns_score_order(MongoQueryProvider mode)
-    {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // Exact (ENN) changes the body shape (`exact: true`, no `numCandidates`), so the stage must be built at
         // Build time rather than substituted into a baked template.
@@ -159,12 +99,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Equal(["A", "B", "C", "D"], labels);
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Num_candidates_returns_score_order(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Num_candidates_returns_score_order()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // Explicit numCandidates, rather than the limit*10 the driver derives when null.
         var labels = db.Docs
@@ -175,12 +113,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Equal(["A", "B", "C", "D"], labels);
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Where_after_vector_search_preserves_score_order(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Where_after_vector_search_preserves_score_order()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // VectorSearch is a root anchor, not a terminal: the Where becomes a $match after $vectorSearch, so score
         // order survives it.
@@ -196,12 +132,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     // The __score projection leaf, both spellings. The $project alias `Score: "$__score"` has no backing IProperty
     // and is read raw via BsonBinding.CreateGetElementValue.
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Score_projection_via_EF_Property_goes_native(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Score_projection_via_EF_Property_goes_native()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var rows = db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
@@ -211,12 +145,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         AssertScoreOrdered(rows.Select(r => (r.Label, r.Score)));
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Score_projection_via_Mql_Field_goes_native(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Score_projection_via_Mql_Field_goes_native()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var rows = db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
@@ -234,17 +166,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         var prefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(MongoQueryProvider.NativeOnly))
-        {
-            var nativeOnlyRows = nativeOnly.Docs
-                .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-                .Where(e => e.Label.StartsWith(prefix))
-                .Select(e => new { Doc = e, Score = EF.Property<double>(e, "__score") })
-                .ToList();
-            Assert.Single(nativeOnlyRows);
-        }
-
-        using var db = CreateContext(MongoQueryProvider.Native, out var spyLogger);
+        using var db = CreateContext(out var spyLogger);
 
         var rows = db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
@@ -291,16 +213,14 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
     // Streaming materializer skipping the unmapped __score element.
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Whole_entity_vector_search_streams_and_skips_the_score_field(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Whole_entity_vector_search_streams_and_skips_the_score_field()
     {
         // A bare vector search materializes through the one-pass streaming materializer over documents carrying an
         // extra top-level "__score" element (the $addFields companion is always emitted). Nothing maps it, so
         // MongoStreamingEntityMaterializerRewriter.BuildFillLoop must fall to its reader.SkipValue() base case.
         // VectorDoc owns a Meta (OwnsOne) to mirror the spec suite's Book/Preface shape.
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         var entityType = db.Model.FindEntityType(typeof(VectorDoc))!;
         Assert.True(StreamingEligibility.IsEligible(entityType),
@@ -331,22 +251,9 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         // `Weight` is a real double-typed element and the receiver is the selector's parameter, so it is not the
         // vector-search score leaf (the literal "__score" name) and resolves like any mapped field.
-        using (var db = CreateContext(MongoQueryProvider.Native))
+        using (var db = CreateContext())
         {
-            // Values are asserted in order so a dropped
-            // $vectorSearch stage is still caught.
-            var values = db.Docs
-                .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-                .Select(e => new { e.Label, Value = Mql.Field(e, "Weight", DoubleSerializer.Instance) })
-                .ToList();
-
-            Assert.Equal(ScoreOrder.Take(4), values.Select(v => v.Label));
-            Assert.Equal([1.0, 2.0, 3.0, 4.0], values.Select(v => v.Value));
-        }
-
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
-        {
-            // A real, default-mapped element resolves as an ordinary field (TryResolveMqlField), so NativeOnly now serves it.
+            // Values are asserted in order so a dropped $vectorSearch stage is still caught.
             var values = db.Docs
                 .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
                 .Select(e => new { e.Label, Value = Mql.Field(e, "Weight", DoubleSerializer.Instance) })
@@ -358,24 +265,8 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
         // Guard B: the double/double? CLR type. The name is "__score", so only the type declines it. The native
         // read-back ignores any caller-supplied serializer and reads through CreateTypeSerializer(<requested type>),
-        // so admitting a non-double would read through a serializer the fallback would never use.
-        using (var db = CreateContext(MongoQueryProvider.Native))
-        {
-            var scores = db.Docs
-                .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
-                .Select(e => new { e.Label, Score = EF.Property<float>(e, "__score") })
-                .ToList();
-
-            Assert.Equal(ScoreOrder.Take(4), scores.Select(s => s.Label));
-            Assert.Equal(1.0f, scores[0].Score, 3);
-            for (var i = 1; i < scores.Count; i++)
-            {
-                Assert.True(scores[i - 1].Score > scores[i].Score,
-                    $"Scores are not strictly descending: {scores[i - 1].Score} then {scores[i].Score}");
-            }
-        }
-
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
+        // so a non-double is not admitted.
+        using (var db = CreateContext())
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
                 () => db.Docs
@@ -390,26 +281,11 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         // Guard C: Select.VectorSearch is not null. With no vector search nothing writes "__score", so admitting the
         // leaf would emit a $project alias reading an element no stage writes.
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => db.Docs
-                    .Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") })
-                    .ToList());
-        }
-
-        // Default mode declines and falls back to driver-LINQ. Asserting it agrees with an explicit DriverLinq run
-        // pins "stayed on the fallback path" without pinning the driver's behaviour for a nonexistent element.
-        using (var native = CreateContext(MongoQueryProvider.Native))
-        using (var driverLinq = CreateContext(MongoQueryProvider.DriverLinq))
-        {
-            var underNative = Record.Exception(
-                () => native.Docs.Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") }).ToList());
-            var underDriverLinq = Record.Exception(
-                () => driverLinq.Docs.Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") }).ToList());
-
-            Assert.Equal(underDriverLinq?.GetType(), underNative?.GetType());
-        }
+        using var db = CreateContext();
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs
+                .Select(e => new { e.Label, Score = EF.Property<double>(e, "__score") })
+                .ToList());
     }
 
     // Diagnostics raised from the native path.
@@ -419,8 +295,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     {
         // Raised by QueryingEnumerable from AdditionalState, filled by the deferred $vectorSearch slot at Build time.
         // NativeOnly forbids the fallback, so this is the native path's own diagnostic.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly,
-            warnings: w => w.Throw(MongoEventId.VectorSearchReturnedZeroResults));
+        using var db = CreateContext(warnings: w => w.Throw(MongoEventId.VectorSearchReturnedZeroResults));
 
         var message = Assert.Throws<InvalidOperationException>(
             () => db.Docs
@@ -435,8 +310,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     public void Unmatched_index_name_warns_natively()
     {
         // Raised in VectorSearchStageBuilder.Resolve, shared by the native deferred slot and the driver-LINQ bridge.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly,
-            warnings: w => w.Throw(MongoEventId.VectorSearchNeedsIndex));
+        using var db = CreateContext(warnings: w => w.Throw(MongoEventId.VectorSearchNeedsIndex));
 
         var message = Assert.Throws<InvalidOperationException>(
             () => db.Docs
@@ -447,15 +321,12 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         Assert.Contains("VectorSearchNeedsIndex", message);
     }
 
-    // Exception parity across all three modes; pins why VectorSearchStageBuilder keeps its reflection boundary.
+    // Exception parity across modes; pins why VectorSearchStageBuilder keeps its reflection boundary.
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Exact_with_num_candidates_throws_InvalidOperationException_in_every_mode(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Exact_with_num_candidates_throws_InvalidOperationException()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // Thrown from ordinary code in VectorSearchStageBuilder.Resolve, before CreateStage's reflection Invoke, so it
         // surfaces unwrapped. Moving the guard inside the reflection boundary would wrap it on both paths.
@@ -470,13 +341,10 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             exception.Message);
     }
 
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    public void Limit_zero_throws_identically_in_every_mode(MongoQueryProvider mode)
+    [AtlasFact]
+    public void Limit_zero_throws()
     {
-        using var db = CreateContext(mode);
+        using var db = CreateContext();
 
         // The driver's builder rejects a non-positive limit inside the shared reflection Invoke, hence
         // TargetInvocationException wrapping ArgumentOutOfRangeException('limit'). Don't add
@@ -497,7 +365,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         // Not a routing proof: both paths emit an identical $vectorSearch + $addFields pair. Pins only that
         // $vectorSearch is stage 0 (the server rejects it elsewhere — Location40602) and the __score companion
         // immediately follows it, ahead of user-composed stages.
-        using var db = CreateContext(MongoQueryProvider.Native, out var spyLogger);
+        using var db = CreateContext(out var spyLogger);
 
         db.Docs
             .VectorSearch(e => e.Embedding, QueryVector, limit: 4)
@@ -523,8 +391,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     public void Array_contains_pre_filter_now_goes_native_with_correct_rows()
     {
         // `Tags.Contains("keep")` (array field contains value) translates natively via MongoArrayContainsExpression.
-        // Routing proven by NativeOnly; both paths render an identical $vectorSearch.filter.
-        using (var db = CreateContext(MongoQueryProvider.Native))
+        using (var db = CreateContext())
         {
             var labels = db.Docs
                 .VectorSearch(e => e.Embedding, e => e.Tags.Contains("keep"), QueryVector, limit: 4)
@@ -534,69 +401,65 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             // Tags contains "keep" on A, C and D; score order A, C, D is the reverse of insertion order.
             Assert.Equal(["A", "C", "D"], labels);
         }
+    }
 
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
+    // Elsewhere an item that can be null renders as $elemMatch, which the vectorSearch `filter` rejects; here it is `{ Tags: <value> }`.
+    [AtlasFact]
+    public void Parameterized_array_contains_pre_filter()
+    {
+        using var db = CreateContext();
+
+        // The value is read on every execution.
+        foreach (var (wanted, expected, others) in new (string?, string[], string[])[]
+                 {
+                     ("keep", ["A", "C", "D"], ["B", "E"]), ("skip", ["B", "E"], ["A", "C", "D"]), (null, [], ["A", "B", "C", "D", "E"])
+                 })
         {
             var labels = db.Docs
-                .VectorSearch(e => e.Embedding, e => e.Tags.Contains("keep"), QueryVector, limit: 4)
+                .VectorSearch(e => e.Embedding, e => e.Tags.Contains(wanted!), QueryVector, limit: 4)
                 .ToList()
                 .Select(e => e.Label);
+            Assert.Equal(expected, labels);
 
-            Assert.Equal(["A", "C", "D"], labels);
+            var otherLabels = db.Docs
+                .VectorSearch(e => e.Embedding, e => !e.Tags.Contains(wanted!), QueryVector, limit: 5)
+                .ToList()
+                .Select(e => e.Label);
+            Assert.Equal(others, otherLabels.Order());
         }
     }
 
-    // Fallback tripwire: a parameterized Contains item still declines (the array-contains arm requires a
-    // ConstantExpression item), and driver-LINQ renders the same $expr-free `{ Tags: <value> }` form the filter accepts.
-
+    // Elsewhere a null check of an array uses $type (#302), or $expr on the driver path. The filter of a vector search takes neither.
     [AtlasFact]
-    public void Parameterized_array_contains_pre_filter_still_falls_back_with_correct_rows()
+    public void Pre_filter_with_a_null_check_of_an_array()
     {
-        var wanted = "keep"; // captured local -> a query PARAMETER, not a ConstantExpression, once EF
-                              // parameterizes the closure before the native translator ever sees it.
+        using var db = CreateContext();
+        List<string>? noTags = null;
 
-        using (var db = CreateContext(MongoQueryProvider.Native))
-        {
-            var labels = db.Docs
-                .VectorSearch(e => e.Embedding, e => e.Tags.Contains(wanted), QueryVector, limit: 4)
-                .ToList()
-                .Select(e => e.Label);
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags == null || e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags == noTags || e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+        Assert.Equal(["B", "C", "E"], db.Docs
+            .VectorSearch(e => e.Embedding, e => e.Tags != null && e.Flag, QueryVector, limit: 4).ToList().Select(e => e.Label));
+    }
 
-            // Same discriminating set as the literal-constant case: A, C, D in score order.
-            Assert.Equal(["A", "C", "D"], labels);
-        }
+    // `Tags.0` is not an indexed filter path, so a pre-filter over an item of the array is declined rather than sent to the server.
+    [AtlasFact]
+    public void Array_item_pre_filter_is_declined()
+    {
+        using var db = CreateContext();
 
-        using (var db = CreateContext(MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => db.Docs
-                    .VectorSearch(e => e.Embedding, e => e.Tags.Contains(wanted), QueryVector, limit: 4)
-                    .ToList());
-        }
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs.VectorSearch(e => e.Embedding, e => e.Tags[0] == "keep", QueryVector, limit: 4).ToList());
     }
 
     // An unsupported computed pre-filter (string transform) needs $expr, which the vectorSearch `filter` rejects
-    // server-side, so this throws in every mode: native declines at translate time; the fallback builds the rejected $expr.
-
-    [AtlasTheory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Untranslatable_pre_filter_throws_from_the_server_in_every_fallback_mode(MongoQueryProvider mode)
-    {
-        using var db = CreateContext(mode);
-
-        var ex = Assert.Throws<MongoCommandException>(
-            () => db.Docs
-                .VectorSearch(e => e.Embedding, e => e.Label.ToUpper() == e.Label.ToUpper(), QueryVector, limit: 4)
-                .ToList());
-
-        Assert.Contains("$expr", ex.Message);
-    }
-
+    // server-side, so it is declined at translate time.
     [AtlasFact]
     public void Untranslatable_pre_filter_declines_at_translate_time_under_native_only()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Docs
@@ -604,20 +467,44 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
                 .ToList());
     }
 
+    // Each of these pre-filters computes a value, which needs $expr.
+    [AtlasFact]
+    public void Pre_filter_that_needs_expr_is_declined()
+    {
+        using var db = CreateContext();
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs.VectorSearch(e => e.Embedding, e => e.Price > 9, QueryVector, limit: 4).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs.VectorSearch(e => e.Embedding, e => e.Flag && e.Price > 9, QueryVector, limit: 4).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs.VectorSearch(e => e.Embedding, e => e.Weight * 2 > 4, QueryVector, limit: 4).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Docs.VectorSearch(e => e.Embedding, e => e.Label.Length == 1, QueryVector, limit: 4).ToList());
+    }
+
+    [AtlasFact]
+    public void Pre_filter_on_a_number_stored_as_a_string_compares_the_stored_value()
+    {
+        using var db = CreateContext();
+
+        Assert.Equal(["B"], db.Docs.VectorSearch(e => e.Embedding, e => e.Price == 20, QueryVector, limit: 4).ToList().Select(e => e.Label));
+        Assert.Equal(["A", "C"], db.Docs.VectorSearch(e => e.Embedding, e => e.Price == 9 || e.Price == 10, QueryVector, limit: 4).ToList().Select(e => e.Label));
+    }
+
     private static readonly object SeedLock = new();
     private static string? SeededCollection;
 
     private VectorDocContext CreateContext(
-        MongoQueryProvider mode,
         ILoggerFactory? loggerFactory = null,
         Action<WarningsConfigurationBuilder>? warnings = null)
-        => new(database, EnsureSeeded(), mode, loggerFactory, warnings);
+        => new(database, EnsureSeeded(), loggerFactory, warnings);
 
-    private VectorDocContext CreateContext(MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+    private VectorDocContext CreateContext(out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
-        return CreateContext(mode, loggerFactory);
+        return CreateContext(loggerFactory);
     }
 
     // Seeds once per test-class run (tests run serially). Documents are inserted before the vector index is built,
@@ -634,7 +521,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             var collection = TemporaryDatabaseFixtureBase.CreateCollectionName("NativeVectorSearch")
                              + Guid.NewGuid().ToString("N")[..8];
 
-            using var db = new VectorDocContext(database, collection, MongoQueryProvider.Native, null, null);
+            using var db = new VectorDocContext(database, collection, null, null);
 
             db.Database.EnsureCreated(
                 new MongoDatabaseCreationOptions(CreateMissingVectorIndexes: false, WaitForVectorIndexes: false));
@@ -644,27 +531,27 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             db.Docs.AddRange(
                 new VectorDoc
                 {
-                    Label = "D", Embedding = [1.0f, 1.0f], Flag = false, Tags = ["keep"], Weight = 4.0,
+                    Label = "D", Embedding = [1.0f, 1.0f], Flag = false, Tags = ["keep"], Weight = 4.0, Price = 100,
                     Meta = new VectorMeta { Note = "note-D", Pages = 4 }
                 },
                 new VectorDoc
                 {
-                    Label = "C", Embedding = [1.0f, 0.5f], Flag = true, Tags = ["keep"], Weight = 3.0,
+                    Label = "C", Embedding = [1.0f, 0.5f], Flag = true, Tags = ["keep"], Weight = 3.0, Price = 10,
                     Meta = new VectorMeta { Note = "note-C", Pages = 3 }
                 },
                 new VectorDoc
                 {
-                    Label = "A", Embedding = [1.0f, 0.0f], Flag = false, Tags = ["keep"], Weight = 1.0,
+                    Label = "A", Embedding = [1.0f, 0.0f], Flag = false, Tags = ["keep"], Weight = 1.0, Price = 9,
                     Meta = new VectorMeta { Note = "note-A", Pages = 1 }
                 },
                 new VectorDoc
                 {
-                    Label = "B", Embedding = [1.0f, 0.2f], Flag = true, Tags = ["skip"], Weight = 2.0,
+                    Label = "B", Embedding = [1.0f, 0.2f], Flag = true, Tags = ["skip"], Weight = 2.0, Price = 20,
                     Meta = new VectorMeta { Note = "note-B", Pages = 2 }
                 },
                 new VectorDoc
                 {
-                    Label = "E", Embedding = [0.0f, 1.0f], Flag = true, Tags = ["skip"], Weight = 5.0,
+                    Label = "E", Embedding = [0.0f, 1.0f], Flag = true, Tags = ["skip"], Weight = 5.0, Price = 5,
                     Meta = new VectorMeta { Note = "note-E", Pages = 5 }
                 });
             db.SaveChanges();
@@ -685,6 +572,7 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         public bool Flag { get; set; }
         public List<string> Tags { get; set; } = [];
         public double Weight { get; set; }
+        public int Price { get; set; }
 
         // Owned reference mirroring the spec suite's Book/Preface; keeps the entity streaming-eligible (see
         // StreamingEligibility.IsEligible) so bare queries use the one-pass streaming reader.
@@ -700,22 +588,19 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
     private class VectorDocContext(
         AtlasTemporaryDatabaseFixture database,
         string collection,
-        MongoQueryProvider mode,
         ILoggerFactory? loggerFactory,
         Action<WarningsConfigurationBuilder>? warnings)
-        : DbContext(Configure(database, mode, loggerFactory, warnings))
+        : DbContext(Configure(database, loggerFactory, warnings))
     {
         public DbSet<VectorDoc> Docs { get; set; } = null!;
 
         private static DbContextOptions<VectorDocContext> Configure(
             AtlasTemporaryDatabaseFixture database,
-            MongoQueryProvider mode,
             ILoggerFactory? loggerFactory,
             Action<WarningsConfigurationBuilder>? warnings)
         {
             var builder = new DbContextOptionsBuilder<VectorDocContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x =>
                 {
@@ -739,11 +624,13 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             {
                 b.ToCollection(collection);
                 b.OwnsOne(e => e.Meta);
+                b.Property(e => e.Price).HasConversion<string>();
                 b.HasIndex(e => e.Embedding, "VecIndex").IsVectorIndex(VectorSimilarity.Cosine, 2, i =>
                 {
                     i.AllowsFiltersOn(e => e.Flag);
                     i.AllowsFiltersOn(e => e.Label);
                     i.AllowsFiltersOn(e => e.Tags);
+                    i.AllowsFiltersOn(e => e.Price);
                 });
             });
         }

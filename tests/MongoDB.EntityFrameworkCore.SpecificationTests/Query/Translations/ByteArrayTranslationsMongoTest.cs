@@ -21,9 +21,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public ByteArrayTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public ByteArrayTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -32,40 +32,52 @@ public class ByteArrayTranslationsMongoTest : ByteArrayTranslationsTestBase<Mong
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: new in the EF11 upstream package; asserts any failure until triaged. EF-X605
-    public override Task Any()
-        => SpecFails.ThrowsAsync(() => base.Any());
+    public override async Task Any()
+    {
+        await base.Any();
+
+        AssertMql(
+            """
+BasicTypesEntities.{ "$match" : { "$expr" : { "$gt" : [{ "$binarySize" : "$ByteArray" }, 0] } } }
+""");
+    }
 #endif
 
     // <generated>
-    // Fails: Translated pipeline is rejected by the server EF-X323
+    // Fails: byte[] Contains with a column and SequenceEqual not translated EF-X323
     public override Task Contains_with_column()
-        => SpecFails.Async<global::MongoDB.Whippet.MongoCommandException>(() => base.Contains_with_column(), "Command aggregate failed: Executor error during aggregate command on n");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_column());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Contains_with_constant()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Contains_with_constant(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_constant());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Contains_with_parameter()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Contains_with_parameter(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Contains_with_parameter());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task First()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.First(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.First());
 
     // Fails: byte[] is not supported as an array in LINQ EF-X322
     public override Task Index()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Index(), "MongoDB.Bson.Serialization.Serializers.ByteArraySerializer must implem");
+        => SpecFails.TranslationFailedAsync(() => base.Index());
 
-    // Fails: byte[].Length query returns no rows EF-X324
-    public override Task Length()
-        => SpecFails.Async<global::Xunit.Sdk.XunitException>(() => base.Length(), "Assert.Equal() Failure: Values differ");
-
-    // Fails: Translated pipeline is rejected by the server EF-X323
+    // Fails: byte[] Contains with a column and SequenceEqual not translated EF-X323
     public override Task SequenceEqual()
-        => SpecFails.Async<global::MongoDB.Whippet.MongoCommandException>(() => base.SequenceEqual(), "Command aggregate failed: Failed to optimize pipeline :: caused by :: ");
+        => SpecFails.TranslationFailedAsync(() => base.SequenceEqual());
     // </generated>
+
+    public override async Task Length()
+    {
+        await base.Length();
+
+        AssertMql(
+            """
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$binarySize" : "$ByteArray" }, 4] } } }
+""");
+    }
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

@@ -4,12 +4,11 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Whippet;
 using MongoDB.Whippet.Linq;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
-// Heavier cases, three configs: DriverOnly floor, EF_DriverLinq (UseQueryProvider(DriverLinq)), EF_Native (UseQueryProvider(Native)). One shared MongoClient (fairness).
+// Heavier cases, two configs: DriverOnly floor and EF_Native (the EF provider). One shared MongoClient (fairness).
 //   Case A  ComplexQuery     - Where(nested-owned + own) + Include(Account) + OrderByDesc/ThenBy + Skip/Take
 //   Case B  WideWholeEntity  - 400-property entity, whole-entity ToList
 //   Case C  NestedWholeEntity- deep owned graph (owned-in-owned, collection-in-collection), whole-entity ToList
@@ -22,10 +21,8 @@ public class ExtendedBenchmarks
     private const int MediumN = 10_000;
     private const int ZipThreshold = 10_500;
 
-    private DbContextOptions<BenchmarkDbContext> _efOptions = null!;       // DriverLinq (also used for seed/cleanup)
     private DbContextOptions<BenchmarkDbContext> _efOptionsNative = null!;
     // Pooled: a benchmark op takes a context from the pool and returns it on dispose, as an application using AddDbContextPool does.
-    private IDbContextFactory<BenchmarkDbContext> _driverLinqFactory = null!;
     private IDbContextFactory<BenchmarkDbContext> _nativeFactory = null!;
     private IMongoCollection<Order> _orderColl = null!;
     private IMongoCollection<WideEntity> _wideColl = null!;
@@ -52,21 +49,15 @@ public class ExtendedBenchmarks
         var conn = Environment.GetEnvironmentVariable("MONGODB_URI") ?? "mongodb://localhost:27017";
         _dbName = "ef_bench_ext_" + Guid.NewGuid().ToString("N");
         _client = new MongoClient(conn);
-        _efOptions = new DbContextOptionsBuilder<BenchmarkDbContext>()
-            .UseMongoDB(_client, _dbName, o => o.UseQueryProvider(MongoQueryProvider.DriverLinq))
-            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-            .EnableThreadSafetyChecks(false)
-            .Options;
         _efOptionsNative = new DbContextOptionsBuilder<BenchmarkDbContext>()
-            .UseMongoDB(_client, _dbName, o => o.UseQueryProvider(MongoQueryProvider.Native))
+            .UseMongoDB(_client, _dbName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .EnableThreadSafetyChecks(false)
             .Options;
 
-        _driverLinqFactory = BenchmarkContexts.Pool(_efOptions);
         _nativeFactory = BenchmarkContexts.Pool(_efOptionsNative);
 
-        using (var ctx = new BenchmarkDbContext(_efOptions))
+        using (var ctx = new BenchmarkDbContext(_efOptionsNative))
             BenchmarkSeeder.SeedExtended(ctx, AccountN, OrderN, WideN, MediumN);
 
         var db = _client.GetDatabase(_dbName);
@@ -85,7 +76,7 @@ public class ExtendedBenchmarks
         var driverLines = driverOrders.Sum(o => o.Lines.Count);
         var driverDiscounts = driverOrders.Sum(o => o.Lines.Sum(l => l.Discounts.Count));
 
-        using var ef = new BenchmarkDbContext(_efOptions);
+        using var ef = new BenchmarkDbContext(_efOptionsNative);
         var efComplex = EfComplexQuery(ef).Count;
         var efWide = ef.Wides.AsNoTracking().ToList().Count;
         var efOrders = ef.Orders.AsNoTracking().ToList();
@@ -102,22 +93,12 @@ public class ExtendedBenchmarks
             throw new InvalidOperationException($"Discount count mismatch: driver={driverDiscounts}, ef={efDiscounts}, expected {OrderN * 6}.");
         if (driverComplex != efComplex)
             throw new InvalidOperationException($"ComplexQuery count mismatch: driver={driverComplex}, ef={efComplex}.");
-
-        // Correctness gate: native must return the same counts.
-        using var efN = new BenchmarkDbContext(_efOptionsNative);
-        var nComplex = EfComplexQuery(efN).Count;
-        var nWide = efN.Wides.AsNoTracking().ToList().Count;
-        var nOrders = efN.Orders.AsNoTracking().ToList();
-        if (nComplex != efComplex || nWide != WideN || nOrders.Count != OrderN
-            || nOrders.Sum(o => o.Lines.Count) != OrderN * 3
-            || nOrders.Sum(o => o.Lines.Sum(l => l.Discounts.Count)) != OrderN * 6)
-            throw new InvalidOperationException($"Native mismatch: complex={nComplex}/{efComplex}, wide={nWide}, orders={nOrders.Count}.");
     }
 
     [GlobalCleanup]
     public void Cleanup()
     {
-        using var ctx = new BenchmarkDbContext(_efOptions);
+        using var ctx = new BenchmarkDbContext(_efOptionsNative);
         ctx.Database.EnsureDeleted();
     }
 
@@ -169,18 +150,12 @@ public class ExtendedBenchmarks
 
     [Benchmark] public int ComplexQuery_DriverOnly() => DriverComplexQuery();
 
-    [Benchmark] public int ComplexQuery_EF_DriverLinq()
-    { using var ctx = _driverLinqFactory.CreateDbContext(); return EfComplexQuery(ctx).Count; }
-
     [Benchmark] public int ComplexQuery_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return EfComplexQuery(ctx).Count; }
 
     // ----- Case B: wide entity (400 props) whole-entity ToList -----
     [Benchmark] public int WideWholeEntity_DriverOnly()
         => _wideColl.AsQueryable().ToList().Count;
-
-    [Benchmark] public int WideWholeEntity_EF_DriverLinq()
-    { using var ctx = _driverLinqFactory.CreateDbContext(); return ctx.Wides.AsNoTracking().ToList().Count; }
 
     [Benchmark] public int WideWholeEntity_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.Wides.AsNoTracking().ToList().Count; }
@@ -189,18 +164,12 @@ public class ExtendedBenchmarks
     [Benchmark] public int NestedWholeEntity_DriverOnly()
         => _orderColl.AsQueryable().ToList().Count;
 
-    [Benchmark] public int NestedWholeEntity_EF_DriverLinq()
-    { using var ctx = _driverLinqFactory.CreateDbContext(); return ctx.Orders.AsNoTracking().ToList().Count; }
-
     [Benchmark] public int NestedWholeEntity_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.Orders.AsNoTracking().ToList().Count; }
 
     // ----- Case D (new): 40-property entity whole-entity ToList (a realistic width between FlatItem's 5 and WideEntity's 400) -----
     [Benchmark] public int MediumWholeEntity_DriverOnly()
         => _mediumColl.AsQueryable().ToList().Count;
-
-    [Benchmark] public int MediumWholeEntity_EF_DriverLinq()
-    { using var ctx = _driverLinqFactory.CreateDbContext(); return ctx.Mediums.AsNoTracking().ToList().Count; }
 
     [Benchmark] public int MediumWholeEntity_EF_Native()
     { using var ctx = _nativeFactory.CreateDbContext(); return ctx.Mediums.AsNoTracking().ToList().Count; }

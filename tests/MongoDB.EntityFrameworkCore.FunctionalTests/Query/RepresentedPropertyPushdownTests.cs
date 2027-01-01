@@ -26,7 +26,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -40,8 +39,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// Seeded 9 / 10 / 100: stored as strings, "9" &gt; "100" &gt; "10", <c>$sum</c> ignores strings (0), and
-/// <c>{$gt: "50"}</c> matches only "9". Each case is run under <see cref="MongoQueryProvider.Native"/>,
-/// <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.DriverLinq"/>, against an oracle computed
+/// <c>{$gt: "50"}</c> matches only "9". Each case is compared with an oracle computed
 /// in memory over the materialized entities (which apply the representation/converter).
 /// </remarks>
 public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixture database)
@@ -206,10 +204,44 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         ["Where_divided_gt"] = q => q.Where(e => e.Price / 2.0 > 25).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["OrderBy_ToString"] = q => q.OrderBy(e => e.Price.ToString()).ThenBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["OrderBy_nullable_Value"] = q => q.OrderBy(e => e.NPrice!.Value).Select(e => e.Seq).ToList(),
-        ["Max_GetValueOrDefault"] = q => q.Max(e => e.NPrice.GetValueOrDefault())
+        ["Max_GetValueOrDefault"] = q => q.Max(e => e.NPrice.GetValueOrDefault()),
+
+        // A stored number is converted before the server computes with it: 9 / 2 is 4, and 9.0 / 2 is 4.5.
+        ["Where_integer_division"] = q => q.Where(e => e.Price / 2 == 4).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_remainder"] = q => q.Where(e => e.Price % 2 == 1).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_added_gt"] = q => q.Where(e => e.Price + 1 > 10).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_compared_with_plain_int"] = q => q.Where(e => e.Price > e.Seq * 5).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_greater_than_plain_property"] = q => q.Where(e => e.Price > e.Seq).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Where_cast_to_long_gt"] = q => q.Where(e => (long)e.Price + 1L > 10L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+        ["Sum_computed"] = q => q.Sum(e => e.Price * 2),
+        ["Sum_nullable"] = q => q.Sum(e => e.NPrice)!,
+        ["Average_nullable"] = q => q.Average(e => e.NPrice)!,
+        ["Average_selectorless"] = q => q.Select(e => e.Price).Average(),
+        ["Min_selectorless"] = q => q.Select(e => e.Price).Min(),
+        ["Distinct_then_Sum"] = q => q.Select(e => e.Price).Distinct().Sum(),
+        ["GroupBy_Average"] = q => q.GroupBy(e => e.Group).Select(g => g.Average(e => e.Price)).ToList(),
+        ["GroupBy_Sum_division"] = q => q.GroupBy(e => e.Group).Select(g => g.Sum(e => e.Price) / 2).ToList(),
+        ["GroupBy_Min_plus"] = q => q.GroupBy(e => e.Group).Select(g => g.Min(e => e.Price) + 1).ToList(),
+        ["GroupBy_filtered_Max"] = q => q.GroupBy(e => e.Group).Select(g => g.Where(e => e.Seq < 3).Max(e => e.Price)).ToList(),
+        ["GroupBy_filtered_Sum"] = q => q.GroupBy(e => e.Group).Select(g => g.Where(e => e.Seq < 3).Sum(e => e.Price)).ToList(),
+        ["GroupBy_element_selector_Max"] = q => q.GroupBy(e => e.Group, e => e.Price).Select(g => g.Max()).ToList(),
+        ["GroupBy_element_selector_Sum"] = q => q.GroupBy(e => e.Group, e => e.Price).Select(g => g.Sum()).ToList(),
+        ["GroupBy_having_Sum"] = q => q.GroupBy(e => e.Group).Where(g => g.Sum(e => e.Price) > 100).Select(g => g.Key).ToList(),
+        ["GroupBy_having_Max"] = q => q.GroupBy(e => e.Group).Where(g => g.Max(e => e.Price) > 50).Select(g => g.Key).ToList(),
+        // The least is 9, so a value that wasn't converted gives 4.5.
+        ["GroupBy_Min_divided"] = q => q.GroupBy(e => e.Group).Select(g => new { g.Key, V = g.Min(e => e.Price) / 2 }).ToList(),
+        ["GroupBy_Min_divided_bare"] = q => q.GroupBy(e => e.Group).Select(g => g.Min(e => e.Price) / 2).ToList(),
+        ["GroupBy_having_Min_divided"] = q => q.GroupBy(e => e.Group).Where(g => g.Min(e => e.Price) / 2 == 4).Select(g => g.Key).ToList(),
+        ["GroupBy_Min_then_Where_divided"] = q => q.GroupBy(e => e.Group).Select(g => new { g.Key, V = g.Min(e => e.Price) })
+            .Where(a => a.V / 2 == 4).Select(a => a.Key).ToList(),
+        ["GroupBy_key_divided"] = q => q.GroupBy(e => e.Price / 2).Select(g => new { g.Key, N = g.Count() }).OrderBy(a => a.Key).ToList(),
+        ["GroupBy_key_of_the_group_divided"] = q => q.GroupBy(e => e.Price).Select(g => new { V = g.Key / 2 }).OrderBy(a => a.V).ToList(),
+        ["Distinct_then_Where_divided"] = q => q.Select(e => e.Price).Distinct().Where(p => p / 2 == 4).ToList(),
+        ["Select_anonymous_then_Where_divided"] = q => q.Select(e => new { e.Seq, e.Price }).Where(a => a.Price / 2 == 4).Select(a => a.Seq).ToList(),
+        ["GroupBy_Max_then_Sum"] = q => q.GroupBy(e => e.Seq).Select(g => g.Max(e => e.Price)).Sum()
     };
 
-    // Equality only: stored-form comparison is exact, so these must keep working for every storage.
+    // Not about order: equality of the stored form is exact, so these must keep working for every storage.
     private static readonly Dictionary<string, Func<IQueryable<Item>, object>> EqualityQueries = new()
     {
         ["Where_equal"] = q => q.Where(e => e.Price == 10).Select(e => e.Seq).ToList(),
@@ -220,39 +252,38 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             return q.Where(e => wanted.Contains(e.Price)).OrderBy(e => e.Seq).Select(e => e.Seq).ToList();
         },
         ["Count_equal"] = q => q.Count(e => e.Price == 100),
+        ["Where_equal_to_other_represented"] = q => q.Where(e => e.Price == e.NPrice).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
+
+        // Computed or collected from values that are read back through the property, or converted by the server.
+        ["Select_integer_division"] = q => q.OrderBy(e => e.Seq).Select(e => new { V = e.Price / 2 }).ToList().Select(a => a.V).ToList(),
+        ["GroupBy_list"] = q => q.GroupBy(e => e.Group).Select(g => g.Select(e => e.Price).ToList()).ToList().SelectMany(l => l).OrderBy(p => p).ToList(),
 
         // Keys/operands that resolve to a default-serialized member of a projection or grouping key that ALSO reads
         // Price: the walk must resolve them precisely rather than refuse because the query mentions Price.
         ["GroupBy_composite_key_safe_member_Max"] = q => q.GroupBy(e => new { e.Seq, e.Price }).Select(g => g.Key.Seq).Max()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
-
     public static IEnumerable<object[]> RefusedCases()
         => from query in OrderSensitiveQueries.Keys
            from storage in new[] { Storage.ScalingConverter, Storage.NegatingConverter }
-           from mode in Modes
-           select new object[] { query, storage, mode };
+           select new object[] { query, storage };
 
     public static IEnumerable<object[]> AllowListedCases()
         => from query in OrderSensitiveQueries.Keys
            from storage in Enum.GetValues<Storage>().Where(IsAllowListed)
-           from mode in Modes
-           select new object[] { query, storage, mode };
+           select new object[] { query, storage };
 
-    // An int stored as a string: native declines it, and the driver-LINQ bridge reads it through $convert (StoredValueConversion,
-    // EF-337), so every order-sensitive query answers correctly or fails in one of the pre-existing ways.
+    // An int stored as a string is converted on the server (StoredValueConversion, EF-337), so an order-sensitive query answers
+    // correctly or is refused.
     public static IEnumerable<object[]> StringStoredCases()
         => from query in OrderSensitiveQueries.Keys
            from storage in new[] { Storage.StringRepresentation, Storage.StringConverter }
-           from mode in Modes
-           select new object[] { query, storage, mode };
+           select new object[] { query, storage };
 
     public static IEnumerable<object[]> EqualityCases()
         => from query in EqualityQueries.Keys
            from storage in Enum.GetValues<Storage>()
-           from mode in Modes
-           select new object[] { query, storage, mode };
+           select new object[] { query, storage };
 
     protected static IEnumerable<object[]> ExactOrConvertedCasesFor(Storage storage)
         => AllowListedCases().Concat(StringStoredCases()).Where(c => (Storage)c[1] == storage);
@@ -264,9 +295,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
     /// The guard: correct or loud, never a stored-form answer. Pinned to the decline (the answer can't reveal a
     /// guard that happens to get a right answer by accident, e.g. the order-preserving scaling converter).
     /// </summary>
-    protected void Order_sensitive_query_over_non_order_preserving_storage_is_refusedCore(string query, Storage storage, MongoQueryProvider mode)
+    protected void Order_sensitive_query_over_non_order_preserving_storage_is_refusedCore(string query, Storage storage)
     {
-        var (oracle, run) = Arrange(query, OrderSensitiveQueries[query], storage, mode);
+        var (oracle, run) = Arrange(query, OrderSensitiveQueries[query], storage);
 
         var ex = Record.Exception(run);
         if (ex is null)
@@ -274,101 +305,45 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Normalize(run()));
         }
 
-        // Pinned decline. NativeOnly refuses at the native gate; Native falls back and DriverLinq goes straight to the
-        // driver-LINQ bridge, which refuses naming the property.
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
+        // Some are refused by EF Core, which has no type for that.
+        if (ex is not InvalidOperationException { Message: var message } || !message.Contains("could not be translated"))
         {
             Assert.IsType<NativeTranslationNotSupportedException>(ex);
         }
-        else if (IsGroupByAggregate(query))
-        {
-            // Pre-existing and loud: a fallback GroupBy whose aggregate the native binder left unbound fails at compile
-            // time (EF's GroupByShaperExpression reaches VerifyNoClientConstant), before the bridge runs.
-            Assert.IsType<InvalidOperationException>(ex);
-        }
-        else
-        {
-            var notSupported = Assert.IsType<NotSupportedException>(ex);
-            Assert.Matches(@"Item\.N?Price'", notSupported.Message);
-        }
     }
 
-    protected void Order_sensitive_query_over_exact_or_converted_storage_is_correctCore(string query, Storage storage, MongoQueryProvider mode)
+    protected void Order_sensitive_query_over_exact_or_converted_storage_is_correctCore(string query, Storage storage)
     {
-        var (oracle, run) = Arrange(query, OrderSensitiveQueries[query], storage, mode);
+        var (oracle, run) = Arrange(query, OrderSensitiveQueries[query], storage);
 
-        // Answers, and answers right; or fails loudly in one of the pre-existing ways listed in
-        // IsPreExistingLoudFailure. Never the EF-337 refusal: these storages are allow-listed or read through $convert.
+        // Answers, and answers right, or is refused. A string or another type of number is converted.
         var ex = Record.Exception(run);
-        if (ex is not null)
+        if (IsRefusedOverExactOrConvertedStorage(query, storage))
         {
-            Assert.DoesNotContain("is stored through a value converter or a BsonRepresentation", ex.Message);
-            Assert.True(
-                IsPreExistingLoudFailure(query, storage, mode, ex),
-                $"'{query}' over {storage} threw under {mode}: {ex}");
+            Assert.IsType<NativeTranslationNotSupportedException>(ex);
             return;
         }
 
+        Assert.Null(ex);
         Assert.Equal(oracle, Normalize(run()));
     }
 
-    // Loud failures that predate EF-337, for an operand that isn't default-serialized:
-    // - native aggregates reduce only default-serialized operands (their result is read back through a generic
-    //   serializer), so NativeOnly declines them;
-    // - a fallback GroupBy with an unbound aggregate fails at compile time (see the refused-case test);
-    // - Average over a Decimal128-represented int reads the fractional $avg through the property's Int32 serializer.
-    // - a computed key/operand (??, ?:, negation) is native only over default-serialized fields, so NativeOnly declines;
-    // - the driver can't negate a converted value ("uses a non-numeric representation").
-    // - the round-2 adversarial method/arithmetic/nullable shapes hit assorted native declines and driver-LINQ
-    //   limitations over non-default storage (ExpressionNotSupportedException, a NullReferenceException in the driver's
-    //   converter serializer); any loud failure other than the EF-337 refusal is accepted for them.
-    private static bool IsPreExistingLoudFailure(string query, Storage storage, MongoQueryProvider mode, Exception ex)
-        => query is "Where_Math_Abs_gt" or "Where_divided_gt" or "OrderBy_ToString" or "OrderBy_nullable_Value"
-               or "Max_GetValueOrDefault"
-           || (mode == MongoQueryProvider.NativeOnly && ex is NativeTranslationNotSupportedException
-               && (IsAggregate(query) || IsComputed(query) || storage is Storage.StringRepresentation or Storage.StringConverter))
-           || (query == "OrderBy_negated" && ex.GetType().Name == "ExpressionNotSupportedException"
-               && storage is Storage.CastingConverterToLong or Storage.CastingConverterToDouble)
-           // A native Distinct key is likewise default-serialized only (StoredSerialization.HasDefaultKeySerialization).
-           || (mode == MongoQueryProvider.NativeOnly && query.StartsWith("Distinct", StringComparison.Ordinal)
-               && ex is NativeTranslationNotSupportedException)
-           || (mode != MongoQueryProvider.NativeOnly && IsGroupByAggregate(query) && ex is InvalidOperationException)
-           || (query == "Average" && storage == Storage.Decimal128Representation && ex is TruncationException);
+    // A set operation doesn't convert text, and GetValueOrDefault has no native translation.
+    private static bool IsRefusedOverExactOrConvertedStorage(string query, Storage storage)
+        => query == "Max_GetValueOrDefault"
+           || query == "Concat_second_source_Max" && storage is (Storage.StringRepresentation or Storage.StringConverter);
 
-    // Fallback GroupBy shapes that fail at compile time before the bridge runs (pre-existing; see the refused test).
-    private static bool IsGroupByAggregate(string query)
-        => query is "GroupBy_Sum" or "GroupBy_Max" or "GroupBy_distinct_Max" or "GroupBy_key_OrderBy";
-
-    private static bool IsComputed(string query)
-        => query.Contains("coalesce", StringComparison.Ordinal) || query.Contains("conditional", StringComparison.Ordinal)
-           || query.Contains("negated", StringComparison.Ordinal) || query.Contains("computed", StringComparison.Ordinal)
-           || query.StartsWith("Distinct", StringComparison.Ordinal);
-
-    protected void Equality_over_any_storage_keeps_workingCore(string query, Storage storage, MongoQueryProvider mode)
+    protected void Equality_over_any_storage_keeps_workingCore(string query, Storage storage)
     {
-        var (oracle, run) = Arrange(query, EqualityQueries[query], storage, mode);
-
-        // A native Distinct / GroupBy key over a non-default-serialized part declines (pre-existing,
-        // HasDefaultKeySerialization); the fallback must then answer, not refuse.
-        if (mode == MongoQueryProvider.NativeOnly && query.Contains("safe_member", StringComparison.Ordinal)
-            && Record.Exception(run) is NativeTranslationNotSupportedException)
-        {
-            return;
-        }
+        var (oracle, run) = Arrange(query, EqualityQueries[query], storage);
 
         Assert.Equal(oracle, Normalize(run()));
     }
-
-    private static bool IsAggregate(string query)
-        => query.StartsWith("Sum", StringComparison.Ordinal) || query.StartsWith("Min", StringComparison.Ordinal)
-           || query.StartsWith("Max", StringComparison.Ordinal) || query.StartsWith("Average", StringComparison.Ordinal)
-           || query.StartsWith("GroupBy", StringComparison.Ordinal) || query.EndsWith("_Max", StringComparison.Ordinal);
 
     private (string Oracle, Func<object> Run) Arrange(
-        string query, Func<IQueryable<Item>, object> shape, Storage storage, MongoQueryProvider mode)
+        string query, Func<IQueryable<Item>, object> shape, Storage storage)
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(RepresentedPropertyPushdownTests), query, storage, mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(RepresentedPropertyPushdownTests), query, storage)
                    + Guid.NewGuid().ToString("N")[..8];
 
         // Seeded as BsonDocument: the driver's POCO serializer ignores EF's representation/converter.
@@ -385,7 +360,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         var collection = database.OpenCollection<Item>(name);
 
         // Oracle: materialize through the model (applying the representation/converter), then LINQ-to-objects.
-        using (var materializing = CreateContext(collection, storage, MongoQueryProvider.Native))
+        using (var materializing = CreateContext(collection, storage))
         {
             var entities = materializing.Entities.AsNoTracking().ToList();
             Assert.Equal(Prices, entities.OrderBy(e => e.Seq).Select(e => e.Price));
@@ -393,20 +368,19 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
             return (oracle, () =>
             {
-                using var db = CreateContext(collection, storage, mode);
+                using var db = CreateContext(collection, storage);
                 return Normalize(shape(db.Entities.AsNoTracking()));
             });
         }
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, Storage storage, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, Storage storage)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb => Configure(mb, storage),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -477,12 +451,15 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
     public static IEnumerable<object[]> TaggedCases()
         => from query in TaggedOrderQueries.Keys
            from storage in Enum.GetValues<EnumStorage>()
-           from mode in Modes
-           select new object[] { query, storage, mode };
+           select new object[] { query, storage };
 
-    protected void Order_sensitive_query_over_ObjectId_or_enum_representationCore(string query, EnumStorage storage, MongoQueryProvider mode)
+    // Enum stored as a string is refused.
+    private static bool IsDeclinedTaggedCase(string query, EnumStorage storage)
+        => storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal);
+
+    protected void Order_sensitive_query_over_ObjectId_or_enum_representationCore(string query, EnumStorage storage)
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Order_sensitive_query_over_ObjectId_or_enum_representationCore), query, storage, mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Order_sensitive_query_over_ObjectId_or_enum_representationCore), query, storage)
                    + Guid.NewGuid().ToString("N")[..8];
 
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -503,7 +480,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         var shape = TaggedOrderQueries[query];
 
         string oracle;
-        using (var materializing = CreateTaggedContext(collection, storage, MongoQueryProvider.Native))
+        using (var materializing = CreateTaggedContext(collection, storage))
         {
             var entities = materializing.Entities.AsNoTracking().ToList();
             Assert.Equal(Hexes, entities.OrderBy(e => e.Seq).Select(e => e.Ref));
@@ -512,50 +489,29 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         string Run()
         {
-            using var db = CreateTaggedContext(collection, storage, mode);
+            using var db = CreateTaggedContext(collection, storage);
             return Normalize(shape(db.Entities.AsNoTracking()));
         }
 
         var ex = Record.Exception(Run);
-        var refused = storage == EnumStorage.EnumAsString && query.Contains("enum", StringComparison.Ordinal);
-        if (refused)
+        if (IsDeclinedTaggedCase(query, storage))
         {
             if (ex is null)
             {
                 Assert.Equal(oracle, Run());
             }
 
-            Assert.NotNull(ex);
-            if (mode == MongoQueryProvider.NativeOnly)
-            {
-                Assert.IsType<NativeTranslationNotSupportedException>(ex);
-            }
-            else
-            {
-                Assert.Contains("Tagged.Level'", Assert.IsType<NotSupportedException>(ex).Message);
-            }
-
+            Assert.IsType<NativeTranslationNotSupportedException>(ex);
             return;
         }
 
-        // Allow-listed: answers, and answers right. Two native declines predate EF-337 and stay strict (default
-        // serialization only): aggregates, and string.Compare/CompareTo (IsFoldSafe); under NativeOnly those may
-        // decline cleanly instead, and the driver-LINQ fallback answers them correctly (the other modes).
-        if (ex is not null)
-        {
-            Assert.True(
-                mode == MongoQueryProvider.NativeOnly
-                && (query.StartsWith("Max", StringComparison.Ordinal) || query.Contains("Compare", StringComparison.Ordinal))
-                && ex is NativeTranslationNotSupportedException,
-                $"'{query}' over {storage} threw under {mode}: {ex}");
-            return;
-        }
-
+        // Allow-listed: answers, and answers right.
+        Assert.Null(ex);
         Assert.Equal(oracle, Run());
     }
 
     private static SingleEntityDbContext<Tagged> CreateTaggedContext(
-        TestCollection<Tagged> collection, EnumStorage storage, MongoQueryProvider mode)
+        TestCollection<Tagged> collection, EnumStorage storage)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -576,7 +532,6 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -594,9 +549,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         public List<Line> Lines { get; set; } = [];
     }
 
-    protected void Owned_element_comparison_over_string_represented_property_is_converted_or_declinedCore(MongoQueryProvider mode)
+    protected void Owned_element_comparison_over_string_represented_property_is_convertedCore()
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Owned_element_comparison_over_string_represented_property_is_converted_or_declinedCore), mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Owned_element_comparison_over_string_represented_property_is_convertedCore))
                    + Guid.NewGuid().ToString("N")[..8];
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
             Prices.Select((price, i) => new BsonDocument
@@ -607,36 +562,27 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             }));
 
         var collection = database.OpenCollection<Order>(name);
-        SingleEntityDbContext<Order> Create(MongoQueryProvider m)
+        SingleEntityDbContext<Order> Create()
             => SingleEntityDbContext.Create(
                 collection,
                 modelBuilderAction: mb => mb.Entity<Order>().OwnsMany(o => o.Lines, l => l.Property(x => x.Price).HasBsonRepresentation(BsonType.String)),
                 optionsBuilderAction: b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(m);
                 });
 
-        using (var oracleDb = Create(MongoQueryProvider.Native))
+        using (var oracleDb = Create())
         {
             Assert.Equal([3], oracleDb.Entities.AsNoTracking().ToList()
                 .Where(o => o.Lines.Any(l => l.Price > 50)).Select(o => o.Seq));
         }
 
-        using var db = Create(mode);
+        using var db = Create();
         List<int>? actual = null;
         var ex = Record.Exception(() => actual = db.Entities.AsNoTracking()
             .Where(o => o.Lines.Any(l => l.Price > 50)).OrderBy(o => o.Seq).Select(o => o.Seq).ToList());
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else
-        {
-            // Native falls back, and the driver-LINQ bridge reads the numeric property through $convert (EF-337).
-            Assert.Null(ex);
-            Assert.Equal([3], actual);
-        }
+        Assert.Null(ex);
+        Assert.Equal([3], actual);
 
         Assert.Equal([2], db.Entities.AsNoTracking().Where(o => o.Lines.Any(l => l.Price == 10)).Select(o => o.Seq).ToList());
     }
@@ -657,7 +603,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
     private static readonly Dictionary<string, Func<IQueryable<Narrow>, object>> NarrowQueries = new()
     {
-        // Refused (the Dec_* shapes always; the Big_* range shapes only by driver-LINQ, native serializes the constant by its CLR type).
+        // Dec_* shapes are refused; the Big_* range shapes are native (the constant is serialized by its CLR type).
         ["Big_gt_3e9"] = q => q.Where(e => e.Big > 3_000_000_000L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["Big_lt_5e9"] = q => q.Where(e => e.Big < 5_000_000_000L).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
         ["Dec_ge_1_5"] = q => q.Where(e => e.Dec >= 1.5m).OrderBy(e => e.Seq).Select(e => e.Seq).ToList(),
@@ -676,12 +622,11 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
     public static IEnumerable<object[]> NarrowCases()
         => from query in NarrowQueries.Keys
-           from mode in Modes
-           select new object[] { query, mode };
+           select new object[] { query };
 
-    protected void Narrowing_casting_converterCore(string query, MongoQueryProvider mode)
+    protected void Narrowing_casting_converterCore(string query)
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Narrowing_casting_converterCore), query, mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Narrowing_casting_converterCore), query)
                    + Guid.NewGuid().ToString("N")[..8];
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
             new[] { 1, 2, 3 }.Select(v => new BsonDocument
@@ -690,7 +635,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             }));
         var collection = database.OpenCollection<Narrow>(name);
 
-        SingleEntityDbContext<Narrow> Create(MongoQueryProvider m)
+        SingleEntityDbContext<Narrow> Create()
             => SingleEntityDbContext.Create(
                 collection,
                 modelBuilderAction: mb =>
@@ -701,30 +646,28 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
                 optionsBuilderAction: b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(m);
                 });
 
         var shape = NarrowQueries[query];
         string oracle;
-        using (var materializing = Create(MongoQueryProvider.Native))
+        using (var materializing = Create())
         {
             oracle = Normalize(shape(materializing.Entities.AsNoTracking().ToList().AsQueryable()));
         }
 
         string Run()
         {
-            using var db = Create(mode);
+            using var db = Create();
             return Normalize(shape(db.Entities.AsNoTracking()));
         }
 
         var ex = Record.Exception(Run);
         // A relational comparison of the narrowing long-as-int converter against a CLR constant is native (D-EF337: the
-        // constant is serialized by its CLR type, so it cannot wrap); only the driver-LINQ bridge refuses it.
-        var refused = query.StartsWith("Dec", StringComparison.Ordinal)
-                      || (query is "Big_gt_3e9" or "Big_lt_5e9" && mode == MongoQueryProvider.DriverLinq);
+        // constant is serialized by its CLR type, so it cannot wrap).
+        var refused = query.StartsWith("Dec", StringComparison.Ordinal);
         if (!refused)
         {
-            Assert.True(ex is null, $"'{query}' threw under {mode}: {ex}");
+            Assert.True(ex is null, $"'{query}' threw: {ex}");
             Assert.Equal(oracle, Run());
             return;
         }
@@ -734,15 +677,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Run()); // correct or loud
         }
 
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else
-        {
-            Assert.Matches(@"Narrow\.(Big|Dec)'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
 
     //
@@ -757,9 +692,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         public int Count { get; set; }
     }
 
-    protected void Identity_representation_is_not_refusedCore(MongoQueryProvider mode)
+    protected void Identity_representation_is_not_refusedCore()
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Identity_representation_is_not_refusedCore), mode)
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Identity_representation_is_not_refusedCore))
                    + Guid.NewGuid().ToString("N")[..8];
         var baseDate = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -780,7 +715,6 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         Assert.Equal([3, 1, 2], db.Entities.AsNoTracking().OrderBy(e => e.Name).Select(e => e.Seq).ToList());
@@ -855,10 +789,8 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         // A: equality over the converted string still works.
         ["Name_equal"] = q => q.Where(x => x.Name == "ab").Select(x => x.Seq).ToList(),
 
-        // C: an unmodelled operator (GroupBy result selector) over a source filtered by an equality on a converted enum:
-        // the refusal scope is what flows into the elements (Seq), not the filter.
+        // D: a GroupBy with a result selector over its keys beside a converted property.
         ["Status_filter_then_GroupBy_result_selector_Max"] = q => q.Where(x => x.Status == St.Closed).GroupBy(x => x.Seq, (k, g) => k).Max(),
-        // A converted property projected alongside, but not into, the resolved key.
         ["Status_projected_GroupBy_result_selector_Max"] = q => q.Select(x => new { x.Seq, x.Status }).Distinct().GroupBy(a => a.Seq, (k, g) => k).Max()
     };
 
@@ -866,17 +798,16 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         => from refused in new[] { true, false }
            from query in (refused ? RichRefusedQueries : RichWorkingQueries).Keys
            from flag in Enum.GetValues<FlagStorage>()
-           from mode in Modes
-           select new object[] { query, refused, flag, mode };
+           select new object[] { query, refused, flag };
 
     protected void Stored_value_members_truthiness_and_primitive_collectionsCore(
-        string query, bool refused, FlagStorage flag, MongoQueryProvider mode)
+        string query, bool refused, FlagStorage flag)
     {
         var collection = database.OpenCollection<Rich>(
-            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Stored_value_members_truthiness_and_primitive_collectionsCore), query, flag, mode)
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Stored_value_members_truthiness_and_primitive_collectionsCore), query, flag)
             + Guid.NewGuid().ToString("N")[..8]);
 
-        SingleEntityDbContext<Rich> Create(MongoQueryProvider m)
+        SingleEntityDbContext<Rich> Create()
             => SingleEntityDbContext.Create(
                 collection,
                 modelBuilderAction: mb =>
@@ -905,10 +836,9 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
                 optionsBuilderAction: b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(m);
                 });
 
-        using (var seed = Create(MongoQueryProvider.Native))
+        using (var seed = Create())
         {
             seed.Entities.AddRange(
                 new Rich
@@ -940,7 +870,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         var shape = (refused ? RichRefusedQueries : RichWorkingQueries)[query];
         string oracle;
-        using (var materializing = Create(MongoQueryProvider.Native))
+        using (var materializing = Create())
         {
             var entities = materializing.Entities.AsNoTracking().ToList();
             Assert.Equal(["abcdef", "ab", "abc"], entities.OrderBy(e => e.Seq).Select(e => e.Name));
@@ -949,23 +879,15 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         string Run()
         {
-            using var db = Create(mode);
+            using var db = Create();
             return Normalize(shape(db.Entities.AsNoTracking()));
         }
 
         var ex = Record.Exception(Run);
         if (!refused)
         {
-            // Must answer, and answer right; NativeOnly may decline cleanly (pre-existing native declines over
-            // non-default storage).
-            if (ex is not null)
-            {
-                Assert.True(
-                    mode == MongoQueryProvider.NativeOnly && ex is NativeTranslationNotSupportedException,
-                    $"'{query}' ({flag}) threw under {mode}: {ex}");
-                return;
-            }
-
+            // Must answer, and answer right.
+            Assert.Null(ex);
             Assert.Equal(oracle, Run());
             return;
         }
@@ -975,15 +897,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
             Assert.Equal(oracle, Run()); // correct or loud
         }
 
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else
-        {
-            Assert.Matches(@"Rich\.(Name|When|Dur|Flag|Codes)'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
 
     private static string Normalize(object? value)

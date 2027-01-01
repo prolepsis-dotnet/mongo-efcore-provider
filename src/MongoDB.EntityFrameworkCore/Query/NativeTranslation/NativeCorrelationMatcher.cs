@@ -579,6 +579,7 @@ internal static class NativeCorrelationMatcher
                 targetEntityType, targetEntityType.GetCollectionName(), localField, foreignField, alias, forceUnwind: false)
             {
                 IsCorrelatedArraySource = true,
+                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerProperty),
                 ExcludesNullLocalKey = excludesNull,
                 ElementFilters = filters ?? [],
                 ElementSort = elementSort ?? [],
@@ -599,7 +600,10 @@ internal static class NativeCorrelationMatcher
                 var excludesNull = guarded && outerProperty.IsNullable;
 
                 pairs.Add(new LookupKeyPair(
-                    localField, foreignField, outerProperty.IsNullable || innerProperty.IsNullable, excludesNull));
+                    localField, foreignField, outerProperty.IsNullable || innerProperty.IsNullable, excludesNull)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerProperty)
+                });
                 aliasParts.Add(foreignField.Replace('.', '_') + "_" + localField.Replace('.', '_') + (excludesNull ? "_nn" : ""));
             }
 
@@ -617,6 +621,15 @@ internal static class NativeCorrelationMatcher
                 OuterConditions = outerConditions ?? [],
                 ElementNestedLookups = nestedLookups ?? []
             };
+        }
+
+        // A derived type is narrowed by discriminator, as a navigation's lookup is. It is part of the filter, so it comes before any sort or limit.
+        if (targetEntityType.BaseType is not null
+            && MongoDiscriminatorPredicate.TryBuild(targetEntityType, includeDerived: true, negated: false, out var isOfType))
+        {
+            filterPredicate = filterPredicate is null
+                ? isOfType
+                : new MongoBinaryExpression(MongoBinaryOperator.AndAlso, isOfType, filterPredicate);
         }
 
         // Uncorrelated filters ride inside the lookup's sub-pipeline (LookupPipelineKind.FilteredJoinInner), so a parameter in one is read per execution.
@@ -787,9 +800,10 @@ internal static class NativeCorrelationMatcher
     /// <summary>
     /// Stages <paramref name="lookup"/> into <paramref name="pendingLookups"/>, or reuses an existing lookup at the same alias (staged
     /// or pending on the query) of the same kind; <paramref name="stagedLookup"/> is whichever backs the leaf. Declines a lookup that
-    /// isn't a plain native collection lookup (TPH-derived target, <see cref="LookupPipelineKind.DiscriminatorNarrowed"/>) and a
-    /// collision with a different kind (filtered Include, or a <see cref="LookupPipelineKind.CorrelatedReducer"/> lookup, which
-    /// unwinds to one document): reading it would silently read the wrong shape.
+    /// isn't a plain native collection lookup, and a collision with one that doesn't hold the whole navigation (a filtered Include, or a
+    /// <see cref="LookupPipelineKind.CorrelatedReducer"/> lookup, which unwinds to one document): reading it would silently read the
+    /// wrong shape. The kind alone doesn't tell, because a paged Include of a derived type is a
+    /// <see cref="LookupPipelineKind.DiscriminatorNarrowed"/> one, as the plain lookup is.
     /// </summary>
     internal static bool TryStageNativeCollectionLookup(
         MongoQueryExpression mongoQ,
@@ -808,7 +822,8 @@ internal static class NativeCorrelationMatcher
             pendingLookups.Add(lookup);
             stagedLookup = lookup;
         }
-        else if (collidingLookup.PipelineKind != lookup.PipelineKind)
+        else if (collidingLookup.PipelineKind != lookup.PipelineKind || collidingLookup.HasStagesAfterNarrowing
+                 || (collidingLookup.Navigation is { } other && lookup.Navigation is { } navigation && other != navigation))
         {
             return false;
         }
@@ -847,14 +862,20 @@ internal static class NativeCorrelationMatcher
         result = null;
         lookupToStamp = null;
 
+        // A fresh lookup is a candidate to shrink; whether it does depends on the uses recorded against it at commit.
         if (!TryStageNativeCollectionLookup(
-                mongoQ, new LookupExpression(navigation) { InjectAfterRoot = true }, pendingLookups, out var stagedLookup))
+                mongoQ,
+                new LookupExpression(navigation) { InjectAfterRoot = true, IsCountConsumerLookup = true },
+                pendingLookups,
+                out var stagedLookup))
         {
             return false;
         }
 
+        // What the caller reads of the array (its use) is recorded by the caller at its commit point, not here: this lookup may be one an
+        // earlier operator already registered, and a recognizer must not change it and then decline.
         lookupToStamp = stagedLookup;
-        result = new MongoSizeExpression(LookupExpression.GetLookupAlias(navigation), resultType);
+        result = new MongoSizeExpression(LookupExpression.GetLookupAlias(navigation), resultType, nullSafe: false, countSource: stagedLookup);
         return true;
     }
 

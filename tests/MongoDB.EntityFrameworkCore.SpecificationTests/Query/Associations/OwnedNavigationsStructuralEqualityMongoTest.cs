@@ -27,17 +27,17 @@ public class OwnedNavigationsStructuralEqualityMongoTest(OwnedNavigationsMongoFi
     public virtual void Check_all_tests_overridden()
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
-    // Fails: Equality between owned associates: driver ExpressionNotSupportedException EF-X865
+    // Fails: Equality between owned associates is not translated EF-X865
     public override Task Two_associates()
-        => SpecFails.ThrowsAsync(() => base.Two_associates());
+        => SpecFails.TranslationFailedAsync(() => base.Two_associates());
 
-    // Fails: Equality between owned associates: driver ExpressionNotSupportedException EF-X865
+    // Fails: Equality between owned associates is not translated EF-X865
     public override Task Two_nested_associates()
-        => SpecFails.ThrowsAsync(() => base.Two_nested_associates());
+        => SpecFails.TranslationFailedAsync(() => base.Two_nested_associates());
 
-    // Fails: Equality between owned associates: driver ExpressionNotSupportedException EF-X865
+    // Fails: Equality between owned associates is not translated EF-X865
     public override Task Not_equals()
-        => SpecFails.ThrowsAsync(() => base.Not_equals());
+        => SpecFails.TranslationFailedAsync(() => base.Not_equals());
 
     public override Task Associate_with_inline_null()
         => base.Associate_with_inline_null();
@@ -59,13 +59,13 @@ public class OwnedNavigationsStructuralEqualityMongoTest(OwnedNavigationsMongoFi
     public override Task Two_nested_collections()
         => base.Two_nested_collections();
 
-    // Fails: Different exception type than the relational providers throw (NullReference / ExpressionNotSupported / NotSupported) EF-X853
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Nested_collection_with_inline()
-        => SpecFails.ThrowsAsync(() => base.Nested_collection_with_inline());
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nested_collection_with_inline(), "NativeTranslationNotSupportedException");
 
-    // Fails: Different exception type than the relational providers throw (NullReference / ExpressionNotSupported / NotSupported) EF-X853
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Nested_collection_with_parameter()
-        => SpecFails.ThrowsAsync(() => base.Nested_collection_with_parameter());
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Nested_collection_with_parameter(), "NativeTranslationNotSupportedException");
 
     public override Task Contains_with_inline()
         => base.Contains_with_inline();

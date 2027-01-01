@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -30,8 +31,9 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </remarks>
 internal sealed class MongoOuterFieldExpression : MongoExpression
 {
-    public MongoOuterFieldExpression(IProperty property, string elementName, bool nullSafe = false)
+    public MongoOuterFieldExpression(IProperty property, string elementName, bool nullSafe = false, Type? type = null)
     {
+        Type = type ?? property.ClrType;
         Property = property;
         ElementName = elementName;
         NullSafe = nullSafe;
@@ -53,5 +55,9 @@ internal sealed class MongoOuterFieldExpression : MongoExpression
     public string ElementName { get; }
 
     /// <inheritdoc />
-    public override Type Type => Property.ClrType;
+    public override IEnumerable<MongoExpression> Children
+        => [];
+
+    /// <summary>The property's type, or that of an element inside its stored value when the path reads one.</summary>
+    public override Type Type { get; }
 }

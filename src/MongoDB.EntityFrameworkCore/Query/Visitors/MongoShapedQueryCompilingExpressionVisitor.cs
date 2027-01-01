@@ -44,17 +44,17 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <summary>
 /// A query's native-execution disposition at the compile-time gate. A superset of
 /// <see cref="Expressions.NativeRoute"/> that also accounts for a lifted-out vector search and the GroupBy+Join
-/// wrong-data decline. Streaming-vs-DOM (<c>AllPendingLookupsAreStreamable</c>) is a separate axis.
+/// decline. Streaming-vs-DOM (<c>AllPendingLookupsAreStreamable</c>) is a separate axis.
 /// </summary>
 internal enum NativeDisposition
 {
     /// <summary>Build a native pipeline.</summary>
     Native,
 
-    /// <summary>Fall back to driver-LINQ; throw only under <see cref="MongoQueryProvider.NativeOnly"/>.</summary>
-    Fallback,
+    /// <summary>There is no native translation.</summary>
+    Refused,
 
-    /// <summary>Throw under both <see cref="MongoQueryProvider.Native"/> and <see cref="MongoQueryProvider.NativeOnly"/>: the driver-LINQ fallback returns wrong rows.</summary>
+    /// <summary>As <see cref="Refused"/>, for a cause that the message names by itself.</summary>
     HardDecline
 }
 
@@ -92,6 +92,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         var entityType = nonQueryExpression.SourceQuery.CollectionExpression.EntityType;
 
+        // As for a query. Only the filter: a setter's value is evaluated once, which a new Guid is meant to be, and a lambda for one is
+        // checked where the setter is built.
+        if (nonQueryExpression.SourceQuery.CapturedExpression is { } captured)
+        {
+            NonDeterministicCalls.ThrowIfAnyNonDeterministic(MongoNonQueryExpression.UnwrapBulkOperator(captured));
+        }
+
         if (nonQueryExpression.Strategy == MongoNonQueryExpression.BulkStrategy.TwoPhase)
         {
             // Two-phase needs the entity's _id key to project phase-1 targets and act by { _id: $in }.
@@ -101,7 +108,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The plan closes over compile-time constants and is embedded in the compiled query; its delegates translate at
         // runtime and MongoBulkOperationExecutor (Storage) runs the writes.
         var plan = MongoBulkPlanBuilder.Create(
-            entityType, _bsonSerializerFactory, nonQueryExpression, ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider);
+            entityType, _bsonSerializerFactory, nonQueryExpression);
 
         var executor = QueryCompilationContext.IsAsync
             ? MongoBulkExecuteAsyncMethodInfo
@@ -118,21 +125,31 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// <inheritdoc/>
     protected override Expression VisitShapedQuery(ShapedQueryExpression shapedQueryExpression)
     {
+        try
+        {
+            return VisitShapedQueryOrDecline(shapedQueryExpression);
+        }
+        catch (NativeTranslationNotSupportedException exception) when (!exception.IsRefusal)
+        {
+            // Lowering, rendering or binding the shaper found what it can't do: say for which query.
+            var compilationContext = (MongoQueryCompilationContext)QueryCompilationContext;
+            var reason = shapedQueryExpression.QueryExpression is MongoQueryExpression query
+                ? QueryLimitations.Explain(query, exception.Message, compilationContext.OriginalExpression)
+                : exception.Message;
+            throw QueryRefusal.Create(compilationContext.OriginalExpression, reason, exception);
+        }
+    }
+
+    private Expression VisitShapedQueryOrDecline(ShapedQueryExpression shapedQueryExpression)
+    {
         if (shapedQueryExpression.QueryExpression is not MongoQueryExpression { Select: { ClientDistinct: true } or { ClientContains: not null } } clientFinished)
         {
             return VisitNativeShapedQuery(shapedQueryExpression);
         }
 
-        // The client finishes the rows of the native query. When the query does not run natively (DriverLinq, or a pipeline that cannot be lowered), the
-        // driver runs the whole captured chain, operator included, so there is nothing for the client to finish.
+        // The client finishes the rows of the query. What can't be lowered is refused first, as the query that was written.
         var select = clientFinished.Select;
-        var queryProvider = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
-        if (queryProvider == MongoQueryProvider.DriverLinq || TryBuildNativeFactory(queryProvider, clientFinished) == null)
-        {
-            select.ClientDistinct = false;
-            select.ClientContains = null;
-            return VisitNativeShapedQuery(shapedQueryExpression);
-        }
+        BuildNativeFactory(clientFinished);
 
         var rows = select.ClientContains is { } terminal
             ? shapedQueryExpression.UpdateShaperExpression(terminal.RowShaper).UpdateResultCardinality(ResultCardinality.Enumerable)
@@ -163,15 +180,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     private static Expression BuildRuntimeValue(Expression item, Type valueType)
     {
         var queryContext = QueryCompilationContext.QueryContextParameter;
-        Expression body = item switch
-        {
-            ConstantExpression constant => constant,
-            QueryParameterExpression parameter => Expression.Call(
-                typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.ParameterValue))!.MakeGenericMethod(parameter.Type),
-                queryContext,
-                Expression.Constant(parameter.Name)),
-            _ => throw new InvalidOperationException("Unexpected client Contains item.")
-        };
+        var body = NativeQueryParameter.ReplaceQueryParameters(item, queryContext);
 
         if (body.Type != valueType)
         {
@@ -182,22 +191,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var contextParameter = Expression.Parameter(typeof(QueryContext), "queryContext");
         body = new ParameterReplacer(queryContext, contextParameter).Visit(body);
         return Expression.Constant(Expression.Lambda(body, contextParameter).Compile(), typeof(Func<,>).MakeGenericType(typeof(QueryContext), valueType));
-    }
-
-    /// <summary>
-    /// Removes the lifted document variables from the <c>Variables</c> of every nested block, including those inside nested lambdas, so
-    /// that every read sees the one variable the lift declares. Changes nothing else.
-    /// </summary>
-    private sealed class LiftedVariableRedeclarationRemover(IReadOnlyCollection<ParameterExpression> lifted) : System.Linq.Expressions.ExpressionVisitor
-    {
-        protected override Expression VisitBlock(BlockExpression node)
-        {
-            var expressions = Visit(node.Expressions);
-            var variables = node.Variables.Where(v => !lifted.Contains(v)).ToList();
-            return variables.Count == node.Variables.Count && ReferenceEquals(expressions, node.Expressions)
-                ? node
-                : Expression.Block(node.Type, variables, expressions);
-        }
     }
 
     private sealed class ParameterReplacer(ParameterExpression search, ParameterExpression replacement) : System.Linq.Expressions.ExpressionVisitor
@@ -216,33 +209,32 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // A non-deterministic call (Random.Next, Guid.NewGuid) would be evaluated once and baked into the pipeline: refuse in every mode.
         NonDeterministicCalls.ThrowIfAnyNonDeterministic(mongoQueryExpression.CapturedExpression);
 
-        // HardDecline: the driver-LINQ fallback returns silently wrong data, so throw under Native/NativeOnly (explicit DriverLinq opts in).
-        var mode = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
-        if (ClassifyNativeDisposition(mongoQueryExpression, mode) == NativeDisposition.HardDecline)
+        if (ClassifyNativeDisposition(mongoQueryExpression) == NativeDisposition.HardDecline)
         {
-            // Wrong-data provenances are independent and can co-occur; list every cause that applies.
-            var causes = new List<string>();
-            if (mongoQueryExpression.Select.IsGroupByFallbackUnsafe)
-            {
-                causes.Add(
-                    "Query combines GroupBy with a Join, which the native translator does not support and whose "
-                    + "driver-LINQ fallback returns incorrect results");
-            }
-            Debug.Assert(causes.Count > 0, "HardDecline implies at least one wrong-data cause is set.");
-            throw new NativeTranslationNotSupportedException(
-                string.Join(". ", causes) + "; use MongoQueryProvider.DriverLinq to opt in to the driver-LINQ execution of this query.");
+            throw QueryRefusal.Explicit(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
+                mongoQueryExpression.Select.IsGroupByFallbackUnsafe
+                    ? "Query combines GroupBy with a Join, which can't be translated. Join first, or group in memory after 'AsEnumerable()'."
+                    : $"{mongoQueryExpression.Select.DeclineReason} "
+                      + (mongoQueryExpression.Select.HasUnreadableSetOperands
+                          ? "The query has a set operation with an operand that joins another collection or reads one of a reference."
+                          : "The query has a 'Distinct', a set operation or a 'GroupBy' over whole owned objects or complex values."));
         }
 
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
+        // The model doesn't find a shared-type entity by its CLR type, but the shaper of a whole entity knows it (`db.Set<Bag>("B")`).
         var projectedEntityType = QueryCompilationContext.Model.FindEntityType(
-            shapedQueryExpression.ResultCardinality == ResultCardinality.Enumerable
-                ? shapedQueryExpression.Type.TryGetItemType()!
-                : shapedQueryExpression.Type);
+                                      shapedQueryExpression.ResultCardinality == ResultCardinality.Enumerable
+                                          ? shapedQueryExpression.Type.TryGetItemType()!
+                                          : shapedQueryExpression.Type)
+                                  ?? (shapedQueryExpression.ShaperExpression.UnwrapIncludes() as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
 
         // Whole-element owned SelectMany: the lowerer emits $unwind + $replaceRoot, so root the shaper at the owned type; each document is one element.
         // Must precede the projectedEntityType == null fallback: FindEntityType returns null for a shared-type owned element, but
         // InnerEntityType (from the navigation) is correct.
-        if (mongoQueryExpression.Select.UnwindSource is { WholeElement: true } wholeElementUnwind)
+        // An aggregate over the elements (`Distinct().Count()`) returns a value.
+        if (mongoQueryExpression.Select.WholeElementSource is { } wholeElementUnwind
+            && mongoQueryExpression.Select.Route != NativeRoute.ScalarAggregate)
         {
             var elementType = wholeElementUnwind.InnerEntityType;
             return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, elementType,
@@ -250,21 +242,25 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
 
         // An entity the query constructs itself (`Select(o => new Order { Code = o.Code + "!" })`) has the entity's CLR type but is a projection:
-        // it is bound and read as one, not materialized from the document.
+        // it is bound and read as one, not materialized from the document. So is one of several joined entities (`Select(ti => ti.Inner ?? ti.Outer)`).
+        // An owned entity (`Select(x => x.Address)`) is only ever a part of the root document; the lookup by CLR type finds it when the model uses the
+        // type once (#224).
+        // So is whatever the client evaluates, whatever the shape of its body (`Select(o => Make(o.Code))`): its values are not the document's.
         if (projectedEntityType == null
+            || projectedEntityType.IsOwned()
+            || mongoQueryExpression.Select.EvaluatesProjectionOnClient
             || (mongoQueryExpression.Select.Route == NativeRoute.Projection
-                && shapedQueryExpression.ShaperExpression is MemberInitExpression or NewExpression))
+                && shapedQueryExpression.ShaperExpression is MemberInitExpression or NewExpression or BinaryExpression or ConditionalExpression)
+            || MongoQueryableMethodTranslatingExpressionVisitor.IsCastEntityShaper(shapedQueryExpression.ShaperExpression))
         {
             return VisitProjectedQuery(shapedQueryExpression, rootEntityType, mongoQueryExpression);
         }
 
-        // Entity path. A bare join INNER leaf (Select(ti => ti.Inner)) is read from the whole document's _lookup_<Nav> field, which only the
-        // native pipeline returns (the driver pushes the Select down as `_v`), so strip that Select on fallback.
+        // Entity path. A bare join INNER leaf (Select(ti => ti.Inner)) is read from the whole document's _lookup_<Nav> field.
         return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
             CreateDomBindingRemover(rootEntityType, mongoQueryExpression),
             allowProjectionStreaming: true,
-            allowWrappedEntityStreaming: true,
-            stripBareProjectionOnFallback: mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf);
+            allowWrappedEntityStreaming: true);
     }
 
     private MethodCallExpression VisitProjectedQuery(
@@ -272,23 +268,17 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         IEntityType rootEntityType,
         MongoQueryExpression mongoQueryExpression)
     {
-        var queryProvider = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
-
         // A grouping with no bound aggregate projection still carries the placeholder GroupByShaperExpression, which VerifyNoClientConstant
-        // would reject: surface the coverage decision first (NativeOnly throws the native exception; other modes get the driver's error).
+        // would reject: surface the coverage decision first.
         if (mongoQueryExpression.Select.Route == NativeRoute.Fallback
             && shapedQueryExpression.ShaperExpression is GroupByShaperExpression)
         {
-            ThrowIfNativeOnlyForbidsFallback(queryProvider, "Query groups without a supported aggregate projection");
-            ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-            ThrowIfDriverLinqMisreadsNullElements(mongoQueryExpression, queryProvider);
+            throw Refusal(mongoQueryExpression, "The query groups without a supported aggregate projection.");
         }
 
         VerifyNoClientConstant(shapedQueryExpression.ShaperExpression);
 
-        // The native GroupBy, projection and scalar-aggregate branches below sit before the NativeOnly guard so representable shapes succeed natively.
-        if (queryProvider != MongoQueryProvider.DriverLinq
-            && mongoQueryExpression.Select.Route == NativeRoute.GroupBy)
+        if (mongoQueryExpression.Select.Route == NativeRoute.GroupBy)
         {
             // A grouping's result documents are flat (`_id` parts and accumulators under their aliases), so a shaper that reads them only
             // through simple scalar reads streams like a scalar projection; any other read keeps the DOM shaper.
@@ -298,76 +288,63 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 allowProjectionStreaming: true);
         }
 
-        if (queryProvider != MongoQueryProvider.DriverLinq
-            && mongoQueryExpression.Select.Route == NativeRoute.Projection)
+        if (mongoQueryExpression.Select.Route == NativeRoute.Projection)
         {
-            // Read the strip tier here, on the only branch that builds the alias-addressed projection shaper, so
-            // it stays disjoint from the mixed path's StripPushedDownSelect below (never stripped twice).
             return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
                 CreateDomBindingRemover(rootEntityType, mongoQueryExpression),
                 allowStreaming: false,
-                allowProjectionStreaming: true,
-                stripBareProjectionOnFallback: ShouldStripBareProjectionOnFallback(mongoQueryExpression.Select),
-                createFallbackBindingRemover: HasJoinScopeInnerEntityProjectionLeaf(mongoQueryExpression)
-                                              || HasDocumentConstructionProjectionLeaf(mongoQueryExpression)
-                                              // Its shaper reads the ternary's test and branch reads by aliases the
-                                              // driver's push-down of the same Select doesn't produce; the mixed
-                                              // reader evaluates both off whole documents.
-                                              || mongoQueryExpression.Select.HasClientConditionalProjectionLeaf
-                                              || ReadsWholeRootLeafFromStrippedDocuments(mongoQueryExpression.Select)
-                    ? (bsonDoc, behavior) => new MongoMixedProjectionBindingRemovingExpressionVisitor(
-                        rootEntityType, mongoQueryExpression, bsonDoc, behavior)
-                    : null);
+                allowProjectionStreaming: true);
         }
 
-        // Native scalar aggregate. The predicate may still hold a shape the lowerer can't emit (e.g. parameterized string.Contains), so lowering can fall back.
-        if (queryProvider != MongoQueryProvider.DriverLinq
-            && mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
+        if (mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
         {
-            var aggregateFactory = TryBuildPipeline(mongoQueryExpression, queryProvider);
-            if (aggregateFactory != null)
-            {
-                var cardinality = mongoQueryExpression.Select.Cardinality!;
+            var aggregateFactory = BuildPipeline(mongoQueryExpression);
+            var cardinality = mongoQueryExpression.Select.Cardinality!;
 
-                // Min/Max return a stored value, so a bare-property operand reads back through that property's serializer (enum, DateOnly, char,
-                // Local-kind DateTime); a Local-kind DateTime reached through a ternary/coalesce reads back with that kind too.
-                var minMaxOperand =
-                    cardinality is { Aggregate: MongoAggregateOperator.Min or MongoAggregateOperator.Max, Selector: { } operand }
-                        ? operand
-                        : null;
-                var readProperty = minMaxOperand == null
-                    ? null
-                    : NativeAggregateReadBack.FindOperandProperty(mongoQueryExpression.Select, minMaxOperand);
-                var dateTimeKindSource = readProperty == null && minMaxOperand != null
-                    ? NativeDateTimeKindReadBack.FindForAggregateOperand(mongoQueryExpression.Select, minMaxOperand)
+            // Min/Max return a stored value, so a bare-property operand reads back through that property's serializer (enum, DateOnly, char,
+            // Local-kind DateTime); a Local-kind DateTime reached through a ternary/coalesce reads back with that kind too.
+            var minMaxOperand =
+                cardinality is { Aggregate: MongoAggregateOperator.Min or MongoAggregateOperator.Max, Selector: { } operand }
+                    ? operand
                     : null;
-                var scalarSerializer = readProperty != null
-                    ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
-                    : dateTimeKindSource != null
-                        ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType, dateTimeKindSource)
+            var readProperty = minMaxOperand == null
+                ? null
+                : NativeAggregateReadBack.FindOperandProperty(mongoQueryExpression.Select, minMaxOperand);
+            var dateTimeKind = readProperty == null && minMaxOperand != null
+                ? NativeDateTimeKindReadBack.FindForAggregateOperand(mongoQueryExpression.Select, minMaxOperand)
+                : null;
+            // The greatest or least of local clock values has no property to read through, and is a local time.
+            var scalarSerializer = RuntimeClock.IsReadAsLocalTime(shapedQueryExpression.ShaperExpression)
+                ? cardinality.ResultType == typeof(DateTime?)
+                    ? new MongoDB.Bson.Serialization.Serializers.NullableSerializer<DateTime>(
+                        MongoDB.Bson.Serialization.Serializers.DateTimeSerializer.LocalInstance)
+                    : (IBsonSerializer)MongoDB.Bson.Serialization.Serializers.DateTimeSerializer.LocalInstance
+                : readProperty != null
+                ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
+                : dateTimeKind != null
+                    ? BsonSerializerFactory.CreateDateTimeSerializer(cardinality.ResultType, dateTimeKind.Value)
+                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
+                    : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                        ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)
                         : null;
-                return Expression.Call(null,
-                    ExecuteAggregateMethodInfo.MakeGenericMethod(rootEntityType.ClrType, cardinality.ResultType),
-                    QueryCompilationContext.QueryContextParameter,
-                    Expression.Constant(rootEntityType),
-                    Expression.Constant(_bsonSerializerFactory),
-                    Expression.Constant(mongoQueryExpression),
-                    Expression.Constant(_contextType),
-                    Expression.Constant(_threadSafetyChecksEnabled),
-                    Expression.Constant(cardinality),
-                    Expression.Constant(aggregateFactory),
-                    Expression.Constant(
-                        scalarSerializer,
-                    typeof(IBsonSerializer)));
-            }
-
-            // Fell back (Native only): the predicate/selector couldn't be lowered; continue to the driver-LINQ aggregate path.
+            return Expression.Call(null,
+                ExecuteAggregateMethodInfo.MakeGenericMethod(rootEntityType.ClrType, cardinality.ResultType),
+                QueryCompilationContext.QueryContextParameter,
+                Expression.Constant(rootEntityType),
+                Expression.Constant(_bsonSerializerFactory),
+                Expression.Constant(mongoQueryExpression),
+                Expression.Constant(_contextType),
+                Expression.Constant(_threadSafetyChecksEnabled),
+                Expression.Constant(cardinality),
+                Expression.Constant(aggregateFactory),
+                Expression.Constant(
+                    scalarSerializer,
+                typeof(IBsonSerializer)));
         }
 
         // Native whole-entity ctor-wrap (`x => new SomeDto(x)`): stays on NativeRoute.WholeEntity with no $project; DOM only.
         // WholeEntity is Route's fallthrough answer, not an affirmative binding, so the shape is also checked (IsCtorWrappedEntityShaper).
-        if (queryProvider != MongoQueryProvider.DriverLinq
-            && mongoQueryExpression.Select.Route == NativeRoute.WholeEntity
+        if (mongoQueryExpression.Select.Route == NativeRoute.WholeEntity
             && IsCtorWrappedEntityShaper(
                 shapedQueryExpression.ShaperExpression, mongoQueryExpression.Select.HasClientWrappedWholeEntityShaper))
         {
@@ -378,48 +355,27 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 allowWrappedEntityStreaming: true);
         }
 
-        // Any other projected query runs through driver-LINQ push-down or the mixed client-side shaper, so it is
-        // a coverage failure under NativeOnly.
-        ThrowIfNativeOnlyForbidsFallback(queryProvider, "Query projects a non-entity result");
-        ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-        ThrowIfDriverLinqMisreadsNullElements(mongoQueryExpression, queryProvider);
-
-        // HasStringSequenceProjectionLeaf restores what ProjectionAnalyzer.CanPushDown can no longer see: the native string-sequence leaf
-        // erases the Enumerable.* call from the shaper, and without this the driver throws ("unable to determine which serializer to use").
-        // The mixed shaper re-applies the operator. A projected ToLower/ToUpper (driver's are ASCII-only) also takes the mixed shaper, but only
-        // when the Select can be stripped (not with a Distinct after it). An index-based positional-ctor shaper stays on push-down: its
-        // synthetic `_ctorArg<N>` aliases aren't in a whole document.
-        if (!mongoQueryExpression.Select.HasStringSequenceProjectionLeaf
-            && ProjectionAnalyzer.CanPushDown(shapedQueryExpression.ShaperExpression)
-            && !(ProjectionAnalyzer.HasCaseMappingProjectedValue(shapedQueryExpression.ShaperExpression)
-                 && !mongoQueryExpression.Select.HasPositionalCtorProjectionShaper
-                 && !ReferenceEquals(
-                     StripPushedDownSelect(mongoQueryExpression.CapturedExpression), mongoQueryExpression.CapturedExpression)))
+        // A whole entity cast to another type: the same.
+        if (mongoQueryExpression.Select.Route == NativeRoute.WholeEntity
+            && MongoQueryableMethodTranslatingExpressionVisitor.IsCastEntityShaper(shapedQueryExpression.ShaperExpression))
         {
-            return Expression.Call(null,
-                ExecuteProjectedQueryMethodInfo.MakeGenericMethod(rootEntityType.ClrType,
-                    shapedQueryExpression.ShaperExpression.Type),
-                QueryCompilationContext.QueryContextParameter,
-                Expression.Constant(rootEntityType),
-                Expression.Constant(_bsonSerializerFactory),
-                Expression.Constant(mongoQueryExpression),
-                Expression.Constant(_contextType),
-                Expression.Constant(_threadSafetyChecksEnabled),
-                Expression.Constant(shapedQueryExpression.ResultCardinality));
+            return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
+                CreateDomBindingRemover(rootEntityType, mongoQueryExpression),
+                allowStreaming: false,
+                allowProjectionStreaming: true,
+                allowWrappedEntityStreaming: true);
         }
 
-        // Mixed path: projection contains entity references LINQ V3 can't handle. Strip the Select so the driver returns whole documents and
-        // the client-side shaper projects. The Select may be outermost or under a no-arg cardinality terminator, which is rebound to the
-        // un-projected source type. An operator composed over the Select (Distinct, set op) survives the strip and yields projected documents
-        // lacking an owned-reference leaf's owner key; detected by the remaining chain no longer yielding entity documents.
-        mongoQueryExpression.CapturedExpression = StripPushedDownSelect(mongoQueryExpression.CapturedExpression);
-        var pushedDownSelectRetained = mongoQueryExpression.CapturedExpression is { } strippedCaptured
-                                       && rootEntityType.Model.FindEntityType(
-                                           GetQueryableElementType(strippedCaptured.Type)) == null;
+        // A selector the server can't evaluate as a whole: the pipeline returns whole documents, and the mixed reader evaluates the selector over them.
+        if (mongoQueryExpression.Select is { EvaluatesProjectionOnClient: true, Route: NativeRoute.WholeEntity })
+        {
+            return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
+                (bsonDoc, behavior) => new MongoMixedProjectionBindingRemovingExpressionVisitor(
+                    rootEntityType, mongoQueryExpression, bsonDoc, behavior, refusesUnresolvedLeaves: true),
+                allowStreaming: false);
+        }
 
-        return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
-            (bsonDoc, behavior) => new MongoMixedProjectionBindingRemovingExpressionVisitor(
-                rootEntityType, mongoQueryExpression, bsonDoc, behavior, pushedDownSelectRetained));
+        throw Refusal(mongoQueryExpression, "The projection can't be computed by the server or read from the documents.");
     }
 
     /// <summary>
@@ -493,170 +449,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
     }
 
-    /// <summary>
-    /// Remove the projection <c>Select</c> from the captured query chain so the shaper runs client-side
-    /// over full <see cref="BsonDocument"/>s. The Select may be the outermost node, or wrapped by a single
-    /// no-arg cardinality terminator (e.g. <c>First</c>, <c>Single</c>) emitted by EF Core for cardinality
-    /// reducers such as <c>AssertFirst</c>. The terminal operator is preserved with its generic argument
-    /// retargeted to the Select's source element type.
-    /// </summary>
-    private static Expression? StripPushedDownSelect(Expression? captured)
-    {
-        if (captured is not MethodCallExpression call || call.Method.DeclaringType != typeof(Queryable))
-        {
-            return captured;
-        }
-
-        if (call.Method.Name == nameof(Queryable.Select) && call.Arguments.Count == 2)
-        {
-            return call.Arguments[0];
-        }
-
-        if (call.Method.IsGenericMethod
-            && call.Method.GetParameters().Length == 1
-            && call.Method.Name is nameof(Queryable.Single) or nameof(Queryable.SingleOrDefault)
-                or nameof(Queryable.First) or nameof(Queryable.FirstOrDefault)
-                or nameof(Queryable.Last) or nameof(Queryable.LastOrDefault)
-            && call.Arguments is [MethodCallExpression { Method: { Name: nameof(Queryable.Select), DeclaringType: var st } } innerSelect]
-            && st == typeof(Queryable))
-        {
-            var newSource = innerSelect.Arguments[0];
-            var newSourceType = newSource.Type.GetGenericArguments()[0];
-            var rebound = call.Method.GetGenericMethodDefinition().MakeGenericMethod(newSourceType);
-            return Expression.Call(rebound, newSource);
-        }
-
-        return captured;
-    }
-
-    // The element type of an IQueryable<T> chain, or the type itself for a cardinality terminal (First, Single, ...).
-    private static Type GetQueryableElementType(Type type)
-        => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IQueryable<>)
-            ? type.GetGenericArguments()[0]
-            : type.GetInterfaces()
-                  .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IQueryable<>))
-                  ?.GetGenericArguments()[0]
-              ?? type;
-
-    /// <summary>
-    /// A declined query whose complex-collection element predicate needs a null guard the driver doesn't
-    /// apply is refused under <see cref="MongoQueryProvider.Native"/> rather than served wrong (the native path reads a null element's
-    /// members as null; the driver reads them as MISSING, below every value). Called at every point where the gate commits
-    /// to the fallback; a no-op under explicit <see cref="MongoQueryProvider.DriverLinq"/> and on EF8/EF9 (no complex
-    /// collections). See <c>ComplexElementNullGuardRefusal</c> (an EF10-only type).
-    /// </summary>
-    private static void ThrowIfDriverLinqMisreadsNullElements(MongoQueryExpression mongoQueryExpression, MongoQueryProvider mode)
-    {
-        ComplexElementNullGuardRefusal.ThrowIfDriverLinqMisreadsNullElements(
-            mongoQueryExpression.CapturedExpression, mongoQueryExpression.CollectionExpression.EntityType.Model, mode);
-    }
-
-    /// <summary>
-    /// Throws when the captured chain, about to run on driver-LINQ, is a grouped query holding a case mapping
-    /// (<c>ToUpper</c>/<c>ToLower</c>, incl. Invariant) in the <c>GroupBy</c>'s key/element/result selector, in an
-    /// operator composed after it, or in any lambda of an ungrouped source it groups or combines with (either side of a
-    /// set op or join). The driver would compute it with <c>$toUpper</c>/<c>$toLower</c>, which are ASCII-only and map
-    /// null to <c>""</c>, so the answer would be silently wrong.
-    /// </summary>
-    /// <remarks>Only reached when the query doesn't run natively; the native <c>$group</c> re-applies the call client-side.</remarks>
-    private static void ThrowIfDriverLinqCaseMapsGroupedResult(Expression? captured)
-    {
-        if (Scan(captured).CaseMapped)
-        {
-            throw new InvalidOperationException(
-                "A grouped query uses ToUpper/ToLower (or ToUpperInvariant/ToLowerInvariant), which this query could only "
-                + "evaluate on the server with $toUpper/$toLower. Those are ASCII-only and map null to an empty string, so "
-                + "the results would not match .NET. Apply the case mapping after the query (e.g. after AsEnumerable()), "
-                + "or use a GroupBy projection the native query translator supports.");
-        }
-
-        static (bool Grouped, bool CaseMapped) Scan(Expression? expression)
-        {
-            if (expression is not MethodCallExpression call)
-            {
-                return (false, false);
-            }
-
-            var grouped = false;
-            var caseMapped = false;
-            var sources = new List<(Expression Argument, bool Grouped)>();
-            foreach (var argument in call.Arguments)
-            {
-                var (sourceGrouped, sourceCaseMapped) = Scan(argument);
-                grouped |= sourceGrouped;
-                caseMapped |= sourceCaseMapped;
-                sources.Add((argument, sourceGrouped));
-            }
-
-            grouped |= call.Method.DeclaringType == typeof(Queryable) && call.Method.Name == nameof(Queryable.GroupBy);
-
-            caseMapped |= grouped
-                          && (HasCaseMappingLambda(call)
-                              || sources.Any(source => !source.Grouped && HasCaseMappingInSource(source.Argument)));
-
-            return (grouped, caseMapped);
-        }
-
-        static bool HasCaseMappingLambda(MethodCallExpression call)
-            => call.Arguments.Select(a => a.UnwrapQuote()).OfType<LambdaExpression>()
-                .Any(l => NativeCaseMapping.ContainsCaseMappingCall(l.Body));
-
-        // A case mapping in any lambda anywhere in an ungrouped source, through every source argument (both sides of a set op or join).
-        static bool HasCaseMappingInSource(Expression source)
-            => source is MethodCallExpression sourceCall
-               && (HasCaseMappingLambda(sourceCall) || sourceCall.Arguments.Any(HasCaseMappingInSource));
-    }
-
-    /// <summary>
-    /// Whether a native-factory decline on the <see cref="NativeRoute.Projection"/> route must strip the
-    /// pushed-down <c>Select</c> from the captured chain before handing it to the driver-LINQ bridge.
-    /// </summary>
-    /// <remarks>
-    /// The shaper is built before native-vs-driver is decided, so a late decline hands the alias-addressed DOM shaper the driver's own
-    /// <c>$project</c>. That breaks when the emit side registered an alias override (a bare selector the driver names <c>_v</c>, or an
-    /// <c>OwnsOne</c>-hop array leaf, which silently yields empty collections); stripping yields whole documents, which a
-    /// <see cref="ProjectionAliasTier.DocumentPath"/> alias reads correctly. <see cref="ProjectionAliasTier.Synthetic"/> must not strip:
-    /// its <c>_v</c> alias relies on the driver's push-down ("Document element '_v' is missing but required"). Read the tier as data,
-    /// never by sniffing the alias. <c>internal</c> for unit tests.
-    /// </remarks>
-    internal static bool ShouldStripBareProjectionOnFallback(MongoSelectDefinition select)
-        => select.HasDocumentPathAliasOverride;
-
-    /// <summary>
-    /// Whether a late decline strips the projection (<see cref="ShouldStripBareProjectionOnFallback"/>) of a select that also stages a
-    /// whole-root-entity (<c>$$ROOT</c>) leaf, as an owned array leaf beside the whole root does (<c>new { r, Ws = r.Kids.Select(..).ToList() }</c>).
-    /// The DOM reader would look the whole-root leaf up by its alias in a whole document and miss it; the mixed reader reads it as the document
-    /// itself (<c>MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias</c>), and every other leaf of such a select reads its
-    /// document path, which equals its alias (the projection binder's sibling-readability check). <c>internal</c> for unit tests.
-    /// </summary>
-    internal static bool ReadsWholeRootLeafFromStrippedDocuments(MongoSelectDefinition select)
-        => ShouldStripBareProjectionOnFallback(select)
-           && select.Projection.Any(p => MongoElementRefExpression.IsWholeRootDocument(p.Expression));
-
-    /// <summary>
-    /// Whether the <see cref="NativeRoute.Projection"/> route staged a whole-entity join inner leaf, whose alias
-    /// (the <c>$lookup</c> prefix, e.g. <c>_lookup_Orders</c>) the driver-LINQ bridge never renders.
-    /// </summary>
-    /// <remarks>
-    /// On a late <c>TryBuildNativeFactory</c> decline the bridge renders <c>{"o": "$$ROOT", "r": "$_lookup_Orders"}</c>, so the inner entity would
-    /// come back silently null. Stripping the <c>Select</c> and shaping with <see cref="MongoMixedProjectionBindingRemovingExpressionVisitor"/>
-    /// matches explicit DriverLinq. Not applied to other Projection fallbacks (member-name leaves read correctly; computed leaves would break).
-    /// The <see cref="MongoElementRefExpression"/> check avoids relying on <c>NativeJoinScopeProjectionBinder</c>'s alias-collision invariant.
-    /// </remarks>
-    private static bool HasJoinScopeInnerEntityProjectionLeaf(MongoQueryExpression mongoQueryExpression)
-        => mongoQueryExpression.Select.JoinScope is { } scope
-           && mongoQueryExpression.Select.Projection.Any(
-               p => p.Alias == scope.Levels[0].InnerPrefix && p.Expression is MongoElementRefExpression);
-
-    /// <summary>
-    /// Like <see cref="HasJoinScopeInnerEntityProjectionLeaf"/>, for a constructed sub-entity leaf
-    /// (<c>new { Copy = new Book { Id = b.Id } }</c>): its members exist only nested under the native
-    /// <c>$project</c> alias, so a late decline must strip the <c>Select</c> and use the mixed removing visitor,
-    /// whose <c>ReadDocumentConstructionMember</c> reads each member at its natural path.
-    /// </summary>
-    private static bool HasDocumentConstructionProjectionLeaf(MongoQueryExpression mongoQueryExpression)
-        => mongoQueryExpression.Select.Projection.Any(p => p.Expression is MongoDocumentConstructionExpression);
-
     private static Func<ParameterExpression, QueryTrackingBehavior, System.Linq.Expressions.ExpressionVisitor>
         CreateDomBindingRemover(IEntityType entityType, MongoQueryExpression mongoQueryExpression)
         => (bsonDoc, behavior) => new MongoProjectionBindingRemovingExpressionVisitor(
@@ -669,10 +461,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         Func<ParameterExpression, QueryTrackingBehavior, System.Linq.Expressions.ExpressionVisitor> createBindingRemover,
         bool allowStreaming = true,
         bool allowProjectionStreaming = false,
-        bool allowWrappedEntityStreaming = false,
-        bool stripBareProjectionOnFallback = false,
-        Func<ParameterExpression, QueryTrackingBehavior, System.Linq.Expressions.ExpressionVisitor>?
-            createFallbackBindingRemover = null)
+        bool allowWrappedEntityStreaming = false)
     {
         _shaperIncludes = IncludedNavigationFinder.Find(shapedQueryExpression.ShaperExpression);
 
@@ -686,27 +475,16 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         var bsonDocParameter = Expression.Parameter(typeof(BsonDocument), "bsonDoc");
         var trackingBehavior = QueryCompilationContext.QueryTrackingBehavior;
-        var mode = ((MongoQueryCompilationContext)QueryCompilationContext).QueryProvider;
 
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
-        var nativeFactory = TryBuildNativeFactory(mode, mongoQueryExpression);
-        if (nativeFactory == null)
-        {
-            ThrowIfDriverLinqCaseMapsGroupedResult(mongoQueryExpression.CapturedExpression);
-            ThrowIfDriverLinqMisreadsNullElements(mongoQueryExpression, mode);
-        }
+        var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
-        // Late-fallback strip: the driver renders the pushed-down Select with its own aliases, which disagree with the alias-addressed shaper
-        // above (see ShouldStripBareProjectionOnFallback, HasJoinScopeInnerEntityProjectionLeaf). Arms are disjoint; one branch so it never runs twice.
-        var useFallbackBindingRemover = nativeFactory == null && createFallbackBindingRemover != null;
-        if (nativeFactory == null && (stripBareProjectionOnFallback || useFallbackBindingRemover))
-        {
-            mongoQueryExpression.CapturedExpression =
-                StripPushedDownSelect(mongoQueryExpression.CapturedExpression);
-        }
+        // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
+        // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
+        var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
 
         var streaming = allowStreaming
-            && nativeFactory != null
+            && !resolvesOwnedRows
             && StreamingEligibility.IsEligible(rootEntityType, GetStreamingLookupCollections(mongoQueryExpression))
             // A bare join-INNER entity leaf (`Clients.Select(c => c.Company)`) materializes the joined entity, not the root, so
             // the root-typed streaming rewriter has no locals for it: DOM shaper.
@@ -717,6 +495,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
         var injectedBody = InjectStructuralTypeMaterializers(shaperBody);
+        injectedBody = new DeferrableTrackingExpressionVisitor().Visit(injectedBody);
+
         // EF builds each complex property inline, reading its leaves as columns of the entity's value buffer; both
         // shapers below instead materialize it from its own stored element (ComplexTypeMaterializationBuilder).
         injectedBody = ComplexTypeMaterializationBuilder.MarkComplexPropertyAssignments(injectedBody);
@@ -727,7 +507,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         if (streaming)
         {
             // One-pass "deserialize IS materialize": the compiled shaper reads one document off the cursor's IBsonReader and becomes the
-            // output serializer's Deserialize body, so the cursor yields TEntity directly. Un-streamable shapes fall back to DOM (except NativeOnly).
+            // output serializer's Deserialize body, so the cursor yields TEntity directly. Un-streamable shapes use the DOM shaper.
             var readerParameter = Expression.Parameter(typeof(IBsonReader), "__reader");
             var contextParameter = Expression.Parameter(typeof(BsonDeserializationContext), "__context");
             try
@@ -737,16 +517,17 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 // A reference a document must have (a required navigation to a collection the lookup matches by `_id`): the reader drops a row
                 // whose lookup found nothing, so the pipeline need not filter on the server (see MongoUnwindStage.ClientFiltered).
                 // A ThenInclude reads its parent's lookup, which the cursor must then see unwound by the server: it filters nothing itself.
-                var thenIncludeReferences = GetStreamingThenIncludeReferences(mongoQueryExpression);
-                var requiredReferences = thenIncludeReferences.Count > 0
+                // Nor can it look for a document that a Distinct has removed from the rows: it would drop them all (#439).
+                var referenceAliases = GetStreamingReferenceAliases(mongoQueryExpression);
+                var requiredReferences = referenceAliases.Keys.Any(key => key.ParentAlias != null)
                     ? []
                     : mongoQueryExpression.GetStreamingReferenceLookups()
-                        .Where(lookup => lookup.CanBeFilteredOnClient)
+                        .Where(lookup => lookup.CanBeFilteredOnClient && !mongoQueryExpression.Select.IsRemovedByDistinct(lookup))
                         .Select(lookup => lookup.Navigation!)
                         .ToList();
                 var rewriter = new MongoStreamingEntityMaterializerRewriter(
                     rootEntityType, trackedQuery, GetStreamingLookupCollections(mongoQueryExpression), requiredReferences,
-                    thenIncludeReferences, GetStreamingCollectionAliases(mongoQueryExpression), GetStreamingNestedAliases(mongoQueryExpression));
+                    GetStreamingCollectionAliases(mongoQueryExpression), referenceAliases);
                 var onePassBody = rewriter.Rewrite(injectedBody, readerParameter, contextParameter);
 
                 var onePassLambda = Expression.Lambda(
@@ -796,14 +577,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     if (rewriter.RowDroppingReferences.Count == requiredReferences.Count)
                     {
                         mongoQueryExpression.FiltersReferenceLookupsOnClient = true;
-                        if (TryBuildNativeFactory(mode, mongoQueryExpression) is { } clientFilteredFactory)
-                        {
-                            nativeFactory = clientFilteredFactory;
-                        }
-                        else
-                        {
-                            mongoQueryExpression.FiltersReferenceLookupsOnClient = false;
-                        }
+                        nativeFactory = BuildNativeFactory(mongoQueryExpression);
                     }
                 }
 
@@ -820,7 +594,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             }
             catch (NativeTranslationNotSupportedException)
             {
-                // Entity shape isn't streamable; use DOM (still native, so this holds under NativeOnly too). Only the rewriter's intended signal is
+                // Entity shape isn't streamable; use DOM. Only the rewriter's intended signal is
                 // caught; any other exception surfaces.
                 streaming = false;
             }
@@ -828,8 +602,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         // A whole entity wrapped in client code (`x => new Dto(x)`) is read by the cursor as a whole entity; the wrapper runs per row at MoveNext.
         if (allowWrappedEntityStreaming
-            && nativeFactory != null
-            && !useFallbackBindingRemover
+            && !resolvesOwnedRows
             && TryBuildWrappedEntityPlan(mongoQueryExpression, rootEntityType, injectedBody, trackingBehavior)
                 is { } wrappedPlan)
         {
@@ -839,8 +612,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // A root-level owned collection of an untracked projection (`new { o.Code, o.Lines }`) is read by the cursor straight into a list of
         // its elements; the rest of the shaper is planned as any projection. If any part cannot be streamed, the DOM shaper below is used.
         if (allowProjectionStreaming
-            && nativeFactory != null
-            && !useFallbackBindingRemover
             && StreamedCollectionSubstituter.TryRewrite(
                     injectedBody, rootEntityType, mongoQueryExpression, trackingBehavior != QueryTrackingBehavior.NoTracking,
                     out var removedVariables,
@@ -856,52 +627,32 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 is { } streamedCollectionProjection)
         {
             // The shaper reads only the element fields its fused Selects need, so the pipeline may ship just those. The factory is rebuilt over the
-            // narrowed projection; if that cannot be done the query keeps the wider pipeline (the shaper reads it as well).
+            // narrowed projection.
             var narrowed = narrowedArrays
                 .Select(array => (array.Alias, Replaced: mongoQueryExpression.Select.TryNarrowArrayProjection(array.Alias, array.ElementNames)))
                 .Where(array => array.Replaced.HasValue)
                 .ToList();
             if (narrowed.Count > 0)
             {
-                var narrowedFactory = TryBuildNativeFactory(mode, mongoQueryExpression);
-                if (narrowedFactory != null)
-                {
-                    nativeFactory = narrowedFactory;
-                }
-                else
-                {
-                    foreach (var array in narrowed)
-                    {
-                        mongoQueryExpression.Select.RestoreProjection(array.Replaced!.Value);
-                    }
-                }
+                nativeFactory = BuildNativeFactory(mongoQueryExpression);
             }
 
             return BuildProjectedRowsCall(streamedCollectionProjection);
         }
 
-        var domShaperBody = (useFallbackBindingRemover ? createFallbackBindingRemover! : createBindingRemover)(
+        var domShaperBody = createBindingRemover(
             bsonDocParameter, trackingBehavior).Visit(injectedBody);
 
-        // Lift all BsonDocument/BsonArray variables to the lambda level so they are
-        // accessible across entity boundaries in join projections. The injector also declares each
-        // variable in the block of the entity that assigns it; those inner declarations are removed
-        // first, because an inner declaration shadows the lifted one and a read outside that block
-        // (an owned array read beside its owner) would see the outer, never-assigned variable.
-        if (bsonInjector.AllVariables.Count > 0)
+        // A collection of an element of another collection can be read outside the lambda that has the element (#409).
+        if (UnboundVariableFinder.HasUnboundVariable(domShaperBody, QueryCompilationContext.QueryContextParameter, bsonDocParameter))
         {
-            domShaperBody = new LiftedVariableRedeclarationRemover(bsonInjector.AllVariables).Visit(domShaperBody);
-            domShaperBody = Expression.Block(
-                domShaperBody.Type,
-                bsonInjector.AllVariables,
-                domShaperBody);
+            throw new NativeTranslationNotSupportedException(
+                "The projection of a collection that is nested in the elements of another collection can't be translated.");
         }
 
         // A scalar projection whose shaper reads the document only through simple scalar reads is read straight off the cursor into typed
         // slots instead of a BsonDocument per row; the same shaper runs per row over the slots. Anything else keeps the DOM shaper.
         if (allowProjectionStreaming
-            && nativeFactory != null
-            && !useFallbackBindingRemover
             && bsonInjector.AllVariables.Count == 0
             && MongoProjectionStreamingPlanner.TryPlan(
                     domShaperBody, bsonDocParameter, QueryCompilationContext.QueryContextParameter,
@@ -965,25 +716,21 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 isDropped ?? Expression.Constant(null, typeof(Func<,>).MakeGenericType(rowType, typeof(bool))));
     }
 
-    // Whether two entity shapers of one type read the same document: a joined entity of the root's own type (a self-reference such as
-    // `e.Manager`) is another entity, not another use of this one. The document each reads is what its shaper assigns to its document variable.
-    private static bool ReadsSameDocument(Expression shaper, Expression other)
+    // Whether an entity shaper reads the row's own document. A joined entity of the root's own type (a self-reference such as `e.Manager`)
+    // is another entity, in a document of its own that may not be there. The document a shaper reads is what it assigns to its document variable.
+    private static bool ReadsRootDocument(MongoQueryExpression queryExpression, Expression shaper)
     {
-        static Expression? DocumentSource(Expression shaper)
+        while (shaper is IncludeExpression include)
         {
-            while (shaper is IncludeExpression include)
-            {
-                shaper = include.EntityExpression;
-            }
-
-            return shaper is BlockExpression { Expressions: [BinaryExpression { NodeType: ExpressionType.Assign } assign, ..] } ? assign.Right : null;
+            shaper = include.EntityExpression;
         }
 
-        var source = DocumentSource(shaper);
-        var otherSource = DocumentSource(other);
-        return source != null
-               && otherSource != null
-               && Microsoft.EntityFrameworkCore.Query.ExpressionEqualityComparer.Instance.Equals(source, otherSource);
+        return shaper is BlockExpression
+               {
+                   Expressions: [BinaryExpression { NodeType: ExpressionType.Assign, Right: UnaryExpression { NodeType: ExpressionType.TypeAs } assigned }, ..]
+               }
+               && StreamedCollectionSubstituter.TryGetEntityProjection(queryExpression, assigned.Operand, out _)
+                   is { ParentAccessExpression: RootReferenceExpression };
     }
 
     // The one-pass form of a whole entity wrapped in client code: the cursor yields the entity (or, tracked, the entity with its deferred
@@ -1005,13 +752,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         locator.Visit(injectedBody);
 
         // The wrapper may use the entity more than once (`new Dto(c) { City = c.City }`), each use its own materializer block. This route has
-        // no `$project`, so (ReadsSameDocument) every one of them reads the row's own document: one entity serves them all. The block that
+        // no `$project` and reads one entity from the row's own document, so (ReadsRootDocument) every block must read that. The block that
         // carries the Includes (at most one may) is the entity; the others are only less complete views of it. A ThenInclude the rewriter is
         // not given the plans for throws NativeTranslationNotSupportedException below, and the query keeps the DOM shaper.
         if (locator.Found.Count == 0
             || locator.Found.Any(found => found.Type != locator.Found[0].Type)
             || locator.Found.Count(found => found is IncludeExpression) > 1
-            || locator.Found.Skip(1).Any(found => !ReadsSameDocument(found, locator.Found[0])))
+            || locator.Found.Any(found => !ReadsRootDocument(mongoQueryExpression, found)))
         {
             return null;
         }
@@ -1094,44 +841,17 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         return new MongoProjectionStreamingPlanner.Plan(rowType, shaper, rowReader, injectedBody.Type, TracksEntities: tracked);
     }
 
-    /// <summary>
-    /// The compile-time native-vs-driver gate. Returns a <see cref="MongoPipelineFactory"/> for native execution,
-    /// or <see langword="null"/> for driver-LINQ (always under DriverLinq; on a lowering failure under Native).
-    /// Under NativeOnly a lowering failure throws.
-    /// </summary>
-    private static MongoPipelineFactory? TryBuildNativeFactory(
-        MongoQueryProvider mode,
-        MongoQueryExpression mongoQueryExpression)
-    {
-        if (mode == MongoQueryProvider.DriverLinq)
-        {
-            return null;
-        }
+    /// <summary>The compile-time gate: the pipeline of a query that returns rows, or a refusal that says why there is none.</summary>
+    private MongoPipelineFactory BuildNativeFactory(MongoQueryExpression mongoQueryExpression)
+        // Scalar aggregates are built by VisitProjectedQuery. An unbound vector search is refused here, so the lowerer is never reached without a
+        // $vectorSearch slot.
+        => ClassifyNativeDisposition(mongoQueryExpression) != NativeDisposition.Native
+           || mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate
+            ? throw Refusal(mongoQueryExpression, QueryRefusal.NoNativeTranslation)
+            : BuildPipeline(mongoQueryExpression);
 
-        // Scalar aggregates are native but built by VisitProjectedQuery's ScalarAggregate arm, so decline them here. An unbound
-        // vector search classifies as Fallback, so the lowerer is never reached without a $vectorSearch slot.
-        if (ClassifyNativeDisposition(mongoQueryExpression, mode) != NativeDisposition.Native
-            || mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
-        {
-            ThrowIfNativeOnlyForbidsFallback(mode, "Query is not natively representable");
-            return null;
-        }
-
-        return TryBuildPipeline(mongoQueryExpression, mode);
-    }
-
-    private static MongoPipelineFactory? TryBuildPipeline(MongoQueryExpression mongoQueryExpression, MongoQueryProvider mode)
-    {
-        try
-        {
-            var stages = new MongoSelectLowerer().Lower(mongoQueryExpression);
-            return MongoPipelineFactory.Create(stages, new MongoQueryLanguageRenderer());
-        }
-        catch (NativeTranslationNotSupportedException) when (mode != MongoQueryProvider.NativeOnly)
-        {
-            return null;
-        }
-    }
+    private static MongoPipelineFactory BuildPipeline(MongoQueryExpression mongoQueryExpression)
+        => MongoPipelineFactory.Create(new MongoSelectLowerer().Lower(mongoQueryExpression), new MongoQueryLanguageRenderer());
 
     // Runs a native scalar-aggregate pipeline with the empty-input contract. Returns ScalarAggregateEnumerable (sync + async) because EF picks
     // Single or SingleAsync by IsAsync and SingleAsync needs an IAsyncEnumerable<TResult>. Nothing runs until the first MoveNext, where the
@@ -1161,7 +881,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         var (mongoQueryContext, executableQuery) = TranslateQuery<TEntity>(
             queryContext, entityType, bsonSerializerFactory, queryExpression, ResultCardinality.Single,
-            nativeFactory, streaming: false, static (_, _) => Expression.Empty());
+            nativeFactory, streaming: false);
 
         using var rows = mongoQueryContext.MongoClient
             .Execute<BsonDocument>(executableQuery, out var log)
@@ -1173,6 +893,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             if (rows.MoveNext())
             {
                 var doc = rows.Current;
+                NativeAggregateReadBack.ThrowIfNullRow(cardinality, doc);
 
                 // A non-nullable Min/Max reduced {_v: operand} documents: a MISSING winner reads default and a null one
                 // throws, as on driver-LINQ; a value reads like a bare reduction's.
@@ -1361,16 +1082,16 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         long l when targetType == typeof(int) => checked((int)l),
         double d when targetType == typeof(int) => checked((int)d),
         double d when targetType == typeof(long) => checked((long)d),
+        // `Select(o => o.Level ?? Level.Low).Max()`
+        int or long when targetType.IsEnum => Enum.ToObject(targetType, mapped),
         _ => Convert.ChangeType(mapped, targetType)
     };
 
-    private static void ThrowIfNativeOnlyForbidsFallback(MongoQueryProvider mode, string reason)
+    private NativeTranslationNotSupportedException Refusal(MongoQueryExpression mongoQueryExpression, string otherwise)
     {
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            throw new NativeTranslationNotSupportedException(
-                $"{reason} and MongoQueryProvider.NativeOnly forbids the driver-LINQ fallback.");
-        }
+        var original = ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression;
+        return QueryRefusal.Create(
+            original, QueryLimitations.Explain(mongoQueryExpression, mongoQueryExpression.Select.DeclineReason ?? otherwise, original));
     }
 
     /// <summary>
@@ -1378,19 +1099,17 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// </summary>
     internal static NativeDisposition ClassifyNativeDisposition(
         NativeRoute route,
-        bool isFallbackWrongData,
-        bool hasUnboundVectorSearch,
-        MongoQueryProvider mode)
+        bool isHardDecline,
+        bool hasUnboundVectorSearch)
     {
-        // Checked first: wrong-data fallback hard-declines except under explicit DriverLinq.
-        if (mode != MongoQueryProvider.DriverLinq && isFallbackWrongData)
+        if (isHardDecline)
         {
             return NativeDisposition.HardDecline;
         }
 
         if (route == NativeRoute.Fallback || hasUnboundVectorSearch)
         {
-            return NativeDisposition.Fallback;
+            return NativeDisposition.Refused;
         }
 
         return NativeDisposition.Native;
@@ -1400,15 +1119,14 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// Gathers the is-native signals from <paramref name="q"/> and classifies. Vector search presence is read
     /// from the captured chain (the call is lifted out before the Select is built) and paired with the bound slot.
     /// </summary>
-    internal static NativeDisposition ClassifyNativeDisposition(MongoQueryExpression q, MongoQueryProvider mode)
+    internal static NativeDisposition ClassifyNativeDisposition(MongoQueryExpression q)
         => ClassifyNativeDisposition(
             q.Select.Route,
             q.Select.IsFallbackWrongData,
-            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null,
-            mode);
+            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null);
 
     /// <summary>
-    /// Streaming gate (not native-vs-driver): whether every pending lookup is one the streaming reader reads (a reference from a root-level
+    /// Streaming gate: whether every pending lookup is one the streaming reader reads (a reference from a root-level
     /// <c>_lookup_&lt;Nav&gt;</c> field, a collection Include's array, a ThenInclude) or one it can skip because no shaper reads it
     /// (<see cref="IsUnreadLookup"/>). A lookup that is neither stays on DOM.
     /// <para>
@@ -1536,19 +1254,22 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
            || (actual.StartsWith(alias + "_", StringComparison.Ordinal) && actual.Length > alias.Length + 1
                && actual.AsSpan(alias.Length + 1).IndexOfAnyExceptInRange('0', '9') < 0);
 
-    /// <summary>The alias of each ThenInclude reference whose lookup is not at its navigation's own alias, by its parent reference.</summary>
-    internal static IReadOnlyDictionary<(INavigation Parent, INavigation Nested), string> GetStreamingNestedAliases(MongoQueryExpression mongoQueryExpression)
+    /// <summary>
+    /// The alias of the lookup of each included reference, by the alias of the lookup its key is read from (<see langword="null"/> for the root) and
+    /// the navigation.
+    /// </summary>
+    internal static IReadOnlyDictionary<(string? ParentAlias, INavigation Navigation), string> GetStreamingReferenceAliases(
+        MongoQueryExpression mongoQueryExpression)
     {
         var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
-        var aliases = new Dictionary<(INavigation, INavigation), string>();
-        foreach (var lookup in lookups)
+        var aliases = new Dictionary<(string?, INavigation), string>();
+
+        // A join of the query can have the navigation of an Include, and its document can be another one, so the Include's comes last.
+        foreach (var lookup in lookups.OrderBy(lookup => lookup.IsIncluded))
         {
-            if (lookup.Navigation is { IsCollection: false } navigation
-                && !lookup.IsStreamableReference
-                && FindThenIncludeParent(lookup, lookups) is { Navigation: { } parent }
-                && lookup.As != LookupExpression.GetLookupAlias(navigation))
+            if (lookup.Navigation is { IsCollection: false } navigation)
             {
-                aliases[(parent, navigation)] = lookup.As;
+                aliases[(lookup.IsStreamableReference ? null : FindThenIncludeParent(lookup, lookups)?.As, navigation)] = lookup.As;
             }
         }
 
@@ -1574,16 +1295,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
 
         return false;
-    }
-
-    private static IReadOnlyCollection<INavigation> GetStreamingThenIncludeReferences(MongoQueryExpression mongoQueryExpression)
-    {
-        var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
-        return lookups
-            .Where(lookup => lookup.Navigation is { IsCollection: false } && !lookup.IsStreamableReference
-                             && FindThenIncludeParent(lookup, lookups) != null)
-            .Select(lookup => lookup.Navigation!)
-            .ToList();
     }
 
     /// <summary>
@@ -1643,9 +1354,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         BsonSerializerFactory bsonSerializerFactory,
         MongoQueryExpression queryExpression,
         ResultCardinality resultCardinality,
-        MongoPipelineFactory? nativeFactory,
+        MongoPipelineFactory nativeFactory,
         bool streaming,
-        Func<MongoEFToLinqTranslatingExpressionVisitor, Expression?, Expression> translate,
         Func<MongoQueryContext, IBsonSerializer>? outputSerializerFactory = null)
     {
         var mongoQueryContext = (MongoQueryContext)queryContext;
@@ -1656,7 +1366,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         var transaction = mongoQueryContext.Context.Database.CurrentTransaction as MongoTransaction;
 
-        if (nativeFactory != null)
         {
             // A deferred stage slot ($vectorSearch) is built during Build and records state (e.g. for the
             // zero-results warning) that the executor reads back from AdditionalState.
@@ -1686,31 +1395,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             return (mongoQueryContext, nativeExecutable);
         }
 
-        var driverQueryable = transaction == null ? collection.AsQueryable() : collection.AsQueryable(transaction.ActiveSession);
-        var source = driverQueryable.As((IBsonSerializer<TEntity>)bsonSerializerFactory.GetEntitySerializer(entityType));
-
-        var innerSources = new Dictionary<IEntityType, Expression>();
-        if (queryExpression.IsJoinQuery)
-        {
-            foreach (var (innerEntityType, innerCollectionExpression) in queryExpression.InnerCollections)
-            {
-                innerSources[innerEntityType] = CreateInnerSource(
-                    mongoQueryContext, bsonSerializerFactory, innerEntityType, innerCollectionExpression.CollectionName, transaction);
-            }
-        }
-
-        var queryTranslator = new MongoEFToLinqTranslatingExpressionVisitor(
-            queryContext, source.Expression, bsonSerializerFactory, queryExpression.GetPendingLookups(), innerSources);
-        var translatedQuery = translate(queryTranslator, queryExpression.CapturedExpression);
-
-        var executableQuery = new MongoExecutableQuery(
-            translatedQuery,
-            resultCardinality,
-            (IMongoQueryProvider)source.Provider,
-            collection.CollectionNamespace,
-            new(queryTranslator.AdditionalState));
-
-        return (mongoQueryContext, executableQuery);
     }
 
     // EF8/EF9 expose ParameterValues; EF10 renamed it to Parameters.
@@ -1735,30 +1419,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
 
         return null;
-    }
-
-    private static QueryingEnumerable<TResult, TResult> ExecuteProjectedQuery<TSource, TResult>(
-        QueryContext queryContext,
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoQueryExpression queryExpression,
-        Type contextType,
-        bool threadSafetyChecksEnabled,
-        ResultCardinality resultCardinality)
-    {
-        var (mongoQueryContext, executableQuery) = TranslateQuery<TSource>(
-            queryContext, entityType, bsonSerializerFactory, queryExpression, resultCardinality,
-            nativeFactory: null, streaming: false,
-            (translator, expression) => translator.TranslateProjected(expression));
-
-        return new QueryingEnumerable<TResult, TResult>(
-            mongoQueryContext,
-            executableQuery,
-            (_, e) => e,
-            contextType,
-            standAloneStateManager: false,
-            threadSafetyChecksEnabled,
-            GetOnZeroResultsAction(queryExpression));
     }
 
     // TSource is TResult for an untracked one-pass query, MongoMaterializedRow<TResult> for a tracked one, otherwise BsonDocument; the one
@@ -1792,8 +1452,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             mongoQueryContext,
             () => TranslateQuery<TEntity>(
                 queryContext, entityType, bsonSerializerFactory, queryExpression, resultCardinality,
-                nativeFactory, streaming,
-                (translator, expression) => translator.Translate(expression, resultCardinality),
+                nativeFactory!, streaming,
                 outputSerializerFactory).Item2,
             shaper,
             contextType,
@@ -1827,7 +1486,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             () => TranslateQuery<TEntity>(
                 queryContext, entityType, bsonSerializerFactory, queryExpression, resultCardinality,
                 nativeFactory, streaming: true,
-                (translator, expression) => translator.Translate(expression, resultCardinality),
                 qc => tracksEntities
                     ? new MongoTrackedProjectionSerializer<TRow>(rowReader, qc)
                     : new MongoUntrackedEntitySerializer<TRow>(rowReader, qc)).Item2,
@@ -1869,46 +1527,5 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             .DeclaredMethods
             .Single(m => m.Name == nameof(ExecuteAggregate));
 
-    private static readonly MethodInfo ExecuteProjectedQueryMethodInfo =
-        typeof(MongoShapedQueryCompilingExpressionVisitor)
-            .GetTypeInfo()
-            .DeclaredMethods
-            .Single(m => m.Name == nameof(ExecuteProjectedQuery));
 
-    private static readonly MethodInfo CreateInnerSourceMethodInfo =
-        typeof(MongoShapedQueryCompilingExpressionVisitor)
-            .GetTypeInfo()
-            .GetDeclaredMethod(nameof(CreateInnerSourceTyped))!;
-
-    private static Expression CreateInnerSource(
-        MongoQueryContext mongoQueryContext,
-        BsonSerializerFactory bsonSerializerFactory,
-        IReadOnlyEntityType innerEntityType,
-        string collectionName,
-        MongoTransaction? transaction)
-    {
-        return (Expression)CreateInnerSourceMethodInfo
-            .MakeGenericMethod(innerEntityType.ClrType)
-            .Invoke(null, [mongoQueryContext, bsonSerializerFactory, innerEntityType, collectionName, transaction])!;
-    }
-
-    private static Expression CreateInnerSourceTyped<TInner>(
-        MongoQueryContext mongoQueryContext,
-        BsonSerializerFactory bsonSerializerFactory,
-        IReadOnlyEntityType innerEntityType,
-        string collectionName,
-        MongoTransaction? transaction)
-    {
-        // The driver's Join/GroupJoin translator needs the inner operand to be a bare IMongoQueryable over a collection (a ConstantExpression), so
-        // .As(serializer) can't be used as for the outer source. Wrap the collection so its DocumentSerializer returns EF's entity serializer,
-        // keeping EF's element-name / discriminator / BsonRepresentation mappings on the inner side.
-        // The wrapped collection is a BsonDocument one: GetCollection<TInner> would make the driver auto-map and globally register a class map for the inner entity type, which is never used.
-        var innerCollection = new SerializerOverrideCollection<TInner>(
-            mongoQueryContext.MongoClient.GetCollection<BsonDocument>(collectionName),
-            (IBsonSerializer<TInner>)bsonSerializerFactory.GetEntitySerializer(innerEntityType));
-        var innerQueryable = transaction == null
-            ? innerCollection.AsQueryable()
-            : innerCollection.AsQueryable(transaction.ActiveSession);
-        return innerQueryable.Expression;
-    }
 }

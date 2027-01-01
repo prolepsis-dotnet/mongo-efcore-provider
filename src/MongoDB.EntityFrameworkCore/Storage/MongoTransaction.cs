@@ -14,13 +14,19 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking.Internal;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Internal;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using MongoDB.Whippet;
+using MongoDB.Whippet.Core.Bindings;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 
 namespace MongoDB.EntityFrameworkCore.Storage;
@@ -51,6 +57,12 @@ public sealed class MongoTransaction(
     }
 
     private TransactionState _transactionState = TransactionState.Active;
+
+    // The row versions generated in this transaction. Shared with the transactions that participate in it, as only the owner knows how it ends.
+    private List<(InternalEntityEntry Entry, IProperty Property, object? Version)> _savedRowVersions = [];
+
+    // Set if this participates in a transaction that belongs to code outside of the provider, which does not tell us how it ends.
+    private CoreTransaction? _callersTransaction;
 
     // Describes who owns the transaction when this MongoTransaction merely participates in it (see Enlist).
     private string? _ownerDescription;
@@ -109,14 +121,16 @@ public sealed class MongoTransaction(
     /// <summary>
     /// Creates a <see cref="MongoTransaction"/> that participates in a transaction already in progress on <paramref name="session"/>,
     /// which is owned (committed, aborted and disposed) by someone else. Commit and rollback are rejected, and disposing only detaches
-    /// the transaction from the <paramref name="transactionManager"/>.
+    /// the transaction from the <paramref name="transactionManager"/>. <paramref name="sharedWith"/> is the transaction it was joined
+    /// through, or <see langword="null"/> if only the session was given.
     /// </summary>
     internal static MongoTransaction Enlist(
         IClientSessionHandle session,
         DbContext context,
         string ownerDescription,
         IMongoTransactionManager? transactionManager,
-        IDiagnosticsLogger<DbLoggerCategory.Database.Transaction> transactionLogger)
+        IDiagnosticsLogger<DbLoggerCategory.Database.Transaction> transactionLogger,
+        MongoTransaction? sharedWith = null)
     {
         var transaction = new MongoTransaction(session, context, Guid.NewGuid(), transactionManager, transactionLogger)
         {
@@ -124,8 +138,99 @@ public sealed class MongoTransaction(
             _ownerDescription = ownerDescription
         };
 
+        if (sharedWith != null)
+        {
+            transaction._savedRowVersions = sharedWith._savedRowVersions;
+            transaction._callersTransaction = sharedWith._callersTransaction;
+        }
+        else
+        {
+            transaction._callersTransaction = session.WrappedCoreSession.CurrentTransaction;
+        }
+
         transactionLogger.TransactionEnlisted(transaction);
         return transaction;
+    }
+
+    /// <summary>
+    /// Records the row versions of what has been saved in this transaction, in case it is not committed.
+    /// </summary>
+    internal void AddSavedRowVersions(IEnumerable<MongoUpdate> updates)
+    {
+        foreach (var update in updates.Where(u => u.Entry.EntityState != EntityState.Deleted))
+        {
+            foreach (var property in update.RowVersions)
+            {
+                _savedRowVersions.Add(((InternalEntityEntry)update.Entry, property, update.Entry.GetCurrentValue(property)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether the transaction belongs to code outside of the provider. <see cref="SettleSavedRowVersions"/> then has to be called before
+    /// the context saves again.
+    /// </summary>
+    internal bool BelongsToCaller
+        => _callersTransaction != null;
+
+    /// <summary>
+    /// Finds out how the caller's transaction ended (see <see cref="BelongsToCaller"/>) and does what an owned one does then.
+    /// </summary>
+    /// <returns><see langword="false"/> if the transaction has not ended yet.</returns>
+    internal bool SettleSavedRowVersions()
+    {
+        switch (_callersTransaction?.State)
+        {
+            case CoreTransactionState.Aborted:
+                ForgetSavedRowVersions();
+                return true;
+            case CoreTransactionState.Committed:
+                _savedRowVersions.Clear();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // EF Core does not undo the state of the entities saved in a transaction that is rolled back, so they still have the row versions
+    // generated in it (see RowVersion.GetUnknownRowVersion for what goes wrong then). Their old version is not put back: they also have the
+    // property values that were rolled back, as unchanged, so a save that goes through would store the entity without them.
+    // Also used when it is not known whether the transaction was committed. If it was, the next save is a conflict for no reason, which is safe.
+    private void ForgetSavedRowVersions()
+    {
+        // The entities can belong to several contexts, which can have been disposed: the owner's when that is what ends the transaction.
+        var disposedContexts = _savedRowVersions.Select(s => s.Entry.Context).Distinct().Where(IsDisposed).ToHashSet();
+        foreach (var (entry, property, version) in _savedRowVersions)
+        {
+            if (disposedContexts.Contains(entry.Context))
+            {
+                continue;
+            }
+
+            // An entity saved with acceptAllChangesOnSuccess: false still has the version it was loaded with, and can be saved again.
+            if (entry.EntityState is EntityState.Unchanged or EntityState.Modified or EntityState.Deleted
+                && property.GetValueComparer().Equals(entry.GetOriginalValue(property), version))
+            {
+                var unknown = RowVersion.GetUnknownRowVersion(property);
+                entry.SetProperty(property, unknown, isMaterialization: true, setModified: false);
+                entry.SetOriginalValue(property, unknown);
+            }
+        }
+
+        _savedRowVersions.Clear();
+    }
+
+    private static bool IsDisposed(DbContext context)
+    {
+        try
+        {
+            _ = ((IDbContextDependencies)context).StateManager;
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
     }
 
     private const string TransactionByDefault =
@@ -213,11 +318,13 @@ public sealed class MongoTransaction(
         catch (Exception ex)
         {
             _transactionState = TransactionState.Failed;
+            ForgetSavedRowVersions();
             transactionLogger.TransactionError(this, "Commit", ex, false, startTime, stopwatch.Elapsed);
             throw;
         }
 
         _transactionState = TransactionState.Committed;
+        _savedRowVersions.Clear();
         transactionLogger.TransactionCommitted(this, false, startTime, stopwatch.Elapsed);
         transactionManager?.ResetState();
     }
@@ -250,11 +357,13 @@ public sealed class MongoTransaction(
         catch (Exception ex)
         {
             _transactionState = TransactionState.Failed;
+            ForgetSavedRowVersions();
             transactionLogger.TransactionError(this, "Commit", ex, true, startTime, stopwatch.Elapsed);
             throw;
         }
 
         _transactionState = TransactionState.Committed;
+        _savedRowVersions.Clear();
         transactionLogger.TransactionCommitted(this, true, startTime, stopwatch.Elapsed);
         if (transactionManager is not null)
         {
@@ -296,11 +405,13 @@ public sealed class MongoTransaction(
         catch (Exception ex)
         {
             _transactionState = TransactionState.Failed;
+            ForgetSavedRowVersions();
             transactionLogger.TransactionError(this, "Rollback", ex, false, startTime, stopwatch.Elapsed);
             throw;
         }
 
         _transactionState = TransactionState.RolledBack;
+        ForgetSavedRowVersions();
         transactionLogger.TransactionRolledBack(this, false, startTime, stopwatch.Elapsed);
         transactionManager?.ResetState();
     }
@@ -322,11 +433,13 @@ public sealed class MongoTransaction(
         catch (Exception ex)
         {
             _transactionState = TransactionState.Failed;
+            ForgetSavedRowVersions();
             transactionLogger.TransactionError(this, "Rollback", ex, true, startTime, stopwatch.Elapsed);
             throw;
         }
 
         _transactionState = TransactionState.RolledBack;
+        ForgetSavedRowVersions();
         transactionLogger.TransactionRolledBack(this, true, startTime, stopwatch.Elapsed);
         if (transactionManager is not null)
         {
@@ -353,6 +466,7 @@ public sealed class MongoTransaction(
             // Only detach: the transaction and its session belong to the owner. The state is set first so that the manager's call
             // back into Dispose returns immediately.
             _transactionState = TransactionState.Disposed;
+            SettleSavedRowVersions();
             transactionLogger.TransactionDetached(this, false);
             transactionManager?.ResetState();
             return;
@@ -363,16 +477,13 @@ public sealed class MongoTransaction(
             return;
         }
 
-        // Rollback is what normally detaches this transaction from the manager. It is skipped when the session's transaction has
-        // already ended, and it does not get that far when it throws, so Dispose detaches in those cases itself.
-        var detach = false;
         try
         {
             if (_transactionState == TransactionState.Active)
             {
                 if (SessionTransactionHasEnded)
                 {
-                    detach = true;
+                    ForgetSavedRowVersions();
                     transactionLogger.TransactionRollbackSkipped(this, false);
                 }
                 else
@@ -380,11 +491,6 @@ public sealed class MongoTransaction(
                     Rollback();
                 }
             }
-        }
-        catch
-        {
-            detach = true;
-            throw;
         }
         finally
         {
@@ -398,9 +504,11 @@ public sealed class MongoTransaction(
             }
             finally
             {
-                if (detach)
+                // A commit or rollback that succeeds detaches this transaction from the manager. It is still current if one failed
+                // (including the rollback above), or if the rollback was skipped.
+                if (transactionManager?.CurrentTransaction == this)
                 {
-                    transactionManager?.ResetState();
+                    transactionManager.ResetState();
                 }
             }
         }
@@ -418,6 +526,7 @@ public sealed class MongoTransaction(
 
             // See Dispose.
             _transactionState = TransactionState.Disposed;
+            SettleSavedRowVersions();
             transactionLogger.TransactionDetached(this, true);
             if (transactionManager is not null)
             {
@@ -432,15 +541,13 @@ public sealed class MongoTransaction(
             return;
         }
 
-        // See Dispose.
-        var detach = false;
         try
         {
             if (_transactionState == TransactionState.Active)
             {
                 if (SessionTransactionHasEnded)
                 {
-                    detach = true;
+                    ForgetSavedRowVersions();
                     transactionLogger.TransactionRollbackSkipped(this, true);
                 }
                 else
@@ -448,11 +555,6 @@ public sealed class MongoTransaction(
                     await RollbackAsync().ConfigureAwait(false);
                 }
             }
-        }
-        catch
-        {
-            detach = true;
-            throw;
         }
         finally
         {
@@ -463,7 +565,8 @@ public sealed class MongoTransaction(
             }
             finally
             {
-                if (detach && transactionManager is not null)
+                // See Dispose.
+                if (transactionManager?.CurrentTransaction == this)
                 {
                     await transactionManager.ResetStateAsync().ConfigureAwait(false);
                 }

@@ -24,7 +24,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -36,7 +35,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -44,11 +43,10 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction,
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction,
         out SpyLoggerProvider spyLogger)
         where T : class
     {
@@ -63,7 +61,6 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -232,7 +229,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         return database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
     }
 
-    // SeedLengths' six rows with a shared "c_" prefix, so a parameterized StartsWith late-decline leg still covers
+    // SeedLengths' six rows with a shared "c_" prefix, so a parameterized StartsWith leg still covers
     // the missing/null rows that discriminate bare $size from $size over $ifNull. Counts ordered by title:
     // c_len0..c_len3, c_missing, c_null => 0,1,2,3,0,0.
     private TestCollection<Blog> SeedPrefixedLengths(string name)
@@ -271,29 +268,24 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             LenRow("len0", 0), LenRow("len1", 1), LenRow("len2", 2), LenRow("len3", 3),
             Row("missing", posts: null), Row("null", BsonNull.Value));
 
-    // Posts is always a real array: the driver's own count renders a bare $size under $expr, which aborts on a
-    // missing or null array, so the DriverLinq oracle can only run against these rows.
+    // Posts is always a real array (no missing or null rows).
     private TestCollection<Blog> SeedWellFormed(string name)
         => Seed(name, LenRow("len0", 0), LenRow("len1", 1), LenRow("len2", 2), LenRow("len3", 3));
 
     private List<string> RunTitles(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, MongoQueryProvider mode)
+        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
-    private List<string> AssertNativeAndParity(
+    private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode));
-
-    private List<string> AssertDeclinesCleanly(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
+        => NativeModeAssert.NativeRows(() => RunTitles(collection, query));
 
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
+        => RunTitles(collection, query);
 
     // `threshold` is a captured parameter, so every row routes to the $expr tier, not the array-index form. The
     // constant tier is covered by Count_comparison_emits_the_array_index_form and the const-gt* matrix rows.
@@ -434,7 +426,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array.
         var collection = SeedLengths(nameof(Arithmetic_projection_leaf_containing_a_count_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var doubled = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, X = b.Posts.Count * 2 })
@@ -450,7 +442,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     {
         var collection = SeedLengths(nameof(Owned_collection_count_projection_leaf_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count })
@@ -462,52 +454,18 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike()
+    public void Wrapped_count_projection_reads_zero_for_ragged_arrays()
     {
-        // The DriverLinq leg of the wrapped count. The driver alone would render a bare $size (a server error on a
-        // missing/null array); MongoEFToLinqTranslatingExpressionVisitor.TryRewriteEmbeddedCollectionNavigationCount
-        // coalesces the field to an empty collection first, so DriverLinq agrees with Native on ragged data.
-        // (NativeProjectionBinder's NullCoalesceSyntheticBareCountBody deliberately leaves wrapped bodies alone.)
-        var wellFormed = SeedWellFormed(
-            nameof(Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike));
+        var ragged = SeedLengths(nameof(Wrapped_count_projection_reads_zero_for_ragged_arrays));
 
-        using (var db = CreateContext(wellFormed, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            var rows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
+        using var db = CreateContext(ragged, BlogModel);
+        var rows = db.Entities.AsNoTracking()
+            .Select(b => new { b.Title, N = b.Posts.Count })
+            .ToList().OrderBy(r => r.Title).ToList();
 
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3)],
-                rows.Select(r => (r.Title, r.N)).ToArray());
-        }
-
-        var ragged = SeedLengths(
-            nameof(Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike)
-            + "ragged");
-
-        using (var db = CreateContext(ragged, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            var raggedRows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
-
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
-                raggedRows.Select(r => (r.Title, r.N)).ToArray());
-        }
-
-        // Parity leg on the same ragged seed: Native also answers 0 for the missing and null rows.
-        using (var db = CreateContext(ragged, MongoQueryProvider.Native, BlogModel))
-        {
-            var rows = db.Entities.AsNoTracking()
-                .Select(b => new { b.Title, N = b.Posts.Count })
-                .ToList().OrderBy(r => r.Title).ToList();
-
-            Assert.Equal(
-                [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
-                rows.Select(r => (r.Title, r.N)).ToArray());
-        }
+        Assert.Equal(
+            [("len0", 0), ("len1", 1), ("len2", 2), ("len3", 3), ("missing", 0), ("null", 0)],
+            rows.Select(r => (r.Title, r.N)).ToArray());
     }
 
     [Theory]
@@ -547,26 +505,17 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         };
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             var compiled = render.Compile();
             expected = db.Entities.AsNoTracking().ToList().Select(compiled).OrderBy(v => v).ToList();
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             Assert.Equal(expected, run(db));
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            Assert.Equal(expected, run(db));
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            Assert.Equal(expected, run(db));
-        }
     }
 
     [Fact]
@@ -576,7 +525,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // "null" rows would abort without it.
         var collection = SeedLengths(nameof(Owned_collection_count_projection_emits_a_null_safe_size));
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         _ = db.Entities.AsNoTracking().Select(b => new { b.Title, N = b.Posts.Count }).ToList();
 
@@ -588,14 +537,10 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     // A bare `Posts.Count` projection goes native under the reserved `_v` alias (ProjectionAliasTier.Synthetic,
-    // via NativeProjectionBinder.TryDeriveSyntheticAlias / IsFallbackSafeBareSizeLeaf). The MQL assertion pins the
-    // server-side $size over $ifNull and the absence of the old empty `aggregate([])` client-side fold.
+    // via NativeProjectionBinder.TryDeriveSyntheticAlias). The MQL assertion pins the server-side $size over $ifNull and
+    // that the pipeline is not an empty `aggregate([])` counted on the client.
     //
-    // Still declined (see NativeComputedBareProjectionTests): an owned-reference hop (b.Home.Notes.Count), ISet<T>
-    // navigations, primitive-collection counts, and arithmetic containing a count.
-    //
-    // Present arrays only. With this well-formed seed the late-decline legs exercise the silent-alias route but
-    // can't fail on it; discrimination rests on the ragged seed in
+    // Present arrays only. Discrimination rests on the ragged seed in
     // Bare_and_wrapped_count_projections_both_go_native_from_the_same_model and on
     // NativeComputedBareProjectionTests. Don't collapse those into this one.
     [Fact]
@@ -608,26 +553,22 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         const string expected = "[0,1,2,3]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection, BlogModel);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
         }
 
-        // Late-decline legs: a captured-local StartsWith declines at render time, after the alias-addressed shaper
-        // is committed — the one route where a bare projection's alias miss is silent. The DriverLinq leg is
-        // required because UseQueryProvider(DriverLinq) must restore the previous path.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        // The same behind a captured filter.
         {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            using var db = CreateContext(collection, BlogModel);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
 
         // Emitted-MQL pin, collected with the legs; alias check scoped to the $project field names.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger))
+        using (var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger))
         {
             legs.Add(("NativeOnly MQL", LegOutcome(() =>
             {
@@ -647,11 +588,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("DriverLinq direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected),
+                ("direct", expected),
+                ("captured filter", expected),
                 ("NativeOnly MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
             ],
             legs);
@@ -667,21 +605,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = SeedLengths(
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
 
-        var legs = new List<(string Leg, string Outcome)>();
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode}", LegOutcome(
-                () => db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().OrderBy(n => n).ToList())));
-        }
-
-        Assert.Equal(
-            [
-                ("Native", "[0,0,0,1,2,3]"),
-                ("DriverLinq", "[0,0,0,1,2,3]"),
-                ("NativeOnly", "[0,0,0,1,2,3]")
-            ],
-            legs);
+        using var db = CreateContext(collection, BlogModel);
+        Assert.Equal([0, 0, 0, 1, 2, 3], db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList().Order());
     }
 
     [Fact]
@@ -692,7 +617,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed(nameof(Count_inside_an_owned_SelectMany_inner_filter_goes_native),
             Row("blog", new BsonArray { PostWithComments("few", 1), PostWithComments("many", 3) }));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var headings = db.Entities.AsNoTracking()
             .SelectMany(b => b.Posts.Where(p => p.Comments.Count > 2), (b, p) => new { p.Heading })
@@ -702,10 +627,10 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     }
 
     [Fact]
-    public void Count_predicate_matches_driver_linq_on_well_formed_rows()
+    public void Count_predicate_returns_expected_rows_on_well_formed_rows()
     {
-        var collection = SeedWellFormed(nameof(Count_predicate_matches_driver_linq_on_well_formed_rows));
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.Count > 1));
+        var collection = SeedWellFormed(nameof(Count_predicate_returns_expected_rows_on_well_formed_rows));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.Count > 1));
         Assert.Equal(new[] { "len2", "len3" }, titles);
     }
 
@@ -713,7 +638,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_predicate_is_correct_for_a_tracking_query()
     {
         var collection = SeedLengths(nameof(Count_predicate_is_correct_for_a_tracking_query));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var titles = db.Entities.Where(b => b.Posts.Count > 1).ToList()
             .Select(b => b.Title).OrderBy(t => t).ToList();
@@ -729,7 +654,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_comparison_emits_the_array_index_form(string op, string expectedMatch)
     {
         var collection = SeedWellFormed($"mql{op.Length}{op[0]}");
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spy);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spy);
 
         var query = op switch
         {
@@ -747,7 +672,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_equality_emits_a_merged_two_key_match()
     {
         var collection = SeedWellFormed(nameof(Count_equality_emits_a_merged_two_key_match));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spy);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spy);
 
         db.Entities.AsNoTracking().Where(b => b.Posts.Count == 2).ToList();
 
@@ -758,7 +683,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void A_parameterized_threshold_emits_expr_with_a_null_safe_size()
     {
         var collection = SeedWellFormed(nameof(A_parameterized_threshold_emits_expr_with_a_null_safe_size));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spy);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spy);
         var threshold = 1;
 
         db.Entities.AsNoTracking().Where(b => b.Posts.Count > threshold).ToList();
@@ -774,7 +699,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     {
         // The bare-Any() unification's byte-identity bar, asserted from the user-facing side.
         var collection = SeedWellFormed(nameof(Bare_Any_still_emits_the_index_zero_form));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spy);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spy);
 
         db.Entities.AsNoTracking().Where(b => b.Posts.Any()).ToList();
 
@@ -785,7 +710,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Negated_bare_Any_still_emits_the_index_zero_absent_form()
     {
         var collection = SeedWellFormed(nameof(Negated_bare_Any_still_emits_the_index_zero_absent_form));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spy);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spy);
 
         db.Entities.AsNoTracking().Where(b => !b.Posts.Any()).ToList();
 
@@ -796,12 +721,12 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void A_predicated_Count_now_goes_native()
     {
         // A predicated Count goes native via $expr over a null-safe $size of a $filter (MongoFilteredSizeExpression).
-        // A wrong $filter/$size composition returns wrong rows rather than declining, so this asserts parity with
-        // DriverLinq across the ragged seed (the driver's $sum-over-$map fallback also tolerates missing/null arrays).
+        // A wrong $filter/$size composition returns wrong rows rather than declining, so this asserts the rows
+        // across the ragged seed.
         // Full breadth lives in NativeOwnedCollectionFilteredCountTests.
         var collection = SeedLengths(nameof(A_predicated_Count_now_goes_native));
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Posts.Count(p => p.Rank > 0) > 1));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Posts.Count(p => p.Rank > 0) > 1));
 
         // Ranks are 0..n-1: len2 -> one passes, len3 -> two pass, missing/null -> 0.
         Assert.Equal(new[] { "len3" }, titles);
@@ -815,46 +740,42 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed(nameof(A_primitive_collection_Count_goes_native),
             RowWithTags("notags"), RowWithTags("twotags", "a", "b"));
 
-        var titles = AssertNativeAndParity(collection, q => q.Where(b => b.Tags.Count > 1));
+        var titles = NativeTitles(collection, q => q.Where(b => b.Tags.Count > 1));
 
         Assert.Equal(new[] { "twotags" }, titles);
     }
 
     [Fact]
-    public void A_parameterized_count_inside_a_quantifier_declines_and_falls_back_to_correct_rows()
+    public void A_parameterized_count_inside_a_quantifier_goes_native()
     {
-        // $expr is a server error inside $elemMatch, so the parameterized tier must decline there;
-        // IsQueryDialectRenderable handles it.
+        // $expr is a server error inside $elemMatch, so the element predicate renders in the aggregation dialect.
         var collection = Seed(
-            nameof(A_parameterized_count_inside_a_quantifier_declines_and_falls_back_to_correct_rows),
+            nameof(A_parameterized_count_inside_a_quantifier_goes_native),
             Row("few", new BsonArray { PostWithComments("a", 1) }),
             Row("many", new BsonArray { PostWithComments("a", 3) }));
         var threshold = 2;
 
-        var titles = AssertDeclinesCleanly(
+        var titles = NativeTitles(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.Count > threshold)));
 
         Assert.Equal(new[] { "many" }, titles);
     }
 
     [Fact]
-    public void A_negated_parameterized_count_declines_and_falls_back_to_correct_rows()
+    public void A_negated_parameterized_count_goes_native()
     {
-        // Accepted asymmetry: Count <= @param is native, but !(Count > @param) declines because the negator requires
-        // query-dialect renderability. A coverage gap, not a correctness one.
-        var collection = SeedWellFormed(
-            nameof(A_negated_parameterized_count_declines_and_falls_back_to_correct_rows));
+        var collection = SeedWellFormed(nameof(A_negated_parameterized_count_goes_native));
         var threshold = 1;
 
-        var titles = AssertDeclinesCleanly(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
+        var titles = NativeTitles(collection, q => q.Where(b => !(b.Posts.Count > threshold)));
 
         Assert.Equal(new[] { "len0", "len1" }, titles);
     }
 
     // Differential matrix — the primary correctness bar for the index arithmetic
     //
-    // An off-by-one or wrong negation returns wrong rows rather than declining, and the DriverLinq oracle can't
-    // cover missing/null arrays. So the same expression is sent to the server and compiled for an in-memory oracle.
+    // An off-by-one or wrong negation returns wrong rows rather than declining. So the same expression is sent to the
+    // server and compiled for an in-memory oracle.
 
     public static TheoryData<string, Expression<Func<Blog, bool>>> CountMatrixCases()
     {
@@ -925,14 +846,14 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed($"diff_{name}", DifferentialRows());
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         List<string> actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             actual = db.Entities.AsNoTracking().Where(predicate).ToList()
                 .Select(b => b.Title).OrderBy(t => t).ToList();
@@ -969,7 +890,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed($"projdiff_{name}", DifferentialRows());
 
         List<(string Title, int N)> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             var compiled = selector.Compile();
             expected = db.Entities.AsNoTracking().ToList()
@@ -977,7 +898,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         }
 
         List<(string Title, int N)> actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             actual = db.Entities.AsNoTracking().Select(selector)
                 .ToList().Select(r => (r.Title, r.N)).OrderBy(r => r.Title).ToList();
@@ -991,7 +912,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     {
         var collection = SeedLengths(nameof(LongCount_projection_leaf_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.LongCount() })
@@ -1008,7 +929,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed(nameof(Count_projection_through_an_owned_reference_hop_goes_native),
             RowWithNotes("none", 0), RowWithNotes("one", 1), RowWithNotes("three", 3));
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger);
 
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Home.Notes.Count })
@@ -1031,7 +952,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             LenRow("len0", 0), LenRow("len1", 1), LenRowWithNotes("len2", postLength: 2, noteCount: 3),
             LenRow("len3", 3), Row("missing", posts: null), Row("null", BsonNull.Value));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count, Doubled = b.Posts.Count * 2, Notes = b.Home.Notes.Count })
@@ -1048,8 +969,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     // emit side and shaper agreeing for each; values alone can't see an alias collapse, so the MQL is pinned too.
     // See the "POSITION, precisely" comment in MongoProjectionBindingExpressionVisitor.VisitMethodCall.
     //
-    // States: present (c_len0..c_len3), empty, absent, BSON null. The wrapped form's DriverLinq leg is pinned by
-    // Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike.
+    // States: present (c_len0..c_len3), empty, absent, BSON null.
     [Fact]
     public void Bare_and_wrapped_count_projections_both_go_native_from_the_same_model()
     {
@@ -1060,39 +980,29 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         const string expected = "[0,1,2,3,0,0]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
         {
-            using var db = CreateContext(collection, mode, BlogModel);
+            using var db = CreateContext(collection, BlogModel);
 
-            legs.Add(($"{mode} wrapped", LegOutcome(
+            legs.Add(("wrapped", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => new { N = b.Posts.Count }).ToList().Select(r => r.N).ToList())));
 
-            legs.Add(($"{mode} bare", LegOutcome(
+            legs.Add(("bare", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
 
-        // The bare form's DriverLinq leg and both late-decline legs, where a bare alias miss is silent and the
-        // $ifNull rewrite over the driver's un-stripped push-down is exercised.
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
+        // The bare form behind a captured filter.
         {
-            legs.Add(("DriverLinq bare", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            legs.Add(($"{mode} bare late-decline", LegOutcome(
+            using var db = CreateContext(collection, BlogModel);
+            legs.Add(("bare captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).ToList())));
         }
 
         // Alias pins are part of the collected set, so they still run when a leg above regresses. Both aliases
         // read back correctly, so an alias collapse is visible only here.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var wrappedSpy))
+        using (var db = CreateContextWithLogging(collection, BlogModel, out var wrappedSpy))
         {
             legs.Add(("NativeOnly wrapped alias", LegOutcome(() =>
             {
@@ -1101,7 +1011,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             })));
         }
 
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, BlogModel, out var bareSpy))
+        using (var db = CreateContextWithLogging(collection, BlogModel, out var bareSpy))
         {
             legs.Add(("NativeOnly bare alias", LegOutcome(() =>
             {
@@ -1112,13 +1022,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
         Assert.Equal(
             [
-                ("NativeOnly wrapped", expected),
-                ("NativeOnly bare", expected),
-                ("Native wrapped", expected),
-                ("Native bare", expected),
-                ("DriverLinq bare", expected),
-                ("Native bare late-decline", expected),
-                ("DriverLinq bare late-decline", expected),
+                ("wrapped", expected),
+                ("bare", expected),
+                ("bare captured filter", expected),
                 ("NativeOnly wrapped alias", "N=True _v=False"),
                 ("NativeOnly bare alias", "N=False _v=True")
             ],
@@ -1135,7 +1041,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // missing/null -> 0.
         var collection = SeedLengths(nameof(Filtered_count_projection_now_goes_native_EF359));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var rows = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, N = b.Posts.Count(p => p.Rank > 0) })
             .OrderBy(r => r.Title).ToList();

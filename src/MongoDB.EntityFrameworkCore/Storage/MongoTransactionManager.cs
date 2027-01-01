@@ -220,7 +220,7 @@ public class MongoTransactionManager : IMongoTransactionManager, ITransactionEnl
         }
 
         return CurrentTransaction = MongoTransaction.Enlist(
-            owner.ActiveSession, _context, owner.OwnerDescription, this, _logger);
+            owner.ActiveSession, _context, owner.OwnerDescription, this, _logger, sharedWith: owner);
     }
 
     private IDbContextTransaction GetRequiredCurrentTransaction()

@@ -20,7 +20,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -74,10 +73,10 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
             });
     }
 
-    private PruneContext Db(MongoQueryProvider mode, string suffix, MongoClient? client = null)
+    private PruneContext Db(string suffix, MongoClient? client = null)
         => new(
             new DbContextOptionsBuilder<PruneContext>()
-                .UseMongoDB(client ?? database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(client ?? database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -87,7 +86,7 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using (var seed = Db(MongoQueryProvider.Native, suffix))
+        using (var seed = Db(suffix))
         {
             seed.Orders.AddRange(
                 new Order
@@ -126,7 +125,7 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
             }
         });
 
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix, new MongoClient(settings));
+        using var db = Db(suffix, new MongoClient(settings));
         var skus = db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, Skus = o.Lines.Select(l => l.Sku).ToList() })
             .AsEnumerable().Select(r => $"{r.Code}:[{string.Join(",", r.Skus)}]").ToList();
 
@@ -139,13 +138,13 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void A_pruned_element_select_returns_what_driver_linq_returns()
+    public void A_pruned_element_select_returns_every_element()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var skus = db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, Skus = o.Lines.Select(l => l.Sku).ToList() })
                 .AsEnumerable().Select(r => $"skus {r.Code}:[{string.Join(",", r.Skus)}]");
             var pairs = db.Orders.AsNoTracking().OrderBy(o => o.Id).Select(o => new { o.Code, Items = o.Lines.Select(l => new { l.Sku, l.Qty }).ToList() })
@@ -164,9 +163,9 @@ public class NativeOwnedArrayPruningTests(TemporaryDatabaseFixture database)
     private List<string> Run(Func<PruneContext, IEnumerable<string>> query)
     {
         var suffix = Seed();
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return query(db).ToList();
         });
     }

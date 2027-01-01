@@ -85,7 +85,7 @@ public class LookupExpressionGateTests
 
     private static MongoParameterExpression Param(string name) => new(name, null);
 
-    // ---- IsNativeOnlyArray / IsBridgeReadableArray / IsBridgeIgnorable ----
+    // ---- IsNativeOnlyArray ----
 
     [Fact]
     public void IsNativeOnlyArray_is_false_for_a_plain_lookup()
@@ -94,7 +94,6 @@ public class LookupExpressionGateTests
         var lookup = KeyedLookup(EntityType<Order>(db), "_lookup_a", correlatedArray: true);
 
         Assert.False(lookup.IsNativeOnlyArray);
-        Assert.True(lookup.IsBridgeReadableArray);
     }
 
     [Fact]
@@ -121,55 +120,6 @@ public class LookupExpressionGateTests
         var withLeaf = KeyedLookup(type, "f");
         withLeaf.ElementLeafAliases.Add("Os");
         Assert.True(withLeaf.IsNativeOnlyArray);
-    }
-
-    [Fact]
-    public void IsBridgeReadableArray_requires_a_correlated_array_source()
-    {
-        using var db = new GateDbContext();
-        var type = EntityType<Order>(db);
-
-        Assert.False(KeyedLookup(type, "a").IsBridgeReadableArray);
-        Assert.True(KeyedLookup(type, "b", correlatedArray: true).IsBridgeReadableArray);
-
-        var native = KeyedLookup(type, "c", correlatedArray: true);
-        native.InnerPredicate = Const(true);
-        Assert.False(native.IsBridgeReadableArray);
-    }
-
-    [Fact]
-    public void IsBridgeIgnorable_truth_table()
-    {
-        using var db = new GateDbContext();
-        var type = EntityType<Order>(db);
-        var outer = new[] { new LookupOuterCondition("x", Const(1), false) };
-
-        // Not a correlated array: never ignorable.
-        var notArray = new LookupExpression(type, "C", "k", "_id", "a", false) { InnerPredicate = Const(true) };
-        Assert.False(notArray.IsBridgeIgnorable);
-
-        // Correlated array with nothing the bridge can't apply itself: not ignorable (it is read).
-        Assert.False(KeyedLookup(type, "b", correlatedArray: true).IsBridgeIgnorable);
-
-        // Element filter only / outer conditions only: ignorable.
-        var filtered = KeyedLookup(type, "c", correlatedArray: true);
-        filtered.InnerPredicate = Const(true);
-        Assert.True(filtered.IsBridgeIgnorable);
-
-        var gated = new LookupExpression(type, "C", "k", "_id", "d", false) { IsCorrelatedArraySource = true, OuterConditions = outer };
-        Assert.True(gated.IsBridgeIgnorable);
-
-        // Read by an element leaf: not ignorable.
-        filtered.ElementLeafAliases.Add("Os");
-        Assert.False(filtered.IsBridgeIgnorable);
-
-        // Element stages without a filter or gate: not ignorable.
-        var sorted = new LookupExpression(type, "C", "k", "_id", "e", false)
-        {
-            IsCorrelatedArraySource = true,
-            ElementSort = new List<(string, int)> { ("Id", 1) }
-        };
-        Assert.False(sorted.IsBridgeIgnorable);
     }
 
     // ---- SameElementCount / SameOuterConditions ----

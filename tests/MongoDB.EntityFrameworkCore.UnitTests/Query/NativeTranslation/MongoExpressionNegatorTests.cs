@@ -400,6 +400,72 @@ public class MongoExpressionNegatorTests
         Assert.Equal(BsonDocument.Parse("{ 'Comments.0': { $exists: false } }"), RenderOf(negated));
     }
 
+    // A lookup that has no array to index (count-shaped) renders its size comparison through $expr, which is no query-dialect form; the
+    // lookup is a stand-in here, only its presence on the size expression matters.
+    private static MongoSizeExpression LookupSize()
+    {
+        using var db = SingleEntityDbContext.Create<Blog>(mb => mb.Entity<Blog>().OwnsMany(b => b.Posts));
+        var lookup = new LookupExpression(db.Model.FindEntityType(typeof(Blog))!, "blogs", "_id", "BlogId", "_lookup_Posts", forceUnwind: false);
+        return new MongoSizeExpression("_lookup_Posts", typeof(int), nullSafe: false, countSource: lookup);
+    }
+
+    [Fact]
+    public void Lookup_size_comparison_without_a_query_dialect_form_still_inverts()
+    {
+        // The complement of an integer comparison is exact in the aggregation dialect too, so negation must not depend on the query dialect.
+        var comparison = new MongoBinaryExpression(
+            MongoBinaryOperator.GreaterThan,
+            LookupSize(),
+            new MongoConstantExpression(2.5, null));
+
+        Assert.True(MongoExpressionNegator.TryNegate(comparison, out var negated));
+        var inverted = Assert.IsType<MongoBinaryExpression>(negated);
+        Assert.Equal(MongoBinaryOperator.LessThanOrEqual, inverted.Operator);
+        Assert.IsType<MongoSizeExpression>(inverted.Left);
+    }
+
+    // Inverting a relational operator is exact only for a threshold that can never be null: Count > null is false in C#, so its negation keeps the
+    // row, but the inverted Count <= null is false in MQL and would drop it.
+    [Fact]
+    public void Lookup_size_comparison_against_a_possibly_null_threshold_is_wrapped_not_inverted()
+    {
+        var nullThreshold = new MongoBinaryExpression(MongoBinaryOperator.GreaterThan, LookupSize(), new MongoConstantExpression(null, null));
+        var fieldThreshold = new MongoBinaryExpression(
+            MongoBinaryOperator.GreaterThan, LookupSize(), new MongoFieldExpression(GetPostProperty(nameof(Post.Flag)), "Flag"));
+
+        foreach (var comparison in new[] { nullThreshold, fieldThreshold })
+        {
+            Assert.True(MongoExpressionNegator.TryNegate(comparison, out var negated));
+            Assert.Same(comparison, Assert.IsType<MongoUnaryExpression>(negated).Operand);
+        }
+    }
+
+    [Fact]
+    public void Lookup_size_equality_against_a_possibly_null_threshold_still_inverts()
+    {
+        var comparison = new MongoBinaryExpression(MongoBinaryOperator.Equal, LookupSize(), new MongoConstantExpression(null, null));
+
+        Assert.True(MongoExpressionNegator.TryNegate(comparison, out var negated));
+        Assert.Equal(MongoBinaryOperator.NotEqual, Assert.IsType<MongoBinaryExpression>(negated).Operator);
+    }
+
+    [Fact]
+    public void Lookup_size_comparisons_inside_a_junction_invert_under_De_Morgan()
+    {
+        var count = new MongoBinaryExpression(
+            MongoBinaryOperator.GreaterThan,
+            LookupSize(),
+            new MongoConstantExpression(2.5, null));
+        var any = new MongoBinaryExpression(
+            MongoBinaryOperator.GreaterThanOrEqual,
+            LookupSize(),
+            new MongoConstantExpression(1, null));
+        var junction = new MongoBinaryExpression(MongoBinaryOperator.AndAlso, count, any);
+
+        Assert.True(MongoExpressionNegator.TryNegate(junction, out var negated));
+        Assert.Equal(MongoBinaryOperator.OrElse, Assert.IsType<MongoBinaryExpression>(negated).Operator);
+    }
+
     [Fact]
     public void Bare_non_nullable_bool_field_is_negated_to_not_ne_true()
     {
@@ -618,24 +684,22 @@ public class MongoExpressionNegatorTests
     }
 
     [Fact]
-    public void A_parameterized_count_comparison_declines()
+    public void A_parameterized_count_comparison_is_wrapped_because_the_threshold_may_be_null()
     {
-        // The negator's entry gate is IsQueryDialectRenderable, and the $expr tier isn't query dialect. Inversion
-        // would be exact there (operands are numbers via $ifNull), so !(Count > @param) falling back is a coverage
-        // gap, not a correctness issue.
         var parameterized = new MongoBinaryExpression(
             MongoBinaryOperator.GreaterThan,
             new MongoSizeExpression("Posts", typeof(int), nullSafe: true),
             new MongoParameterExpression("__n", null));
 
-        Assert.False(MongoExpressionNegator.TryNegate(parameterized, out _));
+        Assert.True(MongoExpressionNegator.TryNegate(parameterized, out var negated));
+        Assert.Same(parameterized, Assert.IsType<MongoUnaryExpression>(negated).Operand);
     }
 
     [Fact]
-    public void A_degenerate_count_comparison_declines()
+    public void A_degenerate_count_comparison_inverts()
     {
-        Assert.False(MongoExpressionNegator.TryNegate(
-            Count(MongoBinaryOperator.GreaterThanOrEqual, 0), out _));
+        Assert.True(MongoExpressionNegator.TryNegate(Count(MongoBinaryOperator.GreaterThanOrEqual, 0), out var negated));
+        Assert.Equal(MongoBinaryOperator.LessThan, Assert.IsType<MongoBinaryExpression>(negated).Operator);
     }
 
     [Fact]

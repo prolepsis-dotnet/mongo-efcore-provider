@@ -21,9 +21,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class GuidTranslationsMongoTest : GuidTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class GuidTranslationsMongoTest : GuidTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public GuidTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public GuidTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -62,8 +62,8 @@ BasicTypesEntities.{ "$match" : { "Guid" : { "$eq" : { "$binary" : { "base64" : 
 
         AssertMql(
     """
-    BasicTypesEntities.{ "$project" : { "_v" : { "$toString" : "$Guid" }, "_id" : 0 } }
-    """);
+BasicTypesEntities.
+""");
     }
     // </generated>
 

@@ -27,6 +27,7 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
+using MongoDB.EntityFrameworkCore.Metadata.Search.Definitions;
 using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -69,6 +70,10 @@ public class MongoModelValidator : ModelValidator
     /// <param name="logger">A logger to receive validation diagnostic information.</param>
     public override void Validate(IModel model, IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
     {
+        // Before the base validation, which rejects the same models with a message that doesn't point at the cause.
+        ValidateNoRelationshipsToTypesEmbeddedElsewhere(model);
+        WarnAboutRelationshipsToEmbeddedTypes(model, logger);
+
         base.Validate(model, logger);
 
         ValidateNoTablePerType(model);
@@ -89,12 +94,69 @@ public class MongoModelValidator : ModelValidator
     }
 
     /// <summary>
+    /// Validate that no relationship was configured to a type that was already embedded in more than one place. EF Core gives each
+    /// embedding an entity type of its own, and <c>HasOne</c> or <c>HasMany</c> then finds that one instead of making the type an
+    /// entity type. What is left is an owned type without an owner.
+    /// </summary>
+    /// <param name="model">The <see cref="IModel"/> to validate.</param>
+    /// <exception cref="InvalidOperationException">if there is a relationship to an embedded type that has no owner.</exception>
+    private static void ValidateNoRelationshipsToTypesEmbeddedElsewhere(IModel model)
+    {
+        foreach (var entityType in model.GetEntityTypes())
+        {
+            foreach (var navigation in entityType.GetDeclaredNavigations()
+                         .Concat<INavigationBase>(entityType.GetDeclaredSkipNavigations()))
+            {
+                var target = navigation.TargetEntityType;
+                if (!target.IsOwned() || !target.HasSharedClrType || target.FindOwnership() != null)
+                {
+                    continue;
+                }
+
+                var targetName = target.ClrType.ShortDisplayName();
+                throw new InvalidOperationException(
+                    $"The navigation '{entityType.DisplayName()}.{navigation.Name}' was configured as a relationship, but '{targetName
+                    }' is already embedded, because more than one navigation refers to it or because it is configured as owned. If '{targetName
+                    }' should have a collection of its own, add a 'DbSet<{targetName}>' to the context or call 'modelBuilder.Entity<{targetName
+                    }>()' before configuring the relationship, and don't configure it as owned. If it should be embedded, use 'OwnsOne' or "
+                    + "'OwnsMany' instead of a relationship. A type can't be embedded in one place and have a collection of its own in another.");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Log a warning for each navigation that was configured as a relationship while the type it refers to stays embedded. That is not
+    /// refused, because such models were built before and can have embedded data.
+    /// </summary>
+    /// <param name="model">The <see cref="IModel"/> to check.</param>
+    /// <param name="logger">The logger to log the warnings to.</param>
+    private static void WarnAboutRelationshipsToEmbeddedTypes(
+        IModel model,
+        IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
+    {
+        foreach (var entityType in model.GetEntityTypes())
+        {
+            // OwnsOne and OwnsMany make the ownership itself explicit. After HasOne or HasMany only the navigation is, and the ownership is
+            // still the one that a convention made. The join type of a many-to-many relationship is left out: its links are saved and
+            // loaded with the document that they are embedded in.
+            if (entityType.FindOwnership() is IConventionForeignKey { PrincipalToDependent: { } navigation } ownership
+                && navigation.GetConfigurationSource() == ConfigurationSource.Explicit
+                && ownership.GetIsOwnershipConfigurationSource() != ConfigurationSource.Explicit
+                && !ownership.GetReferencingSkipNavigations().Any())
+            {
+                logger.RelationshipToEmbeddedTypeIgnored(navigation);
+            }
+        }
+    }
+
+    /// <summary>
     /// Validate that the configured MongoDB Atlas search index definitions are internally consistent.
     /// </summary>
     /// <param name="model">The <see cref="IModel"/> to validate.</param>
     /// <exception cref="InvalidOperationException">if a search index definition is not valid for MongoDB.</exception>
     private static void ValidateSearchIndexes(IModel model)
     {
+        var indexesByCollection = new Dictionary<(string Collection, string Index), (IEntityType EntityType, SearchIndexDefinition Definition)>();
         foreach (var entityType in model.GetEntityTypes().Where(e => e.IsDocumentRoot()))
         {
             var seenNames = new HashSet<string>(StringComparer.Ordinal);
@@ -111,6 +173,17 @@ public class MongoModelValidator : ModelValidator
                     throw new InvalidOperationException(
                         $"Entity type '{entityType.DisplayName()}' has multiple search indexes named '{searchIndex.Name}'. Search index names must be unique per entity type.");
                 }
+
+                // Types that share a collection share its indexes, and only one with this name can be created. One index does for both if
+                // they want the same.
+                var collectionName = entityType.GetCollectionName();
+                if (!indexesByCollection.TryAdd((collectionName, searchIndex.Name), (entityType, searchIndex))
+                    && indexesByCollection[(collectionName, searchIndex.Name)] is var other
+                    && other.Definition.ToBson() != searchIndex.ToBson())
+                {
+                    throw new InvalidOperationException(
+                        $"Entity types '{other.EntityType.DisplayName()}' and '{entityType.DisplayName()}' are both mapped to the collection '{collectionName}' and have different search indexes with the name '{searchIndex.Name}'. Give one of them another name, for example 'HasSearchIndex(\"{entityType.ShortName()}\")', and use that name in searches, or configure both in one index.");
+                }
             }
         }
     }
@@ -122,6 +195,34 @@ public class MongoModelValidator : ModelValidator
             foreach (var index in entityType.GetDeclaredIndexes())
             {
                 ValidateIndex(index, logger);
+            }
+        }
+
+        ValidateVectorIndexNames(model);
+    }
+
+    // Creating a vector index is skipped when its name is already taken in the collection, so a second, different index
+    // with the same name would silently never exist.
+    private static void ValidateVectorIndexNames(IModel model)
+    {
+        var sharedNames = model.GetEntityTypes()
+            .SelectMany(e => e.GetDeclaredIndexes())
+            .Where(i => i.GetVectorIndexOptions().HasValue)
+            .GroupBy(i => (
+                Collection: i.DeclaringEntityType.GetDocumentRoot().GetCollectionName(),
+                i.Name))
+            .Where(g => g.Count() > 1);
+
+        foreach (var group in sharedNames)
+        {
+            var definitions = group
+                .Select(i => i.CreateVectorIndexDocument(i.GetVectorIndexOptions()!.Value).Definition)
+                .Distinct();
+
+            if (definitions.Count() > 1)
+            {
+                throw new InvalidOperationException(
+                    $"The collection '{group.Key.Collection}' has more than one vector index named '{group.Key.Name}'. Vector index names must be unique within a collection.");
             }
         }
     }
@@ -499,9 +600,90 @@ public class MongoModelValidator : ModelValidator
             ValidateNoEncryptionInsideComplexTypes(entityType);
         }
 
-        foreach (var entityType in model.GetEntityTypes().Where(e => e.IsDocumentRoot()))
+        foreach (var collection in model.GetEntityTypes().Where(e => e.IsDocumentRoot()).GroupBy(e => e.GetCollectionName()))
         {
-            ValidateEntityQueryableEncryption(entityType, false, false, [], logger);
+            // Data keys must be unique to an element within a collection, which entity types can share (e.g. inheritance).
+            var usedDataKeys = new Dictionary<Guid, string>();
+            foreach (var entityType in collection)
+            {
+                ValidateEntityQueryableEncryption(entityType, "", false, false, usedDataKeys, logger);
+            }
+
+            if (collection.Skip(1).Any())
+            {
+                ValidateSharedCollectionQueryableEncryption(collection.Key, collection);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Validate that entity types sharing a collection agree on how its encrypted elements are stored, as
+    /// MongoDB Queryable Encryption is configured for a collection and not for each entity type.
+    /// </summary>
+    /// <param name="collectionName">The name of the collection the entity types share.</param>
+    /// <param name="entityTypes">The <see cref="IEntityType"/>s stored at the root of the collection's documents.</param>
+    /// <exception cref="InvalidOperationException">Thrown when the entity types have conflicting configurations for an encrypted element.</exception>
+    private static void ValidateSharedCollectionQueryableEncryption(
+        string collectionName,
+        IEnumerable<IEntityType> entityTypes)
+    {
+        // Generating the schema throws if an element is encrypted differently by two of the entity types.
+        var encryptedTypes = QueryableEncryptionSchemaGenerator.GenerateSchema(collectionName, entityTypes)["fields"].AsBsonArray
+            .ToDictionary(f => f["path"].AsString, f => f["bsonType"].AsString);
+
+        if (encryptedTypes.Count == 0) return;
+
+        foreach (var entityType in entityTypes)
+        {
+            ValidateUnencryptedElements(entityType, "");
+        }
+
+        // An element encrypted by one entity type is encrypted for all of them, including those that map it to a property
+        // or owned type without encryption configured. That works when the stored types match, otherwise writes would be rejected.
+        void ValidateUnencryptedElements(IEntityType entityType, string pathPrefix)
+        {
+            foreach (var property in entityType.GetProperties())
+            {
+                if (property.GetQueryableEncryptionType() == null)
+                {
+                    ValidateStoredType(
+                        PropertyOnEntity(property),
+                        pathPrefix + property.GetElementName(),
+                        BsonTypeHelper.BsonTypeToString(BsonTypeHelper.GetBsonType(property)));
+                }
+            }
+
+            foreach (var navigation in entityType.GetNavigations().Where(n => n.IsEmbedded()))
+            {
+                var path = pathPrefix + navigation.TargetEntityType.GetContainingElementName();
+                if (navigation.ForeignKey.GetQueryableEncryptionType() == null)
+                {
+                    ValidateStoredType(NavigationOnEntity(navigation), path, navigation.IsCollection ? "array" : "object");
+                }
+
+                ValidateUnencryptedElements(navigation.TargetEntityType, path + ".");
+            }
+        }
+
+        void ValidateStoredType(string source, string path, string storedType)
+        {
+            if (encryptedTypes.TryGetValue(path, out var encryptedType) && storedType != encryptedType)
+            {
+                throw new InvalidOperationException(
+                    source +
+                    $" is stored as '{storedType}' but another entity type in collection '{collectionName}' encrypts the same element as '{encryptedType}'." +
+                    " Entity types sharing a collection must store an encrypted element as the same type.");
+            }
+
+            // Elements can not be encrypted inside an array.
+            if (storedType == "array"
+                && encryptedTypes.Keys.FirstOrDefault(p => p.StartsWith(path + ".", StringComparison.Ordinal)) is { } nestedPath)
+            {
+                throw new InvalidOperationException(
+                    source +
+                    $" is stored as 'array' but another entity type in collection '{collectionName}' encrypts the element '{nestedPath}' inside it." +
+                    " Entity types sharing a collection can not store an array where an encrypted element is nested.");
+            }
         }
     }
 
@@ -555,16 +737,18 @@ public class MongoModelValidator : ModelValidator
     /// Validate that MongoDB Queryable Encryption is correctly configured for an entity if being used.
     /// </summary>
     /// <param name="entityType">The <see cref="IEntityType"/> being validated.</param>
+    /// <param name="pathPrefix">The path of the element containing this entity including a trailing '.', or empty for a document root.</param>
     /// <param name="insideCollectionNavigation">Whether this entity is contained within a collection navigation somewhere in its hierarchy.</param>
     /// <param name="insideEncryptedOwnedEntity">Whether this entity is contained within an owned entity somewhere in its hierarchy.</param>
-    /// <param name="usedDataKeys">The encryption data key ids already used to proactively validate re-use.</param>
+    /// <param name="usedDataKeys">The encryption data key ids already used, and the path of the element using each, to proactively validate re-use.</param>
     /// <param name="logger">A logger to receive validation diagnostic information.</param>
     /// <exception cref="InvalidOperationException">Thrown when the entity uses Queryable Encryption but the encryption configuration is not valid.</exception>
     private static void ValidateEntityQueryableEncryption(
         IEntityType entityType,
+        string pathPrefix,
         bool insideCollectionNavigation,
         bool insideEncryptedOwnedEntity,
-        HashSet<Guid> usedDataKeys,
+        Dictionary<Guid, string> usedDataKeys,
         IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
     {
         foreach (var property in entityType.GetProperties())
@@ -589,7 +773,7 @@ public class MongoModelValidator : ModelValidator
             }
 
             var dataKeyId = property.GetEncryptionDataKeyId();
-            if (dataKeyId != null && !usedDataKeys.Add(dataKeyId.Value))
+            if (dataKeyId != null && !TryUseDataKey(dataKeyId.Value, pathPrefix + property.GetElementName()))
             {
                 throw new InvalidOperationException(
                     PropertyOnEntity(property) +
@@ -603,6 +787,7 @@ public class MongoModelValidator : ModelValidator
         {
             if (navigation.IsEmbedded())
             {
+                var navigationPath = pathPrefix + navigation.TargetEntityType.GetContainingElementName();
                 var isEncryptedOwnedEntity =
                     navigation.ForeignKey.GetQueryableEncryptionType() == QueryableEncryptionType.NotQueryable;
 
@@ -615,7 +800,7 @@ public class MongoModelValidator : ModelValidator
                             NavigationOnEntity(navigation) + " is to be encrypted but no data key id has been specified.");
                     }
 
-                    if (!usedDataKeys.Add(dataKeyId.Value))
+                    if (!TryUseDataKey(dataKeyId.Value, navigationPath))
                     {
                         throw new InvalidOperationException(
                             NavigationOnEntity(navigation) +
@@ -624,12 +809,17 @@ public class MongoModelValidator : ModelValidator
                 }
 
                 ValidateEntityQueryableEncryption(navigation.TargetEntityType,
+                    navigationPath + ".",
                     insideCollectionNavigation || navigation.IsCollection,
                     insideEncryptedOwnedEntity || isEncryptedOwnedEntity,
                     usedDataKeys,
                     logger);
             }
         }
+
+        // The same element can be seen more than once as derived types include the properties they inherit.
+        bool TryUseDataKey(Guid dataKeyId, string path)
+            => usedDataKeys.TryAdd(dataKeyId, path) || usedDataKeys[dataKeyId] == path;
     }
 
     /// <summary>

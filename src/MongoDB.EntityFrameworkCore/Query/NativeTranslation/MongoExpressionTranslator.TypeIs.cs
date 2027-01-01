@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Extensions; // IsInHierarchy()
@@ -31,6 +32,12 @@ internal sealed partial class MongoExpressionTranslator
     {
         result = null;
 
+        if (TryGetHierarchyRow(typeBinary.Expression, out var rowType, out var pathPrefix))
+            return TryTranslateHierarchyTypeTest(rowType, pathPrefix, typeBinary.TypeOperand, exact: false, negated: false, out result);
+
+        if (TryTranslateTypeIsOfCast(typeBinary, out result))
+            return true;
+
         if (SelfParam is null)
             return false;
 
@@ -41,30 +48,75 @@ internal sealed partial class MongoExpressionTranslator
 
         // A hierarchy needs a discriminator predicate, not a constant.
         if (ScopeEntityType.IsInHierarchy())
-            return TryTranslateHierarchyTypeTest(typeBinary.TypeOperand, exact: false, negated: false, out result);
+            return false;
 
         var matches = typeBinary.TypeOperand.IsAssignableFrom(_scopeType.ClrType);
         result = new MongoConstantExpression(matches, forSerialization: null);
         return true;
     }
 
+    // `(a as Puppy) is Dog`: the cast answers null for a row of another type, and null is of no type, so the row is of both types.
+    private bool TryTranslateTypeIsOfCast(TypeBinaryExpression typeBinary, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        if (Unwrap(typeBinary.Expression) is not UnaryExpression { NodeType: ExpressionType.TypeAs } cast
+            || Unwrap(cast.Operand) is UnaryExpression { NodeType: ExpressionType.TypeAs }
+            || !TryGetDowncastRow(cast, out var castType, out _)
+            || !TryGetHierarchyRow(MemberOwnerType.StripCasts(cast), out var rowType, out var pathPrefix)
+            || !MongoDiscriminatorPredicate.TryBuild(castType, includeDerived: true, negated: false, out var isOfCastType, pathPrefix))
+        {
+            return false;
+        }
+
+        if (typeBinary.TypeOperand.IsAssignableFrom(castType.ClrType))
+        {
+            result = isOfCastType;
+            return true;
+        }
+
+        if (!TryTranslateHierarchyTypeTest(rowType, pathPrefix, typeBinary.TypeOperand, exact: false, negated: false, out var isOfOperand)
+            || isOfOperand is null)
+        {
+            return false;
+        }
+
+        result = new MongoBinaryExpression(MongoBinaryOperator.AndAlso, isOfCastType, isOfOperand);
+        return true;
+    }
+
+    /// <summary>
+    /// <c>(a as Dog) == null</c> / <c>!= null</c>, a type test: the cast answers null for a row of another type, where the row itself is never null.
+    /// </summary>
+    private bool TryTranslateDowncastNullCheck(BinaryExpression comparison, [NotNullWhen(true)] out MongoExpression? result)
+    {
+        result = null;
+        var row = Unwrap(comparison.Right) is ConstantExpression { Value: null } ? comparison.Left
+            : Unwrap(comparison.Left) is ConstantExpression { Value: null } ? comparison.Right
+            : null;
+
+        return row is not null
+               && TryGetDowncastRow(row, out var derivedType, out _)
+               && TryGetHierarchyRow(MemberOwnerType.StripCasts(row), out _, out var pathPrefix)
+               && MongoDiscriminatorPredicate.TryBuild(
+                   derivedType, includeDerived: true, negated: comparison.NodeType == ExpressionType.Equal, out result, pathPrefix);
+    }
+
     /// <summary>
     /// <c>root is T</c> (<paramref name="exact"/> false: <c>T</c> and subtypes) or <c>root.GetType() ==/!= typeof(T)</c>
     /// (<paramref name="exact"/> true) over a TPH hierarchy, via <see cref="MongoDiscriminatorPredicate"/>.
     /// </summary>
-    private bool TryTranslateHierarchyTypeTest(Type operand, bool exact, bool negated, out MongoExpression? result)
+    private static bool TryTranslateHierarchyTypeTest(
+        IEntityType entityType, string? pathPrefix, Type operand, bool exact, bool negated, out MongoExpression? result)
     {
         result = null;
-
-        // Root-level, one-scope only: an element ($filter/$map) or flattened Distinct scope reads a different document,
-        // and the discriminator field path is the document root's.
-        if (_scopeType is not IEntityType entityType
-            || _outerParam is not null || _innerPrefix is not null || DistinctAliasScope is not null)
-            return false;
 
         // Every row is _entityType or a subtype, so a supertype operand (object, an unmapped CLR base) is always true.
         if (!exact && operand.IsAssignableFrom(entityType.ClrType))
         {
+            // A joined row may be absent, for which it is false: test for any type of the hierarchy.
+            if (pathPrefix is not null)
+                return MongoDiscriminatorPredicate.TryBuild(entityType, includeDerived: true, negated: false, out result, pathPrefix);
+
             result = new MongoConstantExpression(true, forSerialization: null);
             return true;
         }
@@ -81,6 +133,25 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        return MongoDiscriminatorPredicate.TryBuild(operandType, includeDerived: !exact, negated, out result);
+        return MongoDiscriminatorPredicate.TryBuild(operandType, includeDerived: !exact, negated, out result, pathPrefix);
+    }
+
+    /// <summary>
+    /// Matches a whole row of a TPH hierarchy whose discriminator can be read: the root row, or either side of a join. An element
+    /// (<c>$filter</c>/<c>$map</c>) scope and a projected row (after a <c>Distinct</c> or a keyed <c>GroupBy</c>) decline: they read a
+    /// different document.
+    /// </summary>
+    private bool TryGetHierarchyRow(Expression node, [NotNullWhen(true)] out IEntityType? rowType, out string? pathPrefix)
+    {
+        pathPrefix = null;
+        if (!TryGetRow(Unwrap(node), out rowType, out var isOuter)
+            || !rowType.IsInHierarchy()
+            || (_outerScopes is not null && _innerPrefix is null))
+        {
+            return false;
+        }
+
+        pathPrefix = _joinedScopes is not null ? FindJoinedScope(Unwrap(node))?.Path : isOuter ? null : _innerPrefix;
+        return true;
     }
 }

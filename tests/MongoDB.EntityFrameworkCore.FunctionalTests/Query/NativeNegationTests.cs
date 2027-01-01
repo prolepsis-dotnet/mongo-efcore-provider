@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -54,7 +53,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     private static SingleEntityDbContext<Entity> CreateContext(
-        TestCollection<Entity> collection, List<string> logs, MongoQueryProvider mode)
+        TestCollection<Entity> collection, List<string> logs)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
@@ -62,7 +61,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Mql(List<string> logs)
@@ -72,7 +70,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     public void NativeOnly_not_over_field_to_field_comparison_succeeds_with_expected_mql()
     {
         var (collection, logs) = Seed(nameof(NativeOnly_not_over_field_to_field_comparison_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => !(x.A == x.B)).ToList();
 
@@ -81,29 +79,29 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         var mql = Mql(logs);
         Assert.Contains("$expr", mql);
         Assert.Contains("\"$not\"", mql);
-        Assert.Contains("\"$eq\" : [\"$A\", \"$B\"]", mql);
+        Assert.Contains("\"$eq\" : [{ \"$ifNull\" : [\"$A\", null] }, { \"$ifNull\" : [\"$B\", null] }]", mql);
     }
 
     [Fact]
-    public void Not_over_field_to_field_comparison_matches_driver_linq_results()
+    public void Not_over_field_to_field_comparison_matches_linq_to_objects()
     {
-        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_matches_driver_linq_results));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
+        var (collection, logs) = Seed(nameof(Not_over_field_to_field_comparison_matches_linq_to_objects));
+        using var native = CreateContext(collection, logs);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A == x.B))
             .Select(x => x.Id).OrderBy(id => id).ToList();
-        var driverIds = driver.Entities.AsNoTracking().Where(x => !(x.A == x.B))
+        var expectedIds = native.Entities.AsNoTracking().ToList().Where(x => !(x.A == x.B))
             .Select(x => x.Id).OrderBy(id => id).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
+        Assert.Equal(2, nativeIds.Count);
+        Assert.Equal(expectedIds, nativeIds);
     }
 
     [Fact]
     public void NativeOnly_not_over_field_to_field_comparison_composed_with_and_succeeds()
     {
         var (collection, logs) = Seed(nameof(NativeOnly_not_over_field_to_field_comparison_composed_with_and_succeeds));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => x.A > 0 && !(x.A == x.B)).ToList();
 
@@ -116,7 +114,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     public void NativeOnly_not_over_boolean_ternary_succeeds_with_expected_mql()
     {
         var (collection, logs) = Seed(nameof(NativeOnly_not_over_boolean_ternary_succeeds_with_expected_mql));
-        using var db = CreateContext(collection, logs, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, logs);
 
         var result = db.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true)).ToList();
 
@@ -128,18 +126,18 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     [Fact]
-    public void Not_over_boolean_ternary_matches_driver_linq_results()
+    public void Not_over_boolean_ternary_matches_linq_to_objects()
     {
-        var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_matches_driver_linq_results));
-        using var native = CreateContext(collection, logs, MongoQueryProvider.Native);
-        using var driver = CreateContext(collection, [], MongoQueryProvider.DriverLinq);
+        var (collection, logs) = Seed(nameof(Not_over_boolean_ternary_matches_linq_to_objects));
+        using var native = CreateContext(collection, logs);
 
         var nativeIds = native.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true))
             .Select(x => x.Id).OrderBy(id => id).ToList();
-        var driverIds = driver.Entities.AsNoTracking().Where(x => !(x.A >= 2 ? false : true))
+        var expectedIds = native.Entities.AsNoTracking().ToList().Where(x => !(x.A >= 2 ? false : true))
             .Select(x => x.Id).OrderBy(id => id).ToList();
 
-        Assert.Equal(driverIds, nativeIds);
+        Assert.Single(nativeIds);
+        Assert.Equal(expectedIds, nativeIds);
     }
 
     // Not over $and/$or of bare fields: one $expr truthiness test would be unsafe for a value-converted bool stored as
@@ -175,7 +173,7 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
     }
 
     private static SingleEntityDbContext<LogicalFlagItem> CreateLogicalFlagContext(
-        TestCollection<LogicalFlagItem> collection, List<string> logs, MongoQueryProvider mode)
+        TestCollection<LogicalFlagItem> collection, List<string> logs)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: LogicalFlagModel,
@@ -184,7 +182,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
                 b.LogTo(logs.Add)
                     .EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -194,23 +191,11 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
             nameof(Not_over_and_of_a_value_converted_bare_bool_field_negates_exactly_via_per_field_ne));
 
         // De Morgan's to !Flag || !Other (each a converter-aware $ne); never the truthiness-hazard answer a raw $and gives (only ["p3"]).
-        using (var nativeOnly = CreateLogicalFlagContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateLogicalFlagContext(collection, logs))
         {
             var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p2", "p3"], nativeOnlyLabels);
-        }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        using (var driver = CreateLogicalFlagContext(collection, [], MongoQueryProvider.DriverLinq))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            var driverLabels = driver.Entities.AsNoTracking().Where(x => !(x.Flag && x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(driverLabels, nativeLabels);
-            Assert.Equal(["p2", "p3"], nativeLabels);
         }
     }
 
@@ -225,23 +210,11 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         var (collection, logs) = SeedLogicalFlag(
             nameof(Not_over_or_of_a_value_converted_bare_bool_field_negates_exactly_via_per_field_ne));
 
-        using (var nativeOnly = CreateLogicalFlagContext(collection, logs, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateLogicalFlagContext(collection, logs))
         {
             var nativeOnlyLabels = nativeOnly.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
                 .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
             Assert.Equal(["p3"], nativeOnlyLabels);
-        }
-
-        using (var native = CreateLogicalFlagContext(collection, [], MongoQueryProvider.Native))
-        using (var driver = CreateLogicalFlagContext(collection, [], MongoQueryProvider.DriverLinq))
-        {
-            var nativeLabels = native.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-            var driverLabels = driver.Entities.AsNoTracking().Where(x => !(x.Flag || x.Other))
-                .ToList().Select(x => x.Label).OrderBy(l => l).ToList();
-
-            Assert.Equal(driverLabels, nativeLabels);
-            Assert.Equal(["p3"], nativeLabels);
         }
     }
 
@@ -275,7 +248,6 @@ public class NativeNegationTests(TemporaryDatabaseFixture database) : IClassFixt
         using var nativeOnly = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
 
         var oracle = nativeOnly.Entities.AsNoTracking().ToList()

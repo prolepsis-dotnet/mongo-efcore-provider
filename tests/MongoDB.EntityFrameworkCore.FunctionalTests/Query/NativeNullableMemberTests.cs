@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System.Linq.Expressions;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -23,19 +24,17 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// <c>Nullable&lt;T&gt;.Value</c> (peeled to the underlying field) and <c>Nullable&lt;T&gt;.HasValue</c> (same as
-/// <c>!= null</c>) in predicate, sort-key and projection position. Routing is proven by
-/// <see cref="MongoQueryProvider.NativeOnly"/>, not MQL shape.
+/// <c>!= null</c>) in predicate, sort-key and projection position.
 /// </summary>
 /// <remarks>
-/// The oracle is <c>Native == DriverLinq</c>, not in-memory LINQ, which throws for <c>x.Score.Value</c> on a null
-/// <c>Score</c> where a server-side <c>$match</c>/<c>$sort</c> doesn't (see <c>Query/AGENTS.md</c>). Every nullable
+/// Expected rows are written by hand rather than taken from in-memory LINQ, which throws for <c>x.Score.Value</c> on a
+/// null <c>Score</c> where a server-side <c>$match</c>/<c>$sort</c> doesn't (see <c>Query/AGENTS.md</c>). Every nullable
 /// property has three states (value, BSON null, missing); <c>!HasValue</c> must select both absent ones.
 /// </remarks>
 public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -65,7 +64,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_predicate_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["r1_ten"],
@@ -110,7 +109,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_sort_key_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["r2_null", "r3_missing", "r4_three", "r1_ten"],
@@ -123,7 +122,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_projection_goes_native));
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             Assert.Equal(
                 ["r1_ten=10", "r4_three=3"],
@@ -137,26 +136,15 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
                     .Select(x => x.Score!.Value).ToList());
         }
 
-        // Over the ragged rows a non-nullable target can't hold null, so both paths must throw rather than
-        // silently return 0. Exception types are asserted per path (not a catch-all, which would also pass on a
-        // connection error) and legitimately differ: native reads through the `Score` property's binding and a
-        // narrowing Convert (.NET's "Nullable object must have a value"), while the driver fails in its
-        // deserializer. The type isn't contract for erroneous input.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
+        // Over the ragged rows a non-nullable target can't hold null, so the query must throw rather than
+        // silently return 0: the read goes through the `Score` property's binding and a narrowing Convert (.NET's
+        // "Nullable object must have a value").
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             var ex = Assert.Throws<InvalidOperationException>(() =>
                 db.Entities.AsNoTracking().OrderBy(x => x.Title)
                     .Select(x => new {x.Title, V = x.Score!.Value}).ToList());
             NullableValueMessage.AssertIs(ex.Message);
-        }
-
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var ex = Assert.Throws<FormatException>(() =>
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, V = x.Score!.Value}).ToList());
-            Assert.Contains("Cannot deserialize a 'Int32' from BsonType 'Null'", ex.ToString());
         }
     }
 
@@ -165,7 +153,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(HasValue_and_negated_HasValue_go_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var withValue = db.Entities.AsNoTracking().Where(x => x.Score.HasValue)
             .OrderBy(x => x.Title).Select(x => x.Title).ToList();
@@ -192,7 +180,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Negated_HasValue_emits_not_over_ne_null));
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
 
         var titles = db.Entities.AsNoTracking().Where(x => !x.Score.HasValue)
             .OrderBy(x => x.Title).Select(x => x.Title).ToList();
@@ -203,39 +191,88 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         Assert.Contains("\"$ne\" : null", mql);
     }
 
+    // The oracle is LINQ to objects over the loaded entities, in which a missing value is null.
     [Fact]
-    public void Parity_with_driver_linq_over_the_ragged_fixture()
+    public void HasValue_over_a_computed_value_goes_native()
     {
-        var collection = SeedRagged(nameof(Parity_with_driver_linq_over_the_ragged_fixture));
+        var collection = SeedRagged(nameof(HasValue_over_a_computed_value_goes_native));
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Score!.Value > 5).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        AssertAsOverObjects(rows => rows.Where(x => (x.Rank > 1 ? x.Score : null).HasValue).OrderBy(x => x.Title)
+            .Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => !(x.Rank > 1 ? (int?)x.Rank : null).HasValue).OrderBy(x => x.Title)
+            .Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => (x.Score + x.Rank).HasValue).OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => !(x.Score + 1).HasValue).OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.Where(x => (x.Score ?? (x.Rank > 1 ? (int?)x.Rank : null)).HasValue)
+            .OrderBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => (x.Score > 5 ? (bool?)true : null).HasValue).ThenBy(x => x.Title)
+            .Select(x => x.Title));
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Score!.Value < 5).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        AssertAsOverObjects(rows => rows.OrderBy(x => x.Score.HasValue).ThenBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => (x.Score + 1).HasValue).ThenBy(x => x.Title).Select(x => x.Title));
+        AssertAsOverObjects(rows => rows.OrderBy(x => x.Title)
+            .Select(x => new { x.Title, Computed = (x.Score + 1).HasValue, Stored = x.Score.HasValue }));
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => !(x.Score!.Value > 5)).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        // The sort keys are over a projected value, which EF moves into the keys.
+        AssertAsOverObjects(rows => rows.Select(x => x.Rank > 1 ? x.Score : null)
+            .OrderBy(e => e.HasValue).ThenBy(e => e.HasValue));
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Score!.Value == 10).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        void AssertAsOverObjects<T>(Func<IQueryable<Item>, IQueryable<T>> query)
+        {
+            using var db = CreateContext(collection);
+            var expected = query(db.Entities.AsNoTracking().ToList().AsQueryable()).ToList();
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Score.HasValue).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+            Assert.NotEmpty(expected);
+            Assert.Equal(expected, query(db.Entities.AsNoTracking()).ToList());
+        }
+    }
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => !x.Score.HasValue).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+    // r1 is true, r4 is false, r2 is null and r3 has no Flag. C# throws for the last two, which here satisfy neither the condition nor its negation.
+    public static readonly TheoryData<string, Expression<Func<Item, bool>>, string[]> NullableBoolConditions = new()
+    {
+        { "value", x => x.Flag!.Value, ["r1_ten"] },
+        { "not", x => !x.Flag!.Value, ["r4_three"] },
+        { "not not", x => !!x.Flag!.Value, ["r1_ten"] },
+        { "cast", x => (bool)x.Flag!, ["r1_ten"] },
+        { "not cast", x => !(bool)x.Flag!, ["r4_three"] },
+        { "guarded", x => x.Flag.HasValue && x.Flag.Value, ["r1_ten"] },
+        { "guarded not", x => x.Flag.HasValue && !x.Flag.Value, ["r4_three"] },
+        { "missing or not", x => !x.Flag.HasValue || !x.Flag.Value, ["r2_null", "r3_missing", "r4_three"] },
+        { "and", x => x.Flag!.Value && x.Rank > 1, [] },
+        { "or", x => x.Flag!.Value || x.Rank == 4, ["r1_ten", "r3_missing"] },
+        { "compared with true", x => x.Flag!.Value == true, ["r1_ten"] },
+        { "conditional test", x => (x.Flag!.Value ? x.Rank : 100) == 1, ["r1_ten"] },
+        { "conditional branch", x => x.Rank > 1 ? x.Rank == 4 : x.Flag!.Value, ["r1_ten", "r3_missing"] },
+    };
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Score.HasValue && x.Score.Value > 5).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+    [Theory, MemberData(nameof(NullableBoolConditions))]
+    public void Nullable_bool_Value_as_a_condition(string name, Expression<Func<Item, bool>> condition, string[] expected)
+    {
+        var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition) + name.Replace(" ", ""));
+        using var db = CreateContext(collection);
 
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .OrderBy(x => x.Score!.Value).ThenBy(x => x.Title).Select(x => x.Title).ToList());
+        Assert.Equal(expected, db.Entities.AsNoTracking().Where(condition).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+        Assert.Equal(expected.Length, db.Entities.Count(condition));
+        Assert.Equal(expected.Length > 0, db.Entities.Any(condition));
+        Assert.Equal(expected.Length == 4, db.Entities.All(condition));
+    }
 
-        // Nullable bool .Value: the bare-boolean-member arm declines it (it could diverge from the driver's
-        // rendering), so this pins parity over a shape that still falls back.
-        AssertParity(collection, db => db.Entities.AsNoTracking()
-            .Where(x => x.Flag!.Value).OrderBy(x => x.Title).Select(x => x.Title).ToList());
+    [Fact]
+    public void Nullable_bool_Value_as_a_condition_elsewhere()
+    {
+        var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition_elsewhere));
+        using var db = CreateContext(collection);
+        var items = db.Entities.AsNoTracking();
+
+        Assert.Equal([1, 0, 0, 0], items.OrderBy(x => x.Title).Select(x => x.Flag!.Value ? 1 : 0).ToList());
+
+        // The flag itself has three values, and so does its negation.
+        Assert.Equal([true, null, null, false], items.OrderBy(x => x.Title).Select(x => new { V = x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => new { V = !x.Flag }).ToList().Select(x => x.V));
+        Assert.Equal([false, null, null, true], items.OrderBy(x => x.Title).Select(x => !x.Flag).ToList());
+        Assert.Equal(["r1_ten", "r2_null", "r3_missing", "r4_three"], items.OrderBy(x => x.Flag!.Value ? 0 : 1).ThenBy(x => x.Title).Select(x => x.Title).ToList());
+        Assert.Equal([(1, 1)], items.GroupBy(x => 1).Select(g => new { T = g.Count(x => x.Flag!.Value), F = g.Count(x => !x.Flag!.Value) })
+            .ToList().Select(x => (x.T, x.F)));
     }
 
     [Fact]
@@ -243,12 +280,9 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Parameterized_where_leg));
 
-        // A late decline in TryBuildNativeFactory, after the emit side committed a pushed-down projection, only
-        // happens under Native (NativeOnly throws; DriverLinq never builds a native factory), so it needs its
-        // own case.
         var prefix = "r";
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
 
         // Nullable leaves first: an alias miss there is silent (null), while a non-nullable leaf throws and would
         // abort the test before the silent case is observed.
@@ -257,7 +291,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             db.Entities.AsNoTracking().Where(x => x.Title.StartsWith(prefix))
                 .OrderBy(x => x.Title).Select(x => x.Score).ToList());
 
-        // Bare `.Value` behind the same late decline: its $project alias is the document path rather than a member
+        // Bare `.Value`: its $project alias is the document path rather than a member
         // name, so an alias miss would corrupt it silently. HasValue excludes the ragged rows.
         Assert.Equal(
             [10, 3],
@@ -288,36 +322,25 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         // `(int?)x.Score.Value` is a Convert that TranslateOperand unwraps to a bare MongoFieldExpression, which
         // NativeProjectionBinder's cast gate admits when the original leaf was a Convert. It's the same field
         // access as the un-cast leaf, and Score has default serialization, so there's no read-side hazard.
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(
-                ["r1_ten=10", "r2_null=<null>", "r3_missing=<null>", "r4_three=3"],
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, V = (int?)x.Score!.Value})
-                    .ToList().Select(a => $"{a.Title}={(a.V.HasValue ? a.V.Value.ToString() : "<null>")}").ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(
+            ["r1_ten=10", "r2_null=<null>", "r3_missing=<null>", "r4_three=3"],
+            db.Entities.AsNoTracking().OrderBy(x => x.Title)
+                .Select(x => new {x.Title, V = (int?)x.Score!.Value})
+                .ToList().Select(a => $"{a.Title}={(a.V.HasValue ? a.V.Value.ToString() : "<null>")}").ToList());
     }
 
     [Fact]
-    public void HasValue_as_a_projection_leaf_still_declines_and_is_unchanged_by_this_slice()
+    public void HasValue_as_a_projection_leaf_is_false_for_a_missing_element()
     {
-        var collection = SeedRagged(nameof(HasValue_as_a_projection_leaf_still_declines_and_is_unchanged_by_this_slice));
+        var collection = SeedRagged(nameof(HasValue_as_a_projection_leaf_is_false_for_a_missing_element));
 
-        // HasValue is only handled in predicate position (TranslateNode), so as a projection leaf it declines.
-        // Deliberate: for a missing element DriverLinq answers True while CLR semantics (and, by $expr semantics,
-        // a native rendering) answer False, so going native would diverge from the DriverLinq oracle — though it
-        // would move toward CLR semantics. Pinned so a widening flips this tripwire.
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, H = x.Score.HasValue}).ToList());
-        }
-
-        AssertParity(collection, db => db.Entities.AsNoTracking().OrderBy(x => x.Title)
-            .Select(x => new {x.Title, H = x.Score.HasValue})
-            .ToList().Select(a => $"{a.Title}={a.H}").ToList());
+        // HasValue is only handled in predicate position (TranslateNode), so as a projection leaf the client evaluates it.
+        // A missing element answers False, as in C#.
+        using var db = CreateContext(collection);
+        Assert.Equal(["r1_ten=True", "r2_null=False", "r3_missing=False", "r4_three=True"],
+            db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new {x.Title, H = x.Score.HasValue})
+                .ToList().Select(a => $"{a.Title}={a.H}"));
     }
 
     /// <summary>
@@ -332,7 +355,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedConverted(
             nameof(Value_converted_nullable_Value_projection_leaf_goes_native_and_reads_through_the_converter));
 
-        using var db = CreateConvertedContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateConvertedContext(collection);
 
         Assert.Equal(
             [7, 2],
@@ -349,8 +372,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
     /// <summary>
     /// The server propagates a null <c>Score</c> through <c>$add</c>/<c>$multiply</c>/<c>$divide</c>/<c>$abs</c>/
-    /// <c>$cond</c>, and a plain non-nullable alias read would take that null as <c>0</c>. EF (and driver-LINQ, which
-    /// fails in its deserializer) throws instead, so the leaf is flagged <c>MongoProjection.ThrowsOnNull</c> and read
+    /// <c>$cond</c>, and a plain non-nullable alias read would take that null as <c>0</c>. EF throws instead, so the leaf is flagged <c>MongoProjection.ThrowsOnNull</c> and read
     /// as <c>int?</c> + <c>.Value</c> (<c>MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead</c>).
     /// r2 has an explicit null Score, r3 omits it.
     /// </summary>
@@ -360,19 +382,9 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_null_or_missing_operand_throws) + shape);
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape));
-            NullableValueMessage.AssertIs(ex.Message);
-        }
-
-        // The oracle throws too (its deserializer can't read BSON null as Int32); exception types legitimately differ.
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            var ex = Assert.Throws<FormatException>(() => Run(db, shape));
-            Assert.Contains("Cannot deserialize a 'Int32' from BsonType 'Null'", ex.ToString());
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape));
+        NullableValueMessage.AssertIs(ex.Message);
 
         static List<int> Run(SingleEntityDbContext<Item> db, string shape)
         {
@@ -393,14 +405,11 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_inside_a_construction_over_null_operand_throws));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                    .Select(x => new {x.Title, V = x.Score!.Value + 1}).ToList());
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Entities.AsNoTracking().OrderBy(x => x.Title)
+                .Select(x => new {x.Title, V = x.Score!.Value + 1}).ToList());
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     [Fact]
@@ -408,35 +417,20 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_a_proven_or_coalesced_operand_is_unchanged));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            var q = db.Entities.AsNoTracking().OrderBy(x => x.Title);
-            Assert.Equal([11, 1, 1, 4], q.Select(x => (x.Score ?? 0) + 1).ToList());
-            Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
-        }
+        using var db = CreateContext(collection);
+        var q = db.Entities.AsNoTracking().OrderBy(x => x.Title);
+        Assert.Equal([11, 1, 1, 4], q.Select(x => (x.Score ?? 0) + 1).ToList());
+        Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
 
-        // The test proves Score non-null in the true branch, so the leaf stays a plain read. Driver-LINQ is wrong here
-        // (main-issues M39): it renders the test as a bare aggregation `$ne: ["$Score", null]`, which is true for a
-        // MISSING Score (missing != null in the aggregation dialect), so r3 takes the true branch, `$add` answers null,
-        // and its Int32 deserializer throws FormatException; that run reports the empty list.
+        // The test proves Score non-null in the true branch, so the leaf stays a plain read.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
-                try
-                {
-                    return db.Entities.AsNoTracking().OrderBy(x => x.Title)
-                        .Select(x => x.Score != null ? x.Score.Value + 1 : 0).ToList();
-                }
-                catch (FormatException ex) when (mode == MongoQueryProvider.DriverLinq
-                                                 && ex.ToString().Contains("Cannot deserialize a 'Int32' from BsonType 'Null'"))
-                {
-                    return [];
-                }
+                using var db = CreateContext(collection);
+                return db.Entities.AsNoTracking().OrderBy(x => x.Title)
+                    .Select(x => x.Score != null ? x.Score.Value + 1 : 0).ToList();
             },
-            [11, 0, 0, 4],
-            driverKnownWrong: true);
+            [11, 0, 0, 4]);
     }
 
     // Distinct carries the flag onto its key part and flattened alias (NativeGroupByBinder), so it stays native and
@@ -448,20 +442,17 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [4, 11],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Rank <= 2)
                     .Select(x => x.Score!.Value + 1).Distinct().AsEnumerable().Order().ToList();
             }));
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.NativeOnly})
-        {
-            using var db = CreateContext(collection, mode);
-            var ex = Assert.Throws<InvalidOperationException>(() =>
-                db.Entities.AsNoTracking().Select(x => x.Score!.Value + 1).Distinct().ToList());
-            NullableValueMessage.AssertIs(ex.Message);
-        }
+        using var db = CreateContext(collection);
+        var ex = Assert.Throws<InvalidOperationException>(() =>
+            db.Entities.AsNoTracking().Select(x => x.Score!.Value + 1).Distinct().ToList());
+        NullableValueMessage.AssertIs(ex.Message);
     }
 
     // A bare `.Value` leaf is read through the property's binding, which handles the null itself; it is not flagged, so
@@ -473,64 +464,34 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [10],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value).Max()};
             }));
     }
 
-    // Max over a flagged bare leaf would reduce an all-null input to null and read it as 0, so it declines (through the
-    // bare Select's flagged `_v` reference); the fallback agrees with driver-LINQ.
+    // Max over a flagged bare leaf throws if any row is null (through the bare Select's flagged `_v` reference); over rows
+    // that all have a value it returns the maximum.
     [Fact]
-    public void Max_over_a_flagged_computed_leaf_declines_cleanly()
+    public void Max_over_a_flagged_computed_leaf_goes_native()
     {
-        var collection = SeedRagged(nameof(Max_over_a_flagged_computed_leaf_declines_cleanly));
+        var collection = SeedRagged(nameof(Max_over_a_flagged_computed_leaf_goes_native));
+
+        using (var all = CreateContext(collection))
+        {
+            var exception = Assert.Throws<InvalidOperationException>(
+                () => all.Entities.Select(x => x.Score!.Value + 1).Max());
+            NullableValueMessage.AssertIs(exception.Message);
+        }
 
         Assert.Equal(
             [11],
-            NativeModeAssert.DeclinesCleanly(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).Max()};
             }));
-    }
-
-    // Runs the query under Native and DriverLinq and asserts equal results. Both legs must return: comparing
-    // only the fact of throwing would pass for two unrelated failures, and exception types can legitimately
-    // differ (see Value_in_a_projection_goes_native).
-    private void AssertParity<T>(TestCollection<Item> collection, Func<SingleEntityDbContext<Item>, List<T>> query)
-    {
-        var (nativeOk, nativeResult, nativeError) = Attempt(collection, MongoQueryProvider.Native, query);
-        var (driverOk, driverResult, driverError) = Attempt(collection, MongoQueryProvider.DriverLinq, query);
-
-        if (!nativeOk || !driverOk)
-        {
-            Assert.Fail(
-                "AssertParity requires BOTH legs to return a result; it does not compare failures. "
-                + $"Native: {Describe(nativeOk, nativeError)}. DriverLinq: {Describe(driverOk, driverError)}. "
-                + "If this shape is meant to throw, assert its exception type per path (see "
-                + "Value_in_a_projection_goes_native) instead of routing it through AssertParity.");
-        }
-
-        Assert.Equal(driverResult, nativeResult);
-    }
-
-    private static string Describe(bool ok, Exception? error)
-        => ok ? "returned" : $"threw {error!.GetType().Name}: {error.Message}";
-
-    private (bool Ok, List<T>? Result, Exception? Error) Attempt<T>(
-        TestCollection<Item> collection, MongoQueryProvider mode, Func<SingleEntityDbContext<Item>, List<T>> query)
-    {
-        using var db = CreateContext(collection, mode);
-        try
-        {
-            return (true, query(db), null);
-        }
-        catch (Exception ex)
-        {
-            return (false, null, ex);
-        }
     }
 
     // r1/r4 have values, r2 is explicitly null, r3 omits the elements. The seed self-checks the stored shape,
@@ -578,7 +539,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     }
 
     private static SingleEntityDbContext<ConvertedItem> CreateConvertedContext(
-        TestCollection<ConvertedItem> collection, MongoQueryProvider mode)
+        TestCollection<ConvertedItem> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb => mb.Entity<ConvertedItem>()
@@ -587,21 +548,19 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no TestMqlLoggerFactory/AssertMql, so MQL is captured through SpyLoggerProvider.
     private static SingleEntityDbContext<Item> CreateContextWithLogging(
-        TestCollection<Item> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        TestCollection<Item> collection, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -613,7 +572,6 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

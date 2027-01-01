@@ -45,7 +45,7 @@ public class SaveChangesInterceptionMongoTest(SaveChangesInterceptionMongoTest.I
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
             await base.InitializeAsync();
         }
 
@@ -74,7 +74,7 @@ public class QueryExpressionInterceptionMongoTest(QueryExpressionInterceptionMon
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
             await base.InitializeAsync();
         }
 
@@ -106,7 +106,7 @@ public class SingletonInterceptorsMongoTest
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
         await base.InitializeAsync();
     }
 
@@ -146,7 +146,7 @@ public class MaterializationInterceptionMongoTest
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
         await base.InitializeAsync();
     }
 
@@ -184,7 +184,7 @@ public class ConcurrencyDetectorEnabledMongoTest(ConcurrencyDetectorEnabledMongo
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
             await base.InitializeAsync();
         }
     }
@@ -205,7 +205,7 @@ public class ConcurrencyDetectorDisabledMongoTest(ConcurrencyDetectorDisabledMon
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
             await base.InitializeAsync();
         }
 

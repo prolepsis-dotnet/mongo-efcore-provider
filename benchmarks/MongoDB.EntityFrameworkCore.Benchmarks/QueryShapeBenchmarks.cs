@@ -4,15 +4,13 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.Whippet.Linq;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
-// A catalogue of query shapes from trivial to complex, each run three ways like the other benchmark classes:
+// A catalogue of query shapes from trivial to complex, each run two ways like the other benchmark classes:
 //   DriverOnly     - the same LINQ written directly against the driver (the floor; no EF Core).
-//   EF_DriverLinq  - EF provider with UseQueryProvider(DriverLinq).   (EF contexts come from a context pool, as in AddDbContextPool.)
-//   EF_Native      - EF provider with UseQueryProvider(Native).
-// A shape is a (driver, EF) pair of delegates returning a checksum, so every shape is validated at setup: all three configs must return
+//   EF_Native      - EF provider.   (EF contexts come from a context pool, as in AddDbContextPool.)
+// A shape is a (driver, EF) pair of delegates returning a checksum, so every shape is validated at setup: both configs must return
 // the same number before any timing is taken. Run with --shapes; narrow with --filter '*Native*shape: Group*'. Tiers, in order:
 //   scalar      - Count/Any/Sum/Max/Average over FlatItems
 //   filter      - Where on equality, range, prefix, substring and a 200-value IN list
@@ -338,9 +336,7 @@ public class QueryShapeBenchmarks
 
     public IEnumerable<object> Shapes() => AllShapes;
 
-    private DbContextOptions<BenchmarkDbContext> _efOptionsDriverLinq = null!;
     private DbContextOptions<BenchmarkDbContext> _efOptionsNative = null!;
-    private IDbContextFactory<BenchmarkDbContext> _driverLinqFactory = null!;
     private IDbContextFactory<BenchmarkDbContext> _nativeFactory = null!;
     private Collections _collections = null!;
     private string _dbName = null!;
@@ -352,21 +348,15 @@ public class QueryShapeBenchmarks
         _dbName = "ef_bench_shapes_" + Guid.NewGuid().ToString("N");
         var client = new MongoClient(conn);
 
-        _efOptionsDriverLinq = new DbContextOptionsBuilder<BenchmarkDbContext>()
-            .UseMongoDB(client, _dbName, o => o.UseQueryProvider(MongoQueryProvider.DriverLinq))
-            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-            .EnableThreadSafetyChecks(false)
-            .Options;
         _efOptionsNative = new DbContextOptionsBuilder<BenchmarkDbContext>()
-            .UseMongoDB(client, _dbName, o => o.UseQueryProvider(MongoQueryProvider.Native))
+            .UseMongoDB(client, _dbName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .EnableThreadSafetyChecks(false)
             .Options;
 
-        _driverLinqFactory = BenchmarkContexts.Pool(_efOptionsDriverLinq);
         _nativeFactory = BenchmarkContexts.Pool(_efOptionsNative);
 
-        using (var ctx = new BenchmarkDbContext(_efOptionsDriverLinq))
+        using (var ctx = new BenchmarkDbContext(_efOptionsNative))
         {
             BenchmarkSeeder.Seed(ctx, flatCount: N, productCount: 100, reviewCount: N);
             BenchmarkSeeder.SeedExtended(ctx, accountCount: 200, orderCount: N, wideCount: 0, mediumCount: N);
@@ -390,7 +380,7 @@ public class QueryShapeBenchmarks
         Validate();
     }
 
-    // Every shape must agree across the three configs, and none may be trivially empty (an empty result would make a shape measure nothing).
+    // Every shape must agree across both configs, and none may be trivially empty (an empty result would make a shape measure nothing).
     private void Validate()
     {
         var problems = new List<string>();
@@ -398,18 +388,17 @@ public class QueryShapeBenchmarks
         {
             try
             {
-                int driverDl, native;
-                using (var ctx = _driverLinqFactory.CreateDbContext()) driverDl = shape.Ef(ctx);
+                int native;
                 using (var ctx = _nativeFactory.CreateDbContext()) native = shape.Ef(ctx);
-                var driver = shape.Driver?.Invoke(_collections) ?? driverDl;
+                var driver = shape.Driver?.Invoke(_collections) ?? native;
 
-                if (driver != driverDl || driver != native)
+                if (driver != native)
                 {
-                    problems.Add($"{shape.Name}: driver={driver}, driverLinq={driverDl}, native={native}");
+                    problems.Add($"{shape.Name}: driver={driver}, native={native}");
                 }
                 else if (driver == 0)
                 {
-                    problems.Add($"{shape.Name}: all three configs returned 0");
+                    problems.Add($"{shape.Name}: both configs returned 0");
                 }
             }
             catch (Exception ex)
@@ -427,7 +416,7 @@ public class QueryShapeBenchmarks
     [GlobalCleanup]
     public void Cleanup()
     {
-        using var ctx = new BenchmarkDbContext(_efOptionsDriverLinq);
+        using var ctx = new BenchmarkDbContext(_efOptionsNative);
         ctx.Database.EnsureDeleted();
     }
 
@@ -435,14 +424,6 @@ public class QueryShapeBenchmarks
     [ArgumentsSource(nameof(Shapes))]
     public int DriverOnly(Shape shape)
         => (shape.Driver ?? throw new InvalidOperationException(shape.Name)).Invoke(_collections);
-
-    [Benchmark]
-    [ArgumentsSource(nameof(Shapes))]
-    public int EF_DriverLinq(Shape shape)
-    {
-        using var ctx = _driverLinqFactory.CreateDbContext();
-        return shape.Ef(ctx);
-    }
 
     [Benchmark]
     [ArgumentsSource(nameof(Shapes))]

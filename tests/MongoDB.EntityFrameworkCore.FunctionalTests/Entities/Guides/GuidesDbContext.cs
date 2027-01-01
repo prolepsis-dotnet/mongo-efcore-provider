@@ -19,7 +19,6 @@ using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Entities.Guides;
 
@@ -33,10 +32,9 @@ internal class GuidesDbContext(DbContextOptions options)
         IMongoDatabase database,
         Action<string>? logAction = null,
         ILoggerFactory? loggerFactory = null,
-        bool sensitiveDataLogging = true,
-        MongoQueryProvider? queryProvider = null) =>
+        bool sensitiveDataLogging = true) =>
         new(new DbContextOptionsBuilder<GuidesDbContext>()
-            .UseMongoDB(database.Client, database.DatabaseNamespace.DatabaseName, o => { if (queryProvider is { } mode) o.UseQueryProvider(mode); })
+            .UseMongoDB(database.Client, database.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .LogTo(l => logAction?.Invoke(l))
             .UseLoggerFactory(loggerFactory)

@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -27,19 +26,14 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// A <c>SelectMany</c> whose ITEM type is the query root's own type or a TPH type derived from it. The item shaper
 /// <c>BuildBareNavWrappedShaper</c> builds is bound to THIS query's empty projection member, so
-/// <c>IsRootProjectionShaper</c> (which recognises the root by that binding) answers true for it; were the fallback
-/// reader to read the item's members through that arm it would read them off the ROOT document (silent wrong rows).
-/// Every seeded item value differs from its root row's, so a wrong-document read shows as a value difference.
+/// <c>IsRootProjectionShaper</c> (which recognises the root by that binding) answers true for it; reading the item's members
+/// through that arm would read them off the ROOT document (silent wrong rows). Every seeded item value differs from its
+/// root row's, so a wrong-document read shows as a value difference.
 /// </summary>
 /// <remarks>
-/// Pinned outcome (complex-type slice): no shape returns wrong rows. The arm is unreachable for a
-/// served row: (1) an item type in the root's EF hierarchy needs a cross-collection REFERENCE collection navigation (an
-/// owned type never has a base type), and a reference unwind has no driver-LINQ oracle (the bridge throws "Unsupported
-/// cross-DbSet query" or "could not be translated"), so every non-native shape over it fails loudly; (2) the native path
-/// binds the trailing projection by TransparentIdentifier scope depth
-/// (<see cref="NativeSelectManyBinder.TryBindTransparentIdentifierProjection"/>) and reads by alias, never through the
-/// shaper. The owned family (the only SelectMany with a working fallback) is covered with a derived element CLR type
-/// and a non-derived control: both classify identically.
+/// Each shape returns the hand-written rows or is refused. The trailing projection is bound by TransparentIdentifier scope
+/// depth (<see cref="NativeSelectManyBinder.TryBindTransparentIdentifierProjection"/>) and read by alias, never through the
+/// shaper. The owned family is covered with a derived element CLR type and a non-derived control: both classify identically.
 /// </remarks>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -135,136 +129,108 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
         return collectionName;
     }
 
-    private DbContextOptions Options<TContext>(MongoQueryProvider mode) where TContext : DbContext
+    private DbContextOptions Options<TContext>() where TContext : DbContext
     {
         var builder = new DbContextOptionsBuilder<TContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return builder.Options;
     }
 
-    private PeopleContext People(string collection, MongoQueryProvider mode, bool withTags = false)
-        => new(Options<PeopleContext>(mode), collection, withTags);
+    private PeopleContext People(string collection, bool withTags = false)
+        => new(Options<PeopleContext>(), collection, withTags);
 
-    // ── Per-mode pins ──────────────────────────────────────────────────────────────────────────────────────────
-
-    private static readonly Outcome Serves = CompositionAssert.Serves;
-    private static readonly Outcome NotNativeAny = CompositionAssert.NotNative;
-    private const string CrossDbSetMessage = "Unsupported cross-DbSet query";
-    private static readonly Outcome CrossDbSet = CompositionAssert.Throws<InvalidOperationException>(CrossDbSetMessage);
-    private const string NotTranslatedMessage = "could not be translated";
-    private static readonly Outcome NotTranslated = CompositionAssert.Throws<InvalidOperationException>(NotTranslatedMessage);
-    private const string DriverNotSupportedMessage = "Expression not supported";
-    private static readonly Outcome DriverNotSupported = CompositionAssert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(DriverNotSupportedMessage);
-    private const string OuterIdMissingMessage = "missing for required non-nullable property 'Id'";
-    private static readonly Outcome OuterIdMissing = CompositionAssert.Throws<InvalidOperationException>(OuterIdMissingMessage);
-    private const string BsonDocKeyMessage = "'bsonDoc'";
-    private static readonly Outcome BsonDocKey = CompositionAssert.Throws<KeyNotFoundException>(BsonDocKeyMessage);
-    private const string NotLocatedMessage = "could not be located in the document";
-    private static readonly Outcome NotLocated = CompositionAssert.Throws<InvalidOperationException>(NotLocatedMessage);
-    // Nav-expansion differs by EF version: EF10 refuses the shape itself, EF8/EF9 hand the bridge a cross-DbSet source.
-    private const string NotTranslatedOrCrossDbSetMessage = NotTranslatedMessage + "||" + CrossDbSetMessage;
-    private static readonly Outcome NotTranslatedOrCrossDbSet = CompositionAssert.Throws<InvalidOperationException>(NotTranslatedOrCrossDbSetMessage);
-
-    // Pins EACH mode: `Serves` with the hand-written rows, `NotNativeAny` (a NativeTranslationNotSupportedException), or an
-    // exception whose message contains the fragment (`||`-separated alternatives). A mode that starts serving where it threw
-    // (or the reverse), or serves different rows, fails the test.
-    private static void AssertPerMode<TContext>(
-        Func<MongoQueryProvider, TContext> create, Func<TContext, IEnumerable<string>> query, string[] expected,
-        Outcome nativeOnly, Outcome native, Outcome driverLinq)
+    private static void AssertNative<TContext>(
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query, string[] expected)
         where TContext : DbContext
-        => CompositionAssert.PerMode(
-            mode =>
-            {
-                using var db = create(mode);
-                return query(db).ToList();
-            },
-            expected, nativeOnly, native, driverLinq);
+        => CompositionAssert.Native(() => Rows(create, query), expected);
+
+    private static void AssertRefused<TContext>(
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query)
+        where TContext : DbContext
+        => CompositionAssert.Refuses(() => Rows(create, query));
+
+    private static List<string> Rows<TContext>(
+        Func<TContext> create, Func<TContext, IEnumerable<string>> query)
+        where TContext : DbContext
+    {
+        using var db = create();
+        return query(db).ToList();
+    }
 
     // ── Derived item (Reports: List<Employee>) ─────────────────────────────────────────────────────────────────
 
     [Fact]
     public void Derived_item_scalar_projection_is_native_and_reads_the_item_document()
     {
-        // Native: the trailing projection is bound by scope depth (ti.Outer / ti.Inner) and read by alias; the item's Name
-        // and Level are Dev's, not Boss's. No driver-LINQ oracle for a cross-collection SelectMany (pre-existing).
+        // The trailing projection is bound by scope depth (ti.Outer / ti.Inner) and read by alias; the item's Name
+        // and Level are Dev's, not Boss's.
         var collection = Seed(nameof(Derived_item_scalar_projection_is_native_and_reads_the_item_document));
-        AssertPerMode(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2"], Serves, Serves, CrossDbSet);
-        // The explicitly written correlated subquery over the derived set. The EF-322c base narrows a derived-type root to
-        // OfType<Employee>(root) before nav-expansion (DerivedEntityRootNarrower), so the native SelectMany correlation matcher
-        // (a bare root Where) no longer sees it and EF refuses it in every mode, loudly and never with rows. The `p.Reports`
-        // navigation spelling above is unaffected: nav-expansion builds its root after the narrowing.
-        AssertPerMode(m => People(collection, m),
+            ["Boss|Dev|2"]);
+        // The explicitly written correlated subquery over the derived set. DerivedEntityRootNarrower turns its root into
+        // OfType<Employee>(root), and DerivedNavigationSubqueryRootRestorer turns it back after nav-expansion, so it is the
+        // `p.Reports` query above (#359).
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => db.Set<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2"], NotTranslatedOrCrossDbSet, NotTranslatedOrCrossDbSet, NotTranslatedOrCrossDbSet);
+            ["Boss|Dev|2"]);
     }
 
     [Fact]
     public void Derived_item_whole_element_is_native_and_is_the_item()
     {
         var collection = Seed(nameof(Derived_item_whole_element_is_native_and_is_the_item));
-        AssertPerMode(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Reports).ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
-            ["Dev|2|2|B-dev"], Serves, Serves, NotTranslated);
+            ["Dev|2|2|B-dev"]);
     }
 
     [Fact]
-    public void Derived_item_mixed_and_complex_value_projections_never_return_rows()
+    public void Derived_item_serves_leaves_and_never_whole_values_beside_them()
     {
-        // These are the shapes that would reach the fallback reader with the item shaper (IsRootProjectionShaper true, the
-        // item type assignable to the root). None is native, and the fallback has no oracle: loud in every mode.
-        var collection = Seed(nameof(Derived_item_mixed_and_complex_value_projections_never_return_rows));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
+        // These are the shapes where IsRootProjectionShaper is true for the item shaper (the item type is assignable to the
+        // root). Only the leaves are served.
+        var collection = Seed(nameof(Derived_item_serves_leaves_and_never_whole_values_beside_them));
+        var q = (Func<PeopleContext>)(() => People(collection));
 
         // Whole outer and whole item beside an item member.
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"),
-            ["Boss|Dev|Dev"], NotNativeAny, NotTranslated, NotTranslated);
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"));
         // Whole item beside outer and item members.
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e, E = e.Name }).ToList().Select(x => $"{x.Name}|{x.e.Name}|{x.e.Level}|{x.e.Desk.Lat}|{x.E}"),
-            ["Boss|Dev|2|2|Dev"], NotNativeAny, NotTranslated, NotTranslated);
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e, E = e.Name }).ToList().Select(x => $"{x.Name}|{x.e.Name}|{x.e.Level}|{x.e.Desk.Lat}|{x.E}"));
         // Whole outer beside an item member.
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name }).ToList().Select(x => $"{x.p.Name}|{x.E}"),
-            ["Boss|Dev"], NotNativeAny, NotTranslated, NotTranslated);
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name }).ToList().Select(x => $"{x.p.Name}|{x.E}"));
         // Whole complex values of the item: member spelling, EF.Property spelling, bare.
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"),
-            ["Boss|2|B-dev"], NotNativeAny, NotTranslated, NotTranslated);
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, D = EF.Property<GeoPoint>(e, "Desk"), B = EF.Property<Badge>(e, "Badge") })
-                .ToList().Select(x => $"{x.Name}|{x.D.Lat}|{x.B.Code}"),
-            ["Boss|2|B-dev"], NotNativeAny, NotTranslated, NotTranslated);
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => e.Desk).ToList().Select(d => $"{d.Lat}"),
-            ["2"], NotNativeAny, NotTranslated, NotTranslated);
-        // Complex LEAVES of the item (member and EF.Property spellings, query syntax): a dotted leaf isn't bound by the
-        // SelectMany projection binder, so it declines natively and the bridge rejects the cross-collection source.
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Badge.Code, E = e.Badge.Code, L = e.Desk.Lat }).ToList().Select(x => $"{x.Code}|{x.E}|{x.L}"),
-            ["B-boss|B-dev|2"], NotNativeAny, CrossDbSet, CrossDbSet);
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, L = EF.Property<GeoPoint>(e, "Desk").Lat, B = EF.Property<Badge>(e, "Badge").Code })
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"));
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, D = EF.Property<GeoPoint>(e, "Desk"), B = EF.Property<Badge>(e, "Badge") })
+                .ToList().Select(x => $"{x.Name}|{x.D.Lat}|{x.B.Code}"));
+        AssertRefused(q, db => db.People.SelectMany(p => p.Reports, (p, e) => e.Desk).ToList().Select(d => $"{d.Lat}"));
+        // Complex LEAVES of the item (member and EF.Property spellings, query syntax).
+        AssertNative(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Badge.Code, E = e.Badge.Code, L = e.Desk.Lat }).ToList().Select(x => $"{x.Code}|{x.E}|{x.L}"),
+            ["B-boss|B-dev|2"]);
+        AssertNative(q, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, L = EF.Property<GeoPoint>(e, "Desk").Lat, B = EF.Property<Badge>(e, "Badge").Code })
                 .ToList().Select(x => $"{x.Name}|{x.L}|{x.B}"),
-            ["Boss|2|B-dev"], NotNativeAny, CrossDbSet, CrossDbSet);
-        AssertPerMode(q, db => (from p in db.People from e in p.Reports select new { p.Name, E = e.Name, C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
-            ["Boss|Dev|B-dev"], NotNativeAny, CrossDbSet, CrossDbSet);
+            ["Boss|2|B-dev"]);
+        AssertNative(q, db => (from p in db.People from e in p.Reports select new { p.Name, E = e.Name, C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
+            ["Boss|Dev|B-dev"]);
     }
 
     [Fact]
-    public void OfType_narrowed_correlated_subquery_is_refused_by_EF_in_every_mode()
+    public void OfType_narrowed_correlated_subquery_is_the_navigation()
     {
-        // `db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id)` as the collection selector: EF's own translation
-        // fails before any provider binder sees it (pre-existing; the shape the Important named). Never rows.
-        var collection = Seed(nameof(OfType_narrowed_correlated_subquery_is_refused_by_EF_in_every_mode));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
-        AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
+        // `db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id)` as the collection selector is the correlation of
+        // p.Reports, so it is translated as that is (#359).
+        var collection = Seed(nameof(OfType_narrowed_correlated_subquery_is_the_navigation));
+        var q = (Func<PeopleContext>)(() => People(collection));
+        AssertNative(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, E = e.Name, e.Level })
                 .ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2"], NotTranslated, NotTranslated, NotTranslated);
-        AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p, e, E = e.Name })
-                .ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"),
-            ["Boss|Dev|Dev"], NotTranslated, NotTranslated, NotTranslated);
-        AssertPerMode(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, e.Desk, C = e.Badge.Code })
-                .ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.C}"),
-            ["Boss|2|B-dev"], NotTranslated, NotTranslated, NotTranslated);
+            ["Boss|Dev|2"]);
+        AssertRefused(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p, e, E = e.Name })
+                .ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"));
+        AssertRefused(q, db => db.People.SelectMany(p => db.People.OfType<Employee>().Where(e => e.ManagerId == p.Id), (p, e) => new { p.Name, e.Desk, C = e.Badge.Code })
+                .ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.C}"));
     }
 
     // ── Same-type item (Followers: List<Person>): the pre-existing `shaperEntityType == _rootEntityType` checks ───
@@ -273,60 +239,52 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     public void Same_type_item_scalar_projection_is_native_and_reads_the_item_document()
     {
         var collection = Seed(nameof(Same_type_item_scalar_projection_is_native_and_reads_the_item_document));
-        AssertPerMode(m => People(collection, m),
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, F = f.Name }).ToList().Select(x => $"{x.Name}|{x.F}"),
-            ["Boss|Dev", "Boss|Guest"], Serves, Serves, DriverNotSupported);
-        AssertPerMode(m => People(collection, m),
+            ["Boss|Dev", "Boss|Guest"]);
+        AssertNative(() => People(collection),
             db => db.People.SelectMany(p => p.Followers).ToList().Select(f => $"{f.Name}|{f.Badge.Code}"),
-            ["Dev|B-dev", "Guest|B-guest"], Serves, Serves, NotTranslated);
+            ["Dev|B-dev", "Guest|B-guest"]);
     }
 
     [Fact]
-    public void Same_type_item_mixed_and_complex_projections_never_return_rows()
+    public void Same_type_item_serves_leaves_and_never_whole_values_beside_them()
     {
         // The item shaper has the ROOT's type, so both the binding check and the pre-existing CLR-type checks
-        // (`shaperEntityType == _rootEntityType`, `shaper.StructuralType == _rootEntityType`) classify it as the root. The
-        // fallback has no oracle, so it never serves a row.
-        var collection = Seed(nameof(Same_type_item_mixed_and_complex_projections_never_return_rows));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m));
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, F = f.Name, C = f.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.F}|{x.C}"),
-            ["Boss|Dev|B-dev", "Boss|Guest|B-guest"], NotNativeAny, DriverNotSupported, DriverNotSupported);
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, f.Badge }).ToList().Select(x => $"{x.Name}|{x.Badge.Code}"),
-            ["Boss|B-dev", "Boss|B-guest"], NotNativeAny, NotTranslated, NotTranslated);
-        AssertPerMode(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, f }).ToList().Select(x => $"{x.Name}|{x.f.Name}|{x.f.Badge.Code}"),
-            ["Boss|Dev|B-dev", "Boss|Guest|B-guest"], NotNativeAny, NotTranslated, NotTranslated);
+        // (`shaperEntityType == _rootEntityType`, `shaper.StructuralType == _rootEntityType`) classify it as the root.
+        var collection = Seed(nameof(Same_type_item_serves_leaves_and_never_whole_values_beside_them));
+        var q = (Func<PeopleContext>)(() => People(collection));
+        AssertNative(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, F = f.Name, C = f.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.F}|{x.C}"),
+            ["Boss|Dev|B-dev", "Boss|Guest|B-guest"]);
+        AssertRefused(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, f.Badge }).ToList().Select(x => $"{x.Name}|{x.Badge.Code}"));
+        AssertRefused(q, db => db.People.SelectMany(p => p.Followers, (p, f) => new { p.Name, f }).ToList().Select(x => $"{x.Name}|{x.f.Name}|{x.f.Badge.Code}"));
     }
 
     // ── Derived OUTER root (OfType<Employee>()) then SelectMany ────────────────────────────────────────────────
 
     [Fact]
-    public void Derived_outer_root_SelectMany_with_a_derived_member_declines_cleanly()
+    public void Derived_outer_root_SelectMany_serves_derived_members()
     {
-        // Found while exposing the Important (pre-existing, not complex-specific): the SelectMany projection binder re-roots
-        // `ti.Outer.Level` onto a parameter typed as the COLLECTION root (Person), and Expression.MakeMemberAccess threw
-        // ArgumentException ("Property 'Int32 Level' is not defined for type 'Person'") in every mode, even DriverLinq.
-        // It now declines (NativeOnly) and the fallback serves what the driver can: the owned Tags unwind.
-        var collection = Seed(nameof(Derived_outer_root_SelectMany_with_a_derived_member_declines_cleanly));
-        var q = (Func<MongoQueryProvider, PeopleContext>)(m => People(collection, m, withTags: true));
-        AssertPerMode(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, e.Level, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.T}"),
-            ["Dev|2|t-dev1", "Dev|2|t-dev2"], NotNativeAny, Serves, Serves);
+        // `ti.Outer.Level` is read off a scope of the narrowed type, not of the COLLECTION root (Person), which has no Level.
+        var collection = Seed(nameof(Derived_outer_root_SelectMany_serves_derived_members));
+        var q = (Func<PeopleContext>)(() => People(collection, withTags: true));
+        AssertNative(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, e.Level, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.T}"),
+            ["Dev|2|t-dev1", "Dev|2|t-dev2"]);
         // Base-declared members only: native, and the derived root's own values.
-        AssertPerMode(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.T}"),
-            ["Dev|t-dev1", "Dev|t-dev2"], Serves, Serves, Serves);
+        AssertNative(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.T}"),
+            ["Dev|t-dev1", "Dev|t-dev2"]);
         // A derived complex leaf of the root beside the item.
-        AssertPerMode(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, D = e.Desk.Lat, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.D}|{x.T}"),
-            ["Dev|2|t-dev1", "Dev|2|t-dev2"], NotNativeAny, Serves, Serves);
-        // Reference collections of the same hierarchy under a derived root: decline, then the fallback has no oracle.
-        AssertPerMode(q, db => db.People.OfType<Employee>().SelectMany(e => e.Followers, (e, f) => new { e.Name, e.Level, F = f.Name, C = f.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.F}|{x.C}"),
-            ["Boss|9|Dev|B-dev", "Boss|9|Guest|B-guest"], NotNativeAny, DriverNotSupported, DriverNotSupported);
-        AssertPerMode(q, db => db.People.OfType<Employee>().SelectMany(e => e.Reports, (e, r) => new { e.Name, e.Desk, R = r.Name, RD = r.Desk }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.R}|{x.RD.Lat}"),
-            ["Boss|9|Dev|2"], NotNativeAny, NotTranslatedOrCrossDbSet, NotTranslatedOrCrossDbSet);
+        AssertNative(q, db => db.People.OfType<Employee>().SelectMany(e => e.Tags, (e, t) => new { e.Name, D = e.Desk.Lat, T = t.Label }).ToList().Select(x => $"{x.Name}|{x.D}|{x.T}"),
+            ["Dev|2|t-dev1", "Dev|2|t-dev2"]);
+        // Reference collections of the same hierarchy under a derived root.
+        AssertNative(q, db => db.People.OfType<Employee>().SelectMany(e => e.Followers, (e, f) => new { e.Name, e.Level, F = f.Name, C = f.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.Level}|{x.F}|{x.C}"),
+            ["Boss|9|Dev|B-dev", "Boss|9|Guest|B-guest"]);
+        AssertRefused(q, db => db.People.OfType<Employee>().SelectMany(e => e.Reports, (e, r) => new { e.Name, e.Desk, R = r.Name, RD = r.Desk }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.R}|{x.RD.Lat}"));
     }
 
     // ── Owned collection whose ELEMENT CLR type derives from the root's, with a non-derived control ────────────
     //
-    // The only SelectMany family with a working driver-LINQ fallback (the mixed reader runs). The owned element type is
-    // never in the root's EF hierarchy (an owned type has no base type), so `_rootEntityType.IsAssignableFrom` is false for
+    // The owned element type is never in the root's EF hierarchy (an owned type has no base type), so `_rootEntityType.IsAssignableFrom` is false for
     // it and the root arm can't fire; the control shows the derived CLR type changes no classification.
 
     [ComplexType]
@@ -393,8 +351,8 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
             => mb.Entity<CtlRoot>(b => { b.ToCollection(collection); b.OwnsMany(p => p.Reports); });
     }
 
-    private OwnedDerivedContext Owned(string collection, MongoQueryProvider mode) => new(Options<OwnedDerivedContext>(mode), collection);
-    private CtlContext Ctl(string collection, MongoQueryProvider mode) => new(Options<CtlContext>(mode), collection);
+    private OwnedDerivedContext Owned(string collection) => new(Options<OwnedDerivedContext>(), collection);
+    private CtlContext Ctl(string collection) => new(Options<CtlContext>(), collection);
 
     // Boss (B-boss) with elements Dev (2, B-dev, Desk 2) and Ops (3, B-ops, Desk 3); Guest with none.
     private string SeedOwned(string name)
@@ -423,7 +381,7 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     [Fact]
     public void Owned_element_type_derived_from_the_root_is_modelled_as_an_owned_type_without_a_base_type()
     {
-        using var db = Owned("x", MongoQueryProvider.Native);
+        using var db = Owned("x");
         var element = db.Model.FindEntityType(typeof(OwnedEmp))!;
         Assert.True(element.IsOwned());
         Assert.Null(element.BaseType);
@@ -432,50 +390,42 @@ public class ComplexTypeDerivedSelectManyItemTests(TemporaryDatabaseFixture data
     }
 
     [Fact]
-    public void Owned_derived_element_SelectMany_serves_the_element_values_or_fails_loudly_like_the_control()
+    public void Owned_derived_element_SelectMany_serves_the_element_values_or_is_refused_like_the_control()
     {
-        var collection = SeedOwned(nameof(Owned_derived_element_SelectMany_serves_the_element_values_or_fails_loudly_like_the_control));
-        var owned = (Func<MongoQueryProvider, OwnedDerivedContext>)(m => Owned(collection, m));
-        var ctl = (Func<MongoQueryProvider, CtlContext>)(m => Ctl(collection, m));
+        var collection = SeedOwned(nameof(Owned_derived_element_SelectMany_serves_the_element_values_or_is_refused_like_the_control));
+        var owned = (Func<OwnedDerivedContext>)(() => Owned(collection));
+        var ctl = (Func<CtlContext>)(() => Ctl(collection));
 
-        // Scalar: native, every mode.
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2", "Boss|Ops|3"], Serves, Serves, Serves);
-        AssertPerMode(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2", "Boss|Ops|3"], Serves, Serves, Serves);
+        // Scalar.
+        AssertNative(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
+            ["Boss|Dev|2", "Boss|Ops|3"]);
+        AssertNative(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name, e.Level }).ToList().Select(x => $"{x.Name}|{x.E}|{x.Level}"),
+            ["Boss|Dev|2", "Boss|Ops|3"]);
 
-        // Whole element (no driver-LINQ oracle for a whole owned element: pre-existing, same for the control).
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports).AsNoTracking().ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
-            ["Dev|2|2|B-dev", "Ops|3|3|B-ops"], Serves, Serves, CompositionAssert.Throws<ArgumentException>("does not match member type"));
-        AssertPerMode(ctl, db => db.People.SelectMany(p => p.Reports).AsNoTracking().ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
-            ["Dev|2|2|B-dev", "Ops|3|3|B-ops"], Serves, Serves, CompositionAssert.Throws<ArgumentException>("cannot be used for parameter"));
+        // Whole element.
+        AssertNative(owned, db => db.People.SelectMany(p => p.Reports).AsNoTracking().ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
+            ["Dev|2|2|B-dev", "Ops|3|3|B-ops"]);
+        AssertNative(ctl, db => db.People.SelectMany(p => p.Reports).AsNoTracking().ToList().Select(e => $"{e.Name}|{e.Level}|{e.Desk.Lat}|{e.Badge.Code}"),
+            ["Dev|2|2|B-dev", "Ops|3|3|B-ops"]);
 
-        // Complex leaves of the element (member, EF.Property, query syntax, client-computed beside one): the fallback
-        // reads the element's values.
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Badge.Code, E = e.Badge.Code, L = e.Desk.Lat }).ToList().Select(x => $"{x.Code}|{x.E}|{x.L}"),
-            ["B-boss|B-dev|2", "B-boss|B-ops|3"], NotNativeAny, Serves, Serves);
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, L = EF.Property<ODesk>(e, "Desk").Lat, B = EF.Property<OBadge>(e, "Badge").Code }).ToList().Select(x => $"{x.Name}|{x.L}|{x.B}"),
-            ["Boss|2|B-dev", "Boss|3|B-ops"], NotNativeAny, Serves, Serves);
-        AssertPerMode(owned, db => (from p in db.People from e in p.Reports select new { p.Name, E = e.Name, C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
-            ["Boss|Dev|B-dev", "Boss|Ops|B-ops"], NotNativeAny, Serves, Serves);
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name + "!", C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
-            ["Boss|Dev!|B-dev", "Boss|Ops!|B-ops"], NotNativeAny, Serves, Serves);
+        // Complex leaves of the element (member, EF.Property, query syntax, computed beside one).
+        AssertNative(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Badge.Code, E = e.Badge.Code, L = e.Desk.Lat }).ToList().Select(x => $"{x.Code}|{x.E}|{x.L}"),
+            ["B-boss|B-dev|2", "B-boss|B-ops|3"]);
+        AssertNative(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, L = EF.Property<ODesk>(e, "Desk").Lat, B = EF.Property<OBadge>(e, "Badge").Code }).ToList().Select(x => $"{x.Name}|{x.L}|{x.B}"),
+            ["Boss|2|B-dev", "Boss|3|B-ops"]);
+        AssertNative(owned, db => (from p in db.People from e in p.Reports select new { p.Name, E = e.Name, C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
+            ["Boss|Dev|B-dev", "Boss|Ops|B-ops"]);
+        AssertNative(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, E = e.Name + "!", C = e.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.E}|{x.C}"),
+            ["Boss|Dev!|B-dev", "Boss|Ops!|B-ops"]);
 
-        // Pre-existing loud fallback failures, identical for the control: whole outer / whole element beside a member, and
-        // a whole complex value of the element.
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).AsNoTracking().ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"),
-            ["Boss|Dev|Dev", "Boss|Ops|Ops"], NotNativeAny, BsonDocKey, BsonDocKey);
-        AssertPerMode(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).AsNoTracking().ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"),
-            ["Boss|Dev|Dev", "Boss|Ops|Ops"], NotNativeAny, BsonDocKey, BsonDocKey);
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name, e.Level }).ToList().Select(x => $"{x.p.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2", "Boss|Ops|3"], NotNativeAny, OuterIdMissing, OuterIdMissing);
-        AssertPerMode(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name, e.Level }).ToList().Select(x => $"{x.p.Name}|{x.E}|{x.Level}"),
-            ["Boss|Dev|2", "Boss|Ops|3"], NotNativeAny, OuterIdMissing, OuterIdMissing);
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"),
-            ["Boss|2|B-dev", "Boss|3|B-ops"], NotNativeAny, NotLocated, NotLocated);
-        AssertPerMode(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"),
-            ["Boss|2|B-dev", "Boss|3|B-ops"], NotNativeAny, NotLocated, NotLocated);
-        AssertPerMode(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => e.Desk).ToList().Select(d => $"{d.Lat}"),
-            ["2", "3"], NotNativeAny, NotLocated, NotLocated);
+        // Refused, identically for the control: whole outer / whole element beside a member, and a whole complex value of the
+        // element.
+        AssertRefused(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).AsNoTracking().ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"));
+        AssertRefused(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, e, E = e.Name }).AsNoTracking().ToList().Select(x => $"{x.p.Name}|{x.e.Name}|{x.E}"));
+        AssertRefused(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name, e.Level }).ToList().Select(x => $"{x.p.Name}|{x.E}|{x.Level}"));
+        AssertRefused(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p, E = e.Name, e.Level }).ToList().Select(x => $"{x.p.Name}|{x.E}|{x.Level}"));
+        AssertRefused(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"));
+        AssertRefused(ctl, db => db.People.SelectMany(p => p.Reports, (p, e) => new { p.Name, e.Desk, e.Badge }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}|{x.Badge.Code}"));
+        AssertRefused(owned, db => db.People.SelectMany(p => p.Reports, (p, e) => e.Desk).ToList().Select(d => $"{d.Lat}"));
     }
 }

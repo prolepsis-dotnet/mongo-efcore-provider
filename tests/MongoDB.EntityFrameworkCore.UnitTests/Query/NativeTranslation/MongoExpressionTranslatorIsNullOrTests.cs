@@ -74,15 +74,16 @@ public class MongoExpressionTranslatorIsNullOrTests
     }
 
     [Fact]
-    public void IsNullOrWhiteSpace_negated_declines_rather_than_render_wrongly_for_a_missing_field()
+    public void IsNullOrWhiteSpace_negated_negates_each_side_in_its_own_dialect()
     {
-        // The Trim() == "" disjunct isn't a query-native comparison (its left side is a MongoTrimExpression, not
-        // a bare field), so MongoExpressionNegator can't De Morgan an exact complement; translation must decline
-        // rather than fall back to the generic Not wrap, which mishandles a missing field (see the functional
-        // NativeStringIsNullOrTests coverage).
+        // The Trim() == "" side has only an aggregation form. A $not around both sides would mishandle a missing field in the null check
+        // (see the functional NativeStringIsNullOrTests coverage), so the null check is inverted on its own.
         Expression<Func<Widget, bool>> predicate = w => !string.IsNullOrWhiteSpace(w.Text);
 
-        Assert.False(BuildTranslator().TryTranslate(predicate.Body, out var result));
-        Assert.Null(result);
+        Assert.True(BuildTranslator().TryTranslate(predicate.Body, out var result));
+        var and = Assert.IsType<MongoBinaryExpression>(result);
+        Assert.Equal(MongoBinaryOperator.AndAlso, and.Operator);
+        Assert.Equal(MongoBinaryOperator.NotEqual, Assert.IsType<MongoBinaryExpression>(and.Left).Operator);
+        Assert.Equal(MongoUnaryOperator.Not, Assert.IsType<MongoUnaryExpression>(and.Right).Operator);
     }
 }

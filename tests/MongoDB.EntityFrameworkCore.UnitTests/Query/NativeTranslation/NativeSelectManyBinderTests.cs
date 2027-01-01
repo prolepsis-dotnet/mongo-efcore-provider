@@ -26,9 +26,8 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 
 /// <summary>
-/// Unit tests for <see cref="NativeSelectManyBinder"/>, which binds the inner-<c>Select</c> form of an
-/// owned-collection <c>SelectMany</c> — <c>o => o.Items.AsQueryable().Select(i => new {...})</c> — to a native
-/// <c>$unwind</c> + <c>$project</c>, plus the transparent-identifier and reference-navigation forms.
+/// Unit tests for <see cref="NativeSelectManyBinder"/>, which binds a <c>SelectMany</c> over an owned or a referenced collection to a native
+/// <c>$unwind</c>, and the <c>Select</c> after it to a <c>$project</c>.
 /// </summary>
 public class NativeSelectManyBinderTests
 {
@@ -77,151 +76,20 @@ public class NativeSelectManyBinderTests
         return new MongoQueryExpression(entityType);
     }
 
-    // Builds the collectionSelector lambda with an inferred anonymous projection type, in EF's shape:
-    // Queryable.Select(Queryable.AsQueryable(o.Nav), innerLambda).
+    // Builds the collectionSelector lambda in EF's shape: Queryable.Where(Queryable.AsQueryable(o.Nav), predicate).
     private static LambdaExpression Build<TResult>(Expression<Func<Owner, IQueryable<TResult>>> expr) => expr;
-
-    [Fact]
-    public void Nested_select_binds_unwind_and_two_scope_projection()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) => o.Items.AsQueryable().Select(i => new { o.Name, i.Price }));
-
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-
-        Assert.Equal("Items", mongoQ.Select.UnwindSource!.InnerScopePath);
-        Assert.Null(mongoQ.Select.UnwindSource!.Filter);
-        Assert.Collection(mongoQ.Select.Projection,
-            p =>
-            {
-                Assert.Equal("Name", p.Alias);
-                var field = Assert.IsType<MongoFieldExpression>(p.Expression);
-                Assert.Equal("Name", field.ElementName);
-            },
-            p =>
-            {
-                Assert.Equal("Price", p.Alias);
-                var field = Assert.IsType<MongoFieldExpression>(p.Expression);
-                Assert.Equal("Items.Price", field.ElementName);
-            });
-    }
-
-    [Fact]
-    public void Shared_member_name_resolves_by_scope_not_name()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector =
-            Build((Owner o) => o.Items.AsQueryable().Select(i => new { OuterName = o.Name, InnerName = i.Name }));
-
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-
-        Assert.Equal("Items", mongoQ.Select.UnwindSource!.InnerScopePath);
-        var outer = mongoQ.Select.Projection.Single(p => p.Alias == "OuterName");
-        Assert.Equal("Name", Assert.IsType<MongoFieldExpression>(outer.Expression).ElementName);
-        var inner = mongoQ.Select.Projection.Single(p => p.Alias == "InnerName");
-        Assert.Equal("Items.Name", Assert.IsType<MongoFieldExpression>(inner.Expression).ElementName);
-    }
-
-    [Fact]
-    public void Reference_collection_navigation_returns_false()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) => o.Tags.AsQueryable().Select(t => new { o.Name, t.Label }));
-
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-        Assert.Null(mongoQ.Select.UnwindSource);
-        Assert.Empty(mongoQ.Select.Projection);
-    }
-
-    [Fact]
-    public void Entity_valued_leaf_returns_false()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) => o.Items.AsQueryable().Select(i => new { X = i }));
-
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-        Assert.Null(mongoQ.Select.UnwindSource);
-        Assert.Empty(mongoQ.Select.Projection);
-    }
-
-    [Fact]
-    public void Bare_element_leaf_returns_false()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) => o.Items.AsQueryable().Select(i => i));
-
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-        Assert.Null(mongoQ.Select.UnwindSource);
-    }
-
-    [Fact]
-    public void Computed_leaf_returns_false()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) => o.Items.AsQueryable().Select(i => new { X = i.Price * 2 }));
-
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-        Assert.Null(mongoQ.Select.UnwindSource);
-    }
-
-    [Fact]
-    public void Body_not_nested_select_returns_false()
-    {
-        // Explicit-result-selector form: the body is the bare AsQueryable() call and the projection lives in a
-        // separate trailing Select, which this entry point doesn't handle.
-        var mongoQ = TestQuery();
-        Expression<Func<Owner, IQueryable<Item>>> collectionSelector = o => o.Items.AsQueryable();
-
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-        Assert.Null(mongoQ.Select.UnwindSource);
-    }
-
-    [Fact]
-    public void Inner_where_before_select_binds_with_filter()
-    {
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) =>
-            o.Items.AsQueryable().Where(i => i.Price > 0).Select(i => new { o.Name, i.Price }));
-
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-
-        Assert.Equal("Items", mongoQ.Select.UnwindSource!.InnerScopePath);
-        // Filter field ref is prefixed with the owned unwind path.
-        var binary = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.UnwindSource!.Filter);
-        Assert.Equal("Items.Price", Assert.IsType<MongoFieldExpression>(binary.Left).ElementName);
-        // The projection still binds.
-        Assert.Equal(2, mongoQ.Select.Projection.Count);
-    }
 
     [Fact]
     public void Inner_stacked_where_ands_together_binds_with_filter()
     {
         var mongoQ = TestQuery();
         var collectionSelector = Build((Owner o) =>
-            o.Items.AsQueryable().Where(i => i.Price > 0).Where(i => i.Name != "x").Select(i => new { o.Name, i.Price }));
+            o.Items.AsQueryable().Where(i => i.Price > 0).Where(i => i.Name != "x"));
 
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
+        Assert.True(NativeSelectManyBinder.TryBindBareNavUnwind(mongoQ, collectionSelector));
 
         var filter = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.UnwindSource!.Filter);
         Assert.Equal(MongoBinaryOperator.AndAlso, filter.Operator);
-    }
-
-    [Fact]
-    public void Inner_where_correlated_beyond_outer_binds_with_expr_filter()
-    {
-        // A filter referencing the outer owner (i.Name == o.Name) goes native as a field-to-field $expr: inner
-        // field prefixed with the unwind path, outer at root. Item.Name shadows Owner.Name, so scopes must be
-        // resolved by parameter identity, not name.
-        var mongoQ = TestQuery();
-        var collectionSelector = Build((Owner o) =>
-            o.Items.AsQueryable().Where(i => i.Name == o.Name).Select(i => new { o.Name, i.Price }));
-
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
-
-        var bin = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.UnwindSource!.Filter);
-        Assert.Equal(MongoBinaryOperator.Equal, bin.Operator);
-        Assert.Equal("Items.Name", Assert.IsType<MongoFieldExpression>(bin.Left).ElementName);   // inner, prefixed
-        Assert.Equal("Name", Assert.IsType<MongoOuterFieldExpression>(bin.Right).ElementName);     // outer, root
     }
 
     [Fact]
@@ -230,9 +98,9 @@ public class NativeSelectManyBinderTests
         // One .Where whose body ANDs an inner-only conjunct with a correlated one.
         var mongoQ = TestQuery();
         var collectionSelector = Build((Owner o) =>
-            o.Items.AsQueryable().Where(i => i.Name != "x" && i.Name == o.Name).Select(i => new { o.Name, i.Price }));
+            o.Items.AsQueryable().Where(i => i.Name != "x" && i.Name == o.Name));
 
-        Assert.True(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
+        Assert.True(NativeSelectManyBinder.TryBindBareNavUnwind(mongoQ, collectionSelector));
         var and = Assert.IsType<MongoBinaryExpression>(mongoQ.Select.UnwindSource!.Filter);
         Assert.Equal(MongoBinaryOperator.AndAlso, and.Operator);
         // Inner-only conjunct: inner field prefixed.
@@ -251,9 +119,9 @@ public class NativeSelectManyBinderTests
         // partial mutation.
         var mongoQ = TestQuery();
         var collectionSelector = Build((Owner o) =>
-            o.Items.AsQueryable().Where(i => i.Name.ToUpper() == o.Name).Select(i => new { o.Name, i.Price }));
+            o.Items.AsQueryable().Where(i => i.Name.ToUpper() == o.Name));
 
-        Assert.False(NativeSelectManyBinder.TryBind(mongoQ, collectionSelector));
+        Assert.False(NativeSelectManyBinder.TryBindBareNavUnwind(mongoQ, collectionSelector));
         Assert.Null(mongoQ.Select.UnwindSource);
     }
 
@@ -588,10 +456,9 @@ public class NativeSelectManyBinderTests
     }
 
     [Fact]
-    public void TryBindTransparentIdentifierProjection_constant_only_leaf_still_returns_false()
+    public void TryBindTransparentIdentifierProjection_constant_only_leaf_is_left_to_the_shaper()
     {
-        // The single-scope entry point must pass `requireScopeRooted: true`, so a leaf with no scope-rooted member
-        // (2 * 3) declines rather than pushing a constant-only $project leaf down.
+        // A leaf with no scope-rooted member (2 * 3) is not projected. There still is a result for each row, for which a placeholder is.
         var mongoQ = TestQuery();
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Owned("Items", ItemEntityType(mongoQ)));
 
@@ -601,8 +468,8 @@ public class NativeSelectManyBinderTests
                 Expression.Multiply(Expression.Constant(2m), Expression.Constant(3m))));
         var selector = Expression.Lambda(body, ti);
 
-        Assert.False(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out _));
-        Assert.Empty(mongoQ.Select.Projection);
+        Assert.True(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out _));
+        Assert.Equal(NativeProjectionBinder.ClientEvaluatedSentinelAlias, Assert.Single(mongoQ.Select.Projection).Alias);
     }
 
     [Fact]
@@ -647,11 +514,8 @@ public class NativeSelectManyBinderTests
     }
 
     [Fact]
-    public void TryBindTransparentIdentifierProjection_bare_computed_body_containing_a_count_returns_false()
+    public void TryBindTransparentIdentifierProjection_bare_computed_body_containing_a_count_returns_true()
     {
-        // Mirrors NativeProjectionBinder's tier-2 subtree rule: a `$size` anywhere under the body renders as a
-        // bare `$size` on the un-stripped driver fallback, a server error on a missing or null array.
-        // `ti.Inner.Notes.Count * 2` has an arithmetic top node, so only the subtree check declines it.
         var mongoQ = TestQuery();
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Owned("Items", ItemEntityType(mongoQ)));
 
@@ -659,26 +523,46 @@ public class NativeSelectManyBinderTests
         var count = Expression.Property(Expression.Property(inner, nameof(Item.Notes)), nameof(List<Note>.Count));
         var selector = Expression.Lambda(Expression.Multiply(count, Expression.Constant(2)), ti);
 
-        Assert.False(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out var bareAlias));
-        Assert.Null(bareAlias);
-        Assert.Empty(mongoQ.Select.Projection);
+        Assert.True(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out var bareAlias));
+        Assert.Equal("_v", bareAlias);
+        var binary = Assert.IsType<MongoBinaryExpression>(Assert.Single(mongoQ.Select.Projection).Expression);
+        Assert.Equal("Items.Notes", Assert.IsType<MongoSizeExpression>(binary.Left).FieldName);
     }
 
     [Fact]
-    public void TryBindTransparentIdentifierProjection_bare_member_access_body_still_returns_false()
+    public void TryBindTransparentIdentifierProjection_reading_the_unwound_array_returns_false()
     {
-        // Only an arithmetic bare body is admitted. A bare member access (`ti.Inner.Name`) is path-addressable,
-        // so its alias would have to be its own document path for a late fallback (tier 1), not `_v`. Without
-        // NativeProjectionBinder.IsArithmeticLeafShape's gate the member loop's first branch would bind it under `_v`.
+        // `ti.Outer.Items.Count`: the $unwind has put one element where the array was, and $size of a document is a server error.
+        var mongoQ = TestQuery();
+        mongoQ.Select.AddUnwindSource(MongoUnwindSource.Owned("Items", ItemEntityType(mongoQ)));
+
+        var (ti, outer, inner) = TiScopes();
+        var count = Expression.Property(Expression.Property(outer, nameof(Owner.Items)), nameof(List<Item>.Count));
+        Expression[] bodies = [count, Expression.Multiply(count, Expression.Constant(2)), Expression.GreaterThan(count, Expression.Constant(1))];
+
+        foreach (var body in bodies)
+        {
+            Assert.False(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(
+                mongoQ, Expression.Lambda(body, ti), out var bareAlias));
+            Assert.Null(bareAlias);
+            Assert.Empty(mongoQ.Select.Projection);
+        }
+    }
+
+    [Fact]
+    public void TryBindTransparentIdentifierProjection_bare_member_access_body_takes_the_synthetic_alias()
+    {
         var mongoQ = TestQuery();
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Owned("Items", ItemEntityType(mongoQ)));
 
         var (ti, _, inner) = TiScopes();
         var selector = Expression.Lambda(Expression.Property(inner, nameof(Item.Name)), ti);
 
-        Assert.False(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out var bareAlias));
-        Assert.Null(bareAlias);
-        Assert.Empty(mongoQ.Select.Projection);
+        Assert.True(NativeSelectManyBinder.TryBindTransparentIdentifierProjection(mongoQ, selector, out var bareAlias));
+        Assert.Equal("_v", bareAlias);
+        var projection = Assert.Single(mongoQ.Select.Projection);
+        Assert.Equal("_v", projection.Alias);
+        Assert.Equal("Items.Name", Assert.IsType<MongoFieldExpression>(projection.Expression).ElementName);
     }
 
     [Fact]

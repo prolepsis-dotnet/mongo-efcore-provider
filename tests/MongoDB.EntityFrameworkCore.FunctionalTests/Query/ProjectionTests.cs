@@ -549,19 +549,14 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     private SingleEntityDbContext<PlanetWithLongOrder> CreateLongOrderContext(
-        MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider? mode = null, string collectionName = "planets")
+        string collectionName = "planets")
     {
         var collection = database.OpenCollection<PlanetWithLongOrder>(collectionName);
         return SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<PlanetWithLongOrder>().Property(e => e.orderFromSun).HasConversion<int>(),
-            optionsBuilderAction: mode is null
-                ? null
-                : b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDB.EntityFrameworkCore.Infrastructure.MongoDbContextOptionsBuilder(b).UseQueryProvider(mode.Value);
-                });
+            optionsBuilderAction: b => b.ConfigureWarnings(
+                w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning)));
     }
 
     private class PlanetWithStringOrder
@@ -656,16 +651,13 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Select_projection_alias_with_value_converter_cast_throws()
+    public void Select_projection_alias_with_value_converter_cast()
     {
-        // Driver's NumericConversionSerializer requires IHasRepresentationSerializer, which
-        // ValueConverterSerializer does not implement — so widening/narrowing casts on a
-        // value-converted property fail at LINQ translation time. Documents the limitation.
+        // The client casts the converted value.
         using var db = CreateLongOrderContext();
-        Assert.ThrowsAny<Exception>(
-            () => db.Entities.Select(p => new { Position = (decimal)p.orderFromSun }).ToList());
-        Assert.ThrowsAny<Exception>(
-            () => db.Entities.Select(p => new { Position = (int)p.orderFromSun }).ToList());
+        var earth = db.Entities.Where(p => p.name == "Earth");
+        Assert.Equal(3m, Assert.Single(earth.Select(p => new { Position = (decimal)p.orderFromSun }).ToList()).Position);
+        Assert.Equal(3, Assert.Single(earth.Select(p => new { Position = (int)p.orderFromSun }).ToList()).Position);
     }
 
     [Fact]
@@ -700,52 +692,37 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
         Assert.Equal(4.5, result);
     }
 
-    [Theory]
-    [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native)]
-    [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly)]
-    public void Count_with_value_converter_in_predicate(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider mode)
+    [Fact]
+    public void Count_with_value_converter_in_predicate()
     {
         // long stored as int (narrowing): the native comparison serializes the constant by its CLR type (Int64), so it
         // can't wrap, and the server compares it numerically with the stored Int32 (D-EF337).
-        using var db = CreateLongOrderContext(mode);
+        using var db = CreateLongOrderContext();
         Assert.Equal(4, db.Entities.Count(p => p.orderFromSun > 4L));
         Assert.Equal(1, db.Entities.Count(p => p.orderFromSun == 4L));
     }
 
     [Fact]
-    public void Count_with_value_converter_in_predicate_is_refused_by_driver_linq()
-    {
-        // The driver-LINQ bridge keeps refusing (EF-337): it would serialize the constant through the unchecked
-        // narrowing converter, so a constant outside the int range would wrap. Equality is exact and works.
-        using var db = CreateLongOrderContext(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.DriverLinq);
-        var ex = Assert.Throws<NotSupportedException>(() => db.Entities.Count(p => p.orderFromSun > 4L));
-        Assert.Contains("PlanetWithLongOrder.orderFromSun'", ex.Message);
-        Assert.Equal(1, db.Entities.Count(p => p.orderFromSun == 4L));
-    }
-
-    [Theory]
-    [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native)]
-    [InlineData(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.NativeOnly)]
-    public void Equality_against_out_of_int_range_constant_does_not_wrap(MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider mode)
+    public void Equality_against_out_of_int_range_constant_does_not_wrap()
     {
         // 3_000_000_000L wraps to -1294967296 through an unchecked long -> int converter; that stored value must not match.
-        var collection = database.MongoDatabase.GetCollection<BsonDocument>("planets_wrap_" + mode);
+        var collection = database.MongoDatabase.GetCollection<BsonDocument>("planets_wrap_");
         collection.InsertOne(new BsonDocument
         {
             { "_id", ObjectId.GenerateNewId() }, { "name", "Wrapped" }, { "orderFromSun", -1294967296 }, { "hasRings", false }
         });
 
-        using var db = CreateLongOrderContext(mode, "planets_wrap_" + mode);
+        using var db = CreateLongOrderContext("planets_wrap_");
         Assert.Equal(0, db.Entities.Count(p => p.orderFromSun == 3_000_000_000L));
         Assert.Equal(0, db.Entities.Count(p => p.orderFromSun > 3_000_000_000L));
         Assert.Equal(1, db.Entities.Count(p => p.orderFromSun < 3_000_000_000L));
     }
 
     [Fact]
-    public void Sum_with_value_converter_and_arithmetic_throws()
+    public void Sum_with_value_converter_and_arithmetic()
     {
         using var db = CreateLongOrderContext();
-        Assert.ThrowsAny<Exception>(() => db.Entities.Sum(p => p.orderFromSun * 2));
+        Assert.Equal(72L, db.Entities.Sum(p => p.orderFromSun * 2));
     }
 
     [Fact]
@@ -772,11 +749,10 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Select_projection_calculated_with_value_converter_throws()
+    public void Select_projection_calculated_with_value_converter()
     {
         using var db = CreateLongOrderContext();
-        Assert.ThrowsAny<Exception>(
-            () => db.Entities.Select(p => new { p.name, Double = p.orderFromSun * 2 }).ToList());
+        Assert.Equal(6L, Assert.Single(db.Entities.Select(p => new { p.name, Double = p.orderFromSun * 2 }).ToList(), r => r.name == "Earth").Double);
     }
 
     [Fact]
@@ -798,22 +774,22 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Select_projection_nested_calculated_with_value_converter_throws()
+    public void Select_projection_nested_calculated_with_value_converter()
     {
         using var db = CreateLongOrderContext();
-        Assert.ThrowsAny<Exception>(
-            () => db.Entities
-                .Where(p => p.name == "Earth")
-                .Select(p => new
+        var row = Assert.Single(db.Entities
+            .Where(p => p.name == "Earth")
+            .Select(p => new
+            {
+                p.name,
+                Sub = new
                 {
-                    p.name,
-                    Sub = new
-                    {
-                        Double = p.orderFromSun * 2,
-                        NameLength = p.name.Length
-                    }
-                })
-                .ToList());
+                    Double = p.orderFromSun * 2,
+                    NameLength = p.name.Length
+                }
+            })
+            .ToList());
+        Assert.Equal(("Earth", 6L, 5), (row.name, row.Sub.Double, row.Sub.NameLength));
     }
 
     [Fact]
@@ -1151,21 +1127,21 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     private static string FormatLabel(string name) => $"[{name}]";
 
     [Fact]
-    public void Select_projection_client_side_method_not_supported()
+    public void Select_projection_client_side_method()
     {
-        Assert.ThrowsAny<Exception>(() =>
-            _db.Planets.Select(p => new { Label = FormatLabel(p.name) }).ToList());
+        Assert.Equal(["[Earth]", "[Venus]"],
+            _db.Planets.Where(p => p.name == "Earth" || p.name == "Venus").OrderBy(p => p.name).Select(p => new { Label = FormatLabel(p.name) }).ToList().Select(r => r.Label));
     }
 
     [Fact]
-    public void Select_projection_mixed_server_client_not_supported()
+    public void Select_projection_mixed_server_client()
     {
-        Assert.ThrowsAny<Exception>(() =>
-            _db.Planets.Select(p => new
-            {
-                Trimmed = p.name.Trim(),
-                Label = FormatLabel(p.name)
-            }).ToList());
+        var row = Assert.Single(_db.Planets.Where(p => p.name == "Earth").Select(p => new
+        {
+            Trimmed = p.name.Trim(),
+            Label = FormatLabel(p.name)
+        }).ToList());
+        Assert.Equal(("Earth", "[Earth]"), (row.Trimmed, row.Label));
     }
 
     [Fact]
@@ -1180,13 +1156,13 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     [Fact]
     public void Select_projection_nested_collection_to_list()
     {
-        // Sub-query filtering within projections is not currently supported
-        Assert.ThrowsAny<Exception>(() =>
-            _db.Planets.Select(p => new
+        Assert.Equal(
+            _db.Planets.AsEnumerable().OrderBy(p => p.name).Select(p => p.name + string.Join(",", p.mainAtmosphere!.Where(a => a.Length > 1))),
+            _db.Planets.OrderBy(p => p.name).Select(p => new
             {
                 p.name,
                 Gases = p.mainAtmosphere!.Where(a => a.Length > 1).ToList()
-            }).ToList());
+            }).ToList().Select(p => p.name + string.Join(",", p.Gases)));
     }
 
     [Fact]
@@ -1250,14 +1226,14 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Select_projection_datetime_arithmetic_not_supported()
+    public void Select_projection_datetime_arithmetic_is_evaluated_on_the_client()
     {
         using var db = CreateDateTimeContext();
-        Assert.ThrowsAny<Exception>(() =>
-            db.Entities
-                .Where(e => e.name == "Order1")
-                .Select(e => new { Duration = e.shippedAt!.Value - e.createdAt })
-                .ToList());
+        var row = Assert.Single(db.Entities
+            .Where(e => e.name == "Order1")
+            .Select(e => new { Duration = e.shippedAt!.Value - e.createdAt })
+            .ToList());
+        Assert.Equal(new TimeSpan(35, 3, 30, 0), row.Duration);
     }
 
     [Fact]
@@ -1363,11 +1339,7 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
         Assert.True(db.Planets.Select(p => p.name).Contains("Saturn"));
 
         var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
-        Assert.Contains(
-            TestQueryProvider.IsDriverLinq
-                ? "\"$match\" : { \"name\" : \"Saturn\" }"
-                : "\"$match\" : { \"name\" : { \"$eq\" : \"Saturn\" } }",
-            message);
+        Assert.Contains("\"$match\" : { \"name\" : { \"$eq\" : \"Saturn\" } }", message);
     }
 
     [Fact]
@@ -1389,16 +1361,14 @@ public class ProjectionTests(ReadOnlySampleGuidesFixture database)
     }
 
     [Fact]
-    public void Select_projection_with_case_differing_members_falls_back_and_throws()
+    public void Select_projection_with_case_differing_members()
     {
-        // Two members differing only by case (Name / name): the native $project guard forces a fallback, and driver
-        // LINQ can't represent the constructor either (ExpressionNotSupportedException). Pins the throw so a
-        // regression to silently dropped/null values is caught.
-        Assert.ThrowsAny<Exception>(() =>
-            _db.Planets
-                .Where(p => p.name == "Earth")
-                .Select(p => new { Name = p.name, name = p.hasRings })
-                .ToList());
+        // Two members differing only by case (Name / name) can't be told apart in a $project, so the client reads both from the whole document.
+        var row = Assert.Single(_db.Planets
+            .Where(p => p.name == "Earth")
+            .Select(p => new { Name = p.name, name = p.hasRings })
+            .ToList());
+        Assert.Equal(("Earth", false), (row.Name, row.name));
     }
 
     public void Dispose()

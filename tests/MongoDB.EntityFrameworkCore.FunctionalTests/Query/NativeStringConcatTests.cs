@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -31,10 +30,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// behavior for operand types whose <c>$toString</c> may not match .NET's <c>ToString()</c>.
 /// </summary>
 /// <remarks>
-/// int/long/double/decimal/Guid match the in-memory oracle. bool and DateTime don't (<c>$toString</c> gives
-/// <c>"true"</c> and ISO-8601), but the driver-LINQ fallback renders them identically, so the bar is agreement
-/// with driver-LINQ (<see cref="AssertConcatMatchesDriverLinqAcceptedDivergence"/>). See
-/// <c>MongoExpressionTranslator.TranslateConcatOperand</c>.
+/// int/long/double/decimal/Guid match the in-memory oracle, and so do bool and enums (<see cref="NativeValueTextTests"/>). DateTime doesn't
+/// (<c>$toString</c> gives ISO-8601); that divergence is accepted and the server's rendering is asserted
+/// (<see cref="AssertConcatAcceptedDivergence"/>). See <c>MongoExpressionTranslator.TranslateConcatOperand</c>.
 /// </remarks>
 public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -92,51 +90,42 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Concat_DateTime_operand_matches_driver_linq_but_not_the_in_memory_oracle()
+    public void Concat_DateTime_operand_renders_as_ISO_8601_not_like_the_in_memory_oracle()
     {
-        var collection = Seed(nameof(Concat_DateTime_operand_matches_driver_linq_but_not_the_in_memory_oracle));
-        AssertConcatMatchesDriverLinqAcceptedDivergence(collection, x => x.Tag + x.Dt);
+        var collection = Seed(nameof(Concat_DateTime_operand_renders_as_ISO_8601_not_like_the_in_memory_oracle));
+        AssertConcatAcceptedDivergence(collection, x => x.Tag + x.Dt, "2024-03-05T01:02:03.000Z");
     }
 
     [Fact]
-    public void Concat_bool_operand_matches_driver_linq_but_not_the_in_memory_oracle()
+    public void Concat_bool_operand_matches_the_in_memory_oracle()
     {
-        var collection = Seed(nameof(Concat_bool_operand_matches_driver_linq_but_not_the_in_memory_oracle));
-        AssertConcatMatchesDriverLinqAcceptedDivergence(collection, x => x.Tag + x.B);
+        var collection = Seed(nameof(Concat_bool_operand_matches_the_in_memory_oracle));
+        AssertConcatMatchesOracle(collection, x => x.Tag + x.B);
     }
 
     // `selector` must be Expression<Func<...>>, not Func: a Func binds Select to Enumerable.Select, silently
     // evaluating client-side and never exercising the native $concat path.
     private static void AssertConcatMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, string>> selector)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(oracle, nativeOnly.Entities.AsNoTracking().Select(selector).ToList());
-
-        using var native = CreateContext(collection, MongoQueryProvider.Native);
-        Assert.Equal(oracle, native.Entities.AsNoTracking().Select(selector).ToList());
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        Assert.Equal(oracle, driverLinq.Entities.AsNoTracking().Select(selector).ToList());
     }
 
-    // bool/DateTime: must go native under NativeOnly, equal the driver-LINQ answer, and differ from the CLR
+    // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
     // oracle (so the check isn't vacuous).
-    private static void AssertConcatMatchesDriverLinqAcceptedDivergence(
-        TestCollection<Row> collection, Expression<Func<Row, string>> selector)
+    private static void AssertConcatAcceptedDivergence(
+        TestCollection<Row> collection, Expression<Func<Row, string>> selector, string expected)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Select(selector.Compile()).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Select(selector).ToList();
 
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().Select(selector).ToList();
-
-        Assert.Equal(driverLinqResult, nativeOnlyResult);
+        Assert.Equal([expected], nativeOnlyResult);
         Assert.NotEqual(oracle, nativeOnlyResult);
     }
 
@@ -150,12 +139,11 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

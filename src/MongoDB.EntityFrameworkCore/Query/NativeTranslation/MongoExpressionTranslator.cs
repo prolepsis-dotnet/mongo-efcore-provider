@@ -27,6 +27,8 @@ using Microsoft.EntityFrameworkCore.Query;           // QueryableMethods
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.EntityFrameworkCore.Extensions;        // GetDocumentPath(), IsEmbedded()
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Serializers;
+using IBsonSerializer = MongoDB.Bson.Serialization.IBsonSerializer;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -42,8 +44,8 @@ internal sealed partial class MongoExpressionTranslator
     // complex collection's element scope) the element's complex type. Arms that need an entity (primary key, hierarchy,
     // `$$ROOT`) read it through IsSelfParamTheEntity / ScopeEntityType, which a complex element scope never satisfies.
     private readonly ITypeBase _scopeType;
-    private readonly ParameterExpression? _outerParam;
-    private readonly IEntityType? _outerEntityType;
+    // The documents that enclose what is translated, which are read from the root of the row: one, or those of a joined row.
+    private readonly IReadOnlyList<JoinedScope>? _outerScopes;
     private readonly string? _innerPrefix;
 
     /// <summary>
@@ -71,19 +73,57 @@ internal sealed partial class MongoExpressionTranslator
     // leading-dot path ("$$e..x") that MongoDB rejects.
     public MongoExpressionTranslator(
         ITypeBase innerEntityType, ParameterExpression outerParam, IEntityType outerEntityType, string? innerPrefix)
+        : this(innerEntityType, [new JoinedScope(outerParam, outerEntityType, Path: null, MayBeMissing: false)])
     {
-        _scopeType = innerEntityType;
-        _outerParam = outerParam;
-        _outerEntityType = outerEntityType;
         _innerPrefix = innerPrefix;
     }
+
+    // The same for an element of an array, which can also be of a joined row.
+    private MongoExpressionTranslator(ITypeBase elementType, IReadOnlyList<JoinedScope> outerScopes)
+    {
+        _scopeType = elementType;
+        _outerScopes = outerScopes;
+    }
+
+    private JoinedScope? FindOuterScope(ParameterExpression parameter)
+        => _outerScopes?.Where(scope => ReferenceEquals(scope.Parameter, parameter)).Select(scope => (JoinedScope?)scope).FirstOrDefault();
 
     // Settable because NativeSlotPopulator.PopulateNativeSlots builds the translator before the lambda is known.
     // Always null on a two-scope translator, so correlation two or more scopes deep keeps declining.
     internal ParameterExpression? SelfParam { get; set; }
 
+    /// <summary>
+    /// The lambda parameter that stands for this translator's document if <see cref="SelfParam"/> isn't set: the grouped row in <c>g.Sum(r => ..)</c>.
+    /// Only a condition on the elements of an array reads it, to compare them with the row; it doesn't make the row a whole entity in the other arms.
+    /// Like <see cref="SelfParam"/>, it can be of a derived type (<see cref="ResolveScopeEntityType"/>).
+    /// </summary>
+    internal ParameterExpression? RowParam { get; set; }
+
+    /// <summary>
+    /// Whether every field that can be missing, because it is read through a reference that matched nothing or an owned type that isn't there,
+    /// is read as null, as EF Core's null propagation does. Only matters to the aggregation dialect, which orders missing below every value: in
+    /// the query dialect a missing field already is null.
+    /// </summary>
+    internal bool ReadsMissingAsNull { get; init; }
+
+    /// <summary>
+    /// Whether what is translated is rendered for each element of an array, although its lambda is the one that <see cref="SelfParam"/> belongs to.
+    /// A lambda inside it can't read that element: a <see cref="MongoOuterFieldExpression"/> is always read from the root of the document.
+    /// </summary>
+    internal bool IsElementScope { get; init; }
+
+    /// <summary>
+    /// Whether the predicate is the <c>filter</c> of a <c>$vectorSearch</c>, which has only the implicit element match of <c>{ field: value }</c>
+    /// for <c>array.Contains(value)</c>, also where <c>value</c> can be null.
+    /// </summary>
+    internal bool IsVectorSearchFilter { get; init; }
+
     // Path of a staged (not unwound) $lookup output array, and its element entity type.
-    internal readonly record struct ReferencedCollectionSource(string ArrayPath, IEntityType ElementType);
+    internal readonly record struct ReferencedCollectionSource(
+        string ArrayPath, IEntityType ElementType, LookupExpression? Lookup = null, Action<ReferencedUse>? RecordUse = null);
+
+    /// <summary>What a translator arm needs of a referenced collection's <c>$lookup</c> array.</summary>
+    internal enum ReferencedUse { Array, Count, Presence }
 
     /// <summary>
     /// Resolves a correlated subquery over another collection (<c>Queryable.Where(DbSet&lt;Order&gt;(), corr)</c>) to the array a
@@ -93,11 +133,17 @@ internal sealed partial class MongoExpressionTranslator
     /// </summary>
     /// <remarks>
     /// The quantifier, <c>Count</c> and filtered-count arms that serve owned collections consume the result through
-    /// <see cref="TryResolveEmbeddedCollectionPath"/>, so a referenced collection needs no second copy of their logic. The
+    /// <see cref="TryResolveEmbeddedCollectionPath(Expression, out string?, out ITypeBase?, out bool)"/>, so a referenced collection needs no second copy of their logic. The
     /// resolver stages the lookup into the binder's pending lists, which are committed only if the whole projection is accepted
     /// and deduplicate by alias, so resolving the same source twice is harmless.
     /// </remarks>
     internal Func<Expression, ReferencedCollectionSource?>? ReferencedCollectionResolver { get; set; }
+
+    /// <summary>
+    /// Whether what is translated is a value or part of one, never a filter. A condition in it (<c>!c.Orders.Any(o =&gt; o.Paid)</c>) can't be an
+    /// <c>$elemMatch</c> then.
+    /// </summary>
+    internal bool ComputesValue { get; init; }
 
     // As ReferencedCollectionResolver, for a subquery whose per-element key reads arrays of its own (`c.Orders.MinBy(o => o.Details.Max(..))`):
     // the lookups given are run inside the sub-pipeline that builds the array, so every element holds them. Set by the same binders; null
@@ -125,6 +171,7 @@ internal sealed partial class MongoExpressionTranslator
         => SelfParam is not null
            && ReferenceEquals(node, SelfParam)
            && ProjectedAliasScope is null
+           && DistinctAliasScope is null
            && _scopeType is IEntityType
            && _scopeType.ClrType.IsAssignableFrom(SelfParam.Type);
 
@@ -148,7 +195,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Numeric value expression (projection/computed leaf). Declines operands that aren't default-serialized (a converted
-    // stored form would diverge from CLR arithmetic). Integer division truncates like C# (MongoBinaryOperator.IntegerDivide).
+    // stored form would diverge from CLR arithmetic). Integer division truncates like C# (MongoBinaryOperator.IntegerDivide, LongDivide).
     public bool TryTranslateValue(Expression valueBody, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
@@ -164,13 +211,17 @@ internal sealed partial class MongoExpressionTranslator
         // (ValueScopeField) that TranslateOperand added for the optional-parent case.
         if (translated is MongoFieldExpression { NullSafe: true } bareField
             && !StructuralPath.IsComplexElementScope(_scopeType)
-            && _outerParam is null && _innerPrefix is null
-            && CrossesOptionalComplexHop(valueBody))
+            && _outerScopes is null && _innerPrefix is null
+            && (_joinedScopes is not null || CrossesOptionalComplexHop(valueBody)))
         {
             translated = new MongoFieldExpression(bareField.Property, bareField.ElementName, nullSafe: false);
         }
 
         if (!AllFieldsDefaultSerialized(translated))
+            return false;
+
+        // By itself such a field is grouped, sorted and read back as it is stored, which can use an index: see TryTranslateField.
+        if (IsOtherNumberRead(translated))
             return false;
 
         result = translated;
@@ -180,14 +231,23 @@ internal sealed partial class MongoExpressionTranslator
     // A bare stored field Sum/Min/Max/Average can reduce server-side even if value-converted or non-default-represented
     // (where TryTranslateValue declines). The reduction reads the STORED value, so the property must preserve the CLR
     // answer (StoredOrdering); Min/Max results are read back through the property's serializer (NativeAggregateReadBack).
+    // A sum or average has the type of what it adds up, so a number that a representation stores as another one is converted first.
     public bool TryTranslateStoredAggregateField(
-        Expression body, MongoAggregateOperator op, [NotNullWhen(true)] out MongoFieldExpression? field)
+        Expression body, MongoAggregateOperator op, [NotNullWhen(true)] out MongoExpression? field)
     {
         field = null;
         if (!TryResolveInnerField(UnwrapOrderPreserving(body), out var candidate))
             return false;
 
         var property = candidate.Property;
+        if (op is MongoAggregateOperator.Sum or MongoAggregateOperator.Average
+            && !StoredOrdering.PreservesClrValueForNumericReduction(property)
+            && StoredOrdering.IsStoredAsOtherNumber(property))
+        {
+            field = new MongoConvertExpression(candidate, property.ClrType);
+            return true;
+        }
+
         var admitted = op is MongoAggregateOperator.Sum or MongoAggregateOperator.Average
             ? IsNumericType(property.ClrType) && StoredOrdering.PreservesClrValueForNumericReduction(property)
             : StoredOrdering.PreservesClrOrderingForAggregateAndSort(property);
@@ -198,9 +258,22 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
-    // Never a bare field or element ref (those resolve earlier), so the regex it feeds always renders via
-    // $expr/$regexMatch (see MongoQueryLanguageRenderer.IsQueryDialectRegex).
-    private MongoExpression? TryTranslateComputedRegexReceiver(Expression receiver)
+    // The receiver or term of a string test. A receiver is never a bare field or element ref (those resolve earlier), so the regex it feeds
+    // always renders via $expr/$regexMatch (see MongoQueryLanguageRenderer.IsQueryDialectRegex).
+    private bool TryGetStoredEnumText(Expression node, [NotNullWhen(true)] out Expression? storedEnum)
+    {
+        storedEnum = node is MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver, Arguments.Count: 0 } ? receiver : null;
+        return storedEnum is not null
+               && TryResolveMember(storedEnum, out var property, out _, out _)
+               && StoredOrdering.IsEnumStoredAsToString(property)
+               && StoredOrdering.IsStoredAsToString(property, storedEnum);
+    }
+
+    private static bool IsStoredEnumText(MongoExpression node)
+        => (node as MongoFieldExpression)?.Property is { } property && StoredOrdering.IsEnumStoredAsToString(property)
+           || (node as MongoOuterFieldExpression)?.Property is { } outerProperty && StoredOrdering.IsEnumStoredAsToString(outerProperty);
+
+    private MongoExpression? TryTranslateComputedString(Expression receiver)
         => TryTranslateValue(receiver, out var computed)
            && computed.Type == typeof(string)
            && MongoAggregationExpressionRenderer.CanRender(computed)
@@ -219,28 +292,8 @@ internal sealed partial class MongoExpressionTranslator
         if (receiverType != typeof(DateTime) && receiverType != typeof(DateTimeOffset))
             return false;
 
-        MongoExpression receiverExpr;
-        if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
-        {
-            // Correlated outer-scoped date chains aren't supported; decline rather than bind to the inner scope.
-            if (dateTimeIsOuter)
-                return false;
-
-            receiverExpr = ValueScopeField(property, fieldPath!, receiver);
-        }
-        else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
-        {
-            receiverExpr = nestedDateTimeExpr;
-        }
-        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr))
-        {
-            // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
-            receiverExpr = dateAddExpr;
-        }
-        else
-        {
+        if (TranslateDateReceiver(receiver, receiverType, isDay: member.Member.Name == nameof(DateTime.Date)) is not { } receiverExpr)
             return false;
-        }
 
         if (receiverType == typeof(DateTimeOffset))
         {
@@ -287,12 +340,133 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    // The date that a part is taken from. isDay: the part is a date itself, which is compared with other dates.
+    private MongoExpression? TranslateDateReceiver(Expression receiver, Type receiverType, bool isDay)
+    {
+        // ((DateTime?)x.When).Value.Hour
+        if (UnwrapNullableValue(receiver) is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast && cast.Operand.Type == receiverType)
+            receiver = cast.Operand;
+
+        MongoExpression receiverExpr;
+        if (TryResolveMember(receiver, out var property, out var fieldPath, out var dateTimeIsOuter))
+        {
+            // Correlated outer-scoped date chains aren't supported; decline rather than bind to the inner scope.
+            if (dateTimeIsOuter)
+                return null;
+
+            receiverExpr = ValueScopeField(property, fieldPath!, receiver);
+        }
+        else if (receiverType == typeof(DateTime)
+                 && UnwrapNullableValue(receiver) is MongoGroupValueExpression { Value: MongoElementRefExpression groupKey } groupValue
+                 && (groupValue.IsComputedUtcDate
+                     || groupKey.ValueProperty is { } keyProperty && StoredSerialization.HasDefaultKeySerialization(keyProperty)))
+        {
+            // g.Key.Year. The property tells a Local-kind key, which is declined below.
+            receiverExpr = groupKey;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var constructedDate)
+                 && constructedDate is { ThrowsOnNull: false, ComputedTime: MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime })
+        {
+            receiverExpr = constructedDate;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && ProjectedAliasScope is { } rows
+                 && UnwrapNullableValue(receiver) is var projectedReceiver
+                 && rows.IsStoredAsUtc(projectedReceiver)
+                 && TryResolveProjectedAlias(rows, projectedReceiver, out var projectedDate, isPartRead: true))
+        {
+            // x.Last.Year after GroupBy(..).Select(g => new { g.Key, Last = g.Max(o => o.Date) }), or after a set operation.
+            receiverExpr = projectedDate;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && DistinctAliasScope is { } distinctRows
+                 && TryResolveFlattenedAlias(UnwrapNullableValue(receiver), out var distinctDate)
+                 && !distinctDate.ThrowsOnNull
+                 && IsStoredAsUtc(distinctRows, UnwrapNullableValue(receiver)))
+        {
+            // `d.Paid ? d.Date : null`: the value doesn't tell that it can be null, but the member does.
+            receiverExpr = UnwrapNullableValue(receiver).Type.IsNullableType()
+                ? new MongoElementRefExpression(distinctDate.Path, typeof(DateTime?), nullSafe: true, valueProperty: distinctDate.ValueProperty)
+                : distinctDate;
+        }
+        else if (TryTranslateDateTimeMember(receiver, out var nestedDateTimeExpr))
+        {
+            receiverExpr = nestedDateTimeExpr;
+        }
+        else if (receiverType == typeof(DateTime) && TryTranslateDateAdd(receiver, allowNumericWidening: false, out var dateAddExpr, isPartRead: true, isDay))
+        {
+            // x.When.AddYears(-1).Year: a part of a computed instant (a DateTimeOffset receiver still needs a field).
+            receiverExpr = dateAddExpr;
+        }
+        else if (receiverType == typeof(DateTime)
+                 && (TranslateArrayValue(receiver) ?? TranslateReferencedElementReduction(receiver)) is { } arrayDate
+                 && AllFieldsDefaultSerialized(arrayDate))
+        {
+            receiverExpr = arrayDate;
+        }
+        else if (receiverType == typeof(DateTime) && TranslateChosenDate(UnwrapNullableValue(receiver), isDay) is { } chosenDate)
+        {
+            receiverExpr = chosenDate;
+        }
+        else
+        {
+            return null;
+        }
+
+        return receiverExpr;
+    }
+
+    // (x.Sent ?? day).Year, (x.Paid ? x.Date : day).Year. The part of a captured date is that of the time it shows, whatever its kind.
+    private MongoExpression? TranslateChosenDate(Expression node, bool isDay)
+    {
+        node = UnwrapNullableRelabel(node);
+        switch (node)
+        {
+            case ConditionalExpression conditional:
+                return TryTranslate(conditional.Test, out var test)
+                       && TranslateBranch(conditional.IfTrue) is { } ifTrue
+                       && TranslateBranch(conditional.IfFalse) is { } ifFalse
+                    ? new MongoConditionalExpression(test, ifTrue, ifFalse)
+                    : null;
+
+            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
+                return TranslateBranch(coalesce.Left) is { } left && TranslateBranch(coalesce.Right) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+
+            default:
+                return null;
+        }
+
+        MongoExpression? TranslateBranch(Expression branch)
+        {
+            branch = UnwrapNullableRelabel(branch);
+            if (branch is ConstantExpression { Value: null })
+                return new MongoConstantExpression(null, forSerialization: null);
+
+            if (RuntimeClock.ContainsClock(branch))
+                // The day of a local time is not that of its instant.
+                return TranslateClockValue(branch) is { } clock && (!isDay || clock.Kind == ClockKind.Utc) ? ToClockTime(clock) : null;
+
+            // `x.Parts.Any(p => (p.Sent ?? x.Date).Day == 3)`
+            if (TryResolveMember(branch, out var property, out var path, out var isOuter) && isOuter)
+                return OuterField(property, path!, branch) is var outer && AllFieldsDefaultSerialized(outer) ? outer : null;
+
+            return RuntimeClock.IsClosed(branch)
+                ? DateTimeOffsetBound(branch, isDay ? DateTimeOffsetBoundKind.ClockTimeOfInstant : DateTimeOffsetBoundKind.ClockTime)
+                : TranslateDateReceiver(branch, typeof(DateTime), isDay) is { } date && AllFieldsDefaultSerialized(date) ? date : null;
+        }
+    }
+
+    private static Expression UnwrapNullableValue(Expression node)
+        => IsNullableValue(node) ? ((MemberExpression)node).Expression! : node;
+
     // A projection leaf that is exactly <DateTime field>.TimeOfDay. Deliberately not reachable from TranslateOperand
-    // (filters, group keys, accumulators): the value is milliseconds since midnight, not a TimeSpan's default stored
-    // form. The projection reader uses BsonSerializerFactory.TimeOfDayMillisecondsSerializer, and every operator reading
-    // the projected alias afterwards must recognise it (MongoDatePartExpression.IsTimeOfDay: AllFieldsDefaultSerialized,
-    // projected Distinct, set-op operand matching) or decline (see MongoDatePart). Declines a computed receiver, a
-    // non-default-serialized field, and a HasDateTimeKind(Local) field (server-side time of day is UTC; EF-459).
+    // (group keys, accumulators): the value is ticks since midnight, not a TimeSpan's default stored form, so every
+    // operator reading it must recognise it (MongoDatePartExpression.IsTimeOfDay) or decline. Filters and sorts have their
+    // own path (TryTranslateClockTicks). Declines a computed receiver, a non-default-serialized field, and a
+    // HasDateTimeKind(Local) field (server-side time of day is UTC; EF-459).
     public bool TryTranslateTimeOfDayLeaf(Expression leaf, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
@@ -320,7 +494,7 @@ internal sealed partial class MongoExpressionTranslator
     /// array itself (<c>b.Home.Notes</c> → <c>Home.Notes</c>), for use as a native projection leaf.
     /// </summary>
     /// <remarks>
-    /// Inherits <see cref="TryResolveEmbeddedCollectionPath"/>'s guards: the final hop must be an embedded collection
+    /// Inherits <see cref="TryResolveEmbeddedCollectionPath(Expression, out string?, out ITypeBase?, out bool)"/>'s guards: the final hop must be an embedded collection
     /// (so a same-named scalar can't match) and two-scope mode declines; restricted to OWNED collections (an entity-typed
     /// element): a whole complex collection is a complex value leaf (<see cref="TryTranslateComplexValue"/>), read through
     /// the complex materializer. Safe from by-name retargeting because <see cref="NativeProjectionBinder"/> builds this
@@ -346,7 +520,9 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Only the overloads recognised by TryGetDateAddShape map onto $dateAdd; Add(TimeSpan) falls through to driver-LINQ.
-    private bool TryTranslateDateAdd(Expression node, bool allowNumericWidening, [NotNullWhen(true)] out MongoExpression? result)
+    // isPartRead: a part is taken from the result, so the start is what it shows and not an instant.
+    private bool TryTranslateDateAdd(
+        Expression node, bool allowNumericWidening, [NotNullWhen(true)] out MongoExpression? result, bool isPartRead = false, bool isDay = false)
     {
         result = null;
 
@@ -358,9 +534,19 @@ internal sealed partial class MongoExpressionTranslator
 
         // A literal receiver such as `new DateTime(1900, 1, 1)` can arrive un-evaluated: EF's parameter extraction
         // only folds maximal evaluatable subtrees, and the enclosing `.AddMinutes(o.OrderID % 25)` isn't one.
-        var startDate = TranslateOperand(receiver, allowNumericWidening);
-        if (startDate is null && !TryEvaluateClosedSubtree(receiver, out startDate))
-            return false;
+        MongoExpression? startDate;
+        if (isPartRead && receiver.Type == typeof(DateTime) && !RuntimeClock.IsClosed(receiver) && !RuntimeClock.IsClockDate(receiver)
+            && (ProjectedAliasScope is not null || DistinctAliasScope is not null
+                || UnwrapNullableRelabel(UnwrapNullableValue(receiver)) is ConditionalExpression or BinaryExpression { NodeType: ExpressionType.Coalesce }))
+        {
+            startDate = TranslateDateReceiver(receiver, typeof(DateTime), isDay);
+        }
+        else
+        {
+            startDate = TranslateOperand(receiver, allowNumericWidening);
+            if (startDate is null && !TryEvaluateClosedSubtree(receiver, out startDate))
+                return false;
+        }
 
         if (startDate is null)
             return false;
@@ -390,14 +576,6 @@ internal sealed partial class MongoExpressionTranslator
         if (!TryEvaluateClosedValue(node, out var value))
             return false;
 
-        // Relabel (not convert) a non-Utc DateTime literal as Utc. Otherwise BsonValue.Create calls ToUniversalTime,
-        // which depends on the host time zone and can skew the rendered $date (e.g. Europe/Dublin's pre-1916
-        // -00:25 LMT offset), diverging from the tick value the in-memory comparison uses. Only literals reach here:
-        // a clock (Local `Now`/`Today`) is declined above, since relabelling it would shift the instant by the host's
-        // UTC offset.
-        if (value is DateTime { Kind: not DateTimeKind.Utc } dateTimeValue)
-            value = DateTime.SpecifyKind(dateTimeValue, DateTimeKind.Utc);
-
         result = new MongoConstantExpression(value, forSerialization: null);
         return true;
     }
@@ -407,8 +585,7 @@ internal sealed partial class MongoExpressionTranslator
     {
         value = null;
 
-        // A clock member must never be baked into the cached template: it is a per-execution value
-        // (TryCreateRuntimeClockParameter); a clock subtree that isn't admitted there declines.
+        // The clock is the server's (MongoExpressionTranslator.Clock.cs); a value of the client's must not take its place.
         if (ContainsParameterOrExtensionNode(node) || NonDeterministicCalls.ContainsNonDeterministicCall(node) || RuntimeClock.ContainsClock(node))
             return false;
 
@@ -562,14 +739,84 @@ internal sealed partial class MongoExpressionTranslator
         }
     }
 
+    /// <summary>Whether <paramref name="node"/> is a bare field that holds a number stored as a string or as another type of number.</summary>
+    internal static bool IsStoredNumberField(MongoExpression node)
+        => TryGetBareFieldProperty(node, out var property) && IsConvertedToCompute(property);
+
+    /// <summary>Whether <paramref name="property"/> is a number that is stored as a string or as another type of number.</summary>
+    internal static bool IsStoredNumber(IProperty property)
+        => IsConvertedToCompute(property);
+
+    // Whether the server must convert the stored value before it computes with it.
+    private static bool IsConvertedToCompute(IProperty property)
+        => StoredValueConversion.RequiresConversion(property) || StoredOrdering.IsStoredAsOtherNumber(property);
+
+    // Whether this translator has converted a stored number, which only the aggregation dialect can do.
+    private bool _convertsStoredNumber;
+
+    // `$toInt: "$Price"` for an int property that is stored as a string or as another number: the conversion yields the CLR value.
+    internal static bool IsStoredNumberRead(MongoConvertExpression convert)
+        => TryGetBareFieldProperty(convert.Operand, out var property)
+           && IsConvertedToCompute(property)
+           && convert.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType();
+
+    // `$toInt: "$Level"` for an enum that is stored as another type of number.
+    private static bool IsStoredEnumRead(MongoConvertExpression convert)
+        => TryGetBareFieldProperty(convert.Operand, out var property)
+           && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+           && convert.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType();
+
+    // An enum that is stored as another type of number, as the number that its type is stored as: the other branch of a `??` or `?:` can be a constant.
+    private static MongoExpression AsNumberOfEnum(MongoExpression value)
+        => TryGetBareFieldProperty(value, out var property) && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+            ? new MongoConvertExpression(value, value.Type)
+            : value;
+
+    /// <summary>
+    /// Whether <paramref name="value"/> converts an enum that is stored as another type of number, for a cast to its underlying type, a <c>??</c> or a <c>?:</c>. A
+    /// final <c>Select</c> leaves that to the client, which reads the enum through its property.
+    /// </summary>
+    internal static bool ConvertsStoredEnum(MongoExpression value)
+        => value.AnyNode(
+            node => node is MongoConvertExpression convert
+                    && TryGetBareFieldProperty(convert.Operand, out var property)
+                    && StoredOrdering.IsEnumStoredAsOtherNumber(property)
+                    && (IsStoredEnumRead(convert) || IsEnumUnderlyingRelabel(property.ClrType, convert.Type)));
+
+    // The conversion of a field that already holds the number, only as another type.
+    private static bool IsOtherNumberRead(MongoExpression node)
+        => node is MongoConvertExpression convert
+           && IsStoredNumberRead(convert)
+           && TryGetBareFieldProperty(convert.Operand, out var property)
+           && StoredOrdering.IsStoredAsOtherNumber(property);
+
+    // An integer or enum that a converter or a representation stores as another number, which is its value: a cast can read it raw.
+    private static bool IsStoredAsItsNumber(MongoExpression node)
+        => TryGetBareFieldProperty(node, out var property) && IsStoredAsItsNumber(property);
+
+    private static bool IsStoredAsItsNumber(IProperty property)
+        => (IsIntegerType(property.ClrType) || property.ClrType.UnwrapNullableType().IsEnum) && StoredOrdering.StoresClrValue(property);
+
+    // The stored text of a number doesn't order like the number ("9" > "10"), so a relational comparison converts it, in $expr.
+    // Equality compares the text, which an index can serve.
+    private static bool ComparesStoredNumber(ExpressionType nodeType, IProperty property)
+        => IsRelationalComparison(nodeType) && StoredValueConversion.RequiresConversion(property);
+
     // A bare stored field whose conversion/non-default BsonRepresentation makes a truthiness test ($not, $and/$or
     // operand, bare boolean root) unsafe: only false/null/0/undefined are falsy in MQL, so a HasConversion<string>() bool
     // stored as "True"/"False" is always truthy. The single definition for all classify/throw sites in both renderers.
     internal static bool IsUnsafeTruthinessRoot(MongoExpression node, [NotNullWhen(true)] out IProperty? property)
         => TryGetBareFieldProperty(node, out property) && !AllFieldsDefaultSerialized(node);
 
+    // A predicate for a position that the server tests by truthiness: a bare converted bool is compared with what is stored for true, as the
+    // query dialect does.
+    internal static MongoExpression AsBoolean(MongoExpression node)
+        => IsUnsafeTruthinessRoot(node, out var property)
+            ? new MongoBinaryExpression(MongoBinaryOperator.Equal, node, new MongoConstantExpression(true, property))
+            : node;
+
     // Whether every reachable field uses its property's default BSON serialization (no converter, no non-default
-    // BsonRepresentation); the shared predicate behind the truthiness and raw-operator guards in both renderers. Don't use
+    // BsonRepresentation), or is only compared with a field that is stored alike or a value serialized like it; the shared predicate behind the truthiness and raw-operator guards in both renderers. Don't use
     // it to reject at translate time in TranslateOperand's filtered-count arm: that surfaces as an
     // InvalidOperationException from NativeProjectionBinder in every mode, whereas the render-time
     // NativeTranslationNotSupportedException lets TryBuildPipeline fall back.
@@ -578,52 +825,60 @@ internal sealed partial class MongoExpressionTranslator
         {
             MongoFieldExpression f => StoredSerialization.HasDefaultKeySerialization(f.Property),
             MongoOuterFieldExpression outerField => StoredSerialization.HasDefaultKeySerialization(outerField.Property),
-            MongoBinaryExpression b => AllFieldsDefaultSerialized(b.Left) && AllFieldsDefaultSerialized(b.Right),
-            MongoConvertExpression c => AllFieldsDefaultSerialized(c.Operand),
-            MongoConcatExpression concat => concat.Operands.All(AllFieldsDefaultSerialized),
-            // Raw-field $not is truthiness-based; see IsUnsafeTruthinessRoot.
-            MongoUnaryExpression u => AllFieldsDefaultSerialized(u.Operand),
-            MongoConditionalExpression cond => AllFieldsDefaultSerialized(cond.Test)
-                && AllFieldsDefaultSerialized(cond.IfTrue)
-                && AllFieldsDefaultSerialized(cond.IfFalse),
-            MongoCoalesceExpression coalesce
-                => AllFieldsDefaultSerialized(coalesce.Left) && AllFieldsDefaultSerialized(coalesce.Right),
-            // Date operators run against the operand's raw BSON; a converted field would be a server type error or
-            // wrong values.
-            // TimeOfDay is milliseconds, not a TimeSpan's default (string) form: a later operator reducing or comparing
+            // `x.Sent.UtcDateTime`: a field of the document a DateTimeOffset is stored as by default.
+            MongoElementRefExpression { ValueProperty: { } property } => StoredSerialization.HasDefaultKeySerialization(property),
+            MongoBinaryExpression b => b.Children.All(AllFieldsDefaultSerialized) || ComparesFieldsStoredAlike(b) || ComparesFieldWithItsStoredValue(b),
+            MongoConvertExpression c => c.ReadsOperandsAlike || IsStoredNumberRead(c) || IsStoredEnumRead(c) || IsNumericType(c.Type) && IsStoredAsItsNumber(c.Operand) || AllFieldsDefaultSerialized(c.Operand),
+            // TimeOfDay is a number of ticks, not a TimeSpan's default (string) form: a later operator reducing or comparing
             // it (a terminal Max over the bare Select, a set op against a TimeSpan property) would read it wrongly.
             _ when MongoDatePartExpression.IsTimeOfDay(expr) => false,
-            MongoDatePartExpression datePart => AllFieldsDefaultSerialized(datePart.Operand),
-            MongoDateTimeOffsetLocalExpression local => AllFieldsDefaultSerialized(local.Operand),
-            MongoDateAddExpression dateAdd
-                => AllFieldsDefaultSerialized(dateAdd.StartDate) && AllFieldsDefaultSerialized(dateAdd.Amount),
-            MongoStringIndexOfExpression indexOf
-                => AllFieldsDefaultSerialized(indexOf.Haystack) && AllFieldsDefaultSerialized(indexOf.Needle)
-                    && (indexOf.Start is null || AllFieldsDefaultSerialized(indexOf.Start)),
-            MongoStringLengthExpression length => AllFieldsDefaultSerialized(length.Operand),
-            MongoMathExpression math => math.Operands.All(AllFieldsDefaultSerialized),
-            MongoTrimExpression trim => AllFieldsDefaultSerialized(trim.Source)
-                && (trim.Chars is null || AllFieldsDefaultSerialized(trim.Chars)),
-            MongoSubstringExpression substring => AllFieldsDefaultSerialized(substring.Source)
-                && AllFieldsDefaultSerialized(substring.Start)
-                && (substring.Length is null || AllFieldsDefaultSerialized(substring.Length)),
-            MongoReplaceExpression replace => AllFieldsDefaultSerialized(replace.Input)
-                && AllFieldsDefaultSerialized(replace.Find) && AllFieldsDefaultSerialized(replace.Replacement),
-            MongoStringCompareExpression compare => AllFieldsDefaultSerialized(compare.Left)
-                && AllFieldsDefaultSerialized(compare.Right),
-            MongoStringFirstOrLastExpression firstOrLast => AllFieldsDefaultSerialized(firstOrLast.Source),
-            // As a value (projection/sort key) a regex renders as $regexMatch/$indexOfCP over the raw stored value,
-            // which errors for a non-string stored representation.
-            MongoRegexExpression regex => AllFieldsDefaultSerialized(regex.Field) && AllFieldsDefaultSerialized(regex.Term),
-            MongoTupleExpression tuple => tuple.Elements.All(AllFieldsDefaultSerialized),
-            MongoMappedArrayReduceExpression mappedReduce => AllFieldsDefaultSerialized(mappedReduce.ElementExpression)
-                && (mappedReduce.ResultExpression is null || AllFieldsDefaultSerialized(mappedReduce.ResultExpression)),
-            // No arm needed (catch-all): MongoInExpression serializes candidates through the field's own serializer,
-            // so it compares like-for-like; MongoSizeExpression has no property serialization; and
-            // MongoArrayContainsExpression's Value is pre-rendered via the element serializer, with whole-collection
-            // converters declined at translate time.
-            _ => true
+            // The stored bytes begin with a header of two.
+            MongoStringLengthExpression { IsBinary: true } length when ReadsBinaryVector(length.Operand) => false,
+            // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
+            // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
+            // (projection/sort key), which renders as $regexMatch/$indexOfCP.
+            MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
+                or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
+                or MongoConstructedDateExpression
+                or MongoClockOffsetExpression or MongoConcatExpression or MongoValueTextExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
+                or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
+                or MongoStringFirstOrLastExpression or MongoMappedArrayReduceExpression
+                => expr.Children.All(AllFieldsDefaultSerialized),
+            MongoRegexExpression regex => (IsStoredEnumText(regex.Field) || AllFieldsDefaultSerialized(regex.Field)) && AllFieldsDefaultSerialized(regex.Term),
+            // A number. Whether its operands are stored alike was checked where it was built.
+            MongoStringCompareExpression => true,
+            // The predicate of a filter compares its fields with values serialized as they are.
+            MongoArrayExpression array => (array.Element.IsStoredDocument || array.Element.IsDefaultSerialized)
+                && (array.Source is null || array.Operation == MongoArrayOperation.Map || AllFieldsDefaultSerialized(array.Source))
+                && (array.Second is null || AllFieldsDefaultSerialized(array.Second)),
+            MongoArrayItemExpression item => item.Value.IsDefaultSerialized,
+            MongoArrayAggregateExpression aggregate => !aggregate.ReturnsElement || aggregate.Array.Element.IsDefaultSerialized,
+            MongoCurrentElementExpression current => current.Element.IsDefaultSerialized,
+            MongoInstantExpression instant => AllFieldsDefaultSerialized(instant.Operand),
+            MongoConstantExpression or MongoParameterExpression or MongoClockExpression or MongoElementRefExpression => true,
+            // A bool or a count, however the fields it is about are stored. What it compares them with is serialized as they are, and
+            // anything computed from them was checked when the node was built.
+            MongoInExpression or MongoComputedInExpression or MongoCompositeKeyInExpression or MongoValueListExpression
+                or MongoArrayContainsExpression or MongoArrayAnyExpression or MongoElemMatchExpression or MongoQuantifierExpression
+                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoFieldPresenceExpression
+                or MongoElementNullCheckExpression or MongoCurrentElementNullCheckExpression or MongoLookupNullCheckExpression
+                or MongoDictionaryContainsKeyExpression => true,
+            // Checked, or read back through the property, where they are built.
+            MongoArrayReduceExpression or MongoDictionaryEntryExpression or MongoDocumentConstructionExpression => true,
+            // Declines the query, where a wrong yes would give wrong rows.
+            _ => false
         };
+
+    private static bool ReadsBinaryVector(MongoExpression expr)
+        => (expr switch
+           {
+               MongoFieldExpression field => field.Property,
+               MongoOuterFieldExpression outerField => outerField.Property,
+               MongoElementRefExpression element => element.ValueProperty,
+               MongoArrayItemExpression item => item.Value.Property,
+               _ => null
+           })?.GetBinaryVectorDataType() is not null
+           || expr.Children.Any(ReadsBinaryVector);
 
     // Strips redundant Convert/ConvertChecked wrappers (EF sometimes adds a nullable-widening convert). Not
     // interchangeable with UnwrapOrderPreserving.
@@ -660,6 +915,42 @@ internal sealed partial class MongoExpressionTranslator
         => node is { NodeType: ExpressionType.And or ExpressionType.Or }
            && node.Type == typeof(bool) && node.Left.Type == typeof(bool) && node.Right.Type == typeof(bool);
 
+    // `^` over two non-nullable bools is `!=`.
+    private static bool IsBoolExclusiveOr(BinaryExpression node)
+        => node.NodeType == ExpressionType.ExclusiveOr
+           && node.Type == typeof(bool) && node.Left.Type == typeof(bool) && node.Right.Type == typeof(bool);
+
+    // `|`, `&` and `^` over bool?: null unless one side decides the result (true | null, false & null).
+    private static bool IsLiftedBoolLogical(BinaryExpression node)
+        => node.NodeType is ExpressionType.And or ExpressionType.Or or ExpressionType.ExclusiveOr
+           && node.Type == typeof(bool?) && node.Left.Type == typeof(bool?) && node.Right.Type == typeof(bool?);
+
+    private MongoExpression? TranslateLiftedBoolLogical(BinaryExpression node, bool allowNumericWidening)
+    {
+        if (TranslateOperand(node.Left, allowNumericWidening) is not { } left || !AllFieldsDefaultSerialized(left)
+            || TranslateOperand(node.Right, allowNumericWidening) is not { } right || !AllFieldsDefaultSerialized(right))
+        {
+            return null;
+        }
+
+        var isUnknown = new MongoBinaryExpression(MongoBinaryOperator.OrElse, IsValue(left, null), IsValue(right, null));
+        var unknown = new MongoConstantExpression(null, forSerialization: null);
+        if (node.NodeType == ExpressionType.ExclusiveOr)
+        {
+            return new MongoConditionalExpression(
+                isUnknown, unknown, new MongoBinaryExpression(MongoBinaryOperator.NotEqual, left, right));
+        }
+
+        var decisive = node.NodeType == ExpressionType.Or;
+        return new MongoConditionalExpression(
+            new MongoBinaryExpression(MongoBinaryOperator.OrElse, IsValue(left, decisive), IsValue(right, decisive)),
+            new MongoConstantExpression(decisive, forSerialization: null),
+            new MongoConditionalExpression(isUnknown, unknown, new MongoConstantExpression(!decisive, forSerialization: null)));
+
+        static MongoBinaryExpression IsValue(MongoExpression operand, bool? value)
+            => new(MongoBinaryOperator.Equal, operand, new MongoConstantExpression(value, forSerialization: null));
+    }
+
     private static bool IsLogicalAnd(BinaryExpression node)
         => node.NodeType == ExpressionType.AndAlso
            || (node.NodeType == ExpressionType.And && IsNonNullableBoolLogical(node));
@@ -668,13 +959,30 @@ internal sealed partial class MongoExpressionTranslator
         => node.NodeType == ExpressionType.OrElse
            || (node.NodeType == ExpressionType.Or && IsNonNullableBoolLogical(node));
 
+    // x.Flag.Value, for a Flag that is a bool?, with any number of negations. A bare x.Flag is not one: it is what !x.Flag negates, which is null for a null.
+    private static bool TryGetNullableBoolRead(Expression node, [NotNullWhen(true)] out Expression? nullableBool, out bool isTrue)
+    {
+        isTrue = true;
+        while (node is UnaryExpression { NodeType: ExpressionType.Not, Method: null } not && not.Type == typeof(bool))
+        {
+            isTrue = !isTrue;
+            node = not.Operand;
+        }
+
+        nullableBool = node is MemberExpression { Member.Name: nameof(Nullable<bool>.Value), Expression: { } receiver } ? receiver : null;
+        return nullableBool?.Type == typeof(bool?);
+    }
+
     // Returns null for any unsupported node (the caller propagates null → false return).
     private MongoExpression? TranslateNode(Expression node)
     {
-        // A closed boolean holding a clock (`DateTime.Now != myDate`) is evaluated per execution; renders as
-        // `{ $expr: <placeholder> }` like a bare boolean query parameter.
-        if (TryCreateRuntimeClockParameter(node, forSerialization: null) is { } runtimeClock)
-            return runtimeClock;
+        // A joined document against null, another document or a value of its type. See MongoExpressionTranslator.JoinedScopes.cs.
+        if (_joinedScopes is not null && TryTranslateJoinedEntityComparison(node, out var joinedComparison))
+            return joinedComparison;
+
+        // `x.Flag.Value` is `x.Flag == true` and `!x.Flag.Value` is `x.Flag == false`. C# throws for a null, which here satisfies neither.
+        if (TryGetNullableBoolRead(node, out var nullableBool, out var isTrue))
+            return TranslateNode(Expression.Equal(nullableBool, Expression.Constant(isTrue, typeof(bool?))));
 
         switch (node)
         {
@@ -696,12 +1004,20 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoBinaryExpression(MongoBinaryOperator.OrElse, left, right);
             }
 
+            case BinaryExpression exclusiveOr when IsBoolExclusiveOr(exclusiveOr):
+                return TranslateComparisonCore(exclusiveOr.Left, exclusiveOr.Right, ExpressionType.NotEqual);
+
             // An owned entity against a captured/constructed value of its type (`p.Home == x`, `l == x` in an element
             // scope): a per-property conjunction. See MongoExpressionTranslator.OwnedEquality.cs.
             case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } ownedEq
                 when TryTranslateOwnedEntityEquality(
                     ownedEq.Left, ownedEq.Right, ownedEq.NodeType == ExpressionType.NotEqual, out var ownedEquality):
                 return ownedEquality;
+
+            // `row.Equals(new { .. })` over the objects an earlier stage built. See MongoExpressionTranslator.RowEquality.cs.
+            case MethodCallExpression { Method.Name: nameof(object.Equals) } rowEqualsCall
+                when TryTranslateRowEquality(rowEqualsCall, out var rowEquality):
+                return rowEquality;
 
             // A whole complex value compared with null, an instance or another stored complex value: member-wise. Owns
             // the comparison outright (no other arm can translate a complex value), so its decline is final. See
@@ -742,14 +1058,24 @@ internal sealed partial class MongoExpressionTranslator
                 when TryTranslateGetTypeComparison(getTypeEq, out var getTypeComparison):
                 return getTypeComparison;
 
-            // `root is T` against a non-hierarchy root folds to a constant. See MongoExpressionTranslator.TypeIs.cs.
+            // `row is T`: a discriminator test, or a constant for a type that is not in a hierarchy. See MongoExpressionTranslator.TypeIs.cs.
             case TypeBinaryExpression { NodeType: ExpressionType.TypeIs } typeIs
                 when TryTranslateTypeIs(typeIs, out var typeIsResult):
                 return typeIsResult;
 
+            // `(row as T) == null`, the same test.
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } nullCheck
+                when TryTranslateDowncastNullCheck(nullCheck, out var downcastNullCheck):
+                return downcastNullCheck;
+
             // The `.Equals(...)` spelling, the only one composite-key entity types support (no synthesized `==`).
             case MethodCallExpression callEq when TryTranslateEntityEqualityCall(callEq, out var entityEqualityCall):
                 return entityEqualityCall;
+
+            // An object that a grouped Select constructs is never null.
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } constructedNullCheck
+                when IsConstructedByGroupedSelect(constructedNullCheck):
+                return new MongoConstantExpression(constructedNullCheck.NodeType == ExpressionType.NotEqual, forSerialization: null);
 
             // A predicate compared to a bool literal (`c.CustomerID.EndsWith("KI") == ((bool?)true)`). Must precede
             // ordinary comparison, whose operand resolution only recognizes members and values.
@@ -766,8 +1092,16 @@ internal sealed partial class MongoExpressionTranslator
             case BinaryExpression caseMapping when TryTranslateCaseMappingComparison(caseMapping, out var caseMappingResult):
                 return caseMappingResult;
 
+            // x.S[0] == 'c' and !=; see MongoExpressionTranslator.FirstCharacter.cs.
+            case BinaryExpression firstCharacter when TryTranslateFirstCharacterComparison(firstCharacter, out var firstCharacterResult):
+                return firstCharacterResult;
+
             case BinaryExpression be when IsComparison(be.NodeType):
                 return TranslateComparison(be);
+
+            // x.Flags.HasFlag(flag); see MongoExpressionTranslator.Bitwise.cs.
+            case MethodCallExpression hasFlagCall when IsHasFlag(hasFlagCall):
+                return TryTranslateHasFlag(hasFlagCall, out var hasFlag) ? hasFlag : null;
 
             // string.Equals with an explicit StringComparison; see MongoExpressionTranslator.StringEquals.cs.
             case MethodCallExpression stringEqualsCall
@@ -784,6 +1118,13 @@ internal sealed partial class MongoExpressionTranslator
                 when equalsCall.Method.GetParameters()[0].ParameterType != typeof(object):
                 return TranslateComparisonCore(equalsCall.Object!, equalsCall.Arguments[0], ExpressionType.Equal);
 
+            // `x.Rating.Equals(null)`: true for an empty nullable, where a value or an object can only answer false.
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: { } nullReceiver, Arguments: [var nullArgument] }
+                when nullArgument.RemoveObjectConvert() is ConstantExpression { Value: null } && nullReceiver.Type.IsValueType:
+                return nullReceiver.Type.IsNullableValueType()
+                    ? TranslateComparisonCore(nullReceiver, Expression.Constant(null, nullReceiver.Type), ExpressionType.Equal)
+                    : new MongoConstantExpression(false, forSerialization: null);
+
             // Nullable receiver (`c.NullableAge.Equals(21)`): Nullable<T> only has Equals(object). Peel one boxing layer and require matching nullable-stripped
             // types; a mismatch falls through.
             case MethodCallExpression
@@ -794,6 +1135,11 @@ internal sealed partial class MongoExpressionTranslator
                      == nullableEqualsCall.Arguments[0].RemoveObjectConvert().Type.UnwrapNullableType():
                 return TranslateComparisonCore(
                     nullableEqualsCall.Object!, nullableEqualsCall.Arguments[0].RemoveObjectConvert(), ExpressionType.Equal);
+
+            // `x.Total.Equals(boxed)` with a parameter typed as object: true only for a value of the property's own type.
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1 } boxedEqualsCall
+                when TranslateEqualsBoxedParameter(boxedEqualsCall.Object!, boxedEqualsCall.Arguments[0]) is { } boxedEquals:
+                return boxedEquals;
 
             // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): always false in C#; folds to a constant, mirroring the driver-LINQ bridge
             // (ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch). Scoped to exact-equality primitives since
@@ -843,6 +1189,9 @@ internal sealed partial class MongoExpressionTranslator
             {
                 var operand = TranslateNode(Unwrap(not.Operand));
                 if (operand is null) return null;
+                // !!x is x. Every Not built below is two-valued (a nullable bool declines), so the pair cancels exactly.
+                if (operand is MongoUnaryExpression { Operator: MongoUnaryOperator.Not } innerNot)
+                    return innerNot.Operand;
                 // Self-negating nodes (Contains, StartsWith, Any/All, ...) flip their own Negated flag; they have no
                 // query-dialect "not" wrapper. See MongoExpressionNegator.TryFlipNegatedFlag.
                 if (MongoExpressionNegator.TryFlipNegatedFlag(operand, out var selfNegated))
@@ -872,9 +1221,12 @@ internal sealed partial class MongoExpressionTranslator
                     if (MongoExpressionNegator.TryNegate(operand, out var conjunctionComplement))
                         return conjunctionComplement;
 
-                    return IsDialectInvariantForNegation(operand)
-                        ? new MongoUnaryExpression(MongoUnaryOperator.Not, operand)
-                        : null;
+                    if (IsDialectInvariantForNegation(operand))
+                        return new MongoUnaryExpression(MongoUnaryOperator.Not, operand);
+
+                    // One side has only an aggregation form (`!(x.A > x.B || x.S == "a")`), so each side is negated in its own dialect.
+                    // An $elemMatch, where $expr is not allowed, checks what it is given (TryCreateElemMatch).
+                    return MongoExpressionNegator.TryNegateInMatch(operand, out var mixedComplement) ? mixedComplement : null;
                 }
                 // Nullable bools (field or outer-scoped field) decline: Not could diverge from driver rendering.
                 if (TryGetBareFieldProperty(operand, out var notOperandProperty) && notOperandProperty.IsNullable)
@@ -883,7 +1235,7 @@ internal sealed partial class MongoExpressionTranslator
             }
 
             // Boolean ternary predicate root. Branches recurse through TranslateNode (predicates, not values). A branch that is a bare
-            // non-default-serialized bool declines: $cond evaluates by truthiness. MongoConditionalExpression has
+            // non-default-serialized bool is compared with its stored true, as the result is tested by truthiness. MongoConditionalExpression has
             // no query-dialect form, so it renders via $expr, and IsQueryDialectRenderable keeps it out of
             // $elemMatch (where $expr is a server error).
             case ConditionalExpression conditional when conditional.Type == typeof(bool):
@@ -892,15 +1244,21 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
 
                 var ifTrue = TranslateNode(Unwrap(conditional.IfTrue));
-                if (ifTrue is null || IsUnsafeTruthinessRoot(ifTrue, out _))
+                if (ifTrue is null)
                     return null;
 
                 var ifFalse = TranslateNode(Unwrap(conditional.IfFalse));
-                if (ifFalse is null || IsUnsafeTruthinessRoot(ifFalse, out _))
+                if (ifFalse is null)
                     return null;
 
-                return new MongoConditionalExpression(test, ifTrue, ifFalse);
+                return new MongoConditionalExpression(test, AsBoolean(ifTrue), AsBoolean(ifFalse));
             }
+
+            // `x.Maybe ?? false`: whether the value is true.
+            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce when coalesce.Type == typeof(bool):
+                return TranslateOperand(coalesce) is { } coalesced && AllFieldsDefaultSerialized(coalesced)
+                    ? new MongoBinaryExpression(MongoBinaryOperator.Equal, coalesced, new MongoConstantExpression(true, forSerialization: null))
+                    : null;
 
             // arrayField.Contains(constant) → { field: { $eq: value } }: mirror of the $in arm below, with a stored array receiver.
             // MongoDB's implicit element match gives the semantics; see MongoArrayContainsExpression for why it isn't a
@@ -917,12 +1275,19 @@ internal sealed partial class MongoExpressionTranslator
                 // A NullSafe field is a complex element scope, which always renders in the aggregation dialect, where `$in` of a
                 // null item is exactly `list.Contains(null)`; the query dialect's `{ field: null }` is not (it matches a missing field).
                 var arrayFieldExpr = ScopeField(arrayProperty, arrayFieldPath);
-                var itemNode = TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe);
+                var isInstant = arrayProperty.ClrType.TryGetEnumerableElementType()!.UnwrapNullableType() == typeof(DateTimeOffset);
+                var itemNode = isInstant && !IsVectorSearchFilter ? null
+                    : TranslateArrayContainsItem(Unwrap(containsItem), arrayProperty, allowNull: arrayFieldExpr.NullSafe || IsVectorSearchFilter);
                 if (itemNode is null)
-                    return null; // e.g. a value-converted array, or a CLR/element type mismatch — decline.
+                    return TranslateArrayContains(call); // a null item; or e.g. a value-converted array, or a type mismatch — decline.
 
                 return new MongoArrayContainsExpression(arrayFieldExpr, itemNode, negated: false);
             }
+
+            // Any other membership test on a stored array, or of an array's element; see MongoExpressionTranslator.Arrays.cs.
+            case MethodCallExpression { Method.Name: nameof(Enumerable.Contains) } arrayContainsCall
+                when TranslateArrayContains(arrayContainsCall) is { } arrayContains:
+                return arrayContains;
 
             // Complex-collection membership: c.Lines.Contains(line) / c.Lines.Any(l => l == line).
             // Member-wise element equality (MongoExpressionTranslator.ComplexEquality.cs). Its decline is final: no other
@@ -944,6 +1309,17 @@ internal sealed partial class MongoExpressionTranslator
 
             case MethodCallExpression call when TryMatchContainsMethod(call, out var collectionExpr, out var itemExpr):
             {
+                if (TryTranslateDateTimeOffsetContains(collectionExpr, itemExpr, out var offsetContains))
+                    return offsetContains;
+
+                // `ids.Contains((int)x.Id)`: the list has values of the type that is stored.
+                if (TryTranslateCastToStoredType(itemExpr, out var castProperty, out var castPath) is not null)
+                {
+                    return TranslateInValuesRaw(collectionExpr, itemExpr.Type) is { } storedValues
+                        ? new MongoInExpression(ScopeField(castProperty!, castPath!), storedValues, negated: false)
+                        : TranslateListContains(collectionExpr, itemExpr);
+                }
+
                 if (TryResolveMember(Unwrap(itemExpr), out var property, out var fieldPath, out var itemIsOuter))
                 {
                     if (itemIsOuter)
@@ -951,7 +1327,7 @@ internal sealed partial class MongoExpressionTranslator
 
                     var valuesNode = TranslateInValues(collectionExpr, property);
                     if (valuesNode is null)
-                        return null;
+                        return TranslateListContains(collectionExpr, itemExpr);
 
                     var fieldExpr2 = ScopeField(property, fieldPath);
                     return new MongoInExpression(fieldExpr2, valuesNode, negated: false);
@@ -982,14 +1358,11 @@ internal sealed partial class MongoExpressionTranslator
                         || needleNode is MongoDocumentConstructionExpression)
                     && MongoAggregationExpressionRenderer.CanRender(needleNode))
                 {
-                    var rawValuesNode = TranslateInValuesRaw(collectionExpr, needleNode.Type);
-                    if (rawValuesNode is null)
-                        return null;
-
-                    return new MongoComputedInExpression(needleNode, rawValuesNode, negated: false);
+                    if (TranslateInValuesRaw(collectionExpr, needleNode.Type) is { } rawValuesNode)
+                        return new MongoComputedInExpression(needleNode, rawValuesNode, negated: false);
                 }
 
-                return null;
+                return TranslateListContains(collectionExpr, itemExpr);
             }
 
             // IsNullOrEmpty/IsNullOrWhiteSpace translate as `s == null || s == ""` (`s.Trim() == ""` for whitespace) so the
@@ -1009,24 +1382,49 @@ internal sealed partial class MongoExpressionTranslator
 
             case MethodCallExpression call when TryMatchRegexMethod(call, out var kind, out var receiver, out var termExpr, out var caseInsensitive):
             {
+                // `x.S.ToUpper().StartsWith("A")`: ignoring case, as TryTranslateCaseMappingComparison does for `==`.
+                MongoParameterExpression? caseMappedTerm = null;
+                if (IsCaseMappingCall(receiver, out var caseMapped, out var toUpper))
+                {
+                    if (Unwrap(termExpr) is ConstantExpression { Value: string caseTerm })
+                    {
+                        if (!caseInsensitive && caseTerm != (toUpper ? caseTerm.ToUpperInvariant() : caseTerm.ToLowerInvariant()))
+                            return new MongoConstantExpression(false, forSerialization: null);
+                    }
+                    else if (termExpr.Type == typeof(string)
+                             && NativeQueryParameter.TryGetQueryParameterName(Unwrap(termExpr), out var termName))
+                    {
+                        // Checked per execution. OrdinalIgnoreCase takes the term in any case.
+                        if (!caseInsensitive)
+                            caseMappedTerm = CaseMappedTerm(termName, toUpper);
+                    }
+                    else
+                    {
+                        return null;
+                    }
+
+                    receiver = caseMapped;
+                    caseInsensitive = true;
+                }
+
                 MongoExpression fieldNode;
                 IProperty? property = null;
                 var receiverIsOuter = false;
 
-                if (TryResolveMember(Unwrap(receiver), out var receiverProperty, out var fieldPath, out receiverIsOuter))
+                // `x.Level.ToString().Contains("Med")`, where the enum is stored as that text. The term is text too, so it isn't serialized as the enum.
+                var isStoredEnumText = TryGetStoredEnumText(Unwrap(receiver), out var storedEnum);
+                if (TryResolveMember(isStoredEnumText ? storedEnum! : Unwrap(receiver), out var receiverProperty, out var fieldPath, out receiverIsOuter))
                 {
-                    // Element-scope translators (innerPrefix null) decline an outer receiver: MongoRegexExpression
-                    // needs a MongoFieldExpression, which would render element-relative inside $filter/$map. The
-                    // SelectMany/join two-scope translators (non-null innerPrefix) already resolve it to the correct
-                    // root path, so it must stay translatable (e.g. x.Outer.Name.StartsWith(...) in a join Where).
-                    if (receiverIsOuter && _innerPrefix is null)
+                    if (!isStoredEnumText && !IsRegexSearchableString(receiverProperty))
                         return null;
 
-                    if (!IsRegexSearchableString(receiverProperty))
-                        return null;
-
-                    property = receiverProperty;
-                    fieldNode = ScopeField(receiverProperty, fieldPath!);
+                    // In an element scope (innerPrefix null) an outer receiver is read from the document root
+                    // (`prefixes.Any(p => x.Name.StartsWith(p))`), so it renders only via $expr. The SelectMany/join two-scope
+                    // translators (non-null innerPrefix) resolve it to the correct root path as an ordinary field.
+                    property = isStoredEnumText ? null : receiverProperty;
+                    fieldNode = receiverIsOuter && _innerPrefix is null
+                        ? OuterField(receiverProperty, fieldPath!, receiver)
+                        : ScopeField(receiverProperty, fieldPath!);
                 }
                 else if (TryResolveFlattenedAlias(Unwrap(receiver), out var aliasFieldRef)
                          && aliasFieldRef.Type == typeof(string))
@@ -1036,12 +1434,18 @@ internal sealed partial class MongoExpressionTranslator
                     // TryResolveFlattenedAlias.
                     fieldNode = aliasFieldRef;
                 }
-                else if (TryTranslateComputedRegexReceiver(Unwrap(receiver)) is { } computedReceiver)
+                else if (Unwrap(receiver) is var captured && captured.Type == typeof(string) && IsSimpleValue(captured)
+                         && TranslateValue(captured, forSerialization: null) is { } capturedReceiver)
+                {
+                    // `captured.Contains(x.Name)`: the term is read from the row.
+                    fieldNode = capturedReceiver;
+                }
+                else if (TryTranslateComputedString(Unwrap(receiver)) is { } computedReceiver)
                 {
                     // A computed string receiver (`(c.A + "").Contains("1")`, `(c.S ?? "z").StartsWith("a")`,
                     // `c.U.ToString().Contains("7")`). Aggregation dialect only: MongoQueryLanguageRenderer's
                     // IsQueryDialectRegex keeps it out of the { path: /re/ } form, so it renders via
-                    // $expr/$regexMatch. The field-to-field term arm below requires `property`, so it declines here.
+                    // $expr/$regexMatch.
                     fieldNode = computedReceiver;
                 }
                 else
@@ -1049,9 +1453,10 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
                 }
 
-                var termNode = termExpr.Type == typeof(char)
-                    ? TranslateCharAsString(Unwrap(termExpr))
-                    : TranslateValue(Unwrap(termExpr), property);
+                var termNode = caseMappedTerm
+                    ?? (termExpr.Type == typeof(char)
+                        ? TranslateCharAsString(Unwrap(termExpr))
+                        : TranslateValue(Unwrap(termExpr), property));
                 if (termNode is null && termExpr.Type == typeof(char))
                     return null; // a computed char (e.g. c.Text[0]) has no regex-term form
 
@@ -1064,25 +1469,20 @@ internal sealed partial class MongoExpressionTranslator
 
                 if (termNode is null)
                 {
-                    // Field-to-field (`c.ContactName.StartsWith(c.ContactName)`, as EF's All_top_level_column
-                    // produces): a $regularExpression pattern must be a literal, so this renders only in the
-                    // aggregation dialect ($indexOfCP/$strLenCP). Cross-scope pairs aren't supported.
-                    if (property is null || receiverIsOuter
-                        || !TryResolveInnerStringField(Unwrap(termExpr), out var termField))
-                    {
-                        return null;
-                    }
-
-                    termNode = termField;
-
-                    // Case-insensitive field-to-field declines: RenderRegexAsExpr would fold via $toLower, which is
-                    // ASCII-only (leaves É, Б, Ω unchanged), and no $expr operator does Unicode case folding, so
-                    // non-ASCII OrdinalIgnoreCase would silently answer wrong. Constant/parameter terms are
-                    // unaffected; they use the regex "i" option.
+                    // Case-insensitive declines: RenderRegexAsExpr would fold via $toLower, which is ASCII-only (leaves É, Б, Ω
+                    // unchanged), and no $expr operator does Unicode case folding, so non-ASCII OrdinalIgnoreCase would
+                    // silently answer wrong. Constant/parameter terms are unaffected; they use the regex "i" option.
                     if (caseInsensitive)
-                    {
                         return null;
-                    }
+
+                    // Field-to-field (`c.ContactName.StartsWith(c.ContactName)`, as EF's All_top_level_column produces), or a
+                    // term computed from the row or from an array's element: a $regularExpression pattern must be a literal, so
+                    // this renders only in the aggregation dialect ($indexOfCP/$strLenCP).
+                    termNode = property is not null && !receiverIsOuter && TryResolveInnerStringField(Unwrap(termExpr), out var termField)
+                        ? termField
+                        : TryTranslateComputedString(Unwrap(termExpr));
+                    if (termNode is null)
+                        return null;
                 }
 
                 return new MongoRegexExpression(fieldNode, kind, termNode, negated: false, caseInsensitive);
@@ -1108,10 +1508,20 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression call
                 when TryMatchQuantifierMethod(call, out var quantifier, out var quantifierSource, out var elementLambda):
             {
-                if (!TryResolveEmbeddedCollectionPath(Unwrap(quantifierSource), out var arrayPath, out var elementType, out var sourceIsOuter))
+                if (ComputesValue
+                    && IsReferencedQuantifier(call, out var referencedKind, out var referencedArray, out var referencedLambda)
+                    && TranslateReferencedQuantifierAsCount(referencedKind, referencedArray, referencedLambda) is { } counted)
+                {
+                    return counted;
+                }
+
+                var quantifierUse = elementLambda is null && quantifier == MongoQuantifierKind.Any ? ReferencedUse.Presence : ReferencedUse.Array;
+                if (!TryResolveEmbeddedCollectionPath(
+                        Unwrap(quantifierSource), out var arrayPath, out var elementType, out var sourceIsOuter,
+                        out var quantifierLookup, quantifierUse))
                 {
                     // A bare Any() over a primitive collection property is the same "count >= 1" node as the owned form.
-                    // Any(pred)/All(pred) over a primitive collection stay declined.
+                    // Any other quantifier over an array: MongoExpressionTranslator.Arrays.cs.
                     if (elementLambda is null
                         && quantifier == MongoQuantifierKind.Any
                         && TryResolvePrimitiveCollectionPath(quantifierSource, out var primitiveAnyPath, out var primitiveAnyOuter)
@@ -1123,7 +1533,7 @@ internal sealed partial class MongoExpressionTranslator
                             new MongoConstantExpression(1, forSerialization: null));
                     }
 
-                    return null;
+                    return TranslateArrayQuantifier(call);
                 }
 
                 if (sourceIsOuter)
@@ -1135,7 +1545,7 @@ internal sealed partial class MongoExpressionTranslator
                     // representation for cardinality lets !Any() fall out of the negator's inversion.
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.GreaterThanOrEqual,
-                        new MongoSizeExpression(arrayPath, typeof(int), nullSafe: true),
+                        new MongoSizeExpression(arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup),
                         new MongoConstantExpression(1, forSerialization: null));
                 }
 
@@ -1145,60 +1555,54 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
                 }
 
-                // A correlated element predicate (references the enclosing entity). $elemMatch can't reference the
-                // enclosing document, so a correlation on SelfParam gets a two-scope child and emits a
-                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). Correlation reaching further
-                // out has already declined. A complex collection takes the same form even uncorrelated (see
+                // A correlated element predicate (references an enclosing entity). $elemMatch can't reference the
+                // enclosing document, so a correlation gets a child that knows it (TryGetEnclosingScopes) and emits a
+                // MongoQuantifierExpression ($anyElementTrue/$allElementsTrue over $map). One with anything else
+                // has already declined. A complex collection takes the same form even uncorrelated (see
                 // RequiresAggregationElementScope): its null elements are invisible to $elemMatch.
-                if (isCorrelated || RequiresAggregationElementScope(elementType))
+                var inAggregationScope = isCorrelated || RequiresAggregationElementScope(elementType);
+                MongoExpression? translated = null;
+                if (!inAggregationScope)
                 {
-                    if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))
+                    // An element-scoped translator yields element-relative paths, as $elemMatch requires (mirror of
+                    // NativeSelectManyBinder.TryBuildOwnedInnerFilter, which then prefixes them).
+                    elementTranslator.ElementParam = elementLambda.Parameters[0];
+                    if (!elementTranslator.TryTranslate(elementLambda.Body, out translated))
                         return null;
 
-                    // No negation for All here: $allElementsTrue is itself "for all".
-                    if (!MongoAggregationExpressionRenderer.CanRender(correlatedPredicate))
-                        return null;
-
-                    // CanRender admits any bare field unconditionally, so a bare converted bool root
-                    // (`b.Posts.Any(p => b.Flag)`) would pass and be truthiness-tested, silently answering wrong.
-                    // Decline here; RenderQuantifier also throws as defense in depth.
-                    if (TryGetBareFieldProperty(correlatedPredicate, out _)
-                        && !AllFieldsDefaultSerialized(correlatedPredicate))
-                        return null;
-
-                    return new MongoQuantifierExpression(
-                        new MongoElementRefExpression(arrayPath, quantifierSource.Type), correlatedPredicate, quantifier);
+                    // $elemMatch can't convert a number that is stored as a string either, read the clock, compare two instants, or
+                    // compare a count with anything but a constant.
+                    if (elementTranslator._convertsStoredNumber || elementTranslator._readsClock || elementTranslator._comparesStoredInstant
+                        || ComparesCountOutsideQueryDialect(translated))
+                    {
+                        inAggregationScope = true;
+                        _convertsStoredNumber |= elementTranslator._convertsStoredNumber;
+                        _readsClock |= elementTranslator._readsClock;
+                        _comparesStoredInstant |= elementTranslator._comparesStoredInstant;
+                        if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
+                            return null;
+                    }
                 }
 
-                // An element-scoped translator yields element-relative paths, as $elemMatch requires (mirror of
-                // NativeSelectManyBinder.TryBuildOwnedInnerFilter, which then prefixes them).
-                elementTranslator.ElementParam = elementLambda.Parameters[0];
-                if (!elementTranslator.TryTranslate(elementLambda.Body, out var translated))
-                    return null;
-
-                MongoExpression child = translated;
-                var negated = false;
-
-                if (quantifier is MongoQuantifierKind.All)
+                if (!inAggregationScope)
                 {
-                    // All(pred) ≡ no element satisfies ¬pred: a negated $elemMatch over the exact complement. Also
-                    // true for an empty, missing, or null array, matching LINQ. No exact complement → decline;
-                    // an approximation would return wrong rows.
-                    if (!MongoExpressionNegator.TryNegate(child, out var complement))
-                        return null;
+                    if (TryCreateElemMatch(arrayPath, translated!, quantifier, out var elemMatch))
+                        return elemMatch;
 
-                    child = complement;
-                    negated = true;
+                    // $elemMatch can't express it (two fields of the element, a computed value, a cast): the aggregation form can.
+                    if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
+                        return null;
                 }
 
-                // Load-bearing: $expr inside $elemMatch is a server error, and RenderNode's catch-all would wrap a
-                // non-query-dialect child in $expr. TryNegate can return a quantifier or field-to-field regex
-                // without checking query-dialect renderability, and the un-negated Any child is unchecked, so this
-                // is the only guard.
-                if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(child))
+                if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))
                     return null;
 
-                return new MongoElemMatchExpression(arrayPath, child, negated);
+                // No negation for All here: $allElementsTrue is itself "for all".
+                if (!MongoAggregationExpressionRenderer.CanRender(correlatedPredicate))
+                    return null;
+
+                return new MongoQuantifierExpression(
+                    new MongoElementRefExpression(arrayPath, quantifierSource.Type), correlatedPredicate, quantifier);
             }
 
             // An optional struct complex value (`c.Pin.HasValue`): its stored element is present. Must precede the
@@ -1208,13 +1612,30 @@ internal sealed partial class MongoExpressionTranslator
                      && TryTranslateComplexHasValue(complexHasValueReceiver, out var complexHasValue):
                 return complexHasValue;
 
+            // HasValue of a computed value (`(c ? x.A : null).HasValue`, `(x.A + 1).HasValue`, which EF moves into a sort key from a
+            // Select) is that value compared with null. So is one of an aggregate over a referenced collection (`c.Orders.Max(o => o.ShippedAt).HasValue`).
+            case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } computed }
+                when Nullable.GetUnderlyingType(computed.Type) is not null
+                     && (computed is ConditionalExpression or BinaryExpression
+                         || computed is MethodCallExpression && ReferencedCollectionResolver is not null):
+                return TranslateNode(Expression.NotEqual(computed, Expression.Constant(null, computed.Type)));
+
             // Nullable<T>.HasValue is built as `x.A != null` ($ne selects null and missing, matching LINQ). Must precede the
             // bare-boolean-member default, which would fail to resolve "HasValue".
             case MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } hasValueReceiver }
                 when Nullable.GetUnderlyingType(hasValueReceiver.Type) is not null:
             {
-                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter)
-                    || hasValueIsOuter)
+                if (TryResolveFlattenedAlias(Unwrap(hasValueReceiver), out var nullableAlias))
+                    return new MongoBinaryExpression(
+                        MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
+
+                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter))
+                {
+                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566).
+                    return TranslateNode(Expression.NotEqual(hasValueReceiver, Expression.Constant(null, hasValueReceiver.Type)));
+                }
+
+                if (hasValueIsOuter)
                     return null;
 
                 return new MongoBinaryExpression(
@@ -1247,9 +1668,34 @@ internal sealed partial class MongoExpressionTranslator
                         : ScopeField(boolProp, boolPath!);
                 }
 
+                // A bool that a grouping or a projection has computed (g.Key, x.Flag over a Select's output): compared, so a null is not true.
+                if (node.Type == typeof(bool) && TryResolveFlattenedAlias(node, out var boolAlias) && boolAlias.Type == typeof(bool))
+                {
+                    return new MongoBinaryExpression(
+                        MongoBinaryOperator.Equal, boolAlias, new MongoConstantExpression(true, forSerialization: null));
+                }
+
+                // A bool read from an array (x.Flags[0], x.Flags.Any(f => f)): compared, so an item the array doesn't have is not true.
+                if (node.Type == typeof(bool) && (TranslateArrayValue(node) ?? TranslateReferencedElementReduction(node)) is { } arrayValue)
+                {
+                    return StoredElement(arrayValue) switch
+                    {
+                        null => arrayValue,
+                        { IsDefaultSerialized: true }
+                            => new MongoBinaryExpression(
+                                MongoBinaryOperator.Equal, arrayValue, new MongoConstantExpression(true, forSerialization: null)),
+                        _ => null
+                    };
+                }
+
                 return null;
         }
     }
+
+    private static bool ComparesCountOutsideQueryDialect(MongoExpression predicate)
+        => predicate.AnyNode(node => node is MongoBinaryExpression { IsComparison: true } comparison
+                                     && MongoExpressionNegator.ReadsCount(comparison)
+                                     && !MongoQueryLanguageRenderer.IsQueryDialectRenderable(comparison));
 
     /// <summary>
     /// Whether an element-scoped quantifier over a collection of <paramref name="elementType"/> must render in an
@@ -1278,30 +1724,38 @@ internal sealed partial class MongoExpressionTranslator
     /// null guard (MayBeNull). Owned element scopes and the document root are unchanged (<paramref name="nullSafe"/> only).
     /// </summary>
     private MongoFieldExpression ScopeField(IProperty property, string path, bool nullSafe = false)
-        => new(property, path, nullSafe || StructuralPath.IsComplexElementScope(_scopeType));
+        => new(property, path,
+            nullSafe || ReadsMissingAsNull || MayBeMissingInJoin(property, path) || StructuralPath.IsComplexElementScope(_scopeType));
 
     /// <summary>
     /// A field read in VALUE position (an arithmetic/math/date-part operand, or the member side of a relational comparison
     /// against a value). A leaf under an OPTIONAL complex property is MISSING whenever that ancestor is null or absent, and the
     /// aggregation dialect orders MISSING below every value, so a bare <c>$lt</c>/<c>$lte</c> over it is true where C# (null
     /// propagation) answers false. Marking the field <see cref="MongoFieldExpression.NullSafe"/> makes <c>MayBeNull</c> true
-    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. Single-scope (root)
-    /// translators only; element scopes are already null-safe and owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
+    /// (structurally, through arithmetic, math and date parts), so the renderer adds its null guard. An optional OWNED object counts
+    /// too where an element is compared with the row (<see cref="ReadsThroughMissingObject"/>); without the row owned hops are unchanged. A plain <c>Where(Opt.I &lt; 5)</c>
     /// is rendered in the query dialect, where MISSING never matches, and is unaffected.
     /// </summary>
     private MongoFieldExpression ValueScopeField(IProperty property, string path, Expression member)
-        => ScopeField(property, path, _outerParam is null && _innerPrefix is null && CrossesOptionalComplexHop(member));
+        => ScopeField(property, path, _innerPrefix is null && ReadsThroughMissingObject(member));
+
+    // An owned object that isn't there counts only where an element is compared with the row: the server compares the two values, and a missing one is less
+    // than any other. Without the row, that is left to the query dialect or to ReadsMissingAsNull.
+    private bool ReadsThroughMissingObject(Expression member)
+        => CrossesOptionalHop(member, includeOwned: _outerScopes is not null);
 
     /// <summary>
     /// A field of the OUTER (root) row read inside an element scope. Inside a COMPLEX collection's element scope it is
     /// <see cref="MongoOuterFieldExpression.NullSafe"/> when it may be absent (a nullable property, or one under an optional
     /// owned/complex ancestor): the element's leaves read a null element's members as null, so the outer value must
-    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. Owned element scopes
-    /// and required outer values are unchanged.
+    /// read MISSING as null too, or <c>a.Street == p.Opt!.Text</c> compares null with MISSING. The same goes for a scope that
+    /// <see cref="ReadsMissingAsNull"/>. In any other element scope only a value under an optional ancestor is, or <c>x.Price &gt; o.Opt!.Rank</c>
+    /// is true where there is no <c>Opt</c>.
     /// </summary>
     private MongoOuterFieldExpression OuterField(IProperty property, string path, Expression member)
         => new(property, path,
-            StructuralPath.IsComplexElementScope(_scopeType) && (property.IsNullable || CrossesOptionalHop(member, includeOwned: true)));
+            CrossesOptionalHop(member, includeOwned: true)
+            || (ReadsMissingAsNull || StructuralPath.IsComplexElementScope(_scopeType)) && property.IsNullable);
 
     // A bare stored field (not already null-normalized) as a null-normalized one; any other operand unchanged.
     private static MongoExpression NullSafeFieldOperand(MongoExpression operand)
@@ -1334,6 +1788,14 @@ internal sealed partial class MongoExpressionTranslator
     // MongoNumericTypeBracketExpression conjunct (NeedsNumericTypeBracket), since bare $expr doesn't type-bracket
     // null/missing the way the query dialect does. By design a narrowing cast against a constant ((int)x.D > 0) returns
     // the CLR answer, which differs from driver-LINQ (it drops the cast); pinned by NativeCastTests.
+    private bool IsConstructedByGroupedSelect(BinaryExpression nullCheck)
+        => ProjectedAliasScope is { IsSetOperation: false } groups
+           && (Unwrap(nullCheck.Right) is ConstantExpression { Value: null } ? Unwrap(nullCheck.Left)
+               : Unwrap(nullCheck.Left) is ConstantExpression { Value: null } ? Unwrap(nullCheck.Right)
+               : null) is { } value
+           && groups.TryGetProjection(value, out var projection)
+           && projection.Expression is MongoDocumentConstructionExpression;
+
     private MongoBinaryExpression? TranslateComparison(BinaryExpression be)
         => TranslateComparisonCore(be.Left, be.Right, be.NodeType);
 
@@ -1369,6 +1831,11 @@ internal sealed partial class MongoExpressionTranslator
         if (TryResolveMember(predicateSide, out _, out _, out _))
             return false; // the query-native comparison owns this shape
 
+        // An item the array doesn't have is neither true nor false, so this isn't the item or its negation.
+        if ((TranslateArrayValue(predicateSide) ?? TranslateReferencedElementReduction(predicateSide)) is { } arrayValue
+            && StoredElement(arrayValue) is not null)
+            return false;
+
         if (!TryTranslate(predicateSide, out var predicate))
             return false;
 
@@ -1379,7 +1846,7 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        return MongoExpressionNegator.TryNegate(predicate, out result);
+        return MongoExpressionNegator.TryNegateInMatch(predicate, out result);
     }
 
     private static bool IsRelationalOrEquality(ExpressionType nodeType)
@@ -1400,6 +1867,12 @@ internal sealed partial class MongoExpressionTranslator
         var leftUnwrapped = Unwrap(left);
         var rightUnwrapped = Unwrap(right);
 
+        if (TryTranslateConstructedDateComparison(left, right, nodeType, out var constructedDateComparison))
+            return constructedDateComparison;
+
+        if (TryTranslateClockTimeComparison(left, right, nodeType, out var clockTimeComparison))
+            return clockTimeComparison;
+
         // A DateTimeOffset .DateTime/.Date is a UTC-labelled wall-clock value, so an Unspecified-kind DateTime on the other side
         // must be taken as-is rather than converted from the host time zone (EF-473). Only the driver-LINQ bridge does that.
         if (IsRelationalOrEquality(nodeType)
@@ -1407,6 +1880,12 @@ internal sealed partial class MongoExpressionTranslator
         {
             return null;
         }
+
+        if (TryTranslateClockOffsetComparison(left, right, nodeType, out var clockOffsetComparison))
+            return clockOffsetComparison;
+
+        if (TryTranslateDateTimeOffsetComparison(left, right, nodeType, out var offsetComparison))
+            return offsetComparison;
 
         // Entity-typed operand vs literal null (`c == null`, owned `b.Address == null`). Only a literal null: a captured
         // entity instance has no BsonValue mapping and must decline to driver-LINQ. Both sides are resolved
@@ -1441,6 +1920,12 @@ internal sealed partial class MongoExpressionTranslator
         if (TryTranslateDictionaryEntryComparison(left, right, nodeType, out var dictionaryComparison))
             return dictionaryComparison;
 
+        if (TryTranslateArrayItemComparison(left, right, nodeType, out var arrayItemComparison))
+            return arrayItemComparison;
+
+        if (TryTranslateArrayComparison(left, right, nodeType, out var arrayComparison))
+            return arrayComparison;
+
         // `x.P.ToString() == value` over a property stored as the string ToString() would produce.
         if (nodeType is ExpressionType.Equal or ExpressionType.NotEqual
             && TryTranslateStoredToStringComparison(leftUnwrapped, rightUnwrapped, nodeType) is { } toStringComparison)
@@ -1463,7 +1948,8 @@ internal sealed partial class MongoExpressionTranslator
         MongoFieldExpression? numericTypeBracket = null;
 
         if (TryResolveMember(leftUnwrapped, out var leftProperty, out var leftPath, out var leftIsOuter)
-            && IsSimpleValue(rightUnwrapped))
+            && IsSimpleValue(rightUnwrapped)
+            && !ComparesStoredNumber(nodeType, leftProperty!))
         {
             // A relational operator runs on the stored form; decline unless it orders like the CLR value (EF-337).
             // Equality is exact whatever the storage.
@@ -1473,9 +1959,10 @@ internal sealed partial class MongoExpressionTranslator
             // A widening or identity-like cast on the member side is absorbed; any other cast falls through to the
             // $expr path as an explicit $toX (see HasNumericConvert), gated by CanFallThroughToExpr, with a type
             // bracket for a relational comparison.
-            if (HasNumericConvert(left, leftProperty!.ClrType, out var leftWideningTarget, out var leftIdentityLike))
+            var leftStoredSerializer = CastToStoredTypeSerializer(left, leftProperty!);
+            if (HasNumericConvert(left, leftProperty!.ClrType, out var leftWideningTarget, out var leftIdentityLike) && leftStoredSerializer is null)
             {
-                if (!CanFallThroughToExpr(leftProperty))
+                if (!CanFallThroughToExpr(leftProperty) && !IsWidenedCastToStoredType(left))
                     return null;
 
                 if (!leftIsOuter && NeedsNumericTypeBracket(nodeType))
@@ -1487,8 +1974,9 @@ internal sealed partial class MongoExpressionTranslator
                 if (mongoOp is null)
                     return null;
 
-                var valueExpr = TranslateValue(
-                    rightUnwrapped, ConstantSerializationContext(leftProperty, leftWideningTarget, leftIdentityLike));
+                var valueExpr = leftStoredSerializer is null
+                    ? TranslateValue(rightUnwrapped, ConstantSerializationContext(leftProperty, leftWideningTarget, leftIdentityLike))
+                    : TranslateStoredValue(rightUnwrapped, leftProperty, leftStoredSerializer);
                 if (valueExpr is null)
                     return null;
 
@@ -1511,14 +1999,16 @@ internal sealed partial class MongoExpressionTranslator
 
         // The mirrored shape, same fall-through rule. The $expr path keeps original operand order (no mirroring).
         else if (TryResolveMember(rightUnwrapped, out var rightProperty, out var rightPath, out var rightIsOuter)
-                 && IsSimpleValue(leftUnwrapped))
+                 && IsSimpleValue(leftUnwrapped)
+                 && !ComparesStoredNumber(nodeType, rightProperty!))
         {
             if (!ComparisonPreservesClrOrdering(nodeType, rightProperty!))
                 return null;
 
-            if (HasNumericConvert(right, rightProperty!.ClrType, out var rightWideningTarget, out var rightIdentityLike))
+            var rightStoredSerializer = CastToStoredTypeSerializer(right, rightProperty!);
+            if (HasNumericConvert(right, rightProperty!.ClrType, out var rightWideningTarget, out var rightIdentityLike) && rightStoredSerializer is null)
             {
-                if (!CanFallThroughToExpr(rightProperty))
+                if (!CanFallThroughToExpr(rightProperty) && !IsWidenedCastToStoredType(right))
                     return null;
 
                 // nodeType, not the mirrored operator: relational operators are closed under Mirror.
@@ -1532,8 +2022,9 @@ internal sealed partial class MongoExpressionTranslator
                 if (mongoOp is null)
                     return null;
 
-                var valueExpr = TranslateValue(
-                    leftUnwrapped, ConstantSerializationContext(rightProperty, rightWideningTarget, rightIdentityLike));
+                var valueExpr = rightStoredSerializer is null
+                    ? TranslateValue(leftUnwrapped, ConstantSerializationContext(rightProperty, rightWideningTarget, rightIdentityLike))
+                    : TranslateStoredValue(leftUnwrapped, rightProperty, rightStoredSerializer);
                 if (valueExpr is null)
                     return null;
 
@@ -1559,13 +2050,33 @@ internal sealed partial class MongoExpressionTranslator
         if (generalOp is null)
             return null;
 
-        var leftOperand = TranslateOperand(left);
+        // C# compares enums as numbers, which an enum that is stored as something else can't be read as.
+        if (generalOp is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+            && TryUnwrapEnumRelabel(left, out var leftEnum) && TryUnwrapEnumRelabel(right, out var rightEnum)
+            && leftEnum.Type.UnwrapNullableType() == rightEnum.Type.UnwrapNullableType()
+            && TryResolveMember(leftEnum, out var leftEnumProperty, out _, out _) && TryResolveMember(rightEnum, out _, out _, out _)
+            && !StoredSerialization.HasDefaultKeySerialization(leftEnumProperty))
+        {
+            left = leftEnum;
+            right = rightEnum;
+        }
+
+        var leftOperand = TranslateComparand(left, comparedWith: right);
         if (leftOperand is null)
             return null;
 
-        var rightOperand = TranslateOperand(right);
+        var rightOperand = TranslateComparand(right, comparedWith: left);
         if (rightOperand is null)
             return null;
+
+        // TryTranslateConstructedDateComparison didn't take it; anything but null would be sent as an instant.
+        if ((MongoDatePartExpression.IsConstructedDate(leftOperand) || MongoDatePartExpression.IsConstructedDate(rightOperand))
+            && leftOperand is not MongoConstantExpression { Value: null }
+            && rightOperand is not MongoConstantExpression { Value: null })
+            return null;
+
+        // `g.Key == time`, where the key is `x.At.DateTime` (#321): .NET compares two dates without looking at their kinds.
+        CompareAsClockTimes(left, ref leftOperand, right, ref rightOperand);
 
         // Char comparison (`x.FirstOrDefault() == 'S'`): C# widens both sides to int, so our side arrives as
         // $toInt over $substrCP, which throws on a non-numeral string. Unwrap it and re-express the constant side
@@ -1587,10 +2098,30 @@ internal sealed partial class MongoExpressionTranslator
             leftOperand = new MongoConstantExpression(CharCodeAsFirstOrLastValue(leftCharCode), forSerialization: null);
         }
 
+        // Two numbers that are stored alike compare as they are stored.
+        if (IsOtherNumberRead(leftOperand) && IsOtherNumberRead(rightOperand)
+            && ((MongoConvertExpression)leftOperand).Operand is var leftStored
+            && ((MongoConvertExpression)rightOperand).Operand is var rightStored
+            && AreFieldsStoredAlike(leftStored, rightStored, nodeType))
+        {
+            leftOperand = leftStored;
+            rightOperand = rightStored;
+        }
+
         // $expr field refs read the raw stored value with no serializer, so a converted or non-default-represented
         // operand would compare in stored form (silently wrong rows, or cross-BSON-type ordering). Both operands
-        // must be default-serialized; TranslateOperand's Convert guard only covers casts.
-        if (!AllFieldsDefaultSerialized(leftOperand) || !AllFieldsDefaultSerialized(rightOperand))
+        // must be default-serialized, or be two fields that store equal values alike; TranslateOperand's Convert guard only covers casts.
+        if ((!AllFieldsDefaultSerialized(leftOperand) || !AllFieldsDefaultSerialized(rightOperand))
+            && !AreFieldsStoredAlike(leftOperand, rightOperand, nodeType))
+        {
+            return null;
+        }
+
+        if (IsMiscomparedArrayValue(leftOperand, nodeType) || IsMiscomparedArrayValue(rightOperand, nodeType))
+            return null;
+
+        // `(x.Span ?? TimeSpan.Zero) > value`: the texts don't have the order of the times. A constant is what the other side is.
+        if (IsRelationalComparison(nodeType) && (IsComputedTimeSpanText(leftOperand) || IsComputedTimeSpanText(rightOperand)))
             return null;
 
         // Put a size node on the Left (mirroring the operator): the query renderer's array-index form only
@@ -1609,11 +2140,12 @@ internal sealed partial class MongoExpressionTranslator
         // and $expr's $eq/$ne and relational operators don't equate MISSING with null: `p.Opt!.Text ==
         // p.Main.Text` missed the both-null row. When either side crosses an optional complex hop, both bare field
         // operands read null-normalized (so the other side's MISSING compares as null too), and MayBeNull gives a
-        // relational comparison its null guard. Single-scope (root) translators only: element scopes have their own rules
-        // (null-safe element leaves, OuterField for the correlated row; owned element scopes byte-identical). Owned ancestors are
-        // unchanged (pre-existing in every mode). A no-op for any comparison with no optional complex hop on either side.
-        if (_outerParam is null && _innerPrefix is null
-            && (CrossesOptionalComplexHop(left) || CrossesOptionalComplexHop(right)))
+        // relational comparison its null guard. Optional owned ancestors count only where an element is compared with the row
+        // (ReadsThroughMissingObject). A no-op for any comparison with no such hop on either side.
+        // A value read from an array is null where the array is too short, so it needs the same.
+        if (ReadsMissingAsNull
+            || IsArrayValue(leftOperand) || IsArrayValue(rightOperand)
+            || _innerPrefix is null && (ReadsThroughMissingObject(left) || ReadsThroughMissingObject(right)))
         {
             leftOperand = NullSafeFieldOperand(leftOperand);
             rightOperand = NullSafeFieldOperand(rightOperand);
@@ -1628,13 +2160,52 @@ internal sealed partial class MongoExpressionTranslator
                 MongoBinaryOperator.AndAlso, new MongoNumericTypeBracketExpression(numericTypeBracket), comparisonResult);
     }
 
+    private static bool IsComputedTimeSpanText(MongoExpression operand)
+        => operand is not (MongoConstantExpression or MongoParameterExpression) && StoredOrdering.IsTimeSpanText(operand);
+
+    // An operand of a comparison that no member-against-value arm took. EF leaves `new DateTime(2000, 1, 1)` in the tree, unevaluated;
+    // beside a computed date it means what a captured value would. Not done in TranslateOperand: a Select's own value is the client's.
+    private MongoExpression? TranslateComparand(Expression node, Expression comparedWith)
+        => TranslateUtcComparand(node, comparedWith)
+           ?? (Unwrap(node) is NewExpression construction
+               && construction.Type == typeof(DateTime)
+               && TryEvaluateClosedSubtree(construction, out var constant)
+                ? constant
+                : TranslateOperand(node));
+
+    // The value in `x.Sent.UtcDateTime == value`. .NET compares two DateTimes without looking at their kinds, so one of unspecified kind means UTC here,
+    // where it would be sent as local time.
+    private static MongoExpression? TranslateUtcComparand(Expression node, Expression comparedWith)
+    {
+        node = Unwrap(node);
+        if (Unwrap(comparedWith) is not MemberExpression { Member.Name: nameof(DateTimeOffset.UtcDateTime), Expression.Type: var type }
+            || type.UnwrapNullableType() != typeof(DateTimeOffset))
+        {
+            return null;
+        }
+
+        if (NativeQueryParameter.TryGetQueryParameterName(node, out var name))
+        {
+            return new MongoParameterExpression(
+                NativeQueryParameter.CreateSyntheticName("utc", Interlocked.Increment(ref _runtimeParameterSeed)),
+                forSerialization: null, valueType: node.Type, runtimeEvaluator: values => UnspecifiedAsUtc(values[name]));
+        }
+
+        return IsSimpleValue(node) && node is not CapturedRowMember && TryEvaluateClosedValue(node, out var value)
+            ? new MongoConstantExpression(UnspecifiedAsUtc(value), forSerialization: null)
+            : null;
+
+        static object? UnspecifiedAsUtc(object? value)
+            => value is DateTime { Kind: DateTimeKind.Unspecified } unspecified ? DateTime.SpecifyKind(unspecified, DateTimeKind.Utc) : value;
+    }
+
     private static bool IsRelational(ExpressionType nodeType)
         => nodeType is ExpressionType.LessThan or ExpressionType.LessThanOrEqual or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual;
 
     // Subsumed by TranslateOperand's own MongoConvertExpression guard, but kept as a cheap early-out. Nullable
     // relational comparisons don't decline here; they get a bracket via NeedsNumericTypeBracket.
     private static bool CanFallThroughToExpr(IProperty property)
-        => StoredSerialization.HasDefaultKeySerialization(property);
+        => StoredSerialization.HasDefaultKeySerialization(property) || IsStoredAsItsNumber(property);
 
     // The Convert(_, Int32) that C#'s char-comparison lowering wraps around a MongoStringFirstOrLastExpression.
     private static bool TryUnwrapCharFirstOrLast(
@@ -1697,7 +2268,7 @@ internal sealed partial class MongoExpressionTranslator
             || !IsSimpleValue(value)
             || !TryResolveMember(Unwrap(receiver), out var property, out var path, out var isOuter)
             || isOuter
-            || !StoredOrdering.IsStoredAsToString(property))
+            || !StoredOrdering.IsStoredAsToString(property, receiver))
         {
             return null;
         }
@@ -1708,20 +2279,177 @@ internal sealed partial class MongoExpressionTranslator
             : new MongoBinaryExpression(MapComparisonOperator(nodeType)!.Value, new MongoFieldExpression(property, path), operand);
     }
 
-    // A bare constant or query parameter (including a constant-index `args[0]` into a parameter array), or a closed
-    // clock subtree evaluated per execution (RuntimeClock.IsRuntimeEvaluable, the predicate TranslateValue's
-    // TryCreateRuntimeClockParameter admits by), not a member or arithmetic. Identifies the query-native
-    // (member vs. value) shape.
+    // `(string)x.Code`, where the cast is a user-defined operator and the property's converter stores a string: the serializer for the stored value.
+    // As in EF's relational providers, such a cast reads the stored value: the operator can't be called in the database, and is taken to agree with
+    // the converter. A framework conversion is not taken to: `x.Quantity == 5m` widens an int with decimal's own operator, whatever the converter
+    // stores.
+    private static IBsonSerializer? CastToStoredTypeSerializer(Expression operand, IProperty property)
+    {
+        while (operand is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } convert
+               && convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType())
+        {
+            operand = convert.Operand;
+        }
+
+        return operand is UnaryExpression { NodeType: ExpressionType.Convert, Method.DeclaringType: { } declaringType } cast
+               && declaringType.Namespace is not "System" && declaringType.Namespace?.StartsWith("System.", StringComparison.Ordinal) != true
+               && cast.Operand.Type.UnwrapNullableType() == property.ClrType.UnwrapNullableType()
+               && property.FindTypeMapping()?.Converter is { } converter
+               && converter.ProviderClrType.UnwrapNullableType() == cast.Type.UnwrapNullableType()
+            ? BsonSerializerFactory.CreateProviderTypeSerializer(converter, property)
+            : null;
+    }
+
+    /// <summary>
+    /// <c>(int)x.Id</c>, a cast that <see cref="CastToStoredTypeSerializer"/> recognizes, as a value: the stored element, read as the type it is stored as.
+    /// </summary>
+    /// <remarks>
+    /// Only for types whose stored values the server compares and computes with like .NET, only without a <c>BsonRepresentation</c>, which would
+    /// store something else, and only for a field of the row itself.
+    /// </remarks>
+    private MongoElementRefExpression? TryTranslateCastToStoredType(Expression node, out IProperty? property, out string? path)
+    {
+        property = null;
+        path = null;
+        var type = node.Type.UnwrapNullableType();
+        return node is UnaryExpression { NodeType: ExpressionType.Convert }
+               && (IsNumericType(type) || type == typeof(string) || type == typeof(bool))
+               && _innerPrefix is null && _outerScopes is null && ElementParam is null && ElementValue is null
+               && TryResolveMember(Unwrap(node), out property, out path, out var isOuter)
+               && !isOuter
+               && property.GetBsonRepresentation() is null
+               && CastToStoredTypeSerializer(node, property) is not null
+            ? new MongoElementRefExpression(path, node.Type, nullSafe: node.Type.IsNullableType())
+            : null;
+    }
+
+    // `(long)x.Id`, where `(int)x.Id` reads the stored value.
+    private bool IsWidenedCastToStoredType(Expression node)
+    {
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert, Method: null } convert)
+            node = convert.Operand;
+
+        return TryTranslateCastToStoredType(node, out _, out _) is not null;
+    }
+
+    // `(int)x.Status` for an enum, which is how C# compares it.
+    private static bool TryUnwrapEnumRelabel(Expression node, [NotNullWhen(true)] out Expression? operand)
+    {
+        operand = null;
+        if (node is not UnaryExpression { NodeType: ExpressionType.Convert, Method: null } convert
+            || !IsEnumUnderlyingRelabel(convert.Operand.Type.UnwrapNullableType(), convert.Type.UnwrapNullableType()))
+        {
+            return false;
+        }
+
+        operand = convert.Operand;
+        return true;
+    }
+
+    // Two fields whose properties store equal values as the same BSON. For an ordered comparison the stored values must also be ordered like the values.
+    private static bool AreFieldsStoredAlike(MongoExpression left, MongoExpression right, ExpressionType nodeType)
+        => FieldProperty(left) is { } leftProperty
+           && FieldProperty(right) is { } rightProperty
+           && leftProperty.ClrType.UnwrapNullableType() == rightProperty.ClrType.UnwrapNullableType()
+           && StoredSerialization.StoredAlike(leftProperty, rightProperty)
+           && ComparisonPreservesClrOrdering(nodeType, leftProperty)
+           && ComparisonPreservesClrOrdering(nodeType, rightProperty);
+
+    // A comparison answers a bool, so how its two fields are stored doesn't matter to what is computed from it.
+    private static bool ComparesFieldsStoredAlike(MongoBinaryExpression comparison)
+        => comparison.Operator switch
+        {
+            MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+                => AreFieldsStoredAlike(comparison.Left, comparison.Right, ExpressionType.Equal),
+            MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual
+                or MongoBinaryOperator.GreaterThan or MongoBinaryOperator.GreaterThanOrEqual
+                => AreFieldsStoredAlike(comparison.Left, comparison.Right, ExpressionType.LessThan),
+            _ => false
+        };
+
+    // `x.Status == Status.Paid` for an enum that is stored as text: the value is serialized by the property, so the server compares what is stored.
+    // Whether the stored values have the order of the property's is checked where the comparison is built.
+    private static bool ComparesFieldWithItsStoredValue(MongoBinaryExpression comparison)
+        => comparison.IsComparison
+           && (FieldProperty(comparison.Left) is { } leftProperty && IsStoredValueOf(comparison.Right, leftProperty)
+               || FieldProperty(comparison.Right) is { } rightProperty && IsStoredValueOf(comparison.Left, rightProperty));
+
+    /// <summary>
+    /// Whether <paramref name="value"/> depends on comparing stored values that can differ where .NET's are equal, or the other way round
+    /// (<see cref="StoredSerialization.PreservesClrEquality"/>). A filter, a sort and an aggregate have to compare what is stored, but a <c>Select</c>
+    /// can compare the values themselves on the client. So what filters or reduces the elements of a collection doesn't count, but what is computed
+    /// for the row, or returned for each element, does.
+    /// </summary>
+    internal static bool ComparesUnlikeClient(MongoExpression value)
+        => value switch
+        {
+            MongoFilteredSizeExpression or MongoElemMatchExpression or MongoQuantifierExpression => false,
+            MongoBinaryExpression { ComparesEntityKey: true } => false,
+            MongoMappedArrayReduceExpression reduction => reduction.ResultExpression is { } selected && ComparesUnlikeClient(selected),
+            MongoArrayAggregateExpression aggregate => ArrayComparesUnlikeClient(aggregate.Array, returnsElements: false),
+            MongoArrayAnyExpression any => ArrayComparesUnlikeClient(any.Array, returnsElements: false) || any.Item is { } item && ComparesUnlikeClient(item),
+            MongoArrayExpression array => ArrayComparesUnlikeClient(array, returnsElements: true),
+            MongoBinaryExpression comparison when ComparesFieldWithItsStoredValue(comparison)
+                => (FieldProperty(comparison.Left) ?? FieldProperty(comparison.Right)) is { } property
+                   && !StoredSerialization.PreservesClrEquality(property),
+            _ => value.Children.Any(ComparesUnlikeClient)
+        };
+
+    private static bool ArrayComparesUnlikeClient(MongoArrayExpression array, bool returnsElements)
+        => array.Source is { } source && ArrayComparesUnlikeClient(source, returnsElements)
+           || array.Second is { } second && ArrayComparesUnlikeClient(second, returnsElements)
+           || array.Item is { } item && ComparesUnlikeClient(item)
+           || array.Items?.Any(ComparesUnlikeClient) == true
+           || array.Argument is { } argument
+           && array.Operation switch
+           {
+               MongoArrayOperation.Filter or MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile => false,
+               MongoArrayOperation.Map => returnsElements,
+               _ => true
+           }
+           && ComparesUnlikeClient(argument);
+
+    private static bool IsStoredValueOf(MongoExpression value, IProperty property)
+        => value switch
+        {
+            MongoConstantExpression constant => constant.Value is null || ReferenceEquals(constant.ForSerialization, property),
+            MongoParameterExpression parameter => ReferenceEquals(parameter.ForSerialization, property),
+            _ => false
+        };
+
+    private static IProperty? FieldProperty(MongoExpression node)
+        => node switch
+        {
+            MongoFieldExpression field => field.Property,
+            MongoOuterFieldExpression outerField => outerField.Property,
+            _ => null
+        };
+
+    // A value of the type `property` is stored as, which must not go through the property's converter.
+    private static MongoExpression? TranslateStoredValue(Expression value, IProperty property, IBsonSerializer storedSerializer)
+        => TranslateValue(value, property) switch
+        {
+            MongoConstantExpression { Value: null } constant => constant,
+            MongoConstantExpression { Value: { } stored } when stored.GetType() == storedSerializer.ValueType.UnwrapNullableType()
+                => new MongoConstantExpression(BsonValueSerializer.SerializeNullAware(storedSerializer, stored), forSerialization: null),
+            MongoParameterExpression { ArrayElementIndex: null, RuntimeEvaluator: null } parameter
+                => new MongoParameterExpression(
+                    parameter.Name, forSerialization: null, valueType: value.Type, explicitSerializer: storedSerializer),
+            _ => null
+        };
+
+    // A bare constant or query parameter (including a constant-index `args[0]` into a parameter array), not a member, arithmetic or the
+    // clock, which only the aggregation dialect can read. Identifies the query-native (member vs. value) shape.
     private static bool IsSimpleValue(Expression node)
         => node is ConstantExpression
            || NativeQueryParameter.TryGetQueryParameterName(node, out _)
            || NativeQueryParameter.TryGetParameterArrayElementIndex(node, out _, out _)
-           || RuntimeClock.IsRuntimeEvaluable(node)
+           || node is CapturedRowMember
            || IsClosedLiteralConstruction(node);
 
-    // `new DateTime(2000, 1, 26, 0, 0, 0, DateTimeKind.Utc)`: a value built from constants alone, which TranslateValue evaluates.
+    // `new DateTime(2000, 1, 26, 0, 0, 0, DateTimeKind.Utc)`, `new Key { Id = 1 }`: a value built from constants alone, which TranslateValue evaluates.
     private static bool IsClosedLiteralConstruction(Expression node)
-        => node is NewExpression
+        => node is NewExpression or MemberInitExpression
            && !ContainsParameterOrExtensionNode(node)
            && !NonDeterministicCalls.ContainsNonDeterministicCall(node)
            && !RuntimeClock.ContainsClock(node);
@@ -1756,7 +2484,7 @@ internal sealed partial class MongoExpressionTranslator
             _ => null
         };
 
-    // Takes the whole node because division depends on the result type (integral maps to IntegerDivide). The renderer
+    // Takes the whole node because division depends on the result type (integral maps to IntegerDivide or LongDivide). The renderer
     // can't decide this: widening converts on operands ((double)a / b) have already been unwrapped.
     internal static MongoBinaryOperator? MapArithmeticOperator(BinaryExpression node)
         => node.NodeType switch
@@ -1764,30 +2492,59 @@ internal sealed partial class MongoExpressionTranslator
             ExpressionType.Add or ExpressionType.AddChecked => MongoBinaryOperator.Add,
             ExpressionType.Subtract or ExpressionType.SubtractChecked => MongoBinaryOperator.Subtract,
             ExpressionType.Multiply or ExpressionType.MultiplyChecked => MongoBinaryOperator.Multiply,
-            ExpressionType.Divide => IsIntegerType(node.Type)
-                ? MongoBinaryOperator.IntegerDivide
-                : MongoBinaryOperator.Divide,
+            ExpressionType.Divide => !IsIntegerType(node.Type)
+                ? MongoBinaryOperator.Divide
+                : node.Type.UnwrapNullableType() == typeof(long) || node.Type.UnwrapNullableType() == typeof(ulong)
+                    ? MongoBinaryOperator.LongDivide
+                    : MongoBinaryOperator.IntegerDivide,
             ExpressionType.Modulo => MongoBinaryOperator.Modulo,
             _ => null
+        };
+
+    // Whether the number is calculated from a quotient of integers, which is a long on the server.
+    private static bool HoldsIntegerQuotient(MongoExpression value)
+        => value switch
+        {
+            MongoBinaryExpression { Operator: MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide } => true,
+            MongoBinaryExpression { IsArithmetic: true } arithmetic
+                => HoldsIntegerQuotient(arithmetic.Left) || HoldsIntegerQuotient(arithmetic.Right),
+            MongoCoalesceExpression coalesce => HoldsIntegerQuotient(coalesce.Left) || HoldsIntegerQuotient(coalesce.Right),
+            MongoConditionalExpression conditional
+                => HoldsIntegerQuotient(conditional.IfTrue) || HoldsIntegerQuotient(conditional.IfFalse),
+            MongoMathExpression math => math.Operands.Any(HoldsIntegerQuotient),
+            _ => false
         };
 
     // One operand of a field-to-field/arithmetic comparison ($expr) or a computed value. By default a numeric cast
     // becomes an explicit $toX, matching the driver; TryTranslateValue passes allowNumericWidening: MongoDB arithmetic
     // acts on the raw numeric value, so unwrapping a widening (never narrowing) conversion reproduces C#'s promotion.
+    // Not that of whole numbers to decimal: see ExactDecimal.
     private MongoExpression? TranslateOperand(Expression node, bool allowNumericWidening = false)
     {
-        // A maximal closed subtree holding a clock (`DateTime.Now.AddMonths(-1)`) is evaluated whole, in .NET, per
-        // execution: exact C# semantics, and never baked into the cached template.
-        if (TryCreateRuntimeClockParameter(node, forSerialization: null) is { } runtimeClock)
-            return runtimeClock;
+        // `DateTime.Now.AddMonths(-1)`: see MongoExpressionTranslator.Clock.cs. A clock deeper in the node is reached by the arms below.
+        if (TranslateClock(node) is { } clock)
+            return clock;
+
+        // Integer and enum & | ^ ~, with the casts around them. Ahead of the casts, which would become $toInt, and of the generic bool
+        // Not/&/| hand-offs below, which assume a boolean predicate.
+        if (TryTranslateBitwise(node, allowNumericWidening, out var bitwise))
+            return bitwise;
+
+        if (node is BinaryExpression liftedLogical && IsLiftedBoolLogical(liftedLogical))
+            return TranslateLiftedBoolLogical(liftedLogical, allowNumericWidening);
 
         if (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } unary)
         {
+            // Under an optional parent that isn't there, `(int)x.Optional.Id` would sort below every number or read as 0.
+            if (TryTranslateCastToStoredType(unary, out var castProperty, out var castPath) is { } storedValue
+                && (storedValue.NullSafe || !ValueScopeField(castProperty!, castPath!, Unwrap(unary)).NullSafe))
+                return storedValue;
+
             var fromType = unary.Operand.Type.UnwrapNullableType();
             var toType = unary.Type.UnwrapNullableType();
 
             // Boxing to object never changes the value; unwrap it rather than decline (there's no $toX for object).
-            if (fromType != toType && toType != typeof(object)
+            if (fromType != toType && toType != typeof(object) && !IsCheckedNarrowing(unary)
                 && !(allowNumericWidening && IsWideningNumericConvert(fromType, toType)))
             {
                 // A type-changing cast becomes $toX, as the driver emits; an unrenderable target declines.
@@ -1798,20 +2555,42 @@ internal sealed partial class MongoExpressionTranslator
                 if (converted is null)
                     return null;
 
+                // One conversion is enough for a stored integer.
+                if (IsNumericType(toType) && IsOtherNumberRead(converted)
+                    && ((MongoConvertExpression)converted).Operand is var storedNumber && IsStoredAsItsNumber(storedNumber))
+                    converted = storedNumber;
+
                 // $toX applies to the raw stored value, so a converted field underneath would convert the wrong
-                // value.
-                if (!AllFieldsDefaultSerialized(converted))
+                // value, unless what is stored is the same number.
+                if (!AllFieldsDefaultSerialized(converted) && !(IsNumericType(toType) && IsStoredAsItsNumber(converted)))
+                    return null;
+
+                // C# compares characters as integers. TranslateComparisonCore undoes that for a character of a string, but not inside ?: or ??,
+                // where the server would parse the character as a number.
+                if (converted is not MongoStringFirstOrLastExpression && IsCharAsString(converted))
                     return null;
 
                 // An enum field's cast to its underlying type relabels the stored integer (identity-like): stage the
                 // field bare, as the driver does, so a MISSING field stays MISSING (driver-LINQ read default) rather
-                // than $toInt's null. A computed enum (`(int)o.OrderDate.DayOfWeek`) keeps its $toInt.
-                return converted is MongoFieldExpression or MongoOuterFieldExpression && IsEnumUnderlyingRelabel(fromType, toType)
+                // than $toInt's null. A computed enum (`(int)o.OrderDate.DayOfWeek`) keeps its $toInt, and so does one stored as another type of number.
+                // An enum constant or parameter is written as that number too, so it can be the operand of a query operator.
+                return converted is MongoFieldExpression or MongoOuterFieldExpression && IsEnumUnderlyingRelabel(fromType, toType) && AllFieldsDefaultSerialized(converted)
+                       || converted is MongoConstantExpression { ForSerialization: null } or MongoParameterExpression { ForSerialization: null }
+                       && fromType.IsEnum && IsStoredWithClrBits(fromType) && IsIdentityLikeConvert(fromType, toType)
                     ? converted
                     : new MongoConvertExpression(converted, toType);
             }
 
-            return TranslateOperand(unary.Operand, allowNumericWidening);
+            var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
+
+            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy. Arithmetic with a double is
+            // that of doubles, and ExecuteUpdate has to store a double.
+            if (uncast is not null && HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float)))
+                return new MongoConvertExpression(uncast, typeof(double));
+
+            return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character
+                ? new MongoStringFirstOrLastExpression(character.Source, character.Kind, isNullable: true)
+                : uncast;
         }
 
         if (node is ConditionalExpression conditional)
@@ -1827,7 +2606,9 @@ internal sealed partial class MongoExpressionTranslator
             if (ifFalse is null)
                 return null;
 
-            return new MongoConditionalExpression(test, ifTrue, ifFalse);
+            StoreCharsAlike(ref ifTrue, ref ifFalse);
+
+            return new MongoConditionalExpression(test, AsNumberOfEnum(ifTrue), AsNumberOfEnum(ifFalse));
         }
 
         if (node is BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce)
@@ -1840,7 +2621,9 @@ internal sealed partial class MongoExpressionTranslator
             if (right is null)
                 return null;
 
-            return new MongoCoalesceExpression(left, right);
+            StoreCharsAlike(ref left, ref right);
+
+            return new MongoCoalesceExpression(AsNumberOfEnum(left), AsNumberOfEnum(right));
         }
 
         if (TryTranslateDateTimeMember(node, out var dateTimeMember))
@@ -1896,10 +2679,10 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         // string.Length has no backing IProperty, so TryResolveMember wouldn't match.
-        if (TryMatchStringLength(node, out var lengthReceiver))
+        if (TryMatchStringLength(node, out var lengthReceiver) || TryMatchByteLength(node, out lengthReceiver))
         {
             var lengthOperand = TranslateOperand(lengthReceiver, allowNumericWidening);
-            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand);
+            return lengthOperand is null ? null : new MongoStringLengthExpression(lengthOperand, lengthReceiver.Type == typeof(byte[]));
         }
 
         if (TryTranslateMath(node, out var math))
@@ -1921,13 +2704,14 @@ internal sealed partial class MongoExpressionTranslator
         if (TryTranslateStringJoin(node, out var joinResult))
             return joinResult;
 
-        // Integral x.ToString() → $toString (see TryMatchIntegralToString for the admissible receivers).
-        if (TryMatchIntegralToString(node, out var toStringReceiver))
+        // x.ToString() of a number, a Guid, a bool or an enum (see TryMatchServerTextToString). Null has the text "".
+        if (TryMatchServerTextToString(node, out var toStringReceiver))
         {
             var toStringOperand = TranslateOperand(toStringReceiver, allowNumericWidening);
-            return toStringOperand is null || !AllFieldsDefaultSerialized(toStringOperand)
-                ? null
-                : new MongoConvertExpression(toStringOperand, typeof(string));
+            var text = toStringOperand is null || !AllFieldsDefaultSerialized(toStringOperand) ? null : TextOf(toStringOperand, toStringReceiver.Type);
+            return text is not null && toStringReceiver.Type.IsNullableValueType()
+                ? new MongoCoalesceExpression(text, new MongoConstantExpression("", forSerialization: null))
+                : text;
         }
 
         if (TryTranslateStringConcatMethod(node, allowNumericWidening) is { } concatMethod)
@@ -1938,16 +2722,34 @@ internal sealed partial class MongoExpressionTranslator
             // Not confined to _innerPrefix is null (unlike the comparison and bare-bool arms): this operand path
             // never reaches the query dialect, so an outer field renders the same as a plain one. Asserted by
             // NativeSelectManyBinderTests.
-            return operandIsOuter
+            var stored = operandIsOuter
                 ? OuterField(property, fieldPath!, node)
                 : ScopeValue(ValueScopeField(property, fieldPath!, node));
+
+            // A number that is stored as a string or as another type of number is read as the number it is.
+            if (!IsConvertedToCompute(property))
+                return stored;
+
+            _convertsStoredNumber = true;
+            return new MongoConvertExpression(stored, property.ClrType);
         }
+
+        if (TryTranslateSharedElementMember(node, out var guardedMember))
+            return guardedMember;
 
         // A flattened alias with no backing IProperty (a post-Distinct computed key part, or any output alias of a
         // keyed GroupBy.Select) resolves to its top-level output path, so every operator bottoming out here accepts
         // it. See TryResolveFlattenedAlias.
         if (TryResolveFlattenedAlias(node, out var aliasFieldRef))
             return aliasFieldRef;
+
+        // What isn't a field of the $group's output: the size or a reduction of a set of values.
+        if (node is MongoGroupValueExpression { Value: not MongoElementRefExpression } groupValue)
+            return groupValue.Value;
+
+        // The Value of a computed nullable (`(x.Score + 1).Value`) is that nullable, as it is for a stored one (#566).
+        if (UnwrapNullableValue(node) is var nullable && nullable != node)
+            return TranslateOperand(nullable, allowNumericWidening);
 
         // Embedded-collection element count (owned b.Posts.Count, complex c.Addresses.Count / .Count() / .LongCount());
         // the renderer picks the dialect. Runs after TryResolveMember so a mapped scalar named "Count" wins.
@@ -1964,11 +2766,13 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         if (TryMatchCountExpression(node, out var countSource, out var countPredicate)
-            && TryResolveEmbeddedCollectionPath(countSource, out var arrayPath, out var countElementType, out var countSourceIsOuter)
+            && TryResolveEmbeddedCollectionPath(
+                countSource, out var arrayPath, out var countElementType, out var countSourceIsOuter,
+                out var countLookup, countPredicate is null ? ReferencedUse.Count : ReferencedUse.Array)
             && !countSourceIsOuter)
         {
             if (countPredicate is null)
-                return new MongoSizeExpression(arrayPath, node.Type, nullSafe: true);
+                return new MongoSizeExpression(arrayPath, node.Type, nullSafe: true, countSource: countLookup);
 
             // Filtered count: the predicate translates like a quantifier's, with the same correlated guard.
             if (!TryCreateElementPredicateTranslator(countPredicate, countElementType, out var countElementTranslator, out _)
@@ -1990,7 +2794,9 @@ internal sealed partial class MongoExpressionTranslator
             && ReferencedCollectionResolver is not null
             && TryMatchElementAggregateMethod(aggregateValueCall, out var aggregateOperator, out var aggregateSource, out var aggregateSelector))
         {
-            return TranslateReferencedArrayAggregate(aggregateValueCall, aggregateOperator, aggregateSource, aggregateSelector);
+            var aggregateValue = TranslateReferencedArrayAggregate(aggregateValueCall, aggregateOperator, aggregateSource, aggregateSelector);
+            if (aggregateValue is not null || aggregateValueCall.Arguments.Count == 2)
+                return aggregateValue;
         }
 
         // MinBy/MaxBy(key).Member over a referenced collection (nav-expansion's `OrderBy(key).Select(member).FirstOrDefault()`).
@@ -2002,43 +2808,15 @@ internal sealed partial class MongoExpressionTranslator
             return orderedFirst;
         }
 
-        // Any()/Any(pred)/All(pred) over a referenced collection as a projected VALUE. The predicate arm renders
-        // $elemMatch (query dialect only), so a projection uses counts: Any() is size >= 1, Any(pred) is Count(pred) >= 1,
-        // All(pred) is Count(not pred) == 0 (true for the empty group, as LINQ). Owned collections keep their behavior.
         if (node is MethodCallExpression { Method.Name: nameof(Enumerable.Any) or nameof(Enumerable.All) } quantifierValueCall
-            && ReferencedCollectionResolver is not null
-            && TryMatchQuantifierMethod(quantifierValueCall, out var valueQuantifier, out var valueQuantifierSource, out var valueQuantifierLambda)
-            && TryResolveEmbeddedCollectionPath(valueQuantifierSource, out var valueQuantifierPath, out var valueQuantifierElementType, out var valueQuantifierOuter)
-            && !valueQuantifierOuter)
+            && IsReferencedQuantifier(quantifierValueCall, out var valueQuantifier, out var quantifiedArray, out var quantifiedLambda))
         {
-            if (valueQuantifierLambda is null)
-            {
-                return new MongoBinaryExpression(
-                    MongoBinaryOperator.GreaterThanOrEqual,
-                    new MongoSizeExpression(valueQuantifierPath, typeof(int), nullSafe: true),
-                    new MongoConstantExpression(1, forSerialization: null));
-            }
-
-            if (!TryCreateElementPredicateTranslator(valueQuantifierLambda, valueQuantifierElementType, out var valueQuantifierTranslator, out _)
-                || !valueQuantifierTranslator.TryTranslate(valueQuantifierLambda.Body, out var valueQuantifierPredicate))
-            {
-                return null;
-            }
-
-            var isAny = valueQuantifier == MongoQuantifierKind.Any;
-            var counted = isAny
-                ? valueQuantifierPredicate
-                : new MongoUnaryExpression(MongoUnaryOperator.Not, valueQuantifierPredicate);
-
-            // The aggregation dialect's boolean operators answer true/false for any operand, so Not is the exact complement.
-            if (!MongoAggregationExpressionRenderer.CanRender(counted))
-                return null;
-
-            return new MongoBinaryExpression(
-                isAny ? MongoBinaryOperator.GreaterThanOrEqual : MongoBinaryOperator.Equal,
-                new MongoFilteredSizeExpression(valueQuantifierPath, counted, typeof(int)),
-                new MongoConstantExpression(isAny ? 1 : 0, forSerialization: null));
+            return TranslateReferencedQuantifierAsCount(valueQuantifier, quantifiedArray, quantifiedLambda);
         }
+
+        // An item, reduction or element of a stored array; see MongoExpressionTranslator.Arrays.cs.
+        if (TranslateArrayValue(node) is { } arrayValue)
+            return arrayValue;
 
         // String + is concatenation, not arithmetic; $add rejects strings, so use $concat.
         if (node is BinaryExpression { NodeType: ExpressionType.Add } stringAdd && stringAdd.Type == typeof(string))
@@ -2054,30 +2832,7 @@ internal sealed partial class MongoExpressionTranslator
             if (right is null)
                 return null;
 
-            return new MongoBinaryExpression(arithOp, left, right);
-        }
-
-        // Integer & | ^ ~ → $bitAnd/$bitOr/$bitXor/$bitNot, which null-propagate like the lifted C# operators. Ahead of
-        // the generic bool Not/&/| hand-offs below, which assume a boolean predicate.
-        if (node is BinaryExpression bitwise && MapBitwiseOperator(bitwise) is { } bitwiseOp)
-        {
-            var left = TranslateOperand(bitwise.Left, allowNumericWidening);
-            if (left is null)
-                return null;
-
-            var right = TranslateOperand(bitwise.Right, allowNumericWidening);
-            if (right is null)
-                return null;
-
-            return new MongoBinaryExpression(bitwiseOp, left, right);
-        }
-
-        if (node is UnaryExpression { NodeType: ExpressionType.Not } bitwiseNot && IsBitwiseInteger(bitwiseNot.Type))
-        {
-            var complemented = TranslateOperand(bitwiseNot.Operand, allowNumericWidening);
-            return complemented is null
-                ? null
-                : new MongoUnaryExpression(MongoUnaryOperator.BitNot, complemented, bitwiseNot.Type);
+            return new MongoBinaryExpression(arithOp, ExactDecimal.EnsureLeft(arithOp, left, right, arith.Type), right);
         }
 
         // Unary minus → $subtract:[0, x], matching the driver's shape. Numeric only, so e.g. TimeSpan negation
@@ -2099,6 +2854,7 @@ internal sealed partial class MongoExpressionTranslator
 
         if (node is MethodCallExpression { Type: var predicateType } predicateCall && predicateType == typeof(bool)
             && (TryMatchRegexMethod(predicateCall, out _, out _, out _, out _)
+                || IsHasFlag(predicateCall)
                 || predicateCall.Method.DeclaringType == typeof(string)
                 || predicateCall.Method.DeclaringType == typeof(System.Text.RegularExpressions.Regex)))
             return TranslateNode(node);
@@ -2107,7 +2863,16 @@ internal sealed partial class MongoExpressionTranslator
             or BinaryExpression { NodeType: ExpressionType.AndAlso or ExpressionType.OrElse })
             return TranslateNode(node);
 
-        if (node is BinaryExpression bitwiseLogical && IsNonNullableBoolLogical(bitwiseLogical))
+        if (node is BinaryExpression bitwiseLogical && (IsNonNullableBoolLogical(bitwiseLogical) || IsBoolExclusiveOr(bitwiseLogical)))
+            return TranslateNode(node);
+
+        // HasValue used as a value (`OrderBy(x => x.A.HasValue)`).
+        if (node is MemberExpression { Member.Name: nameof(Nullable<int>.HasValue), Expression: { } nullableValue }
+            && Nullable.GetUnderlyingType(nullableValue.Type) is not null)
+            return TranslateNode(node);
+
+        // A type test used as a value (`Select(a => a is Dog)`, a sort or group key).
+        if (node is TypeBinaryExpression)
             return TranslateNode(node);
 
         // A comparison used as a value (`p.Discontinued == ((p.ProductID > 50) != prm)`).
@@ -2155,30 +2920,81 @@ internal sealed partial class MongoExpressionTranslator
         return new MongoConcatExpression(operands);
     }
 
-    // Non-string operands are wrapped in $toString (after stripping the boxing convert of C#'s string + object overload).
-    // $toString diverges from .NET for bool ("true" vs "True") and dates (ISO-8601), but driver-LINQ renders identically,
-    // so native introduces no new divergence.
-    private MongoExpression? TranslateConcatOperand(Expression operand, bool allowNumericWidening)
+    // Non-string operands become their text (TextOf), after stripping the boxing convert of C#'s string + object overload.
+    // A cast to an interface is stripped only in a choice of that type, for a value beside a captured one.
+    private MongoExpression? TranslateConcatOperand(Expression operand, bool allowNumericWidening, bool inInterfaceChoice = false)
     {
         // $toString over a stored DateTimeOffset renders its {DateTime, Ticks, Offset} sub-document as BSON JSON
         // (EF-217). Shared with the driver-LINQ bridge, which throws for the same operand.
         if (Visitors.MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetValue(operand))
             return null;
 
-        if (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Type: var boxedType } boxing
-            && boxedType == typeof(object))
+        var hasInterfaceCast = false;
+        while (operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked, Method: null, Type: var boxedType } boxing
+               && (boxedType == typeof(object) || inInterfaceChoice && IsBoxType(boxedType)))
+        {
+            hasInterfaceCast |= boxedType != typeof(object);
             operand = boxing.Operand;
+        }
+
+        // The server has a date format of its own, and a final Select computes this one on the client.
+        if (hasInterfaceCast && operand.Type.UnwrapNullableType() is var castType
+            && (castType == typeof(DateTime) || castType == typeof(DateOnly) || castType == typeof(TimeOnly)))
+            return null;
 
         if (operand is BinaryExpression { NodeType: ExpressionType.Add } nestedAdd && nestedAdd.Type == typeof(string))
             return TranslateStringConcat(nestedAdd, allowNumericWidening);
+
+        // `x.Flag ? (object)(int)x.Level : x.Name`: each branch has a type of its own, which only the expression says. The translated cast is the bare
+        // field, whose type is still the enum.
+        if (operand.Type == typeof(object) || IsBoxType(operand.Type) && HasCapturedChoice(operand))
+        {
+            var isInterface = operand.Type != typeof(object);
+            if (operand is ConditionalExpression conditional)
+            {
+                return TryTranslate(conditional.Test, out var test)
+                       && TranslateConcatOperand(conditional.IfTrue, allowNumericWidening, isInterface) is { } ifTrue
+                       && TranslateConcatOperand(conditional.IfFalse, allowNumericWidening, isInterface) is { } ifFalse
+                    ? new MongoConditionalExpression(test, ifTrue, ifFalse)
+                    : null;
+            }
+
+            if (operand is BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce)
+            {
+                return TranslateConcatOperand(coalesce.Left, allowNumericWidening, isInterface) is { } left
+                       && TranslateConcatOperand(coalesce.Right, allowNumericWidening, isInterface) is { } right
+                    ? new MongoCoalesceExpression(left, right)
+                    : null;
+            }
+        }
 
         var value = TranslateOperand(operand, allowNumericWidening);
         if (value is null)
             return null;
 
+        // The same for a date that the rows of a set operation hold, or a group of them. A stored date still gets the server's text elsewhere (#608).
+        if (operand.Type.UnwrapNullableType() == typeof(DateTime) && ProjectedAliasScope is { ReadsSetOperation: true }
+            && value.AnyNode(n => n is MongoElementRefExpression && n.Type.UnwrapNullableType() == typeof(DateTime)))
+            return null;
+
+        if (value is MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } boxed && IsBoxType(operand.Type))
+        {
+            value = new MongoParameterExpression(
+                boxed.Name, forSerialization: null, arrayElementIndex: boxed.ArrayElementIndex, valueType: boxed.ValueType,
+                runtimeEvaluator: boxed.RuntimeEvaluator, explicitSerializer: BoxedTextSerializer.Instance);
+        }
+
         // Decide from the original expression's CLR type: an untyped constant/parameter node reports object and
         // would get a needless $toString.
-        return operand.Type == typeof(string) ? value : new MongoConvertExpression(value, typeof(string));
+        return operand.Type == typeof(string) ? value : TextOf(value, operand.Type);
+
+        static bool HasCapturedChoice(Expression value)
+            => value switch
+            {
+                ConditionalExpression choice => HasCapturedChoice(choice.IfTrue) || HasCapturedChoice(choice.IfFalse),
+                BinaryExpression { NodeType: ExpressionType.Coalesce } choice => HasCapturedChoice(choice.Left) || HasCapturedChoice(choice.Right),
+                _ => !BulkTextFormRefusal.ReadsRow(value)
+            };
     }
 
     // A `(T?)null` branch compiles to Convert(Constant(null, object), T?), which TranslateOperand's Convert handling
@@ -2214,28 +3030,52 @@ internal sealed partial class MongoExpressionTranslator
         if (NativeQueryParameter.TryGetParameterArrayElementIndex(node, out var arrayParameterName, out var index))
             return new MongoParameterExpression(arrayParameterName, forSerialization, arrayElementIndex: index, valueType: node.Type);
 
-        if (TryCreateRuntimeClockParameter(node, forSerialization) is { } clockParameter)
-            return clockParameter;
+        if (node is CapturedRowMember capturedMember)
+            return TranslateCapturedMember(capturedMember, forSerialization);
 
         // A literal built in the query (`new DateTime(2000, 1, 26, 0, 0, 0, DateTimeKind.Utc)`) compared to a property can reach the translator
         // un-evaluated: it is a value like a constant, and serializes as one through the property. A projected literal (no property to serialize
         // through) is left to the shaper, which evaluates it on the client.
-        return forSerialization is not null && node is NewExpression && TryEvaluateClosedValue(node, out var literal)
-            ? new MongoConstantExpression(literal, forSerialization)
-            : null;
+        if (forSerialization is null || !IsClosedLiteralConstruction(node))
+            return null;
+
+        // A constructor outside the framework can read state that changes, so it runs for each execution instead of once for the cached plan.
+        if (node is MemberInitExpression || node.Type.Assembly != typeof(object).Assembly)
+            return CreateRuntimeParameter(node, forSerialization);
+
+        return TryEvaluateClosedValue(node, out var literal) ? new MongoConstantExpression(literal, forSerialization) : null;
     }
 
     private static int _runtimeParameterSeed;
 
-    // Per-execution parameter (with a RuntimeEvaluator) for a closed subtree holding a clock member. Serialized like a
-    // query parameter: through forSerialization's serializer when compared to a property (so
-    // o.Created < DateTime.UtcNow.AddDays(-1) stays query-dialect), else BsonValue.Create. Both convert a Local DateTime
-    // to its UTC instant, as driver-LINQ does.
-    internal static MongoParameterExpression? TryCreateRuntimeClockParameter(Expression node, IProperty? forSerialization)
+    // The type of the parameter's value is known only per execution. A value of another type is read as null, which a non-nullable property of
+    // the row itself never is. A property of a nested value may be missing, which null would match, so it declines.
+    private MongoBinaryExpression? TranslateEqualsBoxedParameter(Expression receiver, Expression argument)
     {
-        if (!RuntimeClock.IsRuntimeEvaluable(node))
+        if (argument.Type != typeof(object)
+            || !receiver.Type.IsValueType || receiver.Type.IsNullableValueType()
+            || receiver is not MemberExpression { Expression: { } row } || !IsSelfParamTheEntity(row)
+            || !NativeQueryParameter.TryGetQueryParameterName(argument, out var name)
+            || !TryResolveMember(receiver, out var property, out var path, out var isOuter)
+            || isOuter)
+        {
             return null;
+        }
 
+        var type = receiver.Type;
+        return new MongoBinaryExpression(
+            MongoBinaryOperator.Equal,
+            new MongoFieldExpression(property, path),
+            new MongoParameterExpression(
+                NativeQueryParameter.CreateSyntheticName("boxed", Interlocked.Increment(ref _runtimeParameterSeed)),
+                property, valueType: type,
+                runtimeEvaluator: values => values[name] is { } value && value.GetType() == type ? value : null));
+    }
+
+    // Per-execution parameter (with a RuntimeEvaluator) for a closed subtree. Serialized like a query parameter: through forSerialization's
+    // serializer when compared to a property, else BsonValue.Create.
+    private static MongoParameterExpression CreateRuntimeParameter(Expression node, IProperty? forSerialization)
+    {
         var name = NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed));
         return new MongoParameterExpression(
             name, forSerialization, valueType: node.Type, runtimeEvaluator: RuntimeClock.CompileEvaluator(node));
@@ -2268,6 +3108,10 @@ internal sealed partial class MongoExpressionTranslator
                     // Widening: record the outermost target, e.g. (double)(long)x.I compares in double.
                     toleratedWideningTarget ??= to;
                 }
+                else if (IsCheckedNarrowing(u))
+                {
+                    toleratedWideningTarget ??= to;
+                }
                 else if (IsIdentityLikeConvert(from, to))
                 {
                     // Identity-like: same stored value. Reported after the loop so a widening layer wins.
@@ -2289,6 +3133,13 @@ internal sealed partial class MongoExpressionTranslator
         isIdentityLikeConvert = sawIdentityLike && toleratedWideningTarget is null;
         return false;
     }
+
+    // `checked((byte)x.Level)`, to a type the server has no conversion for. A value that fits keeps its number, and for any other .NET throws.
+    // Not an unchecked cast, which wraps, and not in a bulk operation (MongoBulkPlanBuilder).
+    internal static bool IsCheckedNarrowing(UnaryExpression convert)
+        => convert.NodeType == ExpressionType.ConvertChecked
+           && IsIntegerType(convert.Operand.Type) && IsIntegerType(convert.Type)
+           && MongoConvertExpression.ToOperatorFor(convert.Type.UnwrapNullableType()) is null;
 
     // Identity-like converts leave the stored value unchanged (no $toX; the constant keeps the property's serializer).
     // Admitted: enum <-> its underlying type or an integral widening of it (C# promotes sub-int enums to int); enum ->
@@ -2329,16 +3180,100 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Whether an aggregation $not over this AndAlso/OrElse tree is its exact complement: every leaf is either a numeric
-    // type bracket (same answer as $isNumber) or already aggregation-only, so no leaf changes dialect when wrapped.
+    // type bracket (same answer as $isNumber), a string or modulo comparison (the same answer in both dialects, null and missing
+    // included), or already aggregation-only, so no leaf's answer changes when wrapped.
     private static bool IsDialectInvariantForNegation(MongoExpression node)
         => node switch
         {
             MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } logical
                 => IsDialectInvariantForNegation(logical.Left) && IsDialectInvariantForNegation(logical.Right),
             MongoNumericTypeBracketExpression => true,
+            _ when MongoQueryLanguageRenderer.HasPartitioningOperatorForm(node) => true,
+            // Reads a missing or null array as an empty one in both dialects, and an item it doesn't have as null.
+            MongoArrayAnyExpression => MongoAggregationExpressionRenderer.CanRender(node),
+            MongoBinaryExpression itemComparison when MongoQueryLanguageRenderer.IsArrayFieldComparison(itemComparison) => true,
+            MongoUnaryExpression { Operator: MongoUnaryOperator.Not } not
+                => IsDialectInvariantForNegation(not.Operand) && MongoAggregationExpressionRenderer.CanRender(not),
             _ => !MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
+
+    // Any()/Any(pred)/All(pred) over a referenced collection.
+    private bool IsReferencedQuantifier(
+        MethodCallExpression call, out MongoQuantifierKind quantifier, out (string Path, ITypeBase ElementType, LookupExpression? Lookup) array,
+        out LambdaExpression? elementLambda)
+    {
+        array = default;
+        elementLambda = null;
+        quantifier = default;
+        if (ReferencedCollectionResolver is null
+            || !TryMatchQuantifierMethod(call, out quantifier, out var source, out elementLambda)
+            || !TryResolveEmbeddedCollectionPath(
+                source, out var path, out var elementType, out var isOuter, out var lookup,
+                elementLambda is null && quantifier == MongoQuantifierKind.Any ? ReferencedUse.Presence : ReferencedUse.Array)
+            || isOuter)
+        {
+            return false;
+        }
+
+        array = (path, elementType, lookup);
+        return true;
+    }
+
+    // A quantifier over a referenced collection as a VALUE. The predicate arm renders $elemMatch (query dialect only), so a value uses counts: Any() is
+    // size >= 1, Any(pred) is Count(pred) >= 1, All(pred) is Count(not pred) == 0 (true for the empty group, as LINQ).
+    private MongoExpression? TranslateReferencedQuantifierAsCount(
+        MongoQuantifierKind quantifier, (string Path, ITypeBase ElementType, LookupExpression? Lookup) array, LambdaExpression? elementLambda)
+    {
+        if (elementLambda is null)
+        {
+            return new MongoBinaryExpression(
+                MongoBinaryOperator.GreaterThanOrEqual,
+                new MongoSizeExpression(array.Path, typeof(int), nullSafe: true, countSource: array.Lookup),
+                new MongoConstantExpression(1, forSerialization: null));
+        }
+
+        if (!TryCreateElementPredicateTranslator(elementLambda, array.ElementType, out var elementTranslator, out _)
+            || !elementTranslator.TryTranslate(elementLambda.Body, out var predicate))
+        {
+            return null;
+        }
+
+        var isAny = quantifier == MongoQuantifierKind.Any;
+        var counted = isAny ? predicate : new MongoUnaryExpression(MongoUnaryOperator.Not, predicate);
+
+        // The aggregation dialect's boolean operators answer true/false for any operand, so Not is the exact complement.
+        if (!MongoAggregationExpressionRenderer.CanRender(counted))
+            return null;
+
+        return new MongoBinaryExpression(
+            isAny ? MongoBinaryOperator.GreaterThanOrEqual : MongoBinaryOperator.Equal,
+            new MongoFilteredSizeExpression(array.Path, counted, typeof(int)),
+            new MongoConstantExpression(isAny ? 1 : 0, forSerialization: null));
+    }
+
+    // Any(pred) as { path: { $elemMatch: pred } }, and All(pred) as a negated $elemMatch over the exact complement of pred: no element
+    // satisfies ¬pred, which also holds for an empty, missing, or null array, matching LINQ.
+    private static bool TryCreateElemMatch(
+        string arrayPath, MongoExpression predicate, MongoQuantifierKind quantifier, [NotNullWhen(true)] out MongoElemMatchExpression? result)
+    {
+        result = null;
+        var negated = quantifier is MongoQuantifierKind.All;
+        var child = predicate;
+
+        // No exact complement → no $elemMatch; an approximation would return wrong rows.
+        if (negated && !MongoExpressionNegator.TryNegate(predicate, out child!))
+            return false;
+
+        // Load-bearing: $expr inside $elemMatch is a server error, and RenderNode's catch-all would wrap a non-query-dialect child in
+        // $expr. TryNegate can return a quantifier or field-to-field regex without checking query-dialect renderability, and the
+        // un-negated Any child is unchecked, so this is the only guard.
+        if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(child))
+            return false;
+
+        result = new MongoElemMatchExpression(arrayPath, child, negated);
+        return true;
+    }
 
     // Mirrors a relational operator when the member is on the right-hand side.
     internal static ExpressionType Mirror(ExpressionType nodeType)

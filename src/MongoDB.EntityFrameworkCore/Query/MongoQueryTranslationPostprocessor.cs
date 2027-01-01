@@ -41,7 +41,8 @@ public class MongoQueryTranslationPostprocessor(
             // projection, terminal aggregate or set-op operands.
             if (NativeDateTimeKindReadBack.HasUnreproducibleReadBack(queryExpression.Select))
             {
-                queryExpression.Select.MarkNotNativelyRepresentable();
+                queryExpression.Select.MarkNotNativelyRepresentable(
+                    "A DateTime computed from a property stored with DateTimeKind.Local, or from dates of different kinds, can't be read back with the right kind.");
             }
         }
 

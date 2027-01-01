@@ -42,7 +42,7 @@ internal static class NativeJoinScopeGate
     /// <c>HasUnsupportedOperator</c> is defence in depth: confirming registers the <c>$lookup</c>, flipping
     /// <c>UsesDriverJoinFields</c> and changing the fallback's shape; <see cref="MongoSelectDefinition.HasBareJoinInnerEntityLeaf"/>
     /// now closes the wrong-rows case, and no test fails without this conjunct. Deliberately not <c>Route == Fallback</c>,
-    /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperator</c>/<c>UnwindSource</c> are
+    /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperatorOverEntities</c>/<c>UnwindSource</c> are
     /// excluded because the <c>$lookup</c> would be emitted at a different point than these arms assume.
     /// </remarks>
     internal static bool TryAdmitSingleEligibleNativeJoinScope(
@@ -55,11 +55,30 @@ internal static class NativeJoinScopeGate
 
         if (defersPipelineOps)
         {
-            mongoQueryExpression.Select.DeferPipelineOpsPastConfirmedJoin();
+            if (mongoQueryExpression.Select.RecordsPastLookups)
+            {
+                mongoQueryExpression.Select.MovePagingPastRecordedJoins();
+            }
+            else
+            {
+                mongoQueryExpression.Select.DeferPipelineOpsPastConfirmedJoin(KeepsPagingBeforeJoins(mongoQueryExpression));
+            }
         }
 
         return true;
     }
+
+    // Paging recorded before any join existed (`Customers.Take(1).GroupJoin(Orders, ...).SelectMany(g => g.DefaultIfEmpty())`)
+    // pages the outer sequence and must not be deferred past a row-multiplying $unwind. HasPagingRecordedBeforeAnyJoin
+    // alone can't distinguish this from a reference-nav dereference in a projection (whose join is synthesized just as
+    // late, and is at most 0:1). "May multiply" is any join not provably a reference navigation: a collection OR a
+    // navigation-less join (NativeJoinTests.Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows).
+    //
+    // It also covers an inner join onto an optional or principal-side reference, which DROPS rows:
+    // `OrderByDescending(Id).Take(2).Join(Customers, ...)` pages the outer rows first, so deferring would page the joined
+    // rows instead (JoinInfo.PagingBeforeItMustStayAhead).
+    private static bool KeepsPagingBeforeJoins(MongoQueryExpression query)
+        => query.Select.HasPagingRecordedBeforeAnyJoin && query.Joins.Any(j => j.PagingBeforeItMustStayAhead);
 
     /// <summary>
     /// The pure half of <see cref="TryAdmitSingleEligibleNativeJoinScope"/>: whether the query is a single eligible join scope, and whether admitting it
@@ -88,62 +107,32 @@ internal static class NativeJoinScopeGate
         // Projection_take_projection and friends). Collection navigations multiply rows; inner reference joins drop
         // unmatched rows. Every level must be checked, since the ops precede the whole $lookup block. Reducers decline
         // unless every join is 1:1; paging instead defers the recorded PipelineOps past the $lookup/$unwind block.
-        if (mongoQueryExpression.Select.Cardinality?.Reducer != null)
+        var select = mongoQueryExpression.Select;
+        if (!mongoQueryExpression.AreAllJoinsRowCountPreserving())
         {
-            // Reducer case (First/FirstOrDefault/Single/...).
-            if (!mongoQueryExpression.AreAllJoinsRowCountPreserving())
+            // Reducer case (First/FirstOrDefault/Single/...). Its $limit is after the join when an operator that read the joined side came before it.
+            if (select is { Cardinality.Reducer: not null, RecordsPastLookups: false })
             {
                 return false;
             }
-        }
-        else if (mongoQueryExpression.Select.HasPaging)
-        {
-            // PostJoinOps and PostLookupPagingOps aren't mutually exclusive: if an inner-predicate Where over a required
-            // reference nav already populated PostJoinOps, deferring earlier paging would emit filter-then-page for
-            // page-then-filter (`Skip(1).Take(2).Where(od => od.Order.CustomerID != "ALFKI")`). Decline.
-            if (mongoQueryExpression.Select.JoinInnerAccessConfirmed)
-            {
-                return false;
-            }
-
-            var everyJoinPreLookupSafe = mongoQueryExpression.AreAllJoinsRowCountPreserving();
 
             // Keep paging before the $lookup when every join is 1:1-safe; otherwise defer it past the $lookup/$unwind. Paging
             // before a required reference dereference then pages the joined result, which differs only for dangling references
             // (pinned by Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result_under_NativeOnly).
-            if (!everyJoinPreLookupSafe)
+            //
+            // If an operator has read the joined side or a looked up collection, it and what follows are in PostJoinOps, after the $lookups. The paging
+            // came before that operator, so what pages the outer rows stays ahead of the $lookups (`Take(3).Where(o => o.Customer.Rank < o.Total)`),
+            // and what pages joined rows goes ahead of the operator.
+            defersPipelineOps = select.RecordsPastLookups || KeepsPagingBeforeJoins(mongoQueryExpression)
+                ? select.HasPagingDeferredPastAChainJoin
+                : select.HasPaging;
+
+            // Paging BETWEEN two joins of a chain (`Join(a, ...).Skip(1).Take(2).Join(b, ...)`) pages the earlier join's rows, but
+            // the deferred ops are emitted after EVERY join's $lookup/$unwind. TranslateJoinCore moved such paging and placed the later join after it
+            // (MongoJoinOp), so nothing should be left; decline if there is. Checked before deferring, so a decline mutates nothing.
+            if (defersPipelineOps && select.HasPagingRecordedBetweenJoins(mongoQueryExpression.Joins.Count))
             {
-                // Paging recorded before any join existed (`Customers.Take(1).GroupJoin(Orders, ...).SelectMany(g => g.DefaultIfEmpty())`)
-                // pages the outer sequence and must not be deferred past a row-multiplying $unwind. HasPagingRecordedBeforeAnyJoin
-                // alone can't distinguish this from a reference-nav dereference in a projection (whose join is synthesized just as
-                // late, and is at most 0:1). "May multiply" is any join not provably a reference navigation: a collection OR a
-                // navigation-less join (NativeJoinTests.Outer_paging_before_a_navigation_less_one_to_many_join_pages_the_outer_rows).
-                // Such paging is already ahead of the $lookup in PipelineOps and stays there, unless paging was also recorded after a
-                // join (no correct single placement: decline).
-                //
-                // It also covers an inner join onto an optional or principal-side reference, which DROPS rows:
-                // `OrderByDescending(Id).Take(2).Join(Customers, ...)` pages the outer rows first, so deferring would page the joined
-                // rows instead (JoinInfo.PagingBeforeItMustStayAhead).
-                if (mongoQueryExpression.Select.HasPagingRecordedBeforeAnyJoin
-                    && mongoQueryExpression.Joins.Any(j => j.PagingBeforeItMustStayAhead))
-                {
-                    if (mongoQueryExpression.Select.HasPagingRecordedAfterAJoin)
-                    {
-                        return false;
-                    }
-                }
-                // Paging BETWEEN two joins of a chain (`Join(a, ...).Skip(1).Take(2).Join(b, ...)`) pages the earlier join's rows, but
-                // the deferred snapshot is emitted after EVERY join's $lookup/$unwind. The lowerer has no per-join boundary to place
-                // it at, so decline; the driver-LINQ fallback emits each $lookup at its own boundary. Checked before deferring, so a
-                // decline mutates nothing. Pinned by Ef373InterleavedPagingTests.
-                else if (mongoQueryExpression.Select.HasPagingRecordedBetweenJoins(mongoQueryExpression.Joins.Count))
-                {
-                    return false;
-                }
-                else
-                {
-                    defersPipelineOps = true;
-                }
+                return false;
             }
         }
 
@@ -163,7 +152,7 @@ internal static class NativeJoinScopeGate
         if (scope == null
             || scope.Levels.Count != mongoQueryExpression.Joins.Count
             || select.HasUnsupportedOperator
-            || select.HasTerminalOperator
+            || select.HasTerminalOperatorOverEntities
             || select.UnwindSource != null)
         {
             scope = null;
@@ -185,19 +174,46 @@ internal static class NativeJoinScopeGate
     }
 
     /// <summary>
+    /// Whether the rows are those of a <c>Distinct</c> over the inner entity of a join (<c>Join(..).Select(x =&gt; x.Inner).Distinct()</c>), which
+    /// hold that entity under the join's field. A lambda over them takes the entity, and by its type it could be the root.
+    /// </summary>
+    internal static bool IsDistinctOverInnerEntity(MongoQueryExpression mongoQueryExpression)
+        => mongoQueryExpression.Select is { HasPostJoinDistinct: true, BareJoinEntityLeaf.IsInner: true, Projection.Count: 0 };
+
+    /// <summary>
     /// The join scope a <c>GroupBy</c> may resolve through, or <see langword="null"/> to keep root-entity resolution.
     /// Pure: unlike <see cref="TryAdmitSingleEligibleNativeJoinScope"/> it never defers recorded ops. Called before <c>IsGroupBy</c> is set.
     /// </summary>
     /// <remarks>
-    /// Paging recorded ahead of the grouped join is kept only when every join is 1:1; any other paging declines rather than
-    /// being deferred, since deferral would silently change group counts (acceptable only for a projection). Chains decline
-    /// on any paging. The key selector's parameter must be the join's <c>TransparentIdentifier</c>: an entity-typed one
+    /// Paging recorded before any join (`Take(3).GroupBy(o => o.Customer.City)`) pages the rows of the collection, and is lowered ahead of the joins as it
+    /// was written. Paging recorded after a join is kept only over a single 1:1 join; otherwise it declines rather than
+    /// being deferred, since deferral would silently change group counts (acceptable only for a projection). The key selector's parameter must be the join's <c>TransparentIdentifier</c>: an entity-typed one
     /// can't be routed by <see cref="MongoGroupElementTranslator"/>. Defence in depth: no shape is known to reach a
     /// non-<c>TransparentIdentifier</c> parameter over a join scope.
     /// </remarks>
     internal static MongoJoinScope? TryGetGroupByJoinScope(MongoQueryExpression mongoQueryExpression, LambdaExpression keySelector)
     {
         var select = mongoQueryExpression.Select;
+
+        // The rows of a SelectMany. What pages them is among its own ops, ahead of the $group.
+        if (select is { IsUnwindTerminalOnly: true, IsGroupBy: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null })
+        {
+            return keySelector.Parameters[0].Type.IsTransparentIdentifierType()
+                ? NativeJoinScopeTranslator.TryGetRowScope(mongoQueryExpression)
+                : null;
+        }
+
+        // The rows of a Distinct over the inner entity of a single join. That Select confirmed the join, and what pages the rows is ahead of the $group.
+        if (IsDistinctOverInnerEntity(mongoQueryExpression))
+        {
+            return select.Cardinality is null
+                   && HasCompleteJoinScope(mongoQueryExpression, out var distinctScope)
+                   && distinctScope.Levels is [var level]
+                   && level.InnerEntityType.ClrType == keySelector.Parameters[0].Type
+                ? distinctScope
+                : null;
+        }
+
         if (!HasCompleteJoinScope(mongoQueryExpression, out var scope)
             || !keySelector.Parameters[0].Type.IsTransparentIdentifierType()
             || select.Cardinality != null
@@ -207,9 +223,9 @@ internal static class NativeJoinScopeGate
             return null;
         }
 
-        if (select.HasPaging
+        if (select.HasPagingDeferredPastAChainJoin
             && (scope.Levels.Count > 1
-                || select.JoinInnerAccessConfirmed
+                || select.RecordsPastLookups
                 || !mongoQueryExpression.AreAllJoinsRowCountPreserving()))
         {
             return null;

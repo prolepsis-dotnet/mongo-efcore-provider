@@ -19,11 +19,12 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.Translations;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.EntityFrameworkCore.Query.Translations.Temporal;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public DateTimeTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public DateTimeTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -118,7 +119,10 @@ public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoP
     {
         await base.Now();
 
-        // The translated MQL embeds the current time, so it is not asserted.
+        AssertMql(
+            $$$"""
+BasicTypesEntities.{ "$match" : { "$expr" : { "$ne" : ["$$NOW", { "$literal" : { "$date" : "{{{ToUtcText(new DateTime(2015, 4, 10))}}}" } }] } } }
+""");
     }
 
     // Fails (some data rows): Unspecified-kind DateTime constants/parameters are shifted by the local offset (timezone dependent) EF-X006
@@ -145,22 +149,32 @@ public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoP
 
         AssertMql(
     """
-    BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$DateTime", "unit" : "day" } }, "endDate" : "$DateTime", "unit" : "millisecond" } }, 0] } } }
-    """);
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : [{ "$multiply" : [{ "$dateDiff" : { "startDate" : { "$dateTrunc" : { "date" : "$DateTime", "unit" : "day" } }, "endDate" : "$DateTime", "unit" : "millisecond" } }, 10000] }, { "$literal" : 0 }] } } }
+""");
     }
+
+    // An Unspecified date is taken as a local time, so its instant depends on the time zone of the computer.
+    private static string ToUtcText(DateTime local)
+        => local.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
 
     public override async Task Today()
     {
         await base.Today();
 
-        // The translated MQL embeds today's date, so it is not asserted.
+        AssertMql(
+            $$$"""
+BasicTypesEntities.{ "$match" : { "$expr" : { "$eq" : ["$DateTime", { "$dateTrunc" : { "date" : "$$NOW", "unit" : "day", "timezone" : "{{{ClientTimeZone.GetServerName(TimeZoneInfo.Local)}}}" } }] } } }
+""");
     }
 
     public override async Task UtcNow()
     {
         await base.UtcNow();
 
-        // The translated MQL embeds the current time, so it is not asserted.
+        AssertMql(
+            $$$"""
+BasicTypesEntities.{ "$match" : { "$expr" : { "$ne" : ["$$NOW", { "$literal" : { "$date" : "{{{ToUtcText(new DateTime(2015, 4, 10))}}}" } }] } } }
+""");
     }
 
     public override async Task Year()
@@ -173,9 +187,9 @@ public class DateTimeTranslationsMongoTest : DateTimeTranslationsTestBase<MongoP
     """);
     }
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task subtract_and_TotalDays()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.subtract_and_TotalDays(), "Expression not supported: (b.DateTime -");
+        => SpecFails.TranslationFailedAsync(() => base.subtract_and_TotalDays());
     // </generated>
 
     private void AssertMql(params string[] expected)

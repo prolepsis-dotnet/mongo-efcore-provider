@@ -173,11 +173,12 @@ public class ExpressionExtensionMethodsTests
         {
             // 5: the four ordinary arms plus FlattenNestedConstructions (family A, default arguments: no opt-in).
             ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeProjectionBinder.cs", 5, 1, 1),
-            // 4: the three ordinary arms plus the all-whole-entity wrapper arm (family A, no opt-in).
+            // 4: the three ordinary arms plus the all-whole-entity wrapper arm (family A, no opt-in). TryBindProjection passes its caller's
+            // allowConstructorArguments, which is set only for a Select that an operator reads, and reads the arguments back by index.
             ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeJoinScopeProjectionBinder.cs", 4, 0, 1),
             // Family B (read by index), pinned here only so neither widens to containers.
             ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeGroupByBinder.cs", 2, 1, 0),
-            ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeSelectManyBinder.cs", 2, 2, 0),
+            ("src/MongoDB.EntityFrameworkCore/Query/NativeTranslation/NativeSelectManyBinder.cs", 1, 1, 0),
         };
 
         foreach (var (relativePath, expectedCallCount, expectedOptedInCallCount, expectedContainerOptInCount) in sources)

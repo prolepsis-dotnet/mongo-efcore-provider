@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -71,9 +70,9 @@ public class NativeOwnedCollectionNullCheckTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 // Ids only: a matched missing/null row would otherwise materialize as an empty collection.
                 return Apply(db.Entities.AsNoTracking(), shape).Select(p => p.Id).OrderBy(id => id).ToList();
             },
@@ -84,7 +83,7 @@ public class NativeOwnedCollectionNullCheckTests(TemporaryDatabaseFixture databa
     public void A_matched_null_row_materializes_an_empty_collection()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         var matched = db.Entities.AsNoTracking().Where(p => p.Children == null).OrderBy(p => p.Id).ToList();
 
@@ -92,14 +91,13 @@ public class NativeOwnedCollectionNullCheckTests(TemporaryDatabaseFixture databa
         Assert.All(matched, p => Assert.Empty(p.Children));
     }
 
-    private static SingleEntityDbContext<Parent> Create(TestCollection<Parent> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Parent> Create(TestCollection<Parent> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Parent>().OwnsMany(p => p.Children),
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // Stored states: missing, explicit null, empty, one, two.

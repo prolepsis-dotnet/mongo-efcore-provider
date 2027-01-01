@@ -21,7 +21,10 @@ using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.Query;
@@ -29,20 +32,51 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// <inheritdoc />
 public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 {
+    private readonly LeftJoinedRowNullChecks _leftJoinedRows;
+
     /// <inheritdoc />
     public MongoQueryTranslationPreprocessor(
         QueryTranslationPreprocessorDependencies dependencies,
         QueryCompilationContext queryCompilationContext)
         : base(dependencies, queryCompilationContext)
-    {
-    }
+        => _leftJoinedRows = new LeftJoinedRowNullChecks(queryCompilationContext.Model);
+
+    /// <inheritdoc />
+    public override Expression NormalizeQueryableMethod(Expression expression)
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(expression));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
+        query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
+        query = new EqualsNullRewriter().Visit(query);
+        query = new NullableConversionRewriter().Visit(query);
+        query = new InterfaceMemberRewriter().Visit(query);
+        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
+        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: false).Visit(query);
+        query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
+        query = InnerSelectHoistingVisitor.Hoist(query);
+        query = GroupByResultSelectorRewriter.Rewrite(query);
+        query = GroupSelectMerger.Merge(query);
+        query = OfTypeBeforeJoinRewriter.Rewrite(query, QueryCompilationContext.Model);
+        query = new ConstructedRowNullCheckRemover().Visit(query);
+        var mongoContext = (MongoQueryCompilationContext)QueryCompilationContext;
+        if (mongoContext.CompilesAsWritten)
+        {
+            query = RedundantDistinctRemover.Remove(query);
+        }
+        else
+        {
+            var written = query;
+            query = ConstructedRowMembers.Add(query, QueryCompilationContext.Model, out var followsSetOperation);
+            query = RedundantDistinctRemover.Remove(query);
+            query = ContainsOverComputedValueRewriter.Rewrite(query, QueryCompilationContext.Model);
+            if (query != written && followsSetOperation)
+                mongoContext.TryRewrittenFirst();
+        }
 #if EF11
         query = DefaultIfEmptyBeforeFirstRewriter.Rewrite(query);
         query = LetSingleResultMemberRewriter.Rewrite(query);
@@ -67,15 +101,127 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             ThrowIfDerivedVectorSearchRoot(removed);
         }
 
-        query = base.Process(query);
+        var withoutNullChecks = CapturedObjectNullCheck.Hide(query);
+        var hidesNullChecks = !ReferenceEquals(withoutNullChecks, query);
+        query = _leftJoinedRows.Resolve(Expand(withoutNullChecks));
+        // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
+        query = ParameterExpressionEvaluatingVisitor.Evaluate(
+            query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
+        if (hidesNullChecks)
+            query = CapturedObjectNullCheck.Restore(query);
+        // Again, for the query filters that nav-expansion added.
+        query = new EqualsNullRewriter().Visit(query);
+        query = new InterfaceMemberRewriter().Visit(query);
+        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
+        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: true).Visit(query);
+        // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
+        query = new ByteArrayLengthRewriter().Visit(query);
+        query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
+        query = new OwnedDistinctRewriter(mongoContext).Visit(query);
+        query = OwnedKeyRewritingVisitor.Rewrite(query, QueryCompilationContext);
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 
         return query;
     }
 
+    private Expression Expand(Expression query)
+    {
+        try
+        {
+            return base.Process(query);
+        }
+        catch (InvalidOperationException) when (_leftJoinedRows.StopMarking())
+        {
+            // Refused: once more, for a message that shows the query without the marks.
+            base.Process(query);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Rewrites a query that ends with <c>ElementAt(index)</c> to <c>Skip(index).First()</c>, and <c>ElementAtOrDefault(index)</c> to
+    /// <c>Skip(index).FirstOrDefault()</c>, with a mark that a negative index selects nothing.
+    /// </summary>
+    /// <remarks>Before navigation expansion, which keeps a join or projection behind a <c>Skip</c>, but not behind an <c>ElementAt</c>.</remarks>
+    private Expression RewriteElementAt(Expression query)
+    {
+        if (query is not MethodCallExpression { Method.IsGenericMethod: true } call)
+            return query;
+
+        var definition = call.Method.GetGenericMethodDefinition();
+        var orDefault = definition == QueryableMethods.ElementAtOrDefault;
+        if (!orDefault && definition != QueryableMethods.ElementAt)
+            return query;
+
+        ((MongoQueryCompilationContext)QueryCompilationContext).EndsWithElementAtOrDefault = orDefault;
+        var rowType = call.Method.GetGenericArguments()[0];
+        var first = orDefault ? QueryableMethods.FirstOrDefaultWithoutPredicate : QueryableMethods.FirstWithoutPredicate;
+        return Expression.Call(
+            first.MakeGenericMethod(rowType), Expression.Call(QueryableMethods.Skip.MakeGenericMethod(rowType), call.Arguments));
+    }
+
 
     /// <inheritdoc />
     protected override bool IsEfConstantSupported => true;
+
+
+#if EF11
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The provider turns no collection into a query root, so there is nothing to do. The base implementation removes the cast from a collection
+    /// to <c>IEnumerable&lt;T&gt;</c> all the same, and then fails for one that is a struct, such as <c>ImmutableArray&lt;T&gt;</c> (#409).
+    /// </remarks>
+    protected override Expression ProcessQueryRoots(Expression expression)
+        => expression;
+
+#endif
+
+    /// <summary>
+    /// Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles, and <c>(bool)x.Flag</c> to
+    /// <c>x.Flag.Value</c> when <c>Flag</c> is a <c>bool?</c>: the translators remove conversions, and a condition must know that this one was there.
+    /// </summary>
+    private sealed class NullableConversionRewriter : ExpressionVisitor
+    {
+        protected override Expression VisitUnary(UnaryExpression node)
+            => base.VisitUnary(node) switch
+            {
+                UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs when Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
+                    => Expression.Convert(typeAs.Operand, typeAs.Type),
+                UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast when cast.Type == typeof(bool) && cast.Operand.Type == typeof(bool?)
+                    => Expression.Property(cast.Operand, nameof(Nullable<bool>.Value)),
+                var visited => visited
+            };
+    }
+
+    /// <summary>
+    /// Rewrites <c>Count()</c>, <c>LongCount()</c> and <c>Any()</c> over a <c>byte[]</c> to its <c>Length</c>. It is stored as binary data, and
+    /// not as an array, so the length is the only one of these that a query can read (#297).
+    /// In every mode: the driver translates none of them, and the bridge refuses a length (<see cref="StoredFormRefusals"/>).
+    /// </summary>
+    private sealed class ByteArrayLengthRewriter : ExpressionVisitor
+    {
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var visited = base.VisitMethodCall(node);
+            if (visited is not MethodCallExpression { Arguments: [var argument] } call
+                || call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable)
+                || MongoExpressionTranslator.UnwrapAsQueryable(argument) is not { } bytes
+                || bytes.Type != typeof(byte[]))
+            {
+                return visited;
+            }
+
+            var length = Expression.ArrayLength(bytes);
+            return call.Method.Name switch
+            {
+                nameof(Enumerable.Count) => length,
+                nameof(Enumerable.LongCount) => Expression.Convert(length, typeof(long)),
+                nameof(Enumerable.Any) => Expression.GreaterThan(length, Expression.Constant(0)),
+                _ => call
+            };
+        }
+    }
 
 
     /// <summary>
@@ -105,6 +251,99 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             }
 
             return base.VisitExtension(node);
+        }
+    }
+
+    /// <summary>
+    /// Rewrites a subquery such as <c>Set&lt;Dog&gt;().Where(d => d.KennelId == k.Id)</c>, which <see cref="DerivedEntityRootNarrower"/>
+    /// turned into <c>Set&lt;Animal&gt;().OfType&lt;Dog&gt;().Where(..)</c>, to the form navigation expansion leaves for <c>k.Dogs</c>:
+    /// the same <c>Where</c> over <c>Set&lt;Dog&gt;()</c> (#359).
+    /// </summary>
+    /// <remarks>
+    /// Only a correlation that is that of a collection navigation to the derived type, whose <c>$lookup</c> narrows by discriminator
+    /// itself. Any other subquery stays narrowed by <c>OfType</c>: the lookup of a join keyed on the compared values (a <c>SelectMany</c>)
+    /// has no such stage, and would read sibling-type documents. Runs after navigation expansion, which makes every aggregate and quantifier over a subquery a
+    /// <c>Where</c>.
+    /// </remarks>
+    private sealed class DerivedNavigationSubqueryRootRestorer : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node is ShapedQueryExpression ? node : base.VisitExtension(node);
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            var visited = base.VisitMethodCall(node);
+
+            return visited is MethodCallExpression call
+                   && TryMatchWhere(call, out var source, out var predicate)
+                   && TryRestore(source, predicate, out var restored)
+                ? call.Update(null, [restored, call.Arguments[1]])
+                : visited;
+        }
+
+        private static bool TryMatchWhere(
+            MethodCallExpression call, [NotNullWhen(true)] out Expression? source, [NotNullWhen(true)] out LambdaExpression? predicate)
+        {
+            if (call.Method.DeclaringType == typeof(Queryable)
+                && call.Method.Name == nameof(Queryable.Where)
+                && call.Arguments[1].UnwrapLambdaFromQuote() is { Parameters.Count: 1 } lambda)
+            {
+                source = call.Arguments[0];
+                predicate = lambda;
+                return true;
+            }
+
+            source = null;
+            predicate = null;
+            return false;
+        }
+
+        // `predicate` is a Where over `source`; restores the root below it if it correlates a navigation to the type `source` is narrowed to.
+        private static bool TryRestore(Expression source, LambdaExpression predicate, [NotNullWhen(true)] out Expression? restored)
+        {
+            restored = null;
+            if (source is not MethodCallExpression { Method: { IsGenericMethod: true } method, Arguments: [var narrowed] }
+                || method.GetGenericMethodDefinition() != QueryableMethods.OfType
+                || narrowed is not EntityQueryRootExpression root
+                || root.EntityType.GetDerivedTypes().FirstOrDefault(t => t.ClrType == method.GetGenericArguments()[0]) is not { } derived
+                || !CorrelatesNavigationTo(predicate, derived))
+            {
+                return false;
+            }
+
+            restored = root.QueryProvider is { } provider
+                ? new EntityQueryRootExpression(provider, derived)
+                : new EntityQueryRootExpression(derived);
+            return true;
+        }
+
+        private static bool CorrelatesNavigationTo(LambdaExpression predicate, IEntityType target)
+        {
+            var outer = OuterParameterFinder.Find(predicate);
+            return outer != null
+                   && target.Model.FindEntityTypes(outer.Type).Any(
+                       outerType => NativeCorrelationMatcher.TryMatchCorrelatedCollection(
+                           predicate.Body, outerType, outer, target, requireEmbedded: false, out _));
+        }
+
+        private sealed class OuterParameterFinder(ParameterExpression inner) : ExpressionVisitor
+        {
+            private ParameterExpression? _found;
+
+            public static ParameterExpression? Find(LambdaExpression lambda)
+            {
+                var finder = new OuterParameterFinder(lambda.Parameters[0]);
+                finder.Visit(lambda.Body);
+                return finder._found;
+            }
+
+            protected override Expression VisitParameter(ParameterExpression node)
+            {
+                if (node != inner)
+                    _found = node;
+
+                return node;
+            }
         }
     }
 

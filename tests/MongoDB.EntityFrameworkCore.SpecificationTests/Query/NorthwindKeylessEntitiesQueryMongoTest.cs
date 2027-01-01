@@ -51,11 +51,9 @@ Customers.{ "$match" : { "City" : { "$eq" : "London" } } }
             "Document element is missing for required non-nullable property 'CategoryName'",
             (await SpecFails.CaptureAsync<InvalidOperationException>(() => base.KeylessEntity_by_database_view(async))).Message);
 #else
-        // Fails: Views are not supported, so this returns all entities from mapped collection (driver-LINQ
-        // mode, which executes and returns wrong data). EF-X007. Native-only mode also rejects the query as
-        // a translation failure, but only after logging the same bare collection scan.
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.KeylessEntity_by_database_view(async), typeof(EqualException));
+        // Fails: The fixture has no view: it maps ProductView to the Products collection itself, so this returns every product,
+        // including the discontinued ones (wrong data) EF-X007
+        await SpecFails.ThrowsAsync<EqualException>(() => base.KeylessEntity_by_database_view(async));
 
         AssertMql(
             """
@@ -68,19 +66,24 @@ Customers.{ "$match" : { "City" : { "$eq" : "London" } } }
     {
         await base.Entity_mapped_to_view_on_right_side_of_join(async);
 
+#if EF11
         AssertMql(
             """
 Orders.{ "$lookup" : { "from" : "Products", "localField" : "CustomerID", "foreignField" : "CategoryName", "as" : "_lookup_ProductView" } }, { "$unwind" : { "path" : "$_lookup_ProductView", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "Order" : "$$ROOT", "_lookup_ProductView" : "$_lookup_ProductView", "_id" : 0 } }
 """);
+#else
+        AssertMql(
+            """
+Orders.{ "$lookup" : { "from" : "Products", "localField" : "CustomerID", "foreignField" : "CategoryName", "pipeline" : [{ "$match" : { "CategoryName" : { "$ne" : null } } }], "as" : "_lookup_ProductView" } }, { "$unwind" : { "path" : "$_lookup_ProductView", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "Order" : "$$ROOT", "_lookup_ProductView" : "$_lookup_ProductView", "_id" : 0 } }
+""");
+#endif
     }
 
     public override async Task KeylessEntity_with_nav_defining_query(bool async)
     {
-        // Fails: Defining queries are not supported (driver-LINQ mode, which executes and returns wrong
-        // data). EF-X007. Native-only mode also rejects the query as a translation failure, but only after
-        // logging the same pipeline.
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.KeylessEntity_with_nav_defining_query(async), typeof(EqualException));
+        // Fails: The fixture has no defining query for CustomerQueryWithQueryFilter, which therefore reads a collection of its own
+        // name that is never seeded, and returns no rows (wrong data) EF-X007
+        await SpecFails.ThrowsAsync<EqualException>(() => base.KeylessEntity_with_nav_defining_query(async));
 
         AssertMql(
             """

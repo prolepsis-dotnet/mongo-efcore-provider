@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -113,10 +112,10 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private ChainContext Db(MongoQueryProvider mode, string suffix)
+    private ChainContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ChainContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -199,13 +198,13 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_reference_then_a_reference_streams_and_matches_driver_linq(bool tracked)
+    public void A_reference_then_a_reference_streams(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var query = tracked ? db.Lines.AsTracking() : db.Lines.AsNoTracking();
             var lines = query.Include(l => l.Order).ThenInclude(o => o!.Customer).OrderBy(l => l.Id).ToList();
             return lines.Select(l => $"{l.Id}:{(l.Order == null ? "-" : l.Order.Id + "/" + (l.Order.Customer?.Name ?? "-"))}").ToList();
@@ -213,7 +212,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["1:10/ann", "2:10/ann", "3:11/bob", "4:12/-", "5:-", "6:-"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Lines.AsNoTracking().Include(l => l.Order).ThenInclude(o => o!.Customer));
     }
 
@@ -224,9 +223,9 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var query = tracked ? db.Orders.AsTracking() : db.Orders.AsNoTracking();
             return query.Include(o => o.Customer).ThenInclude(c => c!.Notes).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{(o.Customer == null ? "-" : Describe(o.Customer))}").ToList();
@@ -234,20 +233,20 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["10:ann[n1,n2]", "11:bob[]", "12:-", "13:-"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Orders.AsNoTracking().Include(o => o.Customer).ThenInclude(c => c!.Notes));
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void A_required_reference_then_a_collection_streams_and_matches_driver_linq(bool tracked)
+    public void A_required_reference_then_a_collection_streams(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var query = tracked ? db.Tickets.AsTracking() : db.Tickets.AsNoTracking();
             return query.Include(t => t.Customer).ThenInclude(c => c.Notes).OrderBy(t => t.Id).ToList()
                 .Select(t => $"{t.Id}:{Describe(t.Customer)}").ToList();
@@ -255,20 +254,20 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["1:ann[n1,n2]", "2:ann[n1,n2]", "3:bob[]"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Tickets.AsNoTracking().Include(t => t.Customer).ThenInclude(c => c.Notes));
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Three_levels_of_required_references_and_a_collection_stream_and_match_driver_linq(bool tracked)
+    public void Three_levels_of_required_references_and_a_collection_stream(bool tracked)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var query = tracked ? db.Shipments.AsTracking() : db.Shipments.AsNoTracking();
             return query.Include(s => s.Ticket).ThenInclude(t => t.Customer).ThenInclude(c => c.Notes).OrderBy(s => s.Id).ToList()
                 .Select(s => $"{s.Id}:{s.Ticket.Id}/{Describe(s.Ticket.Customer)}").ToList();
@@ -276,7 +275,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
 
         Assert.Equal(["1:1/ann[n1,n2]", "2:1/ann[n1,n2]", "3:3/bob[]"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Shipments.AsNoTracking().Include(s => s.Ticket).ThenInclude(t => t.Customer).ThenInclude(c => c.Notes));
     }
 
@@ -285,9 +284,9 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var lines = db.Lines.AsTracking().Include(l => l.Order).ThenInclude(o => o!.Customer).OrderBy(l => l.Id).ToList();
             return new List<string>
             {

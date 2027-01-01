@@ -56,13 +56,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_comparable_struct_binary_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_comparable_struct_binary_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_comparable_struct_binary_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_comparable_struct_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_comparable_struct_key_and_optional_dependents();
@@ -70,13 +68,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_comparable_struct_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_comparable_struct_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_comparable_struct_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_enumerable_class_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_enumerable_class_key_and_optional_dependents();
@@ -87,13 +83,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_generic_comparable_struct_binary_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_optional_dependents();
@@ -101,13 +95,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_generic_comparable_struct_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_struct_binary_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_struct_binary_key_and_optional_dependents();
@@ -115,13 +107,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_struct_binary_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_struct_binary_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_struct_binary_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_struct_binary_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_struct_binary_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_struct_binary_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_struct_binary_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_struct_binary_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_struct_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_struct_key_and_optional_dependents();
@@ -129,13 +119,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_struct_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_struct_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_struct_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_struct_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_struct_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_struct_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_struct_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_struct_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_insert_and_read_back_with_structural_struct_binary_key_and_optional_dependents()
         => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_optional_dependents();
@@ -143,13 +131,11 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
     public override Task Can_insert_and_read_back_with_structural_struct_binary_key_and_optional_dependents_with_shadow_FK()
         => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_optional_dependents_with_shadow_FK();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents();
 
-    // Fails: Query comparing a struct-typed (value-converted) key does not translate EF-X305
     public override Task Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents_with_shadow_FK()
-        => SpecFails.Async<global::System.InvalidOperationException>(() => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents_with_shadow_FK(), "The binary operator Equal is not defined");
+        => base.Can_insert_and_read_back_with_structural_struct_binary_key_and_required_dependents_with_shadow_FK();
 
     public override Task Can_query_and_update_owned_entity_with_binary_struct_key()
         => base.Can_query_and_update_owned_entity_with_binary_struct_key();
@@ -199,7 +185,7 @@ public class KeysWithConvertersMongoTest(KeysWithConvertersMongoTest.KeysWithCon
         public override async LifetimeTask InitializeAsync()
         {
             TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

@@ -28,8 +28,7 @@ using MongoDB.EntityFrameworkCore.Metadata;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
 /// <summary>
-/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over single complex properties (bulk operations run on the driver-LINQ bridge:
-/// owner decision). Every row is asserted on the RAW stored documents (each untouched document must equal its seed exactly)
+/// <c>ExecuteUpdate</c>/<c>ExecuteDelete</c> over single complex properties. Every row is asserted on the RAW stored documents (each untouched document must equal its seed exactly)
 /// and on the returned affected count; filters are also checked against the same query (the bulk operation must select
 /// exactly the rows the query returns).
 /// </summary>
@@ -119,11 +118,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<BCustomer> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<BCustomer> Context()
             => SingleEntityDbContext.Create(Collection, Configure, null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         /// <summary>
@@ -301,21 +299,36 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Fact]
-    public void Self_referencing_setter_on_a_represented_ROOT_scalar_writes_the_computed_type_PRE_EXISTING()
+    public void Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_natively()
     {
-        // Characterization (pre-existing at 6740680c and before this task; unchanged; Jira candidate): a root scalar
-        // stored with BsonRepresentation(String) receives the computed value in its own BSON type (int 3, not "3"). Only the
-        // complex-leaf case is refused above, so root behaviour is untouched.
-        var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_writes_the_computed_type_PRE_EXISTING) + Guid.NewGuid().ToString("N")[..6]);
+        var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_natively) + Guid.NewGuid().ToString("N")[..6]);
+        using var db = SingleEntityDbContext.Create(collection,
+            mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null));
+        db.Entities.Add(new RepRoot { Rank = 3, Rep = 1 });
+        db.SaveChanges();
+
+        var exception = Assert.Throws<InvalidOperationException>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
+        Assert.Contains("'RepRoot.Rep' is stored in another form", exception.FullMessage());
+        Assert.Equal(1, db.Entities.AsNoTracking().Single().Rep);
+    }
+
+    [Fact]
+    public void Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_rather_than_written_in_another_form()
+    {
+        // A root scalar stored with BsonRepresentation(String) would receive the computed value in its own BSON type (int 3, not "3").
+        var collection = database.NewCollection<RepRoot>(nameof(Self_referencing_setter_on_a_represented_ROOT_scalar_is_refused_rather_than_written_in_another_form) + Guid.NewGuid().ToString("N")[..6]);
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         var id = ObjectId.GenerateNewId();
         raw.InsertOne(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } });
-        using (var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null)))
+        using (var db = SingleEntityDbContext.Create(collection,
+                   mb => mb.Entity<RepRoot>().Property(r => r.Rep).Metadata.SetBsonRepresentation(BsonType.String, null, null)))
         {
-            Assert.Equal(1, db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
+            var exception = Assert.ThrowsAny<InvalidOperationException>(
+                () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.Rep, r => r.Rank)));
+            Assert.Contains("'RepRoot.Rep'", exception.FullMessage());
         }
 
-        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", 3 } }.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
+        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } }.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
     }
 
     [Fact]
@@ -367,7 +380,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             ("a", d => { d["bill"] = bill.DeepClone(); d["Shipping"] = ship.DeepClone(); }),
             ("c", d => { d["bill"] = bill.DeepClone(); d["Shipping"] = ship.DeepClone(); }));
 
-        using var read = store.Context(MongoQueryProvider.NativeOnly);
+        using var read = store.Context();
         Assert.Equal(["N/8/80/9.5", "Z/3/30/3.5", "N/8/80/9.5"],
             read.Entities.AsNoTracking().OrderBy(c => c.Name).ToList().Select(c => $"{c.Billing.City}/{c.Billing.Code}/{c.Billing.Rep}/{c.Billing.Location.Lat}"));
     }
@@ -489,8 +502,8 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     public void SetProperty_on_a_whole_complex_property_from_another_is_refused()
     {
         // Decline reason: copying the STORED subdocument would carry the source property's element names / converters /
-        // representations (Shipping stores City as "City" and Code as a string; Billing expects "town" and an int), and the
-        // driver cannot render a whole complex value. Refused at translation, before any write.
+        // representations (Shipping stores City as "City" and Code as a string; Billing expects "town" and an int). Refused at
+        // translation, before any write.
         var store = Seed();
         using (var db = store.Context())
         {
@@ -499,6 +512,11 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             Assert.Contains("could not be translated", ex.FullMessage());
             Assert.Contains("cannot set the complex property", ex.FullMessage());
             Assert.Contains("from a value that reads the entity being updated", ex.FullMessage());
+
+            // A number that is read from a string would otherwise be stored as a number.
+            var constructed = Assert.Throws<InvalidOperationException>(
+                () => db.Entities.ExecuteUpdate(s => s.SetProperty(c => c.Billing, c => new BAddr { Rep = c.Billing.Rep })));
+            Assert.Contains("from a value that reads the entity being updated", constructed.FullMessage());
         }
 
         store.AssertUnchanged();
@@ -513,7 +531,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     private void AssertBulkSelectsTheQueryRows(Expression<Func<BCustomer, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
     {
         var queryStore = Seed(name);
-        using (var db = queryStore.Context(MongoQueryProvider.NativeOnly))
+        using (var db = queryStore.Context())
         {
             Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Select(c => c.Name).ToList().Order(StringComparer.Ordinal));
         }
@@ -558,58 +576,31 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     }
 
     [Fact]
-    public void Relational_filters_on_converted_or_represented_leaves_are_refused_and_touch_nothing()
+    public void Relational_filters_on_leaves_stored_as_strings_use_the_number()
     {
-        // EF-337: "2" < "10" as strings; the stored form doesn't order like the int, so the bridge refuses.
         var store = Seed();
         using (var db = store.Context())
         {
-            var delete = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(c => c.Shipping.Code > 3).ExecuteDelete());
-            Assert.IsType<NotSupportedException>(delete.InnerException);
-            Assert.Contains("stored through a value converter or a BsonRepresentation", delete.InnerException!.Message);
-
-            var update = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.Where(c => c.Billing.Rep < 40).ExecuteUpdate(s => s.SetProperty(c => c.Rank, 0)));
-            Assert.Contains("stored through a value converter or a BsonRepresentation", update.InnerException!.Message);
+            Assert.Equal(2, db.Entities.Where(c => c.Shipping.Code > 3).ExecuteDelete());
+            Assert.Equal(1, db.Entities.Where(c => c.Billing.Rep < 40).ExecuteUpdate(s => s.SetProperty(c => c.Rank, 0)));
         }
 
-        store.AssertUnchanged();
+        store.AssertStored(["b", "c"], ("a", d => d["Rank"] = 0));
     }
 
     [Fact]
-    public void Whole_complex_value_equality_filters_are_refused_and_touch_nothing()
+    public void Whole_complex_value_equality_filters_compare_member_by_member()
     {
-        // Member-wise complex equality is native-only; the bridge's complex serializer refuses it. Under DriverLinq the bulk path
-        // surfaces EF's canonical "could not be translated" with the serializer's NotSupportedException inside.
         var store = Seed();
         var other = new BAddr { City = "X", Street = "b-st", Code = 1, Rep = 10, Location = new GeoPoint { Lat = 1.5 } };
-        using (var db = store.Context(MongoQueryProvider.DriverLinq))
-        {
-            var captured = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(c => c.Billing == other).ExecuteDelete());
-            Assert.Contains("could not be translated", captured.FullMessage());
-            Assert.IsType<NotSupportedException>(captured.InnerException);
-            Assert.Contains("as a whole value is not supported", captured.InnerException!.Message);
-
-            var stored = Assert.Throws<InvalidOperationException>(
-                () => db.Entities.Where(c => c.Billing == c.Shipping).ExecuteUpdate(s => s.SetProperty(c => c.Rank, 0)));
-            Assert.Contains("could not be translated", stored.FullMessage());
-            Assert.Contains("serialized differently", stored.InnerException!.Message);
-        }
-
-        store.AssertUnchanged();
-
-        // The same query is served natively (member-wise): the refusal is the bridge's limit, not wrong rows.
-        using var query = store.Context(MongoQueryProvider.NativeOnly);
+        using var query = store.Context();
         Assert.Equal(["a"], query.Entities.AsNoTracking().Where(c => c.Billing == other).Select(c => c.Name).ToList());
 
-        // And so is the bulk operation, now that the native translator renders its filter (Native and NativeOnly).
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly })
-        {
-            var native = Seed();
-            using var db = native.Context(mode);
-            Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
-            Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
-        }
+        // The bulk operation selects the same row.
+        var native = Seed();
+        using var db = native.Context();
+        Assert.Equal(1, db.Entities.Where(c => c.Billing == other).ExecuteDelete());
+        Assert.Equal(["b", "c"], db.Entities.AsNoTracking().OrderBy(c => c.Name).Select(c => c.Name).ToList());
     }
 
     [Fact]
@@ -742,11 +733,10 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         public IMongoCollection<BsonDocument> Raw { get; }
             = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
 
-        public SingleEntityDbContext<OHolder> Context(MongoQueryProvider mode = MongoQueryProvider.Native)
+        public SingleEntityDbContext<OHolder> Context()
             => SingleEntityDbContext.Create(collection, mb => mb.Entity<OHolder>().ComplexProperty(h => h.Opt), null, b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         public List<string> Stored()
@@ -870,7 +860,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
     private void AssertOptional(Expression<Func<OHolder, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
     {
         var query = SeedOptional(name);
-        using (var db = query.Context(MongoQueryProvider.NativeOnly))
+        using (var db = query.Context())
         {
             Assert.Equal(expected, db.Entities.AsNoTracking().Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal));
         }

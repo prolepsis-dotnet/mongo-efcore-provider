@@ -23,13 +23,12 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Native GroupBy composed on a join scope (join-then-group). Each shape asserts NativeOnly == DriverLinq == a
+/// Native GroupBy composed on a join scope (join-then-group). Each shape asserts a
 /// hand-computed expectation. Group-then-join is still hard-declined (see NativeGroupByTests).
 /// </summary>
 public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -69,9 +68,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Required_navigation_key_drops_dangling_rows()
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Required_navigation_key_drops_dangling_rows) + mode);
+            using var db = CreateContext(seed, nameof(Required_navigation_key_drops_dangling_rows));
             return db.Orders
                 .GroupBy(o => o.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count(), Total = g.Sum(o => o.Total) })
@@ -89,9 +88,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // the aggregate, EF re-expands it as a second join per group: see
         // Navigation_dereferenced_inside_an_accumulator_declines_cleanly.)
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Inner_side_accumulator_over_all_null_values_is_null) + mode);
+            using var db = CreateContext(seed, nameof(Inner_side_accumulator_over_all_null_values_is_null));
             return (from o in db.Orders
                     join w in db.Owners on o.OwnerId equals w.Id
                     group w by w.Region into g
@@ -108,13 +107,11 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     {
         // EF nav-expands `o.Owner.Rank` inside the aggregate as a correlated Join over the group's elements
         // (g.AsQueryable().Join(Owners, ...).Max(e => e.Inner.Rank)), not through the GroupBy's own join, so the
-        // accumulator isn't a translatable operand and join mode must not half-confirm. Native only: the driver-LINQ
-        // fallback can't translate that nested Join either (ExpressionNotSupportedException, pre-existing), so
-        // there is no oracle for DeclinesCleanly.
+        // accumulator isn't a translatable operand and join mode must not half-confirm.
         var seed = CreateSeed();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            using var db = CreateContext(seed,
                 nameof(Navigation_dereferenced_inside_an_accumulator_declines_cleanly));
             return db.Orders
                 .GroupBy(o => o.Owner!.Region)
@@ -129,9 +126,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // Reviewer is optional (nullable FK): nav-expansion emits a left join. o2/o5 have no reviewer and o4's
         // dangles; all three stay and group under a null key.
         var seed = CreateSeed();
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Optional_navigation_key_groups_unmatched_rows_under_a_null_key) + mode);
+            using var db = CreateContext(seed, nameof(Optional_navigation_key_groups_unmatched_rows_under_a_null_key));
             return db.Orders
                 .GroupBy(o => o.Reviewer!.Name)
                 .Select(g => new { g.Key, Count = g.Count() })
@@ -150,9 +147,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var dora = new Owner { Id = ObjectId.GenerateNewId(), Name = "Dora", Region = "West", Rank = 1 };
         seed = seed with { Owners = [..seed.Owners, dora] };
 
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Query_syntax_left_join_group_counts_the_unmatched_outer_row) + mode);
+            using var db = CreateContext(seed, nameof(Query_syntax_left_join_group_counts_the_unmatched_outer_row));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into grouping
                     from o in grouping.DefaultIfEmpty()
@@ -169,25 +166,23 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_accumulator_over_an_unmatched_left_join_side_does_not_answer_default()
     {
         // Dora has no orders, so her group's only element is the DefaultIfEmpty null: Max over x.Total has no value.
-        // LINQ-to-Objects throws (NullReferenceException) and driver-LINQ fails to deserialize null into decimal. A
+        // LINQ-to-Objects throws (NullReferenceException). A
         // native $max would answer null, read back as 0m: a plausible, wrong value. Native must decline instead.
         var seed = CreateSeed();
         var dora = new Owner { Id = ObjectId.GenerateNewId(), Name = "Dora", Region = "West", Rank = 1 };
         seed = seed with { Owners = [..seed.Owners, dora] };
 
-        List<(string, decimal)> Run(MongoQueryProvider mode)
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Non_nullable_accumulator_over_an_unmatched_left_join_side_does_not_answer_default) + mode);
+            using var db = CreateContext(seed,
+                nameof(Non_nullable_accumulator_over_an_unmatched_left_join_side_does_not_answer_default));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into grouping
                     from o in grouping.DefaultIfEmpty()
                     group o by w.Name into g
                     select new { g.Key, Max = g.Max(x => x.Total) })
                 .AsEnumerable().Select(x => (x.Key, x.Max)).ToList();
-        }
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.Native));
+        });
     }
 
     [Fact]
@@ -199,9 +194,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var dora = new Owner { Id = ObjectId.GenerateNewId(), Name = "Dora", Region = "West", Rank = 1 };
         seed = seed with { Owners = [..seed.Owners, dora] };
 
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Nullable_accumulator_over_an_unmatched_left_join_side_is_null) + mode);
+            using var db = CreateContext(seed, nameof(Nullable_accumulator_over_an_unmatched_left_join_side_is_null));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into grouping
                     from o in grouping.DefaultIfEmpty()
@@ -218,34 +213,31 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_key_over_an_unmatched_left_join_side_declines()
     {
         // Dora has no orders, so her row's o is the DefaultIfEmpty null and o.Total has no value: its $group _id would
-        // be missing and read back as 0m, a plausible, wrong group. LINQ-to-Objects throws (NullReferenceException) and
-        // driver-LINQ fails to deserialize the null key (FormatException). Native must decline, never answer 0.
+        // be missing and read back as 0m, a plausible, wrong group. LINQ-to-Objects throws (NullReferenceException).
+        // Native must decline, never answer 0.
         var seed = CreateSeedWithOrderlessOwner();
 
-        List<(decimal, int)> Run(MongoQueryProvider mode)
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Non_nullable_key_over_an_unmatched_left_join_side_declines) + mode);
+            using var db = CreateContext(seed,
+                nameof(Non_nullable_key_over_an_unmatched_left_join_side_declines));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
                     group w by o.Total into g
                     select new { g.Key, Count = g.Count() })
                 .AsEnumerable().Select(x => (x.Key, x.Count)).ToList();
-        }
-
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.Native));
+        });
     }
 
     [Fact]
     public void Composite_key_with_a_non_nullable_unmatched_left_join_part_declines()
     {
-        // As above, for one part of a composite key. Native-only: driver-LINQ answers (Dora, 0) for the unmatched row
-        // (pre-existing), so it is no oracle here.
+        // As above, for one part of a composite key.
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            using var db = CreateContext(seed,
                 nameof(Composite_key_with_a_non_nullable_unmatched_left_join_part_declines));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -262,9 +254,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // The nullable spelling has a correct answer: Dora's unmatched row groups under a null key; every order's
         // Total is distinct (10, 20, 30, 5), so each other group has one row.
         var seed = CreateSeedWithOrderlessOwner();
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Nullable_key_over_an_unmatched_left_join_side_groups_under_null) + mode);
+            using var db = CreateContext(seed, nameof(Nullable_key_over_an_unmatched_left_join_side_groups_under_null));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -283,9 +275,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // The projected-Distinct branch of MongoSelectDefinition.ActiveOps also outranks a confirmed join's Inner
         // access. Filtered rows: o1, o2 (Alice, North), o3 (Bob, South); distinct regions {North, South}.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Projected_distinct_count_after_an_inner_side_where) + mode);
+            using var db = CreateContext(seed, nameof(Projected_distinct_count_after_an_inner_side_where));
             return new List<int>
             {
                 db.Orders.Where(o => o.Owner!.Name != "Cara").Select(o => o.Owner!.Region).Distinct().Count()
@@ -298,8 +290,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     // A condition over a left join's possibly-unmatched inner side: for Dora (no orders) x is the DefaultIfEmpty null,
     // and EF's null semantics make `x.Total < 15` false, so the hand answer for Dora is 0 (Alice: o1 10 -> 1; Bob: o3
     // 30 -> 0; Cara: o4 5 -> 1). In $expr, null orders below every value, so `null < 15` is TRUE and a native $cond
-    // would count Dora as 1. Native must decline. Driver-LINQ is no oracle: it also answers 1 on EF10 and throws on
-    // EF8/EF9.
+    // would count Dora as 1. Native must decline.
     [Theory]
     [InlineData("Count(pred)")]
     [InlineData("Count(flipped pred)")]
@@ -313,7 +304,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            using var db = CreateContext(seed,
                 nameof(Accumulator_condition_over_an_unmatched_left_join_side_declines) + shape.Length);
             var query = shape switch
             {
@@ -344,7 +335,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Key_only_accumulator_condition_over_a_left_join_declines));
+            using var db = CreateContext(seed, nameof(Key_only_accumulator_condition_over_a_left_join_declines));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -360,9 +351,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // The outer side is never unmatched. Elements are owners (w), one per joined row: Alice x2 (Rank 7), Bob
         // (null), Cara (3), Dora (1, her DefaultIfEmpty row). Rank > 2: Alice 2, Bob 0, Cara 1, Dora 0.
         var seed = CreateSeedWithOrderlessOwner();
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Accumulator_condition_over_the_outer_side_of_a_left_join_stays_native) + mode);
+            using var db = CreateContext(seed, nameof(Accumulator_condition_over_the_outer_side_of_a_left_join_stays_native));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -381,9 +372,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // An inner join never has an unmatched inner. Rows: o1/o2 (Alice, 7), o3 (Bob, null), o4 (Cara, 3); o5 is
         // dropped. Rank > 2 per order Region: North (o1, o2, o4) 3, South (o3) 0.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Accumulator_condition_over_an_inner_join_side_stays_native) + mode);
+            using var db = CreateContext(seed, nameof(Accumulator_condition_over_an_inner_join_side_stays_native));
             return (from o in db.Orders
                     join w in db.Owners on o.OwnerId equals w.Id
                     group w by o.Region into g
@@ -399,9 +390,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void One_to_many_join_multiplies_rows_before_grouping()
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(One_to_many_join_multiplies_rows_before_grouping) + mode);
+            using var db = CreateContext(seed, nameof(One_to_many_join_multiplies_rows_before_grouping));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId
                     group o by w.Region into g
@@ -417,9 +408,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Self_join_groups_by_the_outer_and_aggregates_the_inner()
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Self_join_groups_by_the_outer_and_aggregates_the_inner) + mode);
+            using var db = CreateContext(seed, nameof(Self_join_groups_by_the_outer_and_aggregates_the_inner));
             return (from o in db.Orders
                     join o2 in db.Orders on o.Id equals o2.Id
                     group o2 by o.Region into g
@@ -435,9 +426,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Composite_key_spanning_both_scopes()
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Composite_key_spanning_both_scopes) + mode);
+            using var db = CreateContext(seed, nameof(Composite_key_spanning_both_scopes));
             return db.Orders
                 .GroupBy(o => new { o.Region, OwnerName = o.Owner!.Name })
                 .Select(g => new { g.Key.Region, g.Key.OwnerName, Count = g.Count() })
@@ -453,9 +444,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     {
         // OrderLine -> Order (required) -> Owner (required): l4's order has a dangling owner, so it is dropped.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Two_level_chain_key) + mode);
+            using var db = CreateContext(seed, nameof(Two_level_chain_key));
             return db.OrderLines
                 .GroupBy(l => new { l.Order!.Owner!.Region, l.Sku })
                 .Select(g => new { g.Key.Region, g.Key.Sku, Quantity = g.Sum(l => l.Quantity) })
@@ -470,9 +461,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Terminal_count_over_a_navigation_group()
     {
         var seed = CreateSeed();
-        var counts = NativeModeAssert.NativeAndParity(mode =>
+        var counts = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Terminal_count_over_a_navigation_group) + mode);
+            using var db = CreateContext(seed, nameof(Terminal_count_over_a_navigation_group));
             return new List<int> { db.Orders.GroupBy(o => o.Owner!.Region).Count() };
         });
 
@@ -483,14 +474,14 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Having_and_ordering_over_a_navigation_group()
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Having_and_ordering_over_a_navigation_group) + mode);
+            using var db = CreateContext(seed, nameof(Having_and_ordering_over_a_navigation_group));
             return db.Orders
                 .GroupBy(o => o.Owner!.Name)
                 .Where(g => g.Count() > 0)
                 .OrderByDescending(g => g.Sum(o => o.Total))
-                .ThenBy(g => g.Key) // Alice and Bob tie on 30: without a tie-break, parity would compare tie order
+                .ThenBy(g => g.Key) // Alice and Bob tie on 30
                 .Select(g => new { g.Key, Total = g.Sum(o => o.Total) })
                 .AsEnumerable()
                 .Select(x => (x.Key, x.Total)).ToList();
@@ -505,9 +496,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // The Where reaches the join's Inner side (JoinInnerAccessConfirmed, its $match in PostJoinOps after the
         // $lookup), then the GroupBy confirms the same join. Cara's o4 is filtered out; o5's owner dangles.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Inner_side_where_before_a_navigation_group) + mode);
+            using var db = CreateContext(seed, nameof(Inner_side_where_before_a_navigation_group));
             return db.Orders
                 .Where(o => o.Owner!.Name != "Cara")
                 .GroupBy(o => o.Owner!.Region)
@@ -530,9 +521,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void All_over_a_navigation_group_after_an_inner_side_where(int minCount, bool expected)
     {
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(All_over_a_navigation_group_after_an_inner_side_where) + minCount + mode);
+            using var db = CreateContext(seed, nameof(All_over_a_navigation_group_after_an_inner_side_where) + minCount);
             return new List<bool>
             {
                 db.Orders
@@ -554,9 +545,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // EF rewrites Any(pred)/Count(pred) to a post-group Where (see
         // Post_group_where_after_a_confirmed_join_group_goes_native), which must also land in PostGroupOps.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Any_and_Count_over_a_navigation_group_after_an_inner_side_where) + moreThan + mode);
+            using var db = CreateContext(seed, nameof(Any_and_Count_over_a_navigation_group_after_an_inner_side_where) + moreThan);
             var groups = db.Orders
                 .Where(o => o.Owner!.Name != "Cara")
                 .GroupBy(o => o.Owner!.Region)
@@ -568,15 +559,14 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Ordering_after_an_inner_side_where_and_a_navigation_group_declines_cleanly()
+    public void Ordering_after_an_inner_side_where_and_a_navigation_group()
     {
         // JoinInnerAccessConfirmed is set by the Where; MongoSelectDefinition.ActiveOps must route a post-group op to
         // PostGroupOps (after $group), not PostJoinOps (see All_over_a_navigation_group_after_an_inner_side_where).
-        // A post-group OrderBy declines; flip to NativeAndParity if it ever goes native.
         var seed = CreateSeed();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Ordering_after_an_inner_side_where_and_a_navigation_group_declines_cleanly) + mode);
+            using var db = CreateContext(seed, nameof(Ordering_after_an_inner_side_where_and_a_navigation_group));
             return db.Orders
                 .Where(o => o.Owner!.Name != "Cara")
                 .GroupBy(o => o.Owner!.Region)
@@ -595,9 +585,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // Reviewer is a left-outer reference nav (1:1), so Take(3) commutes with the $lookup:
         // first 3 by Total = o5 (no reviewer), o4 (dangling reviewer), o1 (Bob).
         var seed = CreateSeed();
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Paging_before_a_row_preserving_left_join_group_stays_native) + mode);
+            using var db = CreateContext(seed, nameof(Paging_before_a_row_preserving_left_join_group_stays_native));
             return db.Orders
                 .OrderBy(o => o.Total).Take(3)
                 .GroupBy(o => o.Reviewer!.Name)
@@ -610,38 +600,40 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     [Fact]
-    public void Paging_before_a_required_navigation_group_declines_cleanly()
+    public void Paging_before_a_required_navigation_group_pages_the_outer_rows()
     {
-        // Review Focus #2. Correct answer: Take(3) by Total = o5, o4, o1, and the inner join drops o5 (dangling
-        // owner), so North = 2. Deferring the Take past the $lookup would page the joined rows (o4, o1, o2) and
-        // answer North = 3, silently. So this must decline, never go native.
+        // Take(3) by Total = o5, o4, o1, and the inner join drops o5 (dangling owner), so North = 2. Deferring the Take past the $lookup would page the
+        // joined rows (o4, o1, o2) and answer North = 3, silently.
         var seed = CreateSeed();
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                nameof(Paging_before_a_required_navigation_group_declines_cleanly));
+            using var db = CreateContext(seed, nameof(Paging_before_a_required_navigation_group_pages_the_outer_rows));
             return db.Orders
                 .OrderBy(o => o.Total).Take(3)
                 .GroupBy(o => o.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count() })
-                .ToList();
+                .AsEnumerable().Select(x => (x.Key, x.Count)).ToList();
         });
+
+        Assert.Equal([("North", 2)], result);
     }
 
     [Fact]
-    public void Paging_before_a_two_level_chain_group_declines_cleanly()
+    public void Paging_before_a_two_level_chain_group_pages_the_outer_rows()
     {
+        // Take(2) by Quantity = the lines of o5 (dangling owner) and o3 (Bob, South). Paged after the joins it would be those of o3 and o1.
         var seed = CreateSeed();
-        Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
-                nameof(Paging_before_a_two_level_chain_group_declines_cleanly));
+            using var db = CreateContext(seed, nameof(Paging_before_a_two_level_chain_group_pages_the_outer_rows));
             return db.OrderLines
-                .OrderBy(l => l.Quantity).Take(2)
+                .OrderByDescending(l => l.Quantity).Take(2)
                 .GroupBy(l => l.Order!.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count() })
-                .ToList();
+                .AsEnumerable().Select(x => (x.Key, x.Count)).ToList();
         });
+
+        Assert.Equal([("South", 1)], result);
     }
 
     [Fact]
@@ -652,9 +644,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // through the join scope. Order also has a Region (o5 is "East"), so resolving `Region` by name against the
         // root would answer differently: this pins that it doesn't.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(GroupBy_over_a_join_projecting_only_the_inner_side_resolves_through_the_inner_scope) + mode);
+            using var db = CreateContext(seed, nameof(GroupBy_over_a_join_projecting_only_the_inner_side_resolves_through_the_inner_scope));
             return db.Orders
                 .Join(db.Owners, o => o.OwnerId, w => w.Id, (o, w) => w)
                 .GroupBy(w => w.Region)
@@ -673,9 +665,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // grouped output: a finalized grouping takes precedence in MongoSelectDefinition.ActiveOps, so the $match
         // lands in PostGroupOps, after the $lookup/$unwind and the $group, not ahead of the $lookup.
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Post_group_where_after_a_confirmed_join_group_goes_native) + mode);
+            using var db = CreateContext(seed, nameof(Post_group_where_after_a_confirmed_join_group_goes_native));
             return db.Orders
                 .GroupBy(o => o.Owner!.Region)
                 .Select(g => new { g.Key, Count = g.Count() })
@@ -695,10 +687,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Having_less_than_over_a_nullable_accumulator_of_an_unmatched_side_excludes_the_group()
     {
-        // The P04 shape. Dora's Max is null (no orders): null < 100 is false. Hand oracle only: driver-LINQ can't
-        // translate this left join on any version.
+        // The P04 shape. Dora's Max is null (no orders): null < 100 is false.
         var seed = CreateSeedWithOrderlessOwner();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Having_less_than_over_a_nullable_accumulator_of_an_unmatched_side_excludes_the_group));
 
         var count = (from w in db.Owners
@@ -720,7 +711,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            using var db = CreateContext(seed,
                 nameof(Group_key_with_a_condition_over_an_unmatched_side_declines));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -735,9 +726,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Having_less_than_over_a_nullable_key_of_an_unmatched_side_excludes_the_null_key()
     {
         var seed = CreateSeedWithOrderlessOwner();
-        var result = LeftJoinNativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Having_less_than_over_a_nullable_key_of_an_unmatched_side_excludes_the_null_key) + mode);
+            using var db = CreateContext(seed, nameof(Having_less_than_over_a_nullable_key_of_an_unmatched_side_excludes_the_null_key));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -755,9 +746,8 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Accumulator_condition_over_a_nullable_outer_property_of_a_left_join_does_not_count_null()
     {
         // North: Alice x2 (7), Cara (3) -> 1. South: Bob (null) -> 0 (null < 5 is false). West: Dora (1) -> 1.
-        // Hand oracle only: EF10's driver-LINQ counts Bob (South 1), and EF8/EF9's can't translate the join.
         var seed = CreateSeedWithOrderlessOwner();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Accumulator_condition_over_a_nullable_outer_property_of_a_left_join_does_not_count_null));
         var result = (from w in db.Owners
                       join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -773,9 +763,8 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Projection_ternary_over_a_nullable_key_of_an_unmatched_side_treats_null_as_not_less()
     {
-        // Hand oracle only: EF10's driver-LINQ answers 1 for the null key, and EF8/EF9's can't translate the join.
         var seed = CreateSeedWithOrderlessOwner();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Projection_ternary_over_a_nullable_key_of_an_unmatched_side_treats_null_as_not_less));
         var result = (from w in db.Owners
                       join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -792,12 +781,10 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Composite_key_with_a_nullable_part_of_an_unmatched_side_treats_the_missing_part_as_null()
     {
         // Probe 4b. Dora's (decimal?)o.Total is missing, so $group omits it from _id; C# reads it as null.
-        // Hand oracle only: EF8/EF9 driver-LINQ can't translate the join, and it can't translate the projection
-        // on any version.
         var seed = CreateSeedWithOrderlessOwner();
         var name = nameof(Composite_key_with_a_nullable_part_of_an_unmatched_side_treats_the_missing_part_as_null);
 
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, name + "W"))
+        using (var db = CreateContext(seed, name + "W"))
         {
             var nullPart = (from w in db.Owners
                             join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -809,7 +796,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal([("Dora", 1)], nullPart);
         }
 
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, name + "N"))
+        using (var db = CreateContext(seed, name + "N"))
         {
             var notNull = (from w in db.Owners
                            join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -821,7 +808,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal(["Alice", "Alice", "Bob", "Cara"], notNull);
         }
 
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, name + "P"))
+        using (var db = CreateContext(seed, name + "P"))
         {
             var projected = (from w in db.Owners
                              join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -835,7 +822,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                 projected);
         }
 
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, name + "L"))
+        using (var db = CreateContext(seed, name + "L"))
         {
             var less = (from w in db.Owners
                         join o in db.Orders on w.Id equals o.OwnerId into gj
@@ -853,12 +840,11 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     {
         // Dora has no orders, so her group's only element is the DefaultIfEmpty null, and C#'s (decimal?)x.Total is
         // null for it. The translated field is the non-nullable Total, missing for Dora's row, which a bare $push would
-        // skip ([] instead of [null]); the element is read null-safe from the LINQ type. Driver-LINQ answers [] for Dora
-        // on EF10 (and can't translate the left join on EF8/EF9), so the hand oracle is the only check.
+        // skip ([] instead of [null]); the element is read null-safe from the LINQ type.
         var seed = CreateSeedWithOrderlessOwner();
-        List<(string, string)> Run(MongoQueryProvider mode)
+        List<(string, string)> Run()
         {
-            using var db = CreateContext(seed, mode, nameof(Push_list_over_a_nullable_unmatched_left_join_side_holds_null) + mode);
+            using var db = CreateContext(seed, nameof(Push_list_over_a_nullable_unmatched_left_join_side_holds_null));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -868,7 +854,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                 .Select(x => (x.Key, string.Join(",", x.Totals.OrderBy(t => t).Select(t => t is null ? "null" : ((decimal)t / 1.0000000000000000000000000000m).ToString(System.Globalization.CultureInfo.InvariantCulture))))).ToList();
         }
 
-        var result = Run(MongoQueryProvider.NativeOnly);
+        var result = Run();
 
         Assert.Equal([("Alice", "10,20"), ("Bob", "30"), ("Cara", "5"), ("Dora", "null")], result);
     }
@@ -879,9 +865,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // The non-nullable spelling has no correct list for Dora: C# throws reading x.Total off the DefaultIfEmpty null,
         // and a native $push would silently answer [] (missing skipped) or a 0. Native must decline.
         var seed = CreateSeedWithOrderlessOwner();
-        List<(string, int)> Run(MongoQueryProvider mode)
+        List<(string, int)> Run()
         {
-            using var db = CreateContext(seed, mode, nameof(Push_list_over_a_non_nullable_unmatched_left_join_side_declines) + mode);
+            using var db = CreateContext(seed, nameof(Push_list_over_a_non_nullable_unmatched_left_join_side_declines));
             return (from w in db.Owners
                     join o in db.Orders on w.Id equals o.OwnerId into gj
                     from o in gj.DefaultIfEmpty()
@@ -890,7 +876,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                 .AsEnumerable().Select(x => (x.Key, x.Totals.Count)).ToList();
         }
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run());
     }
 
     [Fact]
@@ -899,9 +885,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // An inner join: every element has a matched inner side, so the non-nullable element is safe. North: o1 10,
         // o2 20, o4 5; South: o3 30 (o5's owner dangles and is dropped).
         var seed = CreateSeed();
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Push_list_over_an_inner_join_side_goes_native) + mode);
+            using var db = CreateContext(seed, nameof(Push_list_over_an_inner_join_side_goes_native));
             return (from o in db.Orders
                     join w in db.Owners on o.OwnerId equals w.Id
                     group o by w.Region into g
@@ -917,7 +903,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     // (no orders) o is the DefaultIfEmpty null, so EF's answer for (decimal?)Math.Max(o.Total, 7m) is a null key. On
     // the server the side is missing, and an operator that doesn't propagate missing answers a plausible, wrong value:
     // $max ignores it (Dora merges into the 7 group), Math.Sign's $switch orders it below 0 (-1). Native must decline.
-    // NativeOnly only: driver-LINQ answers the same wrong values, so it is no oracle. (String operators are
+    // (String operators are
     // null-guarded at render instead; see Null_guarded_string_key_over_an_unmatched_left_join_side_stays_native.)
     [Theory]
     [InlineData("Math.Max")]
@@ -928,7 +914,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         var seed = CreateSeedWithOrderlessOwner();
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
         {
-            using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+            using var db = CreateContext(seed,
                 nameof(Non_null_propagating_computed_key_over_an_unmatched_left_join_side_declines) + shape.Length);
             var rows = from w in db.Owners join o in db.Orders on w.Id equals o.OwnerId into gj from o in gj.DefaultIfEmpty() select new { w, o };
             return shape switch
@@ -943,8 +929,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // $substrCP/$strLenCP over the missing side are null-guarded and $concat coalesces it to "" at render, so a key or
-    // accumulator operand over Dora's unmatched row gets EF's value and stays native. NativeOnly against a hand oracle:
-    // driver-LINQ answers "" for the Substring (and null for the Concat), so it is no oracle. Rows (owner, region):
+    // accumulator operand over Dora's unmatched row gets EF's value and stays native. Rows (owner, region):
     // Alice North, Alice North, Bob South, Cara North, Dora <unmatched>.
     [Theory]
     [InlineData("Substring", "<null>:1|N:3|S:1")]
@@ -959,7 +944,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Null_guarded_string_key_over_an_unmatched_left_join_side_stays_native(string shape, string expected)
     {
         var seed = CreateSeedWithOrderlessOwner();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Null_guarded_string_key_over_an_unmatched_left_join_side_stays_native) + shape.Length);
         var rows = from w in db.Owners join o in db.Orders on w.Id equals o.OwnerId into gj from o in gj.DefaultIfEmpty() select new { w, o };
         IEnumerable<string> r = shape switch
@@ -982,9 +967,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Null_guarded_string_key_over_an_optional_navigation_stays_native()
     {
         // Nav-expansion's left join: o2/o5 have no reviewer and o4's dangles, so EF's key for all three is null; o1's
-        // reviewer is Bob, o3's Alice. Hand oracle: driver-LINQ answers "" for the three.
+        // reviewer is Bob, o3's Alice.
         var seed = CreateSeed();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Null_guarded_string_key_over_an_optional_navigation_stays_native));
+        using var db = CreateContext(seed, nameof(Null_guarded_string_key_over_an_optional_navigation_stays_native));
         var result = db.Orders
             .GroupBy(o => o.Reviewer!.Name.Substring(0, 1))
             .Select(g => new { g.Key, Count = g.Count() })
@@ -1000,14 +985,14 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row()
     {
         var seed = CreateSeedWithOrderlessOwner();
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row)))
+        using (var db = CreateContext(seed, nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row)))
         {
             var exception = Assert.Throws<InvalidOperationException>(() =>
                 (from w in db.Owners join o in db.Orders on w.Id equals o.OwnerId into gj from o in gj.DefaultIfEmpty() select new { w.Name, L = o.Region.Length }).ToList());
             NullableValueMessage.AssertIs(exception.Message);
         }
 
-        using (var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly, nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row) + "M"))
+        using (var db = CreateContext(CreateSeed(), nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row) + "M"))
         {
             Assert.Equal(
                 "Alice:5|Alice:5|Bob:5|Cara:5",
@@ -1015,7 +1000,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
                     .AsEnumerable().Select(x => x.Name + ":" + x.L).OrderBy(x => x, StringComparer.Ordinal)));
         }
 
-        using (var db = CreateContext(seed, MongoQueryProvider.NativeOnly, nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row) + "N"))
+        using (var db = CreateContext(seed, nameof(Non_nullable_Length_projection_over_an_unmatched_left_join_side_throws_on_the_unmatched_row) + "N"))
         {
             Assert.Equal(
                 "Alice:5|Alice:5|Bob:5|Cara:5|Dora:<null>",
@@ -1025,7 +1010,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // Not grouped: a left join's projection over the unmatched side. EF's answer for Dora is null for a member-style
-    // call and "" + "x" for a concatenation. Hand oracle: driver-LINQ answers "" and null.
+    // call and "" + "x" for a concatenation.
     [Theory]
     [InlineData("Substring", "Alice:N|Alice:N|Bob:S|Cara:N|Dora:<null>")]
     [InlineData("Concat", "Alice:Northx|Alice:Northx|Bob:Southx|Cara:Northx|Dora:x")]
@@ -1036,7 +1021,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Null_guarded_string_projection_over_an_unmatched_left_join_side(string shape, string expected)
     {
         var seed = CreateSeedWithOrderlessOwner();
-        using var db = CreateContext(seed, MongoQueryProvider.NativeOnly,
+        using var db = CreateContext(seed,
             nameof(Null_guarded_string_projection_over_an_unmatched_left_join_side) + shape.Length);
         IEnumerable<string> r = shape switch
         {
@@ -1069,10 +1054,10 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Null_propagating_value_over_an_unmatched_left_join_side_stays_native(string shape, string expected)
     {
         var seed = CreateSeedWithOrderlessOwner();
-        var result = LeftJoinNativeAndParity<string>(mode =>
+        var result = NativeModeAssert.NativeRows<string>(() =>
         {
-            using var db = CreateContext(seed, mode,
-                nameof(Null_propagating_value_over_an_unmatched_left_join_side_stays_native) + shape.Length + mode);
+            using var db = CreateContext(seed,
+                nameof(Null_propagating_value_over_an_unmatched_left_join_side_stays_native) + shape.Length);
             var rows = from w in db.Owners join o in db.Orders on w.Id equals o.OwnerId into gj from o in gj.DefaultIfEmpty() select new { w, o };
             IEnumerable<string> r = shape switch
             {
@@ -1106,9 +1091,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         string name, Func<GroupByOverJoinDbContext, IEnumerable<decimal>> query, Seed? seed = null)
     {
         seed ??= CreateSeed();
-        return NativeModeAssert.NativeAndParity(mode =>
+        return NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, name + mode);
+            using var db = CreateContext(seed, name);
             return query(db).ToList().OrderBy(v => v).ToList();
         });
     }
@@ -1174,9 +1159,9 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         // By Total: o4 Cara (5), o1 Alice (10), o2 Alice (20), o3 Bob (30); Skip(1).Take(2) keeps Alice twice.
         var seed = CreateSeed();
         seed = seed with { Orders = seed.Orders.Where(o => seed.Owners.Any(w => w.Id == o.OwnerId)).ToArray() };
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(seed, mode, nameof(Concat_of_a_join_scope_operand_with_paging_deferred_past_the_lookup) + mode);
+            using var db = CreateContext(seed, nameof(Concat_of_a_join_scope_operand_with_paging_deferred_past_the_lookup));
             return db.Orders.OrderBy(o => o.Total).Skip(1).Take(2).Select(o => new { V = o.Owner!.Name })
                 .Concat(db.Owners.Select(w => new { V = w.Region }))
                 .AsEnumerable().Select(x => x.V)
@@ -1186,21 +1171,13 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(["Alice", "Alice", "North", "North", "South"], result);
     }
 
-    // Intersect/Except have no driver-LINQ oracle (they hard-fail on the fallback), so these check NativeOnly against
-    // the hand oracle alone. Alice's orders: {10, 20}; grouped operand: {1, 20, 30}. A dropped $match would make source1
+    // Intersect/Except: Alice's orders are {10, 20}, the grouped operand {1, 20, 30}. A dropped $match would make source1
     // every joined row, {5, 10, 20, 30}, giving [20, 30] and [5, 10].
-    private List<decimal> RunJoinScopeSetDifferenceNativeOnly(
-        string name, Func<GroupByOverJoinDbContext, IEnumerable<decimal>> query)
-    {
-        using var db = CreateContext(CreateSeed(), MongoQueryProvider.NativeOnly, name);
-        return query(db).ToList().OrderBy(v => v).ToList();
-    }
-
     [Fact]
     public void Intersect_of_a_join_scope_operand_filtered_on_a_matching_inner_value_goes_native()
         => Assert.Equal(
             [20m],
-            RunJoinScopeSetDifferenceNativeOnly(
+            RunJoinScopeSetOperation(
                 nameof(Intersect_of_a_join_scope_operand_filtered_on_a_matching_inner_value_goes_native),
                 db => db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total })
                     .Intersect(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
@@ -1210,80 +1187,50 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
     public void Except_of_a_join_scope_operand_filtered_on_a_matching_inner_value_goes_native()
         => Assert.Equal(
             [10m],
-            RunJoinScopeSetDifferenceNativeOnly(
+            RunJoinScopeSetOperation(
                 nameof(Except_of_a_join_scope_operand_filtered_on_a_matching_inner_value_goes_native),
                 db => db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total })
                     .Except(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
                     .AsEnumerable().Select(x => x.Total)));
 
-    // A constant leaf on a join-scope source1 (Alice's two orders each project 7; counts by Region are North 3 for
-    // o1, o2 and o4, South 1, East 1). The combined rows are read through source1's shaper, so a baked-in constant
-    // would read source2's counts back as 7. The operand never reaches the rebind: standalone, a constant Select over
-    // this join scope already declines under NativeOnly (the join-scope bare-value arm needs a scoped access,
-    // NativeJoinScopeTranslator's SawScopedAccess), so its Route is Fallback and the set-op gate declines it too. If
-    // that arm ever admits a constant, CanRebindConstantLeafToDocument's read-side alias conjunct keeps it declining.
+    // Alice's two orders each project 7; counts by Region are North 3 (o1, o2 and o4), South 1, East 1. The combined rows are read
+    // through the first operand's shaper, so a constant in it would show the counts as 7.
     [Fact]
-    public void Union_of_a_join_scope_constant_operand_and_a_grouped_count_declines()
+    public void Join_scope_constant_operand_and_a_grouped_count()
     {
-        var seed = CreateSeed();
-        var name = nameof(Union_of_a_join_scope_constant_operand_and_a_grouped_count_declines);
-        var union = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode, name + mode);
-            return db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7)
-                .Union(db.Orders.GroupBy(o => o.Region).Select(g => g.Count()))
-                .ToList().OrderBy(v => v).ToList();
-        });
-        Assert.Equal([1, 3, 7], union);
+        using var db = CreateContext(CreateSeed(), nameof(Join_scope_constant_operand_and_a_grouped_count));
+        var sevens = db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7);
+        var counts = db.Orders.GroupBy(o => o.Region).Select(g => g.Count());
 
-        var concat = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = CreateContext(seed, mode, name + "Concat" + mode);
-            return db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => 7)
-                .Concat(db.Orders.GroupBy(o => o.Region).Select(g => g.Count()))
-                .ToList().OrderBy(v => v).ToList();
-        });
-        Assert.Equal([1, 1, 3, 7, 7], concat);
+        Assert.Equal([1, 3, 7], sevens.Union(counts).ToList().Order());
+        Assert.Equal([1, 1, 3, 7, 7], sevens.Concat(counts).ToList().Order());
     }
 
+    // Alice's orders are 10 and 20, the greatest of each region 1, 20 and 30.
     [Fact]
-    public void Union_with_a_join_scope_second_operand_declines()
+    public void Union_with_a_join_scope_second_operand()
     {
-        // Operand lowering has no lookup plumbing, so a join on the second operand stays out of scope. There is no
-        // driver-LINQ oracle (the fallback rejects the cross-DbSet operand, pre-existing), so pin the decline and that
-        // Native reaches the same fallback error rather than returning rows. The pinned cross-DbSet error is a known
-        // existing limitation of the driver-LINQ fallback, not intended behaviour; update this test if it is lifted.
-        List<decimal> Run(MongoQueryProvider mode)
-        {
-            using var db = CreateContext(CreateSeed(), mode, nameof(Union_with_a_join_scope_second_operand_declines) + mode);
-            return db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
-                .Union(db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total }))
-                .AsEnumerable().Select(x => x.Total).ToList();
-        }
+        using var db = CreateContext(CreateSeed(), nameof(Union_with_a_join_scope_second_operand));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.Contains("cross-DbSet", Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.Native)).Message);
-        Assert.Contains("cross-DbSet", Assert.Throws<InvalidOperationException>(() => Run(MongoQueryProvider.DriverLinq)).Message);
-    }
-
-    [Fact]
-    public void Union_with_a_two_level_join_scope_first_operand_declines_cleanly()
-        => Assert.Equal(
+        Assert.Equal(
             [1m, 10m, 20m, 30m],
-            NativeModeAssert.DeclinesCleanly(mode =>
-            {
-                using var db = CreateContext(CreateSeed(), mode,
-                    nameof(Union_with_a_two_level_join_scope_first_operand_declines_cleanly) + mode);
-                return db.Orders.Where(o => o.Owner!.Name == "Alice" && o.Reviewer!.Name == "Bob").Select(o => new { o.Total })
-                    .Union(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
-                    .AsEnumerable().Select(x => x.Total)
-                    .OrderBy(v => v).ToList();
-            }));
+            db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) })
+                .Union(db.Orders.Where(o => o.Owner!.Name == "Alice").Select(o => new { o.Total }))
+                .AsEnumerable().Select(x => x.Total).Order());
+    }
 
-    // EF8/EF9 nav-expand these left joins to a shape that explicit DriverLinq can't translate under a GroupBy (the
-    // driver's Join translator throws ExpressionNotSupportedException). With no driver-LINQ oracle there, NativeOnly is checked against the hand-computed expectation alone.
-    private static List<T> LeftJoinNativeAndParity<T>(Func<MongoQueryProvider, List<T>> run)
-        => NativeModeAssert.NativeAndParity(run);
+    // Only the order for 10 is Alice's and reviewed by Bob.
+    [Fact]
+    public void Union_with_a_two_level_join_scope_first_operand()
+    {
+        using var db = CreateContext(CreateSeed(), nameof(Union_with_a_two_level_join_scope_first_operand));
+
+        Assert.Equal(
+            [1m, 10m, 20m, 30m],
+            db.Orders.Where(o => o.Owner!.Name == "Alice" && o.Reviewer!.Name == "Bob").Select(o => new { o.Total })
+                .Union(db.Orders.GroupBy(o => o.Region).Select(g => new { Total = g.Max(o => o.Total) }))
+                .AsEnumerable().Select(x => x.Total).Order());
+    }
 
     private static Seed CreateSeedWithOrderlessOwner()
     {
@@ -1324,7 +1271,7 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
         public int Quantity { get; set; }
     }
 
-    private GroupByOverJoinDbContext CreateContext(Seed seed, MongoQueryProvider mode, string name)
+    private GroupByOverJoinDbContext CreateContext(Seed seed, string name)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var prefix = TemporaryDatabaseFixtureBase.CreateCollectionName(name);
@@ -1338,14 +1285,13 @@ public class NativeGroupByOverJoinTests(TemporaryDatabaseFixture database) : ICl
             mb => mb.Entity<Order>().Ignore(o => o.Owner).Ignore(o => o.Reviewer).Ignore(o => o.OrderLines), seed.Orders);
         database.OpenCollection<OrderLine>(linesName).Seed(mb => mb.Entity<OrderLine>().Ignore(l => l.Order), seed.OrderLines);
 
-        return new GroupByOverJoinDbContext(database, ownersName, ordersName, linesName, mode);
+        return new GroupByOverJoinDbContext(database, ownersName, ordersName, linesName);
     }
 
     private sealed class GroupByOverJoinDbContext(
-        TemporaryDatabaseFixture database, string ownersCollection, string ordersCollection, string linesCollection,
-        MongoQueryProvider mode)
+        TemporaryDatabaseFixture database, string ownersCollection, string ordersCollection, string linesCollection)
         : DbContext(new DbContextOptionsBuilder<GroupByOverJoinDbContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)

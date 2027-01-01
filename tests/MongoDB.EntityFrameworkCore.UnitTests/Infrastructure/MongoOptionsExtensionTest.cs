@@ -102,4 +102,25 @@ public static class MongoOptionsExtensionTest
         Assert.Same(extraOptions, options.CryptExtraOptions);
         Assert.Equal(QueryableEncryptionSchemaMode.Ignore, options.QueryableEncryptionSchemaMode);
     }
+
+    [Fact]
+    public static void Same_connection_and_database_share_a_service_provider()
+    {
+        var first = new MongoOptionsExtension().WithConnectionString("mongodb://localhost").WithDatabaseName("db").Info;
+        var second = new MongoOptionsExtension().WithConnectionString("mongodb://localhost").WithDatabaseName("db").Info;
+
+        Assert.True(first.ShouldUseSameServiceProvider(second));
+        Assert.Equal(first.GetServiceProviderHashCode(), second.GetServiceProviderHashCode());
+    }
+
+    [Theory]
+    [InlineData("mongodb://localhost", "other")]
+    [InlineData("mongodb://other", "db")]
+    public static void Another_connection_or_database_does_not_share_a_service_provider(string connectionString, string databaseName)
+    {
+        var first = new MongoOptionsExtension().WithConnectionString("mongodb://localhost").WithDatabaseName("db").Info;
+        var second = new MongoOptionsExtension().WithConnectionString(connectionString).WithDatabaseName(databaseName).Info;
+
+        Assert.False(first.ShouldUseSameServiceProvider(second));
+    }
 }

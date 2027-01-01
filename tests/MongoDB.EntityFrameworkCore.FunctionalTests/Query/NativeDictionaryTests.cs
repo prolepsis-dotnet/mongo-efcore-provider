@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -75,13 +74,13 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData("label_eq", new[] { "both" })]
     [InlineData("label_ne_null", new[] { "both" })]
     [InlineData("label_eq_null", new[] { "empty", "none", "only_a", "only_b" })]
-    public void Dictionary_entry_goes_native_and_matches_the_driver(string shape, string[] expected)
+    public void Dictionary_entry_goes_native_with_the_expected_rows(string shape, string[] expected)
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var ten = 10;
                 var q = db.Entities.AsNoTracking();
                 q = shape switch
@@ -107,7 +106,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     public void A_key_a_dotted_path_cannot_address_declines()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         // "a.b" would be read as the nested path a -> b.
         Assert.Throws<NativeTranslationNotSupportedException>(
@@ -120,7 +119,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     public void A_parameterized_key_declines()
     {
         var collection = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
         var key = "a";
 
         Assert.Throws<NativeTranslationNotSupportedException>(
@@ -135,9 +134,9 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var red = new Dictionary<string, string?> { ["l"] = "red" };
                 var ne = NeZzz;
                 var q = db.Entities.AsNoTracking();
@@ -157,9 +156,9 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 var ne = NeZzz;
                 return
                 [
@@ -176,17 +175,14 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var collection = Seed();
         var list = new List<Dictionary<string, string?>> { NeZzz };
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
+        using var db = Create(collection);
+        try
         {
-            using var db = Create(collection, mode);
-            try
-            {
-                Assert.Empty(db.Entities.Where(x => list.Contains(x.Labels)).Select(x => x.Name).ToList());
-            }
-            catch (MongoCommandException)
-            {
-                // The server rejects an operator-shaped document inside $in ("cannot nest $ under $in"): loud, not wrong.
-            }
+            Assert.Empty(db.Entities.Where(x => list.Contains(x.Labels)).Select(x => x.Name).ToList());
+        }
+        catch (MongoCommandException)
+        {
+            // The server rejects an operator-shaped document inside $in ("cannot nest $ under $in"): loud, not wrong.
         }
     }
 
@@ -212,7 +208,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
         var red = new Dictionary<string, string> { ["l"] = "red" };
         var ne = new Dictionary<string, string> { ["$ne"] = "zzz" };
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
                 using var db = SingleEntityDbContext.Create(
                     collection,
@@ -220,7 +216,6 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
                     optionsBuilderAction: b =>
                     {
                         b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                        new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
                     });
                 return
                 [
@@ -231,16 +226,13 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
             ["red", ""]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Bulk_writes_filtered_by_operator_shaped_dictionary_parameter_touch_nothing(MongoQueryProvider mode)
+    [Fact]
+    public void Bulk_writes_filtered_by_operator_shaped_dictionary_parameter_touch_nothing()
     {
         var ne = NeZzz;
 
         var collection = Seed();
-        using (var db = Create(collection, mode))
+        using (var db = Create(collection))
         {
             db.Entities.Where(x => x.Labels == ne).ExecuteDelete();
             db.Entities.Where(x => x.Labels == ne).OrderBy(x => x.Name).Take(100).ExecuteDelete();
@@ -253,13 +245,12 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
         Assert.Equal(0, raw.CountDocuments(new BsonDocument("Name", "updated")));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<Row> Seed()

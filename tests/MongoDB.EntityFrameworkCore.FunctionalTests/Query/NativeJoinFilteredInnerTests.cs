@@ -23,15 +23,12 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// A join whose inner side carries its own <c>Where</c>. Expectations are hand-computed over raw seeds, because the
-/// driver-LINQ oracle is wrong or absent here: with an <c>Include</c> it silently drops the inner filter, without one it
-/// throws. The explicit <see cref="MongoQueryProvider.DriverLinq"/> leg therefore asserts a LOUD failure, never rows.
+/// A join whose inner side carries its own <c>Where</c>. Expectations are hand-computed over raw seeds.
 /// </summary>
 public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -91,15 +88,6 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     private sealed record Names(string Custs, string Ords, string Lines, string Regions, string Animals);
 
-    private enum DriverLeg
-    {
-        /// <summary>The explicit DriverLinq leg must throw: it would otherwise drop the inner filter or cannot translate it.</summary>
-        Throws,
-
-        /// <summary>The explicit DriverLinq leg is a trustworthy oracle for the shape.</summary>
-        EqualsExpected
-    }
-
     // Customers A1, A2, B1. Orders: 1(A1,10) 2(A1,20) 3(A1,600) 4(A2,700) 5(B1,30), plus 6(ZZ,40) with a dangling
     // customer and 7(null,50) with none: both pass a Total < 500 filter yet can never join.
     private Names Seed()
@@ -141,7 +129,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         ]);
 
         // Animals go through EF so the TPH discriminator is stored exactly as the provider reads it.
-        using (var seeding = Create(names, MongoQueryProvider.DriverLinq))
+        using (var seeding = Create(names))
         {
             seeding.AddRange(
                 new Dog { Id = 1, Name = "Rex", OwnerId = "A1" },
@@ -154,25 +142,12 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         return names;
     }
 
-    private void AssertModes(Func<Ctx, List<string>> query, List<string> expected, DriverLeg driverLeg = DriverLeg.Throws)
+    private void AssertModes(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.True(expected.SequenceEqual(query(db)), $"{mode}: expected [{string.Join(", ", expected)}]");
-        }
-
-        using var driverDb = Create(names, MongoQueryProvider.DriverLinq);
-        if (driverLeg == DriverLeg.Throws)
-        {
-            Assert.ThrowsAny<Exception>(() => query(driverDb));
-        }
-        else
-        {
-            Assert.Equal(expected, query(driverDb));
-        }
+        using var db = Create(names);
+        Assert.True(expected.SequenceEqual(query(db)), $"expected [{string.Join(", ", expected)}]");
     }
 
     [Fact]
@@ -203,7 +178,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                    select new { c, o }).AsNoTrackingWithIdentityResolution().AsEnumerable()
                 .Select(x => $"{x.c.Id}:{x.o.Id}:{x.o.Cust?.Name}:same={ReferenceEquals(x.c, x.o.Cust)}").OrderBy(s => s).ToList(),
             // The spec shape (Perform_identity_resolution_reuses_same_instances_across_joins): orders 3 and 4 are
-            // filtered out. Driver-LINQ returns them, so its leg must refuse rather than answer.
+            // filtered out.
             ["A1:1:Alpha1:same=True", "A1:2:Alpha1:same=True"]);
 
     [Fact]
@@ -213,8 +188,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                    join o in db.Set<Ord>().Include(o => o.Cust) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
                 .Select(x => $"{x.c.Id}:{x.o.Id}:{x.o.Cust?.Name}").OrderBy(s => s).ToList(),
-            ["A1:1:Alpha1", "A1:2:Alpha1", "A1:3:Alpha1", "A2:4:Alpha2", "B1:5:Beta1"],
-            DriverLeg.EqualsExpected);
+            ["A1:1:Alpha1", "A1:2:Alpha1", "A1:3:Alpha1", "A2:4:Alpha2", "B1:5:Beta1"]);
 
     [Fact]
     public void Conjunction_in_the_inner_filter()
@@ -247,34 +221,23 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
             select new { c, o }).AsNoTrackingWithIdentityResolution().AsEnumerable()
             .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList();
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void Parameterized_inner_filter_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Parameterized_inner_filter_is_read_per_execution()
     {
         var names = Seed();
 
         // One context, one lambda: the second run hits the compiled-query cache, so a baked value would repeat the
         // first run's rows.
-        using var db = Create(names, mode);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 25, ["A1:1", "A1:2"], 500, ["A1:1", "A1:2", "B1:5"]);
         NativeModeAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 5, [], null, []);
     }
 
-    [Fact]
-    public void Parameterized_inner_filter_refuses_under_explicit_DriverLinq()
-    {
-        var names = Seed();
-        using var db = Create(names, MongoQueryProvider.DriverLinq);
-        Assert.ThrowsAny<Exception>(() => ParameterizedQuery(db, 25));
-    }
-
     // EF applies a Take written BEFORE a join to the outer rows first. Orders 7 and 6 (highest ids) have no customer, so
     // `OrderByDescending(Id).Take(2).Join(...)` pages [7, 6] and the inner join drops both: the answer is empty. A native
-    // pipeline that pages AFTER the $lookup/$unwind would page the joined rows [5, 4] instead. NativeOnly may decline;
-    // what it must never do is answer with the wrong rows.
+    // pipeline that pages AFTER the $lookup/$unwind would page the joined rows [5, 4] instead.
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -290,17 +253,8 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            try
-            {
-                Assert.Empty(Run(db));
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
-        }
+        using var db = Create(names);
+        Assert.Empty(Run(db));
     }
 
     // A join whose inner side is FILTERED drops rows legitimately even over a required foreign key, so the Take written
@@ -311,20 +265,11 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     {
         var names = Seed();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            try
-            {
-                Assert.Empty(
-                    db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
-                        .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
-                        .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
-        }
+        using var db = Create(names);
+        Assert.Empty(
+            db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
+                .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
+                .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList());
     }
 
     // The companion: the first two orders do have customers, so the page survives the join intact.
@@ -343,17 +288,8 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            try
-            {
-                Assert.Equal(["1:A1", "2:A1"], Run(db));
-            }
-            catch (NativeTranslationNotSupportedException) when (mode == MongoQueryProvider.NativeOnly)
-            {
-            }
-        }
+        using var db = Create(names);
+        Assert.Equal(["1:A1", "2:A1"], Run(db));
     }
 
     // A collection Include on the inner side composes with the carried filter: the nested stages follow the filter in the
@@ -368,16 +304,14 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                 .OrderBy(s => s).ToList(),
             ["A1:1:s1,s2", "A1:2:", "B1:5:"]);
 
-    // Shapes the carried filter does NOT cover. Each must decline in NativeOnly and may never answer with unfiltered rows
-    // in the other modes: they either throw or return exactly the filtered rows.
+    // Shapes the carried filter does NOT cover must be refused, never answered with unfiltered rows.
 
     [Fact]
     public void Composite_anonymous_key_with_a_filtered_inner_declines_cleanly()
-        => AssertDeclinesNeverUnfiltered(
+        => AssertRefused(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500) on new { c.Id, Nm = c.Name } equals new { Id = o.CustId, Nm = o.Tag }
-                   select new { c, o }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList(),
-            ["A1:1"]);
+                   select new { c, o }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
     // A TPH-derived entity set (Set<Dog>()) must be narrowed by discriminator wherever it appears. Animals: Dogs Rex, Zed,
     // Fido, and the Cat Tom. Without the narrowing a Cat is materialized as a Dog (a crash, or, when only scalars are
@@ -387,19 +321,19 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     public void Derived_entity_set_returns_only_the_derived_type()
         => AssertModes(
             db => db.Set<Dog>().AsNoTracking().AsEnumerable().Select(d => d.Name).OrderBy(n => n).ToList(),
-            ["Fido", "Rex", "Zed"], DriverLeg.EqualsExpected);
+            ["Fido", "Rex", "Zed"]);
 
     [Fact]
     public void Derived_entity_set_with_a_filter_returns_only_the_derived_type()
         => AssertModes(
             db => db.Set<Dog>().Where(d => d.Name != "Zed").AsNoTracking().AsEnumerable().Select(d => d.Name).OrderBy(n => n).ToList(),
-            ["Fido", "Rex"], DriverLeg.EqualsExpected);
+            ["Fido", "Rex"]);
 
     [Fact]
     public void Sibling_derived_entity_set_returns_only_its_own_type()
         => AssertModes(
             db => db.Set<Cat>().AsNoTracking().AsEnumerable().Select(c => c.Name).OrderBy(n => n).ToList(),
-            ["Tom"], DriverLeg.EqualsExpected);
+            ["Tom"]);
 
     [Fact]
     public void Derived_entity_set_as_the_outer_side_of_a_join_returns_only_the_derived_type()
@@ -407,7 +341,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
             db => (from d in db.Set<Dog>()
                    join c in db.Set<Cust>() on d.OwnerId equals c.Id
                    select new { c, d }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.d.Name}").OrderBy(s => s).ToList(),
-            ["A1:Rex", "A1:Zed", "B1:Fido"], DriverLeg.EqualsExpected);
+            ["A1:Rex", "A1:Zed", "B1:Fido"]);
 
     [Fact]
     public void Derived_entity_set_as_a_join_inner_returns_only_the_derived_type()
@@ -417,12 +351,10 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                    select new { c, d }).AsNoTracking().AsEnumerable().Select(x => $"{x.c.Id}:{x.d.Name}").OrderBy(s => s).ToList(),
             ["A1:Rex", "A1:Zed", "B1:Fido"]);
 
-    // Projecting only scalars off a derived join inner is a separate native limitation (the inner scope is the root type,
-    // the member's is the derived type) and declines. It is the silent case: without the narrowing, Tom the Cat comes back
-    // as a Dog named Tom.
+    // Without the narrowing, Tom the Cat would come back as a Dog named Tom.
     [Fact]
     public void Derived_entity_set_as_a_join_inner_projected_to_scalars_never_returns_the_sibling_type()
-        => AssertDeclinesNeverUnfiltered(
+        => AssertModes(
             db => (from c in db.Set<Cust>()
                    join d in db.Set<Dog>() on c.Id equals d.OwnerId
                    select new { c.Id, d.Name }).AsEnumerable().Select(x => $"{x.Id}:{x.Name}").OrderBy(s => s).ToList(),
@@ -437,52 +369,29 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
             ["A1:Rex", "B1:Fido"]);
 
     [Fact]
-    public void ThenInclude_on_the_inner_reference_Include_with_a_filtered_inner_declines_cleanly()
-        => AssertDeclinesNeverUnfiltered(
+    public void ThenInclude_on_the_inner_reference_Include_with_a_filtered_inner_keeps_the_filter()
+        => AssertModes(
             db => (from c in db.Set<Cust>()
                    join o in db.Set<Ord>().Where(o => o.Total < 500).Include(o => o.Cust).ThenInclude(c => c!.Region) on c.Id equals o.CustId
                    select new { c, o }).AsNoTracking().AsEnumerable()
                 .Select(x => $"{x.c.Id}:{x.o.Id}:{x.o.Cust?.Region?.Label ?? "-"}").OrderBy(s => s).ToList(),
             ["A1:1:North", "A1:2:North", "B1:5:-"]);
 
-    private void AssertDeclinesNeverUnfiltered(Func<Ctx, List<string>> query, List<string> expected)
+    private void AssertRefused(Func<Ctx, List<string>> query)
     {
-        var names = Seed();
-
-        using (var nativeOnly = Create(names, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly));
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = Create(names, mode);
-            List<string>? rows = null;
-            try
-            {
-                rows = query(db);
-            }
-            catch (Exception)
-            {
-                // Refusing loudly is correct.
-            }
-
-            if (rows is not null)
-            {
-                Assert.True(expected.SequenceEqual(rows), $"{mode} returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
-            }
-        }
+        using var db = Create(Seed());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => query(db));
     }
 
-    // Declining pins: shapes outside "filter only" stay on today's path. NativeOnly refuses; Native and DriverLinq
-    // must agree (rows, or both fail), so the inner's ordering/paging/projection/dedup is never dropped silently.
+    // Declining pins: shapes outside "filter only", so the inner's ordering, paging or dedup is never dropped silently.
 
     [Fact]
     public void Inner_with_ordering_and_paging_declines_cleanly()
-        => AssertDeclines(db => (from c in db.Set<Cust>()
-                                 join o in db.Set<Ord>().Where(o => o.Total < 500).OrderBy(o => o.Total).Take(1) on c.Id equals o.CustId
-                                 select new { c, o }).AsNoTracking().AsEnumerable()
-            .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
+        => AssertRefused(
+            db => (from c in db.Set<Cust>()
+                   join o in db.Set<Ord>().Where(o => o.Total < 500).OrderBy(o => o.Total).Take(1) on c.Id equals o.CustId
+                   select new { c, o }).AsNoTracking().AsEnumerable()
+                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
     [Fact]
     public void Inner_projection_over_a_filter_applies_the_filter()
@@ -497,50 +406,17 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Inner_with_Distinct_declines_cleanly()
-        => AssertDeclines(db => (from c in db.Set<Cust>()
-                                 join o in db.Set<Ord>().Where(o => o.Total < 500).Distinct() on c.Id equals o.CustId
-                                 select new { c, o }).AsNoTracking().AsEnumerable()
-            .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
+        => AssertRefused(
+            db => (from c in db.Set<Cust>()
+                   join o in db.Set<Ord>().Where(o => o.Total < 500).Distinct() on c.Id equals o.CustId
+                   select new { c, o }).AsNoTracking().AsEnumerable()
+                .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
-    private void AssertDeclines(Func<Ctx, List<string>> query)
-    {
-        var names = Seed();
-
-        using (var nativeOnly = Create(names, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => query(nativeOnly));
-        }
-
-        static (List<string>? Rows, Type? Exception) Run(Func<List<string>> run)
-        {
-            try
-            {
-                return (run(), null);
-            }
-            catch (Exception e)
-            {
-                return (null, e.GetType());
-            }
-        }
-
-        using var nativeDb = Create(names, MongoQueryProvider.Native);
-        using var driverDb = Create(names, MongoQueryProvider.DriverLinq);
-        var native = Run(() => query(nativeDb));
-        var driver = Run(() => query(driverDb));
-
-        Assert.Equal(driver.Rows is null, native.Rows is null);
-        if (driver.Rows is not null)
-        {
-            Assert.Equal(driver.Rows, native.Rows);
-        }
-    }
-
-    private Ctx Create(Names names, MongoQueryProvider mode)
+    private Ctx Create(Names names)
     {
         var builder = new DbContextOptionsBuilder<Ctx>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new Ctx(builder.Options, names);

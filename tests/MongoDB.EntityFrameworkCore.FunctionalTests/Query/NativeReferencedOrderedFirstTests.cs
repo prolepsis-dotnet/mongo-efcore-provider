@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -115,11 +114,8 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
         var names = Seed();
         var expected = oracle(Oracle().Where(c => c.Id != "C0"));
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.Equal(expected, query(db));
-        }
+        using var db = Create(names);
+        Assert.Equal(expected, query(db));
     }
 
     private static IQueryable<Cust> WithOrders(Ctx db) => db.Set<Cust>().Where(c => c.Id != "C0");
@@ -157,16 +153,13 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
     public void The_value_of_an_empty_group_is_null()
     {
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            Assert.Equal(
-                ["C0"],
-                db.Set<Cust>().Where(c => c.Orders.OrderByDescending(o => o.Id).Select(o => o.CustId).FirstOrDefault() == null).Select(c => c.Id).ToList());
-            Assert.Equal(
-                5,
-                db.Set<Cust>().Count(c => c.Orders.OrderByDescending(o => o.Id).Select(o => o.CustId).FirstOrDefault() != null));
-        }
+        using var db = Create(names);
+        Assert.Equal(
+            ["C0"],
+            db.Set<Cust>().Where(c => c.Orders.OrderByDescending(o => o.Id).Select(o => o.CustId).FirstOrDefault() == null).Select(c => c.Id).ToList());
+        Assert.Equal(
+            5,
+            db.Set<Cust>().Count(c => c.Orders.OrderByDescending(o => o.Id).Select(o => o.CustId).FirstOrDefault() != null));
     }
 
     [Fact]
@@ -174,13 +167,21 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
     {
         // D1's orders 20 and 30 tie on the key: the key of D1 is 20, so D1 sorts before E1 (25). Were 30 chosen, E1 would come first.
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            var ids = db.Set<Cust>().Where(c => c.Id == "D1" || c.Id == "E1")
-                .OrderBy(c => c.Orders.OrderBy(o => o.Lines.Sum(l => l.Qty) * 0 + 1).Select(o => (int?)o.Id).FirstOrDefault()).Select(c => c.Id).ToList();
-            Assert.Equal(["D1", "E1"], ids);
-        }
+        using var db = Create(names);
+        var ids = db.Set<Cust>().Where(c => c.Id == "D1" || c.Id == "E1")
+            .OrderBy(c => c.Orders.OrderBy(o => o.Lines.Sum(l => l.Qty) * 0 + 1).Select(o => (int?)o.Id).FirstOrDefault()).Select(c => c.Id).ToList();
+        Assert.Equal(["D1", "E1"], ids);
+    }
+
+    [Fact]
+    public void A_key_whose_nested_aggregate_reads_the_order_is_refused()
+    {
+        // The nested lambda would read the customer's field of that name.
+        using var db = Create(Seed());
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => WithOrders(db).OrderBy(c => c.Orders.OrderBy(o => o.Lines.Sum(l => l.Qty * o.Id)).Select(o => (int?)o.Id).FirstOrDefault()).ToList());
+        Assert.ThrowsAny<InvalidOperationException>(
+            () => WithOrders(db).OrderBy(c => c.Orders.OrderBy(o => o.Lines.Count(l => l.Qty > o.Id)).Select(o => (int?)o.Id).FirstOrDefault()).ToList());
     }
 
     [Fact]
@@ -188,27 +189,22 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
     {
         // The same ordering key as a root MinBy/MaxBy, which is what the conformance suite asks.
         var names = Seed();
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var db = Create(names, mode);
-            var min = WithOrders(db).OrderBy(c => c.Id).Take(3).OrderBy(c => c.Orders.OrderBy(o => 5 + o.Lines.Sum(l => l.Qty)).Select(o => (int?)o.Id).FirstOrDefault()).First();
-            var max = WithOrders(db).OrderBy(c => c.Id).Take(3).OrderByDescending(c => c.Orders.OrderByDescending(o => 5 + o.Lines.Sum(l => l.Qty)).Select(o => (int?)o.Id).FirstOrDefault()).First();
-            var oracle = Oracle().Where(c => c.Id != "C0").OrderBy(c => c.Id).Take(3).ToList();
-            Assert.Equal(oracle.MinBy(c => c.Orders.MinBy(o => 5 + o.Lines.Sum(l => l.Qty))!.Id)!.Id, min!.Id);
-            Assert.Equal(oracle.MaxBy(c => c.Orders.MaxBy(o => 5 + o.Lines.Sum(l => l.Qty))!.Id)!.Id, max!.Id);
-        }
+        using var db = Create(names);
+        var min = WithOrders(db).OrderBy(c => c.Id).Take(3).OrderBy(c => c.Orders.OrderBy(o => 5 + o.Lines.Sum(l => l.Qty)).Select(o => (int?)o.Id).FirstOrDefault()).First();
+        var max = WithOrders(db).OrderBy(c => c.Id).Take(3).OrderByDescending(c => c.Orders.OrderByDescending(o => 5 + o.Lines.Sum(l => l.Qty)).Select(o => (int?)o.Id).FirstOrDefault()).First();
+        var oracle = Oracle().Where(c => c.Id != "C0").OrderBy(c => c.Id).Take(3).ToList();
+        Assert.Equal(oracle.MinBy(c => c.Orders.MinBy(o => 5 + o.Lines.Sum(l => l.Qty))!.Id)!.Id, min!.Id);
+        Assert.Equal(oracle.MaxBy(c => c.Orders.MaxBy(o => 5 + o.Lines.Sum(l => l.Qty))!.Id)!.Id, max!.Id);
     }
 
     private static List<string> OrderedBySign(Ctx db, int sign)
         => WithOrders(db).OrderBy(c => c.Orders.OrderBy(o => o.Lines.Sum(l => l.Qty) * sign).Select(o => (int?)o.Id).FirstOrDefault()).ThenBy(c => c.Id).Select(c => c.Id).ToList();
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    public void A_parameter_in_the_key_is_read_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void A_parameter_in_the_key_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, mode);
+        using var db = Create(names);
 
         // Ascending by sum picks the smallest sums; negating the sums picks the largest (a baked sign would repeat the first rows).
         var customers = Oracle().Where(c => c.Id != "C0").ToList();
@@ -218,10 +214,10 @@ public class NativeReferencedOrderedFirstTests(TemporaryDatabaseFixture database
         NativeModeAssert.TwiceWithDifferentValues(v => OrderedBySign(db, (int)v!), 1, Expected(1), -1, Expected(-1));
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

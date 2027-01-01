@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
@@ -34,28 +35,42 @@ internal static class NativeCardinalityBinder
     {
         var select = mongoQ.Select;
 
-        // A reducer after a finalized GroupBy(key).Select(anon) must fall back: the $limit would truncate the grouped rows. Exempt: a set-op-only
-        // terminal ($limit goes into TrailingOps) and a projected Distinct ($limit routes into PostGroupOps via ActiveOps, as in TryBindAggregate).
-        var isPostDistinctReducer = select.IsProjectedDistinctOutput;
+        // The $limit goes after the grouping, set operation or unwinding that gives the rows (MongoSelectDefinition.ActiveOps).
+        var isPostGroupReducer = select.IsProjectedDistinctOutput || select.IsFinalizedKeyedGroupOutput;
 
-        if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostDistinctReducer)
+        var isPostSetOpReducer = select.IsProjectedSetOpOutput;
+
+        // The $limit follows joins that can drop or repeat a row (isAfterJoins below).
+        var isPostSetOpProjectionReducer = select.IsProjectionOfSetOpOutput;
+
+        if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupReducer && !isPostSetOpReducer
+            && !isPostSetOpProjectionReducer && !select.IsUnwindTerminalOnly)
             return false;
 
-        // A reducer after a confirmed two-sided join must fall back: its $limit lands in PipelineOps, before the join's $lookup/$unwind, so First()
-        // would limit to the first outer row and drop it if it has no match (scalar aggregates are safe). Exempt: every join row-count-preserving
-        // (a left-outer reference-navigation $lookup), whose $unwind neither drops nor multiplies rows, so a $limit before it equals one after.
-        if (select.HasConfirmedJoinLookup && !mongoQ.AreAllJoinsRowCountPreserving())
-            return false;
+        // The $limit of a reducer after a join goes after the join: one in PipelineOps would be ahead of the $lookup/$unwind, so First() would limit to
+        // the first outer row and drop it if it has no match. That holds for the query's own joins and for the join of an Include alike: EF puts both
+        // ahead of the reducer. It makes no difference if every join keeps the row count (a left-outer reference-navigation $lookup), whose $unwind
+        // neither drops nor multiplies rows. An operator that read the joined side has already moved what follows it past the join
+        // (MongoSelectDefinition.PostJoinOps).
+        var isAfterJoins = (select.HasConfirmedJoinLookup || select.ConfirmedReferenceIncludeCount > 0)
+                           && !select.RecordsPastLookups
+                           && (select.SetOperation is null || select.CombinesEntities) && !isPostGroupReducer
+                           && !mongoQ.AreAllJoinsRowCountPreserving();
+
+        // Whether Last can flip the sort ahead of the joins of the Includes: only if none of them can repeat a row. A lookup by `_id` can't; one by an
+        // alternate key can, since the server doesn't enforce that the key is unique.
+        var isSortUsable = !isAfterJoins
+                           || !select.HasConfirmedJoinLookup
+                           && mongoQ.Joins.All(join => join.IsRowCountPreserving || join.Lookup is { MatchesAtMostOneDocument: true });
 
         // No HasLimit guard: consecutive $limits narrow monotonically (Take(3).First() emits [$limit 3, $limit 1]).
 
-        // Last/LastOrDefault: with a prior sort, flip it and reuse the First path. Without one, mark MongoCardinality.UnorderedLastRow, rendered as
-        // $group{_id:null,_last:{$last:"$$ROOT"}} + $replaceRoot. That collapses the whole input so must run after any $lookup, and has no slot
-        // beside a projected Distinct's PostGroupOps, so that combination declines.
+        // Last/LastOrDefault: with a prior sort, flip it and reuse the First path. Without one, or if the sort is ahead of joins that can repeat a row, mark MongoCardinality.UnorderedLastRow, rendered as
+        // $group{_id:null,_last:{$last:"$$ROOT"}} + $replaceRoot. That collapses the whole input so must run after any $lookup.
         var isUnorderedLast = kind is MongoReducerKind.Last or MongoReducerKind.LastOrDefault
-            && !select.TryFlipTrailingSortDirection();
+            && !(isSortUsable && select.TryFlipTrailingSortDirection());
 
-        if (isUnorderedLast && isPostDistinctReducer)
+        if (isUnorderedLast && select.Grouping != null && !select.IsFinalizedKeyedGroupOutput)
             return false;
 
         var cardinality = MongoCardinality.ForReducer(kind, resultType, isUnorderedLast);
@@ -63,16 +78,25 @@ internal static class NativeCardinalityBinder
         if (!isUnorderedLast)
         {
             var limit = kind is MongoReducerKind.Single or MongoReducerKind.SingleOrDefault ? 2 : 1;
-            select.AppendLimit(new MongoConstantExpression(limit, forSerialization: null));
+            var count = new MongoConstantExpression(limit, forSerialization: null);
+            if (isAfterJoins)
+                select.AppendLimitAfterJoins(count);
+            else
+                select.AppendLimit(count);
         }
 
-        // Cardinality and Grouping are normally exclusive; a post-Distinct reducer is the sanctioned exception (see TryBindAggregate).
-        if (isPostDistinctReducer)
-            select.SetGroupedTerminalAggregate(select.Grouping!, cardinality, postGroupPredicate: null);
+        // Cardinality and Grouping are normally exclusive; the exceptions are a reducer over the grouped rows (see TryBindAggregate) and a grouped source1 of
+        // a set operation, whose $group precedes the combine.
+        if (select.Grouping is { } grouping)
+            select.SetGroupedTerminalAggregate(grouping, cardinality);
         else
             select.Cardinality = cardinality;
         return true;
     }
+
+    /// <summary>Whether the operators recorded so far run before a <c>$lookup</c> and <c>$unwind</c> that can drop or multiply rows.</summary>
+    internal static bool IsSortAheadOfRowChangingJoins(MongoQueryExpression mongoQ)
+        => !mongoQ.Select.RecordsPastLookups && !mongoQ.AreAllJoinsRowCountPreserving();
 
     /// <summary>
     /// The single server-computed value a preceding bare scalar <c>Select</c> projected (<c>Select(o =&gt; o.OrderID * 2)</c>) when
@@ -88,8 +112,8 @@ internal static class NativeCardinalityBinder
     internal static MongoProjection? TryGetBareServerValueProjection(MongoQueryExpression mongoQ, Expression sourceShaper)
     {
         var select = mongoQ.Select;
-        if (select.Grouping != null
-            || select.HasTerminalOperator
+        if ((select.Grouping != null || select.HasTerminalOperator) && !select.IsProjectedSetOpOutput && !select.IsProjectionOfSetOpOutput
+            && !select.IsUnwindTerminalOnly
             || select.HasStringSequenceProjectionLeaf
             || select.Projection is not [var projection])
         {
@@ -99,36 +123,94 @@ internal static class NativeCardinalityBinder
         while (sourceShaper is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
             sourceShaper = convert.Operand;
 
-        return sourceShaper is ProjectionBindingExpression ? projection : null;
+        // `Select(o => o.Score ?? 0)`: the server computes the whole value, which the shaper reads by its alias. Not one that can be null where C# throws: the operator would
+        // leave it out, or take it for less than every number. (The null of a function of a text, ThrowsOnNull, is left out as EF does.)
+        return sourceShaper is ProjectionBindingExpression
+               || sourceShaper is NativeComputedLeafExpression
+               && projection is { ThrowsWhenUnmatched: false, ReadsOptionalReference: false }
+               && !(projection.Source is { } source && NativeGroupByBinder.ReadsNullOfNullableAsValue(source, projection.Expression))
+            ? projection
+            : null;
     }
 
     /// <summary>
-    /// Binds a terminal <c>source.Contains(item)</c> as <c>source.Any(x =&gt; x == item)</c>: over a bare scalar-field <c>Select</c> as an equality
-    /// <c>$match</c> on that field, or over a whole-entity source via ordinary entity-equality translation. <see langword="false"/> for any
-    /// other shape (computed or joined projection, client-wrapped shaper).
+    /// Binds a terminal <c>source.Contains(item)</c> as <c>source.Any(x =&gt; x == item)</c>: over a bare scalar <c>Select</c> as an equality
+    /// <c>$match</c> on that field or computed value, or over a whole-entity source via ordinary entity-equality translation. <see langword="false"/> for any
+    /// other shape (joined projection, client-wrapped shaper).
     /// </summary>
     internal static bool TryBindContains(MongoQueryExpression mongoQ, Expression sourceShaper, Expression item)
     {
         var select = mongoQ.Select;
 
+        // `Select(o => o.Status).Distinct().Contains(item)`, also over the values of groups (`GroupBy(..).Select(g => g.Count()).Distinct()`)
+        if (select is { IsProjectedDistinctOutput: true, Cardinality: null }
+            && (select.IsBareProjection || select.Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }]))
+            return TryBindContainsAsAny(mongoQ, sourceShaper, item);
+
+        // `GroupBy(o => o.Country).Select(g => g.Count()).Contains(item)`
+        if (select is { IsFinalizedKeyedGroupOutput: true, Projection: [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }] })
+            return TryBindContainsAsAny(mongoQ, sourceShaper, item);
+
         if (TryGetBareServerValueProjection(mongoQ, sourceShaper) is { } bareSource)
         {
-            // Joins.Count == 0: a joined field would be matched in PipelineOps, BEFORE its $lookup. An ARRAY-typed field is excluded too: a {field: value}
-            // match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags array CONTAINING a null), whereas LINQ compares whole arrays.
-            if (mongoQ.Joins.Count != 0
-                || bareSource.Expression is not MongoFieldExpression field
-                || IsArrayTyped(field.Property.ClrType)
-                || !TryTranslateContainsItem(item, field.Property, out var itemNode))
+            // The combined rows are matched by alias, after the combine.
+            if (select.IsProjectedSetOpOutput)
+                return TryBindContainsAsAny(mongoQ, sourceShaper, item);
+
+            // An ARRAY-typed field is excluded: a {field: value} match also matches element-wise (`Select(r => r.Tags).Contains(null)` would match a Tags
+            // array CONTAINING a null), whereas LINQ compares whole arrays.
+            if (IsArrayTyped(sourceShaper.Type))
+                return false;
+
+            // A value of the first entity of a join is an ordinary field: its scope's root is the document itself.
+            var source = bareSource.Expression is MongoOuterFieldExpression root && root.Type == root.Property.ClrType
+                ? new MongoFieldExpression(root.Property, root.ElementName)
+                : bareSource.Expression;
+            MongoExpression? itemNode;
+            // `Select(o => (long)o.Rank).Contains(value)`: the value may not fit the member's type, so it is compared as the wider one.
+            if (source is MongoFieldExpression field
+                && !(StoredSerialization.HasDefaultKeySerialization(field.Property)
+                     && MongoExpressionTranslator.IsWideningNumericConvert(
+                         field.Property.ClrType.UnwrapNullableType(), sourceShaper.Type.UnwrapNullableType())))
+            {
+                if (IsArrayTyped(field.Property.ClrType) || !TryTranslateContainsItem(item, field.Property, out itemNode))
+                    return false;
+            }
+            // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
+            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly
+                     || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
+                     || ReadsDateTimeOffset(source)
+                     || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
             {
                 return false;
+            }
+            else
+            {
+                itemNode = computedItem;
             }
 
             if (!TryBindAggregate(mongoQ, MongoAggregateOperator.Any, selector: null, predicate: null, typeof(bool)))
                 return false;
 
             // Committed only after TryBindAggregate succeeded (no mutate-then-decline); appends at the TAIL, so an earlier Take/Skip still runs first.
-            select.AddPredicateConjunct(new MongoBinaryExpression(MongoBinaryOperator.Equal, field, itemNode));
+            var isItem = (source is MongoFieldExpression date ? MongoExpressionTranslator.EqualsStoredInstant(date, item) : null)
+                         ?? new MongoBinaryExpression(MongoBinaryOperator.Equal, source, itemNode);
+            if (mongoQ.Joins.Count == 0 && mongoQ.GetPendingLookups().Count == 0)
+            {
+                select.AddPredicateConjunct(isItem);
+                return true;
+            }
+
+            // After every join, also for a value of the root: a join can leave out the row that has it. And after paging that was moved behind the joins.
+            // Without a join there is a $lookup if the value is computed from a related collection (`Select(c => c.Orders.Count)`).
+            select.MarkJoinInnerAccessConfirmed();
+            select.AddPredicateAfterDeferredPaging(isItem);
             return true;
+        }
+
+        if (select.BareJoinEntityLeaf is var (lookup, isInner))
+        {
+            return TryBindContainsOverJoinedEntity(mongoQ, lookup, isInner, item);
         }
 
         // Joins.Count == 0 / !HasConfirmedJoinLookup: a whole-entity source reached THROUGH a navigation or join (`Select(e => e.Manager).Contains(emp)`)
@@ -136,9 +218,11 @@ internal static class NativeCardinalityBinder
         // `e == item` against the root would answer "is item any root row?".
         var elementType = sourceShaper.Type;
         if (select.Route != NativeRoute.WholeEntity
+            || select.UnwindSources.Count > 0
             || mongoQ.Joins.Count != 0
             || select.HasConfirmedJoinLookup
             || select.HasClientWrappedWholeEntityShaper
+            || select.EvaluatesProjectionOnClient
             || !mongoQ.CollectionExpression.EntityType.ClrType.IsAssignableFrom(elementType)
             || !elementType.IsAssignableFrom(item.Type))
         {
@@ -150,6 +234,55 @@ internal static class NativeCardinalityBinder
         var predicate = Expression.Lambda(Expression.Equal(element, comparand), element);
         return TryBindAggregate(mongoQ, MongoAggregateOperator.Any, selector: null, predicate, typeof(bool));
     }
+
+    /// <summary>Binds <c>Contains(item)</c> over rows that are bare values as <c>Any(x =&gt; x == item)</c>.</summary>
+    private static bool TryBindContainsAsAny(MongoQueryExpression mongoQ, Expression sourceShaper, Expression item)
+    {
+        if (IsArrayTyped(sourceShaper.Type) || !sourceShaper.Type.IsAssignableFrom(item.Type))
+            return false;
+
+        var row = Expression.Parameter(sourceShaper.Type, "e");
+        var value = item.Type == row.Type ? item : Expression.Convert(item, row.Type);
+        return TryBindAggregate(
+            mongoQ, MongoAggregateOperator.Any, selector: null, Expression.Lambda(Expression.Equal(row, value), row), typeof(bool));
+    }
+
+    /// <summary>Binds <c>Select(o =&gt; o.Customer).Contains(item)</c>: whether a row's joined document is <paramref name="item"/>, after the <c>$lookup</c>s.</summary>
+    private static bool TryBindContainsOverJoinedEntity(MongoQueryExpression mongoQ, LookupExpression lookup, bool isInner, Expression item)
+    {
+        var select = mongoQ.Select;
+        // Deferred paging is lowered after every PostJoinOps entry, so the match would run ahead of it.
+        if (select.PostLookupPagingOps.Count > 0
+            || select.Grouping != null
+            || select.HasTerminalOperatorOverEntities
+            || NativeJoinScopeTranslator.TryGetJoinedScopes(mongoQ) is not { } scopes)
+        {
+            return false;
+        }
+
+        var element = scopes.Single(s => s.Path == (isInner ? lookup.As : null)).Parameter;
+        if (!element.Type.IsAssignableFrom(item.Type)
+            || !new MongoExpressionTranslator(scopes).TryTranslate(
+                Expression.Equal(element, item.Type == element.Type ? item : Expression.Convert(item, element.Type)), out var isItem)
+            || !TryBindAggregate(mongoQ, MongoAggregateOperator.Any, selector: null, predicate: null, typeof(bool)))
+        {
+            return false;
+        }
+
+        select.MarkJoinInnerAccessConfirmed();
+        select.AddPredicateConjunct(isItem);
+        return true;
+    }
+
+    // `Select(x => x.Sent.UtcDateTime).Contains(value)`: no time zone applies to the date, and the value would be sent as local time.
+    private static bool ReadsDateTimeOffset(MongoExpression source)
+        => source.AnyNode(n => n switch
+        {
+            MongoFieldExpression field => field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoElementRefExpression { ValueProperty: { } property } => property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
+            MongoDateTimeOffsetLocalExpression => true,
+            _ => false
+        });
 
     private static bool IsArrayTyped(Type type)
         => type != typeof(string) && type != typeof(byte[]) && typeof(System.Collections.IEnumerable).IsAssignableFrom(type);
@@ -184,7 +317,7 @@ internal static class NativeCardinalityBinder
         }
 
         // Aggregate directly on a projected Distinct(), checked before the guard for the same reason (TranslateDistinct finalizes eagerly).
-        if (select.IsDistinct && select.Cardinality == null
+        if (select.IsProjectedDistinctOutput && select.Cardinality == null
             && NativeGroupByBinder.TryBindDistinctTerminalAggregate(mongoQ, op, selector, resultType))
         {
             return true;
@@ -199,67 +332,149 @@ internal static class NativeCardinalityBinder
             && IsPostGroupAggregateShape(op, selector);
 
         // Same carve-out after GroupBy(key).Select(aggregate). A GroupBy nested on a projected Distinct is excluded (MongoSelectLowerer handles it via PriorGrouping).
-        var isPostGroupBySelectAggregate = select.IsKeyedGroupOutput && select.Cardinality == null
+        var isPostGroupBySelectAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false } && select.Cardinality == null
             && IsPostGroupAggregateShape(op, selector);
 
-        // A selector-less Min()/Max() over the single scalar a preceding GroupBy(key).Select(aggregate) projected (parameterless overloads require
-        // IComparable, so always one member). Sum/Average and the Distinct variant are out of scope.
-        var isPostGroupBySelectlessMinMax = select.IsKeyedGroupOutput
+        // A selector-less aggregate over the single scalar a preceding GroupBy(key).Select(aggregate) projected. The Distinct variant is
+        // TryBindDistinctTerminalAggregate.
+        var isPostGroupBySelectlessAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false }
             && select.Cardinality == null && selector == null
-            && op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+            && op is MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max or MongoAggregateOperator.Average
             && select.Projection.Count == 1;
 
         var isPostGroupTerminalAggregate =
-            isPostDistinctAggregate || isPostGroupBySelectAggregate || isPostGroupBySelectlessMinMax;
+            isPostDistinctAggregate || isPostGroupBySelectAggregate || isPostGroupBySelectlessAggregate;
 
-        if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupTerminalAggregate)
+        // After a set operation over projected operands, the predicate lands in TrailingOps and the terminal stage follows them.
+        var isPostSetOpAggregate = select.IsProjectedSetOpOutput;
+
+        // The rows of a SelectMany. A predicate or selector reads their documents (TryRewriteJoined), never the root's as the rows of the query.
+        var isUnwoundRowsAggregate = select.IsUnwindTerminalOnly && select.Cardinality == null
+            && (predicate ?? selector)?.Parameters[0].Type.IsTransparentIdentifierType() != false;
+
+        // `a.Concat(b).Select(o => o.Rank).Sum()`: the terminal stage reduces what the final $project gives, as it does without a set operation.
+        var isPostSetOpProjectionAggregate = select.IsProjectionOfSetOpOutput && predicate == null && selector == null;
+
+        if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupTerminalAggregate && !isPostSetOpAggregate
+            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate)
             return false;
 
         // A predicate after a keyed GroupBy.Select records into ActiveOps, which lower after this grouping's flatten only when
-        // IsFinalizedKeyedGroupOutput holds; over a nested GroupBy or set op it would run ahead of the $group (GroupBy.Select.GroupBy.Select.All(pred)
-        // answered wrongly). Predicate-free and selector-only forms are unaffected: the terminal stage follows every op.
+        // IsFinalizedKeyedGroupOutput holds; over a set op it would run on other rows. Predicate-free and selector-only forms are unaffected: the
+        // terminal stage follows every op.
         if (isPostGroupBySelectAggregate && (op is MongoAggregateOperator.All || predicate != null)
             && !select.IsFinalizedKeyedGroupOutput)
             return false;
 
-        // predicate is null for selector aggregates and bare Any()/Count(); SelfParam is then unused.
-        var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, predicate?.Parameters[0]);
+        // A lambda inside a selector may read the row too: Sum(x => ints.Count(i => i > x.Rank)). After a grouping or set operation the parameter is
+        // not the entity.
+        var rowParameter = predicate?.Parameters[0]
+                           ?? (isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
+                               || !isPostGroupTerminalAggregate && !isPostSetOpAggregate
+                                   ? selector?.Parameters[0]
+                                   : null);
+        var translator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType, rowParameter);
 
         // Post-group aggregates resolve against the preceding stage's flattened output, never the entity. After a projected Distinct the aliases are its
         // key-part names (DistinctAliasScope); after a keyed GroupBy.Select they are the Select's member names, which may shadow a key-part name with
         // a different value, so only the projection is consulted (ProjectedAliasScope). With neither predicate nor selector the translator is unused.
         if (isPostDistinctAggregate)
             translator.DistinctAliasScope = select.Grouping;
-        else if (isPostGroupBySelectAggregate && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
-            translator.ProjectedAliasScope = new MongoProjectedAliasScope(aliasParameter, select.Projection);
+        else if ((isPostGroupBySelectAggregate || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
+            translator.ProjectedAliasScope = MongoProjectedAliasScope.For(aliasParameter, select);
+
+        // The rows of a Distinct over the inner entity of a join: the translator above would take their members for the root's.
+        NativeJoinScopeTranslator.JoinedBody? joinedEntityRow = null;
+        if (NativeJoinScopeGate.IsDistinctOverInnerEntity(mongoQ)
+            && (selector ?? predicate) is { } rowLambda
+            && !NativeJoinScopeTranslator.TryRewriteDistinctJoinedEntity(mongoQ, rowLambda, out joinedEntityRow))
+            return false;
 
         MongoExpression? operand = null;
+        var readsJoinedValue = false;
+        var throwsOnAnyNull = false;
         List<LookupExpression> referencedLookups = [];
         List<LookupExpression> referencedStamps = [];
+        List<(LookupExpression Lookup, MongoExpressionTranslator.ReferencedUse Use)> referencedUses = [];
         if (op is MongoAggregateOperator.Sum or MongoAggregateOperator.Min
                or MongoAggregateOperator.Max or MongoAggregateOperator.Average)
         {
-            if (isPostGroupBySelectlessMinMax)
+            if (isPostGroupBySelectlessAggregate)
             {
                 var flattened = select.Projection[0];
-                operand = new MongoElementRefExpression(flattened.Alias, flattened.Expression.Type);
+                var flattenedProperty = flattened.Expression switch
+                {
+                    MongoElementRefExpression element => element.ValueProperty,
+                    MongoArrayItemExpression item => item.Value.Property,
+                    _ => null
+                };
+                var convertsFlattened = false;
+                if (flattenedProperty is not null && !StoredSerialization.HasDefaultKeySerialization(flattenedProperty)
+                    && !(op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                         && StoredOrdering.PreservesClrOrderingForAggregateAndSort(flattenedProperty)))
+                {
+                    if (!StoredOrdering.IsStoredAsOtherNumber(flattenedProperty))
+                        return false;
+
+                    convertsFlattened = true;
+                }
+
+                operand = new MongoElementRefExpression(
+                    flattened.Alias, flattened.Expression.Type, valueProperty: flattenedProperty, throwsOnNull: flattened.ThrowsOnNull,
+                    computedTime: MongoDatePartExpression.ComputedTimeOf(flattened.Expression));
+                if (convertsFlattened)
+                    operand = new MongoConvertExpression(operand, flattened.Expression.Type);
             }
             else if (selector is null && bareSourceProjection is { } bareSource)
             {
                 // The $group reduces the STORED value, so a value-converted/non-default-represented leaf must decline ($sum ignores a string-stored int, $max
                 // compares it lexicographically), as TryTranslateValue does for a selector.
-                if (!MongoExpressionTranslator.AllFieldsDefaultSerialized(bareSource.Expression))
+                // A number stored as a string or as another type of number is converted.
+                var convertsStoredNumber = MongoExpressionTranslator.IsStoredNumberField(bareSource.Expression);
+                // The least and greatest of values that are stored in their order are stored values, read back through the property.
+                var reducesStoredValue = !convertsStoredNumber && !isPostSetOpAggregate
+                    && op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                    && bareSource.Expression is MongoFieldExpression { Property: var bareProperty }
+                    && StoredOrdering.PreservesClrOrderingForAggregateAndSort(bareProperty)
+                    && NativeGroupByBinder.ValuePropertyOf(bareSource.Expression, resultType) is not null;
+                // A TimeOfDay is a number of ticks: its least and greatest are those of the values.
+                var reducesTimeOfDay = op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                    && MongoDatePartExpression.IsTimeOfDay(bareSource.Expression);
+                if (!convertsStoredNumber && !reducesTimeOfDay && !reducesStoredValue
+                    && !MongoExpressionTranslator.AllFieldsDefaultSerialized(bareSource.Expression))
+                    return false;
+
+                // The rows of every operand are reduced, so each has to have a value that this aggregate can read.
+                if (isPostSetOpAggregate && !MongoProjectedAliasScope.CanReduce(
+                        select, bareSource.Alias, resultType, convertsStoredNumber, reducesTimeOfDay,
+                        orThrowsOnNull: op is MongoAggregateOperator.Min or MongoAggregateOperator.Max))
                     return false;
 
                 // Selector-less Sum()/Min()/Max()/Average() over a bare scalar Select: reduce its $project output field. Marked from the same lookup the
                 // read side uses (incl. projected set-op operands), so the null-behind-non-nullable guard below sees the flag through the reference.
                 operand = new MongoElementRefExpression(
                     bareSource.Alias, bareSource.Expression.Type,
-                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias) is not null);
+                    throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias, out _) is { ThrowsOnNull: true },
+                    computedTime: MongoDatePartExpression.ComputedTimeOf(bareSource.Expression));
+                if (convertsStoredNumber)
+                    operand = new MongoConvertExpression(operand, bareSource.Expression.Type);
             }
             // TryTranslateValue accepts member access, widening/nullable Converts and numeric arithmetic and rejects anything not value-preserving.
             else if (selector is null)
                 return false;
+            else if (joinedEntityRow is not null)
+            {
+                if (!TryTranslateJoinedOperand(joinedEntityRow, op, out operand))
+                    return false;
+
+                readsJoinedValue = true;
+            }
+            // `Max(r => r.Key)` over a TimeOfDay computed by an earlier stage.
+            else if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                     && translator.TryTranslateClockTicks(selector.Body) is MongoElementRefExpression { IsTimeOfDay: true } timeOfDay)
+            {
+                operand = timeOfDay;
+            }
             else if (!translator.TryTranslateValue(selector.Body, out operand))
             {
                 // A value-converted / represented field TryTranslateValue declines still reduces correctly when its stored value preserves the CLR answer.
@@ -267,15 +482,35 @@ internal static class NativeCardinalityBinder
                 {
                     operand = storedField;
                 }
-                else if (isPostGroupTerminalAggregate
+                // `Sum(o => o.Customer.Rank)`. The $group is after every $lookup, so the operand needs no deferring.
+                else if (!isPostGroupTerminalAggregate
+                         && !isPostSetOpAggregate
+                         && !select.HasConfirmedJoinLookup
+                         && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, selector.Parameters[0], selector.Body, out var joinedOperand))
+                {
+                    readsJoinedValue = joinedOperand.ReadsJoined;
+                    if (!TryTranslateJoinedOperand(joinedOperand, op, out operand))
+                    {
+                        return false;
+                    }
+                }
+                else if (isPostGroupTerminalAggregate || isPostSetOpAggregate
                          || !NativeReferencedCollectionBinder.TryTranslateAggregateOperand(
-                             mongoQ, selector.Parameters[0], selector.Body, out operand, out referencedLookups, out referencedStamps))
+                             mongoQ, selector.Parameters[0], selector.Body, out operand, out referencedLookups, out referencedStamps, out referencedUses))
                 {
                     // Neither a stored field nor an aggregate over a cross-document collection (`c.Orders.Sum(o => o.Id)`): a correlated
                     // method call or another shape the translator has no arm for — fall back.
                     return false;
                 }
             }
+
+            // The server sorts every text after every number.
+            if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
+                && (selector is null && bareSourceProjection is { } bare ? bare.Expression : operand) is { } reduced
+                && (MongoExpressionTranslator.MixesCharForms(reduced)
+                    // Nor is the order of the texts that a TimeSpan is stored as that of the values.
+                    || StoredOrdering.IsTimeSpanText(reduced)))
+                return false;
 
             // Min/Max reduce the stored value, so an operand whose server ordering differs from the CLR one (a string-stored TimeSpan) declines (NativeAggregateReadBack).
             if (op is MongoAggregateOperator.Min or MongoAggregateOperator.Max
@@ -291,7 +526,18 @@ internal static class NativeCardinalityBinder
             if (op is not MongoAggregateOperator.Sum
                 && MongoAggregationExpressionRenderer.ReadsNullAsDefault(resultType, operand)
                 && !NativeAggregateReadBack.IsBareLeafUnderOptionalComplexParent(operand))
-                return false;
+            {
+                // An Average after a set operation over projected values stays refused: Sum divided by Count is there for it (#280).
+                // One of a value that a group or an array was reduced to would miss a null that the reduction skipped.
+                // A null of a joined value always throws for it: unlike Min and Max it doesn't skip a reference that isn't there.
+                if (op is MongoAggregateOperator.Average
+                        ? isPostSetOpAggregate || NativeAggregateReadBack.MayHaveSkippedNull(select, operand)
+                        : readsJoinedValue
+                    || !NativeAggregateReadBack.CanThrowOnAnyNull(select, operand, resultType))
+                    return false;
+
+                throwsOnAnyNull = true;
+            }
         }
 
         // Injecting a predicate $match is safe after Take/Skip: it appends to the tail, so Take(n).All(pred) evaluates pred over the first n rows only.
@@ -302,22 +548,53 @@ internal static class NativeCardinalityBinder
             if (predicate is null)
                 return false;
 
-            if (!translator.TryTranslate(predicate.Body, out var predicateNode))
-                return false;
+            // `All(o => o.Customer.Rank > 0)`: the translator negates it, because the negator below takes only what the query dialect can render.
+            if (joinedEntityRow is not null)
+            {
+                if (!joinedEntityRow.Translator.TryTranslate(Expression.Not(joinedEntityRow.Body), out var negatedRow))
+                    return false;
 
-            // The query-dialect negator declines a bare-accumulator-alias comparison, so post-group aggregates fall back to
-            // NativeGroupByBinder.TryNegateGroupComparison; row-level predicates use TryNegate only (All_with_a_field_to_field_predicate_still_falls_back).
-            if (!MongoExpressionNegator.TryNegate(predicateNode, out var negatedNode)
-                && !(isPostGroupTerminalAggregate
-                     && NativeGroupByBinder.TryNegateGroupComparison(predicateNode, out negatedNode)))
-                return false; // no exact complement — decline, so the query falls back to driver-LINQ
+                select.MarkJoinInnerAccessConfirmed();
+                select.AddPredicateConjunct(negatedRow);
+            }
+            else if (!select.HasConfirmedJoinLookup
+                && !isPostSetOpAggregate
+                && NativeJoinScopeTranslator.TryRewriteJoined(mongoQ, predicate.Parameters[0], predicate.Body, out var joinedPredicate))
+            {
+                // A condition on the root alone is recorded behind the paging, and stays behind it wherever that goes.
+                if (joinedPredicate.ReadsJoined && select.HasPaging && !mongoQ.AreAllJoinsRowCountPreserving()
+                    || !joinedPredicate.Translator.TryTranslate(Expression.Not(joinedPredicate.Body), out var negatedJoined))
+                {
+                    return false;
+                }
 
-            select.AddPredicateConjunct(negatedNode);
+                if (joinedPredicate.ReadsJoined && !isUnwoundRowsAggregate)
+                {
+                    select.MarkJoinInnerAccessConfirmed();
+                }
+
+                select.AddPredicateConjunct(negatedJoined);
+            }
+            else
+            {
+                if (!translator.TryTranslate(predicate.Body, out var predicateNode))
+                    return false;
+
+                // The query-dialect negator declines a bare-accumulator-alias comparison, so post-group aggregates go to
+                // NativeGroupByBinder.TryNegateGroupComparison first. The complement is a $match conjunct, so $expr is legal.
+                if (!MongoExpressionNegator.TryNegate(predicateNode, out var negatedNode)
+                    && !((isPostGroupTerminalAggregate || isPostSetOpAggregate)
+                         && NativeGroupByBinder.TryNegateGroupComparison(predicateNode, out negatedNode))
+                    && !MongoExpressionNegator.TryNegateInMatch(predicateNode, out negatedNode))
+                    return false; // no exact complement — decline, so the query falls back to driver-LINQ
+
+                select.AddPredicateAfterDeferredPaging(negatedNode);
+            }
         }
         else if (predicate != null)
         {
             // Count(pred)/Any(pred) are normally rewritten to Where(pred) + op; handled defensively.
-            if (!translator.TryTranslate(predicate.Body, out var predNode))
+            if (joinedEntityRow is not null || !translator.TryTranslate(predicate.Body, out var predNode))
                 return false;
 
             select.AddPredicateConjunct(predNode);
@@ -333,17 +610,42 @@ internal static class NativeCardinalityBinder
         }
 
         // Staged by the operand's translation and committed only here, past every decline above.
-        NativeReferencedCollectionBinder.CommitStaged(mongoQ, referencedLookups, referencedStamps);
+        NativeReferencedCollectionBinder.CommitStaged(mongoQ, referencedLookups, referencedStamps, referencedUses);
 
-        var cardinality = CreateAggregateCardinality(op, operand, resultType);
+        // `Min(o => o.Customer.Rank)` skips an order without a customer, as `Select(o => o.Customer.Rank).Min()` does.
+        var skipsUnmatched = false;
+        if (readsJoinedValue && op is (MongoAggregateOperator.Min or MongoAggregateOperator.Max))
+        {
+            var value = NativeJoinScopeProjectionBinder.CreateValueProjection(
+                NativeJoinScopeTranslator.TryGetRowScope(mongoQ)!, NativeProjectionBinder.SyntheticBareProjectionAlias, selector!.Body, operand!);
+            operand = value.ServerExpression;
+            skipsUnmatched = value.ThrowsWhenUnmatched;
+        }
 
-        // Cardinality and Grouping are normally exclusive; post-group aggregates are the exception. postGroupPredicate is null because any predicate
-        // built above went into PostGroupOps via AddPredicateConjunct, not the single-slot HAVING field.
-        if (isPostGroupTerminalAggregate)
-            select.SetGroupedTerminalAggregate(select.Grouping!, cardinality, postGroupPredicate: null);
+        var cardinality = CreateAggregateCardinality(op, operand, resultType, skipsUnmatched, throwsOnAnyNull);
+
+        // Cardinality and Grouping are normally exclusive; post-group aggregates are the exception. Any predicate built above went into PostGroupOps via
+        // AddPredicateConjunct.
+        if (select.Grouping is { } grouping)
+            select.SetGroupedTerminalAggregate(grouping, cardinality);
         else
             select.Cardinality = cardinality;
         return true;
+    }
+
+    private static bool TryTranslateJoinedOperand(
+        NativeJoinScopeTranslator.JoinedBody joined, MongoAggregateOperator op, [NotNullWhen(true)] out MongoExpression? operand)
+    {
+        if (joined.TryTranslateValue(out operand))
+            return true;
+
+        if (joined.Translator.TryTranslateStoredAggregateField(joined.Body, op, out var field))
+        {
+            operand = field;
+            return true;
+        }
+
+        return false;
     }
 
     // Operators a post-group terminal can run over the grouped output: Count/LongCount/Any/All, or Sum/Min/Max/Average with a selector.
@@ -355,7 +657,7 @@ internal static class NativeCardinalityBinder
 
     /// <summary>The <see cref="MongoCardinality"/> of a scalar aggregate: empty-input behaviour (<see cref="BuildEmptyBehavior"/>) and, for <c>Any</c>/<c>All</c>, presence-only reading.</summary>
     internal static MongoCardinality CreateAggregateCardinality(
-        MongoAggregateOperator op, MongoExpression? operand, Type resultType)
+        MongoAggregateOperator op, MongoExpression? operand, Type resultType, bool skipsUnmatched = false, bool throwsOnAnyNull = false)
     {
         BuildEmptyBehavior(op, resultType, out var emptyValue, out var emptyBehavior);
 
@@ -367,7 +669,8 @@ internal static class NativeCardinalityBinder
             _ => null
         };
 
-        return MongoCardinality.ForAggregate(op, operand, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue);
+        return MongoCardinality.ForAggregate(op, operand, emptyBehavior, emptyValue, resultType, presenceOnly, presentValue, skipsUnmatched,
+            throwsOnAnyNull);
     }
 
     /// <summary>Maps each aggregate's empty-input semantics to the BCL LINQ contract.</summary>
@@ -401,7 +704,8 @@ internal static class NativeCardinalityBinder
             case MongoAggregateOperator.Min:
             case MongoAggregateOperator.Max:
             case MongoAggregateOperator.Average:
-                behavior = Nullable.GetUnderlyingType(resultType) != null
+                // Text can be null too: `Max(o => o.Name)` over no rows is null, as in .NET.
+                behavior = resultType.IsNullableType()
                     ? MongoEmptyAggregateBehavior.ReturnNull
                     : MongoEmptyAggregateBehavior.Throw;
                 break;

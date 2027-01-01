@@ -69,26 +69,54 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     }
 
     /// <summary>
+    /// The <c>_id</c> of the document an update or a replacement (see <see cref="IsUpdate"/>) is for.
+    /// </summary>
+    public BsonValue DocumentId
+        => Filter["_id"];
+
+    /// <summary>
+    /// Whether <paramref name="stored"/>, the document with this <see cref="DocumentId"/>, has every value that this update or replacement
+    /// (see <see cref="IsUpdate"/>) writes.
+    /// </summary>
+    public bool IsStoredIn(BsonDocument stored)
+        => (model is ReplaceOneModel<BsonDocument> replace
+                ? replace.Replacement
+                : ((BsonDocumentUpdateDefinition<BsonDocument>)((UpdateOneModel<BsonDocument>)model).Update).Document["$set"].AsBsonDocument)
+            .All(written => stored.TryGetValue(written.Name, out var value) && value.Equals(written.Value)); // NaN == NaN is false
+
+    private BsonDocument Filter
+        => ((BsonDocumentFilterDefinition<BsonDocument>)(model is ReplaceOneModel<BsonDocument> replace
+            ? replace.Filter
+            : ((UpdateOneModel<BsonDocument>)model).Filter)).Document;
+
+    /// <summary>
+    /// The row version properties of the entity.
+    /// </summary>
+    public IEnumerable<IProperty> RowVersions
+        => entry.EntityType.GetProperties().Where(p => p.IsRowVersion());
+
+    /// <summary>
     /// Create an enumeration of <see cref="MongoUpdate"/> from an enumeration of EF Core-supplied
     /// <see cref="IUpdateEntry"/>.
     /// </summary>
     /// <param name="entries">The EF Core-supplied <see cref="IUpdateEntry"/> to process.</param>
+    /// <param name="renumbering">Gets the items of owned lists that are renumbered, so that this can be undone if the save fails.</param>
     /// <returns>An enumeration of <see cref="MongoUpdate"/> that corresponds to these updates.</returns>
-    public static IEnumerable<MongoUpdate> CreateAll(IEnumerable<IUpdateEntry> entries)
-        => entries.Select(Create).OfType<MongoUpdate>();
+    public static IEnumerable<MongoUpdate> CreateAll(IEnumerable<IUpdateEntry> entries, OwnedItemRenumbering renumbering)
+        => entries.Select(e => Create(e, renumbering)).OfType<MongoUpdate>();
 
-    private static MongoUpdate? Create(IUpdateEntry entry)
+    private static MongoUpdate? Create(IUpdateEntry entry, OwnedItemRenumbering renumbering)
         => entry.EntityState switch
         {
-            EntityState.Added => ConvertAdded(entry),
+            EntityState.Added => ConvertAdded(entry, renumbering),
             EntityState.Deleted => ConvertDeleted(entry),
-            EntityState.Modified => ConvertModified(entry),
+            EntityState.Modified => ConvertModified(entry, renumbering),
             EntityState.Detached => null,
             EntityState.Unchanged => null,
             _ => throw new NotSupportedException($"Unexpected entity state: {entry.EntityState}.")
         };
 
-    private static MongoUpdate ConvertAdded(IUpdateEntry entry)
+    private static MongoUpdate ConvertAdded(IUpdateEntry entry, OwnedItemRenumbering renumbering)
     {
         // An entity removed and another added with the same primary key: EF Core pairs the two entries (the added entry's
         // SharedIdentityEntry is the deleted one) and leaves the deleted one out of the entries to save, as the relational
@@ -96,14 +124,14 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         // would leave a moment with no document, so the document is replaced in one write (EF-490).
         if (entry.SharedIdentityEntry is { EntityState: EntityState.Deleted } removed)
         {
-            return ConvertReplaced(entry, removed);
+            return ConvertReplaced(entry, removed, renumbering);
         }
 
         var document = new BsonDocument();
         using var writer = new BsonDocumentWriter(document);
 
         SetStoreGeneratedValues(entry);
-        WriteEntity(writer, entry);
+        WriteEntity(writer, entry, renumbering);
 
         return new MongoUpdate(entry, new InsertOneModel<BsonDocument>(document));
     }
@@ -113,14 +141,14 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         return new MongoUpdate(entry, new DeleteOneModel<BsonDocument>(CreateWhereFilter(entry)));
     }
 
-    private static MongoUpdate ConvertModified(IUpdateEntry entry)
+    private static MongoUpdate ConvertModified(IUpdateEntry entry, OwnedItemRenumbering renumbering)
     {
         var document = new BsonDocument();
         using var writer = new BsonDocumentWriter(document);
 
         var whereFilter = CreateWhereFilter(entry); // Before row version incrementation
         SetStoreGeneratedValues(entry);
-        WriteEntity(writer, entry);
+        WriteEntity(writer, entry, renumbering);
 
         return new MongoUpdate(entry, new UpdateOneModel<BsonDocument>(whereFilter, new BsonDocument("$set", document)));
     }
@@ -131,7 +159,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     /// concurrency token values <paramref name="removed"/> was loaded with (so a document changed or deleted since is a
     /// conflict, not an upsert), and everything the new entity maps is written, as for an insert.
     /// </summary>
-    private static MongoUpdate ConvertReplaced(IUpdateEntry entry, IUpdateEntry removed)
+    private static MongoUpdate ConvertReplaced(IUpdateEntry entry, IUpdateEntry removed, OwnedItemRenumbering renumbering)
     {
         var document = new BsonDocument();
         using var writer = new BsonDocumentWriter(document);
@@ -139,7 +167,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         var whereFilter = CreateWhereFilter(entry, removed); // Before row version incrementation
         ContinueRowVersions(entry, removed);
         SetStoreGeneratedValues(entry);
-        WriteEntity(writer, entry);
+        WriteEntity(writer, entry, renumbering);
 
         return new MongoUpdate(entry, new ReplaceOneModel<BsonDocument>(whereFilter, document), removed);
     }
@@ -192,7 +220,8 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         }
     }
 
-    private static void WriteEntity(IBsonWriter writer, IUpdateEntry entry, Func<IProperty, bool>? propertyFilter = null)
+    private static void WriteEntity(
+        IBsonWriter writer, IUpdateEntry entry, OwnedItemRenumbering renumbering, Func<IProperty, bool>? propertyFilter = null)
     {
         // Only the entry's own Modified pass writes just what changed. Inserts (no filter) and owned dependents
         // (_ => true, because their whole subdocument is rewritten as part of the owner) write everything.
@@ -205,7 +234,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         writer.WriteStartDocument();
         WriteKeyProperties(writer, entry);
         WriteNonKeyProperties(writer, entry, propertyFilter);
-        WriteOwnedEntities(writer, entry);
+        WriteOwnedEntities(writer, entry, renumbering);
         ComplexValueWriter.WriteComplexProperties(writer, entry, onlyModified);
         writer.WriteEndDocument();
     }
@@ -258,7 +287,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     internal static void WriteNonKeyProperties(IBsonWriter writer, IUpdateEntry entry, Func<IProperty, bool>? propertyFilter = null)
     {
         var properties = entry.EntityType.GetProperties()
-            .Where(p => !p.IsPrimaryKey() && p.GetElementName() != "")
+            .Where(p => (!p.IsPrimaryKey() || p.IsStoredOwnedTypeKey()) && p.GetElementName() != "")
             .Where(p => propertyFilter == null || propertyFilter(p))
             .ToArray();
 
@@ -277,7 +306,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         serializationInfo.Serializer.Serialize(root, value);
     }
 
-    private static void WriteOwnedEntities(IBsonWriter writer, IUpdateEntry entry)
+    private static void WriteOwnedEntities(IBsonWriter writer, IUpdateEntry entry, OwnedItemRenumbering renumbering)
     {
         foreach (var navigation in entry.EntityType.GetNavigations())
         {
@@ -301,7 +330,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
                 if (navigation.IsCollection)
                 {
                     // Set temporary ordinals if existing ones are invalid
-                    SetTemporaryOrdinals(entry, fk, embeddedValue);
+                    SetTemporaryOrdinals(entry, fk, embeddedValue, renumbering);
 
                     writer.WriteStartArray();
                     var ordinal = 1;
@@ -315,10 +344,11 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
                         var ordinalKeyProperty = FindOrdinalKeyProperty(embeddedEntry.EntityType);
                         if (ordinalKeyProperty != null && embeddedEntry.HasTemporaryValue(ordinalKeyProperty))
                         {
+                            renumbering.Add(embeddedEntry, ordinalKeyProperty);
                             embeddedEntry.SetStoreGeneratedValue(ordinalKeyProperty, ordinal, setModified: false);
                         }
 
-                        WriteEntity(writer, embeddedEntry, _ => true);
+                        WriteEntity(writer, embeddedEntry, renumbering, _ => true);
                         ordinal++;
                     }
 
@@ -329,13 +359,14 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
                     var embeddedEntry =
                         ((InternalEntityEntry)entry).StateManager.TryGetEntry(embeddedValue,
                             navigation.ForeignKey.DeclaringEntityType)!;
-                    WriteEntity(writer, embeddedEntry, _ => true);
+                    WriteEntity(writer, embeddedEntry, renumbering, _ => true);
                 }
             }
         }
     }
 
-    private static void SetTemporaryOrdinals(IUpdateEntry entry, IForeignKey fk, object embeddedValue)
+    private static void SetTemporaryOrdinals(
+        IUpdateEntry entry, IForeignKey fk, object embeddedValue, OwnedItemRenumbering renumbering)
     {
         var embeddedOrdinal = 1;
         var ordinalKeyProperty = FindOrdinalKeyProperty(fk.DeclaringEntityType);
@@ -362,6 +393,11 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
 
         if (shouldSetTemporaryKeys)
         {
+            foreach (var dependent in (IEnumerable)embeddedValue)
+            {
+                renumbering.Add(stateManager.TryGetEntry(dependent, fk.DeclaringEntityType)!, ordinalKeyProperty);
+            }
+
             var temporaryOrdinal = -1;
             foreach (var dependent in (IEnumerable)embeddedValue)
             {

@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -31,6 +32,10 @@ internal sealed class MongoSubstringExpression(MongoExpression source, MongoExpr
 
     /// <summary>The length, or <see langword="null"/> for "to the end" (rendered from <c>$strLenCP</c>).</summary>
     public MongoExpression? Length { get; } = length;
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => Length is null ? [Source, Start] : [Source, Start, Length];
 
     /// <inheritdoc />
     public override Type Type => typeof(string);

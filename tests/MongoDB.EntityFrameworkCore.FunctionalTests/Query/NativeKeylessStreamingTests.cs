@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -48,10 +47,10 @@ public class NativeKeylessStreamingTests(TemporaryDatabaseFixture database)
             });
     }
 
-    private ReadingContext Db(MongoQueryProvider mode, string suffix)
+    private ReadingContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ReadingContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -70,19 +69,19 @@ public class NativeKeylessStreamingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void A_keyless_entity_streams_and_matches_driver_linq()
+    public void A_keyless_entity_streams()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Readings.OrderBy(r => r.Sensor).ToList().Select(r => $"{r.Sensor}:{r.Value}:{r.Count?.ToString() ?? "-"}").ToList();
         });
 
         Assert.Equal(["a:1.5:7", "b:2.5:-", "c:3.5:-"], results);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         var enumerator = ((IEnumerable)streaming.Readings.Where(r => r.Value > 1)).GetEnumerator();
         try
         {

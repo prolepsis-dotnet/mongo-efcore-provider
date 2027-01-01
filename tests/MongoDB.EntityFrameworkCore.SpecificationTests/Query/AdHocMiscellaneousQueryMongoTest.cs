@@ -199,8 +199,8 @@ public class AdHocMiscellaneousQueryMongoTest : AdHocMiscellaneousQueryTestBase
 
     public override async Task GroupBy_aggregate_on_right_side_of_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupBy_aggregate_on_right_side_of_join(async), "ArgumentException");
+        // Fails: a join with a grouped query isn't translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.GroupBy_aggregate_on_right_side_of_join(async));
     }
 
     public override async Task Enum_with_value_converter_matching_take_value(bool async)
@@ -253,14 +253,14 @@ public class AdHocMiscellaneousQueryMongoTest : AdHocMiscellaneousQueryTestBase
 
     public override async Task Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.ThrowsAsync<global::MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+            () => base.Pushdown_does_not_add_grouping_key_to_projection_when_distinct_is_applied(async), "combines GroupBy with a Join");
     }
 
     public override async Task Filter_on_nested_DTO_with_interface_gets_simplified_correctly(bool async)
     {
-        // Fails: Filter on a nested DTO via an interface: serializer value type mismatch EF-X546
-        await SpecFails.ThrowsAsync(() => base.Filter_on_nested_DTO_with_interface_gets_simplified_correctly(async), "Value type of serializer");
+        await base.Filter_on_nested_DTO_with_interface_gets_simplified_correctly(async);
     }
 
 
@@ -283,7 +283,7 @@ public class AdHocMiscellaneousQueryMongoTest : AdHocMiscellaneousQueryTestBase
     public override async LifetimeTask InitializeAsync()
     {
         var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(server);
 
         await base.InitializeAsync();
     }

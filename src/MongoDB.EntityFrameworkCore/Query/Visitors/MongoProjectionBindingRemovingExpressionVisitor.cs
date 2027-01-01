@@ -49,7 +49,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     private readonly ParameterExpression DocParameter;
     private readonly bool _trackQueryResults;
     private readonly Dictionary<ParameterExpression, Expression> _materializationContextBindings = new();
-    private readonly Dictionary<Expression, ParameterExpression> _projectionBindings = new();
+    // The variable each document or array being read is in. Only holds what is in scope: see VisitBlock.
+    private Dictionary<Expression, ParameterExpression> _projectionBindings = new();
     private readonly Dictionary<Expression, (IEntityType EntityType, Expression BsonDocExpression)> _ownerMappings = new();
     private readonly Dictionary<Expression, Expression> _ordinalMappings = new();
     private List<IncludeExpression> _pendingIncludes = [];
@@ -75,19 +76,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     /// <summary>True for the fallback shaper, which sees whole un-projected documents.</summary>
     protected virtual bool ReadsUnprojectedDocuments => false;
-
-    /// <summary>
-    /// True when an owned entity's owner key may legitimately be absent from the shaped document, so a missing key reads
-    /// as a non-null placeholder instead of throwing (see the mixed visitor's retained-Select case).
-    /// </summary>
-    protected virtual bool OwnerKeyMayBeAbsent => false;
-
-    /// <summary>
-    /// The projected document key an owned-reference leaf is read from when the driver returns projected documents (a retained
-    /// pushed-down <c>Select</c>): the member name, which differs from the navigation's own element name once the leaf is renamed
-    /// (<c>new { R = x.O }</c>). <see langword="null"/> keeps the navigation's element name.
-    /// </summary>
-    protected virtual string? ResolveProjectedOwnedReferenceAlias(INavigation navigation) => null;
 
     /// <summary>Whether <paramref name="alias"/> is a native whole-root-entity ("$$ROOT") leaf.</summary>
     private bool IsWholeRootEntityAlias(string? alias)
@@ -150,7 +138,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <c>$unwind</c> over an unmatched <c>$lookup</c> leaves null, and a dotted read through it is missing in <c>$project</c>.
     /// </summary>
     internal static bool IsElementAbsentOrNull(BsonDocument document, string elementName)
-        => !document.TryGetValue(elementName, out var value) || value.IsBsonNull;
+        => !BsonBinding.TryGetAliasValue(document, elementName, out var value) || value!.IsBsonNull;
 
     private static readonly MethodInfo IsElementAbsentOrNullMethodInfo =
         typeof(MongoProjectionBindingRemovingExpressionVisitor)
@@ -160,13 +148,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// Whether <paramref name="elementName"/> is absent from <paramref name="document"/> (an explicit BSON null is present).
     /// </summary>
     internal static bool IsElementAbsent(BsonDocument document, string elementName)
-        => !document.Contains(elementName);
+        => !BsonBinding.TryGetAliasValue(document, elementName, out _);
 
     private static readonly MethodInfo IsElementAbsentMethodInfo =
         typeof(MongoProjectionBindingRemovingExpressionVisitor)
             .GetMethod(nameof(IsElementAbsent), BindingFlags.NonPublic | BindingFlags.Static)!;
 
-    private static readonly ConstructorInfo SequenceContainsNoElementsConstructorInfo =
+    private static readonly ConstructorInfo InvalidOperationExceptionConstructorInfo =
         typeof(InvalidOperationException).GetConstructor([typeof(string)])!;
 
     // EF lifts a complex struct to Nullable<struct> by wrapping it in a Convert, and drops the null test of `x.Nav != null ? x.Nav.Value : null`
@@ -179,6 +167,31 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             : base.VisitUnary(node);
 
     protected override Expression VisitExtension(Expression extensionExpression)
+    {
+        var read = VisitExtensionCore(extensionExpression);
+        return extensionExpression is ProjectionBindingExpression binding
+               && read.Type.IsValueType
+               && Nullable.GetUnderlyingType(read.Type) is null
+               && !ReadsUnprojectedDocuments
+               && GetProjection(binding).Alias is { } alias
+               && _queryExpression.Select.ThrowsWhenUnmatched(alias)
+            ? ThrowWhenUnmatched(alias, read)
+            : read;
+    }
+
+    // The native $project answers null under `alias` when the optional reference the value belongs to isn't there, and leaves it missing when the
+    // document is there but lacks the element, which `read` handles.
+    private Expression ThrowWhenUnmatched(string alias, Expression read)
+        => Expression.Condition(
+            Expression.AndAlso(
+                Expression.Call(IsElementAbsentOrNullMethodInfo, DocParameter, Expression.Constant(alias)),
+                Expression.Not(Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)))),
+            Expression.Throw(
+                Expression.New(InvalidOperationExceptionConstructorInfo, Expression.Constant(RuntimeNullableValueMessage.Text)),
+                read.Type),
+            read);
+
+    private Expression VisitExtensionCore(Expression extensionExpression)
     {
         switch (extensionExpression)
         {
@@ -213,11 +226,16 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             case NativeComputedLeafExpression computedLeaf:
                 {
                     var computedProjection = GetProjection(computedLeaf.Binding);
+                    if (TryCreateConvertedNumberRead([computedProjection.Alias!], computedLeaf.Type, out var computedNumberRead))
+                    {
+                        return computedNumberRead;
+                    }
+
                     return TryCreateThrowOnNullAliasRead(computedProjection.Alias!, computedLeaf.Type, out var throwingComputedRead)
                         ? throwingComputedRead
                         : TryCreateThrowOnMalformedNullAliasRead(computedProjection.Alias!, computedLeaf.Type, out var strictComputedRead)
                             ? strictComputedRead
-                            : BsonBinding.CreateGetElementValue(DocParameter, computedProjection.Alias!, computedLeaf.Type);
+                            : CreateAliasRead(computedProjection.Alias!, computedLeaf.Type);
                 }
 
             case ProjectionBindingExpression projectionBindingExpression:
@@ -235,6 +253,21 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     if (projection.Expression is MongoDocumentConstructionExpression construction)
                     {
                         return BuildDocumentConstructionExpression(construction, projection.Alias);
+                    }
+
+                    // An object that can have several types isn't read as one of them, as the reads below do. Nor can a null be told from a value that throws.
+                    if (projectionBindingExpression.Type == typeof(object)
+                        && (_queryExpression.ObjectsOfManyTypes.ContainsKey(projection.Expression)
+                            || StoredSerialization.TypesOfObject(projection.Expression).Count > 1))
+                    {
+                        return _queryExpression.Select.FindThrowOnNullProjection(projection.Alias, out _) is null
+                            ? CreateAliasRead(projection.Alias, typeof(object))
+                            : throw CreateUnknownTypeRefusal(projection.Alias);
+                    }
+
+                    if (TryCreateConvertedNumberRead([projection.Alias], projectionBindingExpression.Type, out var convertedNumberRead))
+                    {
+                        return convertedNumberRead;
                     }
 
                     // A null-propagated scalar behind a non-nullable type (`x.S.Length + 5`, possibly over an unmatched
@@ -266,8 +299,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                     // A native numeric-cast leaf holds the converted value under its alias; TryResolveFieldAccess would strip
                     // the Convert and read via the pre-cast property's serializer, so read the raw alias. Safe because the
-                    // emit side (AllFieldsDefaultSerialized) never admits a cast over a converted/non-default-representation
-                    // field. A nullable cast over a Local-kind DateTime still reads with that kind (CreateAliasRead).
+                    // emit side (AllFieldsDefaultSerialized) admits a cast over a converted/non-default-representation field
+                    // only for a number stored as a string, which the server has converted to the number. A nullable cast over a Local-kind DateTime still reads with that kind (CreateAliasRead).
                     if (projection.Expression is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } castLeaf)
                     {
                         // A relabel cast over a non-default-stored field projected the bare stored field
@@ -275,12 +308,24 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         if (TryResolveFieldAccess(castLeaf.Operand).Property is { } relabelProperty
                             && NativeProjectionBinder.IsClientRelabelCast(castLeaf, relabelProperty))
                         {
-                            var storedRead = BsonBinding.CreateGetValueExpression(
-                                DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
+                            // `(int?)o.Box.Rank` is null without a Box, and another operand's null isn't the default of a required property either.
+                            var storedRead = projectionBindingExpression.Type.IsNullableType()
+                                ? BsonBinding.CreateGetScalarProjectionValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType.MakeNullable(), true)
+                                : BsonBinding.CreateGetValueExpression(
+                                    DocParameter, projection.Alias, relabelProperty, relabelProperty.ClrType);
                             return Expression.Convert(storedRead, projectionBindingExpression.Type);
                         }
 
+                        // `(long)g.Key` of a converted key: the group passes on what is stored.
+                        if (TryCreateGroupValueRead(projection.Alias, projectionBindingExpression.Type, out var groupValueRead))
+                        {
+                            return groupValueRead;
+                        }
+
+                        // `(decimal?)o.Customer.Fee`: the cast changes no value, so what is stored was projected.
                         return TryCreateRequiredScalarCastRead(castLeaf, projection.Alias, projectionBindingExpression.Type, out var castRead)
+                               || TryCreateJoinScopeLiftedRead(projection.Alias, projectionBindingExpression.Type, out castRead)
                             ? castRead
                             : CreateAliasRead(projection.Alias, projectionBindingExpression.Type);
                     }
@@ -313,14 +358,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         ThrowIfAliasedTypeMismatch(fieldAccess.Property, projectionBindingExpression.Type);
 
                         // Projection route: a bare stored scalar whose element is missing reads default(T), as the driver's
-                        // $project push-down did (D-F10). So does a projected Distinct's flattened key over a default-serialized
-                        // property with no missing marker (a bool: its composite `_id` omits a MISSING sub-key). A marked key,
-                        // incl. a value-converted one, is read by TryCreateThrowOnMalformedNullAliasRead above
+                        // $project push-down did (D-F10). So does a projected Distinct's flattened key of a reference type or a
+                        // bool (a composite `_id` omits a MISSING sub-key). Another marked key is read by TryCreateThrowOnMalformedNullAliasRead above
                         // (ClassifyMalformedFieldRead). Whole-entity routes stay strict.
-                        // A dotted alias is a document path (a dotted scalar beside an array leaf takes its path as alias):
-                        // walk it segment by segment through the property's serializer, over whole documents and nested
-                        // $project output alike.
-                        if (projection.Alias.Contains('.'))
+                        // A dotted alias is a document path (a dotted scalar beside an owned array or document leaf takes its path as
+                        // alias): both reads walk it segment by segment through the property's serializer. This one is for whole
+                        // documents; nested $project output is read below as any projected scalar is.
+                        if (projection.Alias.Contains('.')
+                            && (ReadsUnprojectedDocuments || _queryExpression.Select.Route != NativeRoute.Projection))
                         {
                             return BsonBinding.CreateGetPropertyValueAtPath(
                                     DocParameter, projection.Alias.Split('.'), fieldAccess.Property,
@@ -330,12 +375,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                         var valueExpression = (_queryExpression.Select.Route == NativeRoute.Projection
                                                || _queryExpression.Select is { Route: NativeRoute.GroupBy, IsDistinct: true, IsGroupBy: false }
-                                               && StoredSerialization.HasDefaultKeySerialization(fieldAccess.Property))
+                                               && (!fieldAccess.Property.ClrType.IsValueType
+                                                   || StoredSerialization.HasDefaultKeySerialization(fieldAccess.Property)))
                             && !ReadsUnprojectedDocuments
                             && fieldAccess.Property.ClrType.UnwrapNullableType() != typeof(BsonDocument)
                             && fieldAccess.Property.ClrType.UnwrapNullableType() != typeof(BsonArray)
                             ? BsonBinding.CreateGetScalarProjectionValueExpression(
-                                DocParameter, projection.Alias, fieldAccess.Property, projectionBindingExpression.Type)
+                                DocParameter, projection.Alias, fieldAccess.Property, projectionBindingExpression.Type,
+                                ReadsNullOfAnOperand(projection.Alias, projectionBindingExpression.Type))
                             : BsonBinding.CreateGetValueExpression(
                                 DocParameter,
                                 projection.Alias,
@@ -357,7 +404,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                                 IsElementAbsentOrNullMethodInfo, DocParameter, Expression.Constant(projection.Alias)),
                             Expression.Throw(
                                 Expression.New(
-                                    SequenceContainsNoElementsConstructorInfo,
+                                    InvalidOperationExceptionConstructorInfo,
                                     Expression.Constant("Sequence contains no elements")),
                                 projectionBindingExpression.Type),
                             CreateAliasRead(projection.Alias, projectionBindingExpression.Type));
@@ -367,6 +414,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     if (TryCreateJoinScopeBareScalarRead(projection.Alias, projectionBindingExpression.Type, out var joinScopeRead))
                     {
                         return joinScopeRead;
+                    }
+
+                    if (TryCreateStoredArrayItemRead(projection.Alias, projectionBindingExpression.Type, out var arrayItemRead)
+                        || TryCreateGroupValueRead(projection.Alias, projectionBindingExpression.Type, out arrayItemRead))
+                    {
+                        return arrayItemRead;
                     }
 
                     // Non-property expressions (arithmetic, constants, Mql.Field) and key-property bindings carry the value
@@ -491,6 +544,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     var isFirstInclude = _pendingIncludes.Count == 0;
                     _pendingIncludes.Add(includeExpression);
 
+                    // The includes are added to the entity's block below, so its variable stays in scope until then.
+                    var outerBindings = _projectionBindings;
+                    if (isFirstInclude)
+                    {
+                        _projectionBindings = new(outerBindings);
+                    }
+
                     var bsonDocBlock = (Visit(includeExpression.EntityExpression) as BlockExpression)!;
 
                     if (!isFirstInclude)
@@ -503,6 +563,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     {
                         var shaperBlock = (BlockExpression)bsonDocCondition.IfFalse;
                         shaperBlock = AddIncludes(shaperBlock);
+                        _projectionBindings = outerBindings;
 
                         List<Expression> jObjectExpressions = [..bsonDocBlock.Expressions];
                         jObjectExpressions.RemoveAt(jObjectExpressions.Count - 1);
@@ -517,6 +578,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         // No conditional: the entity is always present; append includes directly.
                         var shaperBlock = bsonDocBlock;
                         shaperBlock = AddIncludes(shaperBlock);
+                        _projectionBindings = outerBindings;
                         return shaperBlock;
                     }
                 }
@@ -604,6 +666,26 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     }
 
     /// <summary>
+    /// Visits a <see cref="BlockExpression"/>, forgetting the documents and arrays bound in it on the way out: the variables that hold them
+    /// are declared by the block, so an expression outside it (a sibling member of the projection) must read from the row's document instead.
+    /// </summary>
+    protected override Expression VisitBlock(BlockExpression blockExpression)
+    {
+        // With includes pending, the block is an entity's and the IncludeExpression case ends its scope.
+        if (_pendingIncludes.Count > 0
+            || !blockExpression.Variables.Any(v => v.Type == typeof(BsonDocument) || v.Type == typeof(BsonArray)))
+        {
+            return base.VisitBlock(blockExpression);
+        }
+
+        var outerBindings = _projectionBindings;
+        _projectionBindings = new(outerBindings);
+        var visited = base.VisitBlock(blockExpression);
+        _projectionBindings = outerBindings;
+        return visited;
+    }
+
+    /// <summary>
     /// Visits a <see cref="BinaryExpression"/> replacing empty ProjectionBindingExpressions
     /// while passing through visitation of all others.
     /// </summary>
@@ -642,6 +724,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         innerAccessExpression = arrayProjectionExpression.AccessExpression;
                         _projectionBindings[projectionExpression] = parameterExpression;
 
+                        // Of the objects on the way to an array that is read on its own (`o.Home.Notes`): without one, the array is empty.
+                        fieldRequired = false;
+
                         // An alias-addressed array already has fieldName from projection.Alias. No current array kind reaches the
                         // throw; it guards a future node kind or route.
                         fieldName ??= arrayProjectionExpression.ArrayFieldName
@@ -654,12 +739,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         var accessExpression = entityProjectionExpression.ParentAccessExpression;
                         _projectionBindings[accessExpression] = parameterExpression;
                         fieldName ??= entityProjectionExpression.Name;
-
-                        if (accessExpression is ObjectAccessExpression { Navigation: { } projectedNavigation }
-                            && ResolveProjectedOwnedReferenceAlias(projectedNavigation) is { } projectedAlias)
-                        {
-                            fieldName = projectedAlias;
-                        }
 
                         switch (accessExpression)
                         {
@@ -716,14 +795,24 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     var valueExpression =
                         CreateGetValueExpression(innerAccessExpression, fieldName, fieldRequired, parameterExpression.Type);
 
-                    // A collection ThenInclude under an optional reference that matched nothing leaves a key-less placeholder document for the
-                    // reference, which is no reference.
+                    // A collection looked up for a joined entity (a ThenInclude, or one selected beside it) leaves a key-less placeholder document
+                    // when the join matched nothing, which is no entity.
                     if (parameterExpression.Type == typeof(BsonDocument)
-                        && projectionExpression is EntityProjectionExpression { ParentAccessExpression: ObjectAccessExpression { Navigation: { IsCollection: false } referenceNavigation } access }
-                        && IsCrossCollectionAccess(access)
-                        && referenceNavigation.TargetEntityType.FindPrimaryKey() is { } referenceKey)
+                        && projectionExpression is EntityProjectionExpression { ParentAccessExpression: ObjectAccessExpression access }
+                        && TryGetJoinedEntityKey(access, out var joinedKey))
                     {
-                        valueExpression = BsonBinding.CreateReferenceDocumentOrNull(valueExpression, referenceKey.Properties[0]);
+                        valueExpression = BsonBinding.CreateReferenceDocumentOrNull(valueExpression, joinedKey);
+                    }
+
+                    // An array of a joined entity that is not itself being read here. The join may have matched nothing, and then the array is
+                    // empty: what $lookup put in the placeholder are the documents with no foreign key.
+                    if (parameterExpression.Type == typeof(BsonArray)
+                        && innerAccessExpression is ObjectAccessExpression arrayOwner
+                        && !_projectionBindings.ContainsKey(arrayOwner)
+                        && TryGetJoinedEntityKey(arrayOwner, out var ownerKey))
+                    {
+                        valueExpression = BsonBinding.CreateGetJoinedBsonArray(
+                            CreateGetValueExpression(arrayOwner, (string?)null, false, typeof(BsonDocument)), ownerKey, fieldName!);
                     }
 
                     return Expression.MakeBinary(ExpressionType.Assign, binaryExpression.Left, valueExpression);
@@ -820,26 +909,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         return base.VisitMethodCall(methodCallExpression);
     }
 
-    // A non-null stand-in for an absent owner key: default for a non-nullable value type, "" for string. Other key
-    // types have no safe stand-in, so the read stays required.
-    private static bool TryGetOwnerKeyPlaceholder(Type keyType, [NotNullWhen(true)] out object? placeholder)
-    {
-        if (keyType == typeof(string))
-        {
-            placeholder = string.Empty;
-            return true;
-        }
-
-        if (keyType.IsValueType && Nullable.GetUnderlyingType(keyType) == null)
-        {
-            placeholder = Activator.CreateInstance(keyType)!;
-            return true;
-        }
-
-        placeholder = null;
-        return false;
-    }
-
     protected Expression CreateGetValueExpression(
         Expression docExpression,
         IProperty property,
@@ -855,16 +924,23 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             if (entityType == _rootEntityType)
             {
                 // Nested under the ShadowField wrapper: a two-segment path (CreateGetElementValue would treat it as one key).
-                string[] sentinelPath =
+                List<string> sentinelPath =
                 [
                     MongoReplaceRootStage.ShadowField,
                     property.IsOwnedTypeOrdinalKey()
                         ? MongoReplaceRootStage.OrdinalField
                         : MongoReplaceRootStage.OwnerKeyField
                 ];
+
+                // The owner key is the owner's whole _id, which is a document when the key has several properties.
+                if (property.FindFirstPrincipal() is { } ownerKeyPart && ownerKeyPart.IsCompositeKeyPart())
+                {
+                    sentinelPath.Add(ownerKeyPart.GetElementName());
+                }
+
                 // includeArrayIndex writes the ordinal as a BSON int64; read the owner key at its own CLR type.
                 var readClrType = property.IsOwnedTypeOrdinalKey() ? typeof(long) : property.ClrType;
-                Expression read = BsonBinding.CreateGetElementValueAtPath(DocParameter, sentinelPath, readClrType);
+                Expression read = BsonBinding.CreateGetElementValueAtPath(DocParameter, sentinelPath.ToArray(), readClrType);
                 if (readClrType != property.ClrType)
                 {
                     read = Expression.Convert(read, property.ClrType);
@@ -900,33 +976,30 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                     if (ownerBsonDocExpression != null)
                     {
-                        // The principal is the owner's own stored key (another owned key up the chain recurses and applies
-                        // this at the root). Only a shadow owned key: a CLR-mapped one would surface the placeholder.
-                        if (OwnerKeyMayBeAbsent
-                            && property.IsShadowProperty()
-                            && !principalProperty.IsOwnedTypeKey()
-                            && TryGetOwnerKeyPlaceholder(principalProperty.ClrType, out var placeholder))
-                        {
-                            var ownerDocument = CreateGetValueExpression(
-                                ownerBsonDocExpression, (string?)null, false, typeof(BsonDocument));
-                            Expression keyRead = BsonBinding.CreateGetPropertyValueOrPlaceholder(
-                                ownerDocument, principalProperty, principalProperty.ClrType, placeholder);
-                            return keyRead.ConvertIfRequired(type);
-                        }
-
                         return CreateGetValueExpression(ownerBsonDocExpression, principalProperty, type);
                     }
                 }
             }
 
-            return Expression.Default(type);
+            // There is no owner to take the key from.
+            if (!property.IsStoredOwnedTypeKey())
+            {
+                return Expression.Default(type);
+            }
         }
 
-        return Expression.Convert(
+        return CreateGetStoredValueExpression(docExpression, property, type);
+    }
+
+    /// <summary>
+    /// Reads the property from its own element, also if it is a key of an owned type that is stored
+    /// (<see cref="MongoPropertyExtensions.IsStoredOwnedTypeKey"/>) and that an entity takes from its owner.
+    /// </summary>
+    protected Expression CreateGetStoredValueExpression(Expression docExpression, IProperty property, Type type)
+        => Expression.Convert(
             CreateGetValueExpression(docExpression, property.Name, !type.IsNullableType(), type, property.DeclaringType,
                 property.GetTypeMapping()),
             type);
-    }
 
     /// <summary>
     /// Whether an <see cref="ObjectAccessExpression"/> refers to a cross-collection Include result
@@ -939,6 +1012,25 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
            && (accessExpression.Navigation is null || !accessExpression.Navigation.IsEmbedded());
 
     /// <summary>
+    /// Read the document of the joined <paramref name="entityType"/> from the row, <see langword="null"/> when the join matched nothing.
+    /// </summary>
+    protected Expression CreateGetJoinedDocument(string fieldName, IEntityType entityType)
+    {
+        var document = CreateGetValueExpression(DocParameter, fieldName, false, typeof(BsonDocument));
+        return entityType.FindPrimaryKey() is { } key
+            ? BsonBinding.CreateReferenceDocumentOrNull(document, key.Properties[0])
+            : document;
+    }
+
+    private static bool TryGetJoinedEntityKey(ObjectAccessExpression accessExpression, [NotNullWhen(true)] out IProperty? keyProperty)
+    {
+        keyProperty = IsCrossCollectionAccess(accessExpression)
+            ? (accessExpression.Navigation?.TargetEntityType ?? accessExpression.EntityType)?.FindPrimaryKey()?.Properties[0]
+            : null;
+        return keyProperty is not null;
+    }
+
+    /// <summary>
     /// Determine the root-level BsonDocument field a cross-collection Include result is read from.
     /// The decision comes from the projection node itself plus the query's computed
     /// <see cref="MongoQueryExpression.UsesDriverJoinFields"/> flag — the single source of truth —
@@ -947,10 +1039,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <item>driver-native LeftJoin mode: the lone joined reference is under "_inner";</item>
     /// <item>flat $lookup + $unwind mode: each join is under its own "_lookup_&lt;Navigation&gt;" alias,
     /// which is exactly the alias baked into the access expression's <see cref="ObjectAccessExpression.Name"/>.</item>
+    /// <item>a reference of a collection's element: under that alias in the element's document, in either mode.</item>
     /// </list>
     /// </summary>
     private string GetCrossCollectionFieldName(ObjectAccessExpression accessExpression)
-        => _queryExpression.UsesDriverJoinFields ? "_inner" : accessExpression.Name;
+        => _queryExpression.UsesDriverJoinFields && GetCrossCollectionRootDocument(accessExpression) == DocParameter
+            ? "_inner"
+            : accessExpression.Name;
 
     /// <summary>
     /// Determine the <see cref="BsonDocument"/> a cross-collection Include result is read from. For a
@@ -964,8 +1059,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     {
         // Redirect only when nested under a collection Include (parent RootReference is for a non-root entity whose element
         // document is bound); top-level Includes and driver-native LeftJoin chains read from the absolute root.
-        if (accessExpression.AccessExpression is RootReferenceExpression { EntityType: var parentType }
-            && parentType != _queryExpression.CollectionExpression.EntityType
+        if (accessExpression.AccessExpression is RootReferenceExpression { EntityType: var parentType, Identity: var parentIdentity }
+            && (parentIdentity is not null || parentType != _queryExpression.CollectionExpression.EntityType)
             && _projectionBindings.TryGetValue(accessExpression.AccessExpression, out var elementDocument))
         {
             return elementDocument;
@@ -1024,6 +1119,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     return Expression.New(newExpression.Constructor!, arguments, newExpression.Members);
                 }
 
+            // A constructed group key (a record), whose members are the constructor's arguments.
+            case NewExpression { Constructor: { } constructor }:
+                return Expression.New(
+                    constructor,
+                    constructor.GetParameters().Select(
+                        (parameter, i) => ReadDocumentConstructionMemberTyped(
+                            construction, path, construction.Members[i].MemberName, construction.Members[i].Value, parameter.ParameterType)));
+
             default:
                 throw new InvalidOperationException(CoreStrings.TranslationFailed(construction.OriginalExpression.Print()));
         }
@@ -1032,23 +1135,68 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     private Expression ReadDocumentConstructionMemberTyped(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, MongoExpression value,
         MemberInfo member)
-    {
-        var memberType = member switch
+        => ReadDocumentConstructionMemberTyped(construction, path, memberName, value, member switch
         {
             PropertyInfo property => property.PropertyType,
             FieldInfo fieldInfo => fieldInfo.FieldType,
             _ => value is MongoFieldExpression fieldForType ? fieldForType.Property.ClrType : value.Type
-        };
+        });
+
+    private Expression ReadDocumentConstructionMemberTyped(
+        MongoDocumentConstructionExpression construction, string[] path, string memberName, MongoExpression value,
+        Type memberType)
+    {
+        if (_elementDocument is null && TryCreateConvertedNumberRead([..path, memberName], memberType, out var convertedNumberRead))
+        {
+            return convertedNumberRead;
+        }
+
+        // `V = g.Count() > 1 ? (object)g.Count() : g.Key` has the type of one of the branches.
+        if (memberType == typeof(object)
+            && construction.OriginalExpression.TryGetProjectionMembers(out var originals, allowPositionalConstructorArguments: true)
+            && originals.FirstOrDefault(m => m.MemberName == memberName).Value is { } original
+            && StoredSerialization.TypesOfObject(original).Count > 1)
+        {
+            // The elements of a list aren't what the query projects, so how they are stored isn't known here.
+            return _elementDocument is null && path.Length > 0
+                   && MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(original, _queryExpression.Select, path[0])
+                ? ReadDocumentConstructionMemberGeneric(construction, path, memberName, memberType)
+                : throw CreateUnknownTypeRefusal(memberName);
+        }
 
         // A plain field uses its own IProperty/serializer (only at depth 1, so `path[0]` is the alias); a nested construction
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
         // Decimal128 instead of a decimal.
+        var readsValueOfNullable = !memberType.IsNullableType() && _elementDocument is null
+                                   && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName]);
         Expression read = value switch
         {
-            MongoFieldExpression field => ReadDocumentConstructionMember(construction, path[0], memberName, field, memberType),
+            MongoArrayExpression list => BuildGroupList([..path, memberName], list.Element, memberType),
+            MongoFieldExpression field when _elementDocument is not null
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument, [..path, memberName], field.Property, memberType,
+                    nullReadsAsDefault: NativeGroupByBinder.MayElementLack(
+                        _queryExpression.Select.GroupedRootType ?? _queryExpression.CollectionExpression.EntityType, field)),
+            MongoFieldExpression field => ReadDocumentConstructionMember(
+                construction, path[0], memberName, field, readsValueOfNullable ? memberType.MakeNullable() : memberType),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
-            _ => ReadDocumentConstructionMemberGeneric(construction, path, memberName, value.Type)
+            MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                    // `(Level?)o.Customer.Level` is null without a customer, although the property is required.
+                    _elementDocument is null
+                    && (memberType.IsNullableType() || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, element.Path))),
+            MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property } item
+                => BsonBinding.CreateGetPropertyValueAtPath(
+                    _elementDocument ?? DocParameter, [..path, memberName], property,
+                    PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
+                    nullReadsAsDefault: item.IsOrDefault && memberType.IsNullableType()),
+            // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
+            _ => ReadDocumentConstructionMemberGeneric(
+                construction, path, memberName,
+                readsValueOfNullable || Nullable.GetUnderlyingType(memberType) is not null && value.Type.IsValueType ? value.Type.MakeNullable() : value.Type)
         };
 
         return read.ConvertIfRequired(memberType);
@@ -1057,15 +1205,30 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// Reads a member with no single backing <see cref="IProperty"/> (accumulator output, g.Key reference, computed or
     /// constant value) by element path, at <paramref name="readType"/> (the value's own translated type, not the possibly
-    /// widened declared type). A Local-kind DateTime property's unchanged value reads with that kind
+    /// widened declared type). A Local-kind DateTime property's unchanged value, or a constructed date, reads with its kind
     /// (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
-        => BsonBinding.CreateGetElementValueAtPath(DocParameter, [..path, memberName], readType,
-            FindDateTimeKindSource(construction, memberName, readType));
+    {
+        var read = BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
+            FindDateTimeKind(construction, memberName, readType));
+        return _elementDocument is null ? ReadMissingGroupValueAsDefault(string.Join(".", [..path, memberName]), read) : read;
+    }
 
-    private IReadOnlyProperty? FindDateTimeKindSource(
+    // A composite _id leaves out a value that a document doesn't have (`o.Address.Number` without an Address). It reads as the default of its type, as the null does
+    // that a $group gives for it as the only key. The stages after the $group keep it missing: other readers take that as the default, but not a null. The first operand
+    // of a set operation reads the rows of the others.
+    private Expression ReadMissingGroupValueAsDefault(string alias, Expression read)
+        => (_queryExpression.Select.Route == NativeRoute.GroupBy
+            || _queryExpression.Select.SetOperations.Any(link => link.OperandsProjected && link.OperandSelect.Grouping is not null))
+           && !ReadsUnprojectedDocuments
+           && !read.Type.IsNullableType()
+            ? Expression.Condition(
+                Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)), Expression.Default(read.Type), read)
+            : read;
+
+    private DateTimeKind? FindDateTimeKind(
         MongoDocumentConstructionExpression construction, string memberName, Type readType)
     {
         if (readType.UnwrapNullableType() != typeof(DateTime))
@@ -1081,6 +1244,33 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     }
 
     /// <summary>
+    /// Reads a whole number that an operand of a set operation converts to its own type (<c>ReadNumbersAlike</c>). The first operand's property says
+    /// nothing about it: not how it is stored, how large it can be, or whether it can be null. A null behind a non-nullable type throws.
+    /// </summary>
+    private bool TryCreateConvertedNumberRead(string[] path, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        var alias = string.Join(".", path);
+        if (ReadsUnprojectedDocuments
+            || !type.IsValueType
+            || !MongoProjectedAliasScope.AnOperandConvertsNumber(_queryExpression.Select, alias)
+            || IsDefaultOnEmptyCorrelatedReducerLeaf(alias, type))
+        {
+            return false;
+        }
+
+        read = path.Length == 1
+            ? CreateAliasRead(alias, type.MakeNullable())
+            : BsonBinding.CreateGetElementValueAtPath(DocParameter, path, type.MakeNullable());
+        if (!type.IsNullableType())
+        {
+            read = Expression.Property(read, nameof(Nullable<int>.Value));
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// When the emit side flagged the output under <paramref name="alias"/> <see cref="MongoProjection.ThrowsOnNull"/>,
     /// reads it as a nullable and takes <see cref="Nullable{T}.Value"/>, so null (or missing) throws EF's "Nullable object
     /// must have a value." instead of reading as <c>default(T)</c>. The value type is <paramref name="type"/> when that is
@@ -1092,10 +1282,23 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // A nullable read wants the null itself (the flag is set only for a non-nullable read, and a Distinct or set op
         // keeps the leaf's type).
         if (Nullable.GetUnderlyingType(type) is not null
-            || _queryExpression.Select.FindThrowOnNullProjection(alias) is not { } flagged)
+            || _queryExpression.Select.FindThrowOnNullProjection(alias, out var owner) is not { } flagged)
         {
             read = null;
             return false;
+        }
+
+        // A value that isn't stored as its type's default is read through its property, or the converter is skipped. The server may
+        // have converted it already (a number stored as a string), so the property comes from what is staged, not from the selector.
+        if (FindStagedValueProperty(flagged, owner) is { ClrType.IsValueType: true } property
+            && !StoredSerialization.HasDefaultKeySerialization(property))
+        {
+            var propertyType = property.ClrType.MakeNullable();
+            read = Expression.Property(
+                    BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, property, propertyType),
+                    propertyType.GetProperty(nameof(Nullable<int>.Value))!)
+                .ConvertIfRequired(type);
+            return true;
         }
 
         var valueType = type.IsValueType && Nullable.GetUnderlyingType(type) is null
@@ -1106,6 +1309,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         read = value.ConvertIfRequired(type);
         return true;
     }
+
+    // The property whose stored value `projection` passes on unchanged. The output of a Distinct only refers to its key part.
+    private static IProperty? FindStagedValueProperty(MongoProjection projection, MongoSelectDefinition select)
+        => NativeGroupByBinder.ValuePropertyOf(
+            (select.IsDistinct ? MongoQueryableMethodTranslatingExpressionVisitor.StoredField(select, projection.Expression) : null)
+            ?? projection.Expression,
+            projection.Expression.Type);
 
     /// <summary>
     /// On the native Projection route, when this select's own output under <paramref name="alias"/> classifies
@@ -1157,14 +1367,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             // A marked Distinct key over a value-converted field is read through its property so the converter applies:
-            // MISSING reads default, an explicit null throws, as main's converter did.
+            // MISSING reads default, an explicit null throws, as main's converter did. The value of an optional reference is not the field itself (StoredProperty).
             if (malformedRead == NonNullableValueRead.DefaultOnMalformedMissing
                 && projection.DefaultsOnMalformedMissing
-                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true } keyPart
-                && MongoAggregationExpressionRenderer.ReadsConvertedDistinctKeyThroughProperty(type, keyPart.FieldRef))
+                && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true, StoredProperty: { } keyProperty }
+                && keyProperty.ClrType == type
+                && !StoredSerialization.HasDefaultKeySerialization(keyProperty))
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                    DocParameter, alias, ((MongoFieldExpression)keyPart.FieldRef).Property, type);
+                    DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type));
                 return true;
             }
 
@@ -1198,6 +1409,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return false;
         }
 
+        // `(decimal)(decimal)x.Rank` and `(decimal)(decimal?)x.Rank` are `(decimal)x.Rank`.
+        while (castLeaf.Operand is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } inner
+               && inner.Type.UnwrapNullableType() == type)
+        {
+            castLeaf = inner;
+        }
+
         if (castLeaf.Operand.Type.UnwrapNullableType() == type)
         {
             read = property.IsNullable
@@ -1228,14 +1446,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// On the native Projection route over a join scope, reads a bare stored scalar leaf of a non-nullable property
     /// (<c>o.Customer!.Rank</c>; <see cref="MongoAggregationExpressionRenderer.ReadsJoinScopeBareScalarThroughProperty"/>)
-    /// through that property like a root bare leaf: MISSING (an unmatched optional reference after <c>$lookup</c>) reads
+    /// through that property like a root bare leaf: MISSING (the joined document omits the field; <see cref="ThrowWhenUnmatched"/>
+    /// handles one that isn't there) reads
     /// <c>default(T)</c> as driver-LINQ's push-down did, an explicit null throws (a <c>bool</c> reads false). The generic
     /// alias read would throw for MISSING and read an explicit null as <c>0</c>.
     /// </summary>
     private bool TryCreateJoinScopeBareScalarRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
     {
         read = null;
-        if (_queryExpression.Select is not { Route: NativeRoute.Projection, JoinScope: not null } select
+        // The rows of a SelectMany have no JoinScope.
+        if (_queryExpression.Select is not { Route: NativeRoute.Projection } select
+            || select is { JoinScope: null, UnwindSources.Count: 0 }
             || ReadsUnprojectedDocuments)
         {
             return false;
@@ -1255,12 +1476,160 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             read = BsonBinding.CreateGetScalarProjectionValueExpression(
-                DocParameter, alias, ((MongoFieldExpression)projection.Expression).Property, type);
+                DocParameter, alias, ((MongoFieldExpression)projection.Expression).Property, type, ReadsNullOfAnOperand(alias, type));
             return true;
         }
 
         return false;
     }
+
+    // A converted property of a joined document under a cast to its nullable type or to object: read by its property, and null without the document.
+    private bool TryCreateJoinScopeLiftedRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        if (_queryExpression.Select is not { Route: NativeRoute.Projection } select
+            || select is { JoinScope: null, UnwindSources.Count: 0 }
+            || ReadsUnprojectedDocuments
+            || select.Projection.FirstOrDefault(p => p.Alias == alias) is not { ThrowsOnNull: false, Expression: MongoFieldExpression { Property: var property } }
+            || !CanReadLiftedThroughProperty(property, type))
+        {
+            return false;
+        }
+
+        read = CreateLiftedPropertyRead(alias, property, type);
+        return true;
+    }
+
+    // A converted member of an item of a stored array (MongoExpressionTranslator.TryTranslateStoredArrayItem) is read by its property.
+    private bool TryCreateStoredArrayItemRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        if (ReadsUnprojectedDocuments)
+        {
+            return false;
+        }
+
+        foreach (var projection in _queryExpression.Select.Projection)
+        {
+            if (projection.Alias == alias
+                && projection.Expression is MongoArrayItemExpression { IsReadThroughProperty: true, Value.Property: { } property } item)
+            {
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(
+                    DocParameter, alias, property, type, item.IsOrDefault && type.IsNullableType() || ReadsNullOfAnOperand(alias, type));
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // A converted property's value that a $group passes on (its key, or an element) is read by its property.
+    private bool TryCreateGroupValueRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
+    {
+        read = null;
+        if (_queryExpression.Select.Route != NativeRoute.GroupBy || ReadsUnprojectedDocuments)
+        {
+            return false;
+        }
+
+        foreach (var projection in _queryExpression.Select.Projection)
+        {
+            if (projection.Alias == alias && projection.Expression is MongoArrayExpression list)
+            {
+                read = BuildGroupList([alias], list.Element, type);
+                return true;
+            }
+
+            if (projection.Alias == alias
+                && projection.Expression is MongoElementRefExpression { ValueProperty: { } property } value
+                && !StoredSerialization.HasDefaultKeySerialization(property))
+            {
+                // A group has null for the rows without the document that the property is in, also if the property is required there.
+                read = BsonBinding.CreateGetScalarProjectionValueExpression(
+                        DocParameter, alias, property, PropertyReadType(property, type),
+                        type.IsNullableType() || ReadsNullOfAnOperand(alias, type) || NativeGroupByBinder.MayLackKeyPart(_queryExpression.Select, value.Path))
+                    .ConvertIfRequired(type);
+                return true;
+            }
+        }
+
+        // The values of a Distinct are the parts of its key. A required one is read by TryCreateThrowOnMalformedNullAliasRead, except a bool, which has no marker.
+        if (_queryExpression.Select is { IsDistinct: true, IsGroupBy: false }
+            && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias)?.StoredProperty is { } keyProperty)
+        {
+            read = CanReadLiftedThroughProperty(keyProperty, type)
+                ? CreateLiftedPropertyRead(alias, keyProperty, type)
+                : type == keyProperty.ClrType && !StoredSerialization.HasDefaultKeySerialization(keyProperty)
+                    ? BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type))
+                    : null;
+            return read is not null;
+        }
+
+        return false;
+    }
+
+    // Whether what is stored for a converted property was projected for a cast of it to `type`, which changes no value: `(decimal?)o.Customer.Fee`.
+    private static bool CanReadLiftedThroughProperty(IProperty property, Type type)
+        => !StoredSerialization.HasDefaultKeySerialization(property)
+           && (type == typeof(object) || type.IsNullableType() && type.UnwrapNullableType() == property.ClrType.UnwrapNullableType());
+
+    // Null without the document that the property is in, also if the property is required there.
+    private Expression CreateLiftedPropertyRead(string alias, IProperty property, Type type)
+        => BsonBinding.CreateGetScalarProjectionValueExpression(
+                DocParameter, alias, property, property.ClrType.MakeNullable(), nullReadsAsDefault: true)
+            .ConvertIfRequired(type);
+
+    // The type to read a property's value as before it is cast to `type`: its serializer only makes the property's own type.
+    private static Type PropertyReadType(IProperty property, Type type)
+    {
+        var propertyType = property.ClrType.UnwrapNullableType();
+        return type.UnwrapNullableType() == propertyType || !type.IsValueType || !propertyType.IsValueType ? type
+            : type.IsNullableType() ? propertyType.MakeNullable()
+            : propertyType;
+    }
+
+    // The document whose members a construction reads: the row's, or that of an element of a list.
+    private ParameterExpression? _elementDocument;
+
+    // A list that was made of a group's elements, read element by element.
+    private Expression BuildGroupList(string[] path, MongoArrayElementInfo element, Type type)
+    {
+        var document = _elementDocument ?? DocParameter;
+        Expression items;
+        if (element.Construction is { } construction)
+        {
+            var elementDocument = Expression.Parameter(typeof(BsonDocument), "element");
+            var enclosing = _elementDocument;
+            _elementDocument = elementDocument;
+            var body = BuildDocumentConstructionExpression(construction, []);
+            _elementDocument = enclosing;
+
+            items = Expression.Call(
+                EnumerableMethods.Select.MakeGenericMethod(typeof(BsonDocument), element.ClrType),
+                BsonBinding.CreateGetItemDocuments(document, path),
+                Expression.Lambda(body.ConvertIfRequired(element.ClrType), elementDocument));
+        }
+        else
+        {
+            items = BsonBinding.CreateGetItemValues(document, path, element.ClrType, element.Serializer!);
+        }
+
+        if (type.IsArray)
+        {
+            return Expression.Call(EnumerableMethods.ToArray.MakeGenericMethod(element.ClrType), items);
+        }
+
+        var list = Expression.Call(EnumerableMethods.ToList.MakeGenericMethod(element.ClrType), items);
+        return typeof(IQueryable).IsAssignableFrom(type)
+            ? Expression.Call(QueryableMethods.AsQueryable.MakeGenericMethod(element.ClrType), list)
+            : list.ConvertIfRequired(type);
+    }
+
+    // The first operand of a set operation may project a required property where another one has null.
+    private bool ReadsNullOfAnOperand(string alias, Type type)
+        => type.IsNullableType()
+           && !ReadsUnprojectedDocuments
+           && MongoProjectedAliasScope.AnOperandCanGiveNull(_queryExpression.Select, alias);
 
     // `type` read as T? and unwrapped: a missing or null alias throws EF's "Nullable object must have a value.". A bool reads
     // both as false instead (driver-LINQ's BooleanSerializer reads null as false; DriverReadsNullAsDefault).
@@ -1280,24 +1649,53 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             Expression.Default(type),
             CreateStrictAliasRead(alias, type));
 
+    private static NativeTranslationNotSupportedException CreateUnknownTypeRefusal(string name)
+        => new($"'{name}' is an object that can have different types, at least one of which can't be told from what is stored.");
+
+    // The type of the value that `expression` boxes, if it is the same for every row. A byte[] isn't boxed, but `object` can't be read from binary data at all.
+    private static Type? FindBoxedType(Expression expression)
+        => StoredSerialization.TypesOfObject(expression) is { Count: 1 } types && types.Single() is var type && (type.IsValueType || type == typeof(byte[]))
+            ? type
+            : null;
+
     /// <summary>
     /// Reads a projection output by alias through the generic serializer for <paramref name="type"/>. An alias holding the
     /// unchanged value of a Local-kind DateTime property (GroupBy key, <c>$min</c>/<c>$max</c>, cast or join-scope leaf)
-    /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>); a native <c>DateTime.TimeOfDay</c> leaf holds
-    /// milliseconds, read through <see cref="BsonSerializerFactory.TimeOfDayMillisecondsSerializer"/>.
+    /// reads back with that kind (<see cref="NativeDateTimeKindReadBack"/>).
     /// </summary>
     private Expression CreateAliasRead(string alias, Type type)
-        => type.UnwrapNullableType() == typeof(TimeSpan) && _queryExpression.Select.IsTimeOfDayProjection(alias)
-            ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonSerializerFactory.CreateTimeOfDaySerializer(type, _queryExpression.Select.IsTimeOfDayTicksProjection(alias)))
-            : type.UnwrapNullableType() == typeof(float)
-                ? BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateNarrowingFloatSerializer(type))
-                : BsonBinding.CreateGetElementValue(
-                    DocParameter,
-                    alias,
-                    type,
-                    type.UnwrapNullableType() == typeof(DateTime)
-                        ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
-                        : null);
+    {
+        // `(object)o.Price`: read as what it is, and boxed. `object` has no serializer that knows the type, only what is stored (a Decimal128).
+        if (type == typeof(object)
+            && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
+            && (!_queryExpression.ObjectsOfManyTypes.ContainsKey(boxed.Expression) || _queryExpression.UnreadableObjects.Contains(boxed.Expression)))
+        {
+            if (_queryExpression.UnreadableObjects.Contains(boxed.Expression))
+                throw CreateUnknownTypeRefusal(alias);
+
+            if (FindBoxedType(boxed.Expression) is { } boxedType)
+                return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);
+
+            // `o.Id == 1 ? (object)o.Level : o.Name`: only what is stored tells which one a row has.
+            if (StoredSerialization.TypesOfObject(boxed.Expression).Count > 1
+                && !MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(boxed.Expression, _queryExpression.Select, alias))
+                throw CreateUnknownTypeRefusal(alias);
+        }
+
+        var valueType = type.UnwrapNullableType();
+        if (valueType == typeof(float) || valueType == typeof(double))
+            return ReadMissingGroupValueAsDefault(
+                alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, BsonBinding.CreateRoundingSerializer(type)));
+
+        var dateTimeKind = valueType == typeof(DateTime) || type == typeof(object)
+            ? NativeDateTimeKindReadBack.FindForProjectionAlias(_queryExpression.Select, alias)
+            : null;
+
+        // `(object)g.Key`: read as what it is, and boxed.
+        return type == typeof(object) && dateTimeKind != null
+            ? Expression.Convert(BsonBinding.CreateGetElementValue(DocParameter, alias, typeof(DateTime?), dateTimeKind), type)
+            : ReadMissingGroupValueAsDefault(alias, BsonBinding.CreateGetElementValue(DocParameter, alias, type, dateTimeKind));
+    }
 
     /// <summary>
     /// Reads one member of a <see cref="MongoDocumentConstructionExpression"/> leaf: natively <c>"{alias}.{memberName}"</c>,
@@ -1307,7 +1705,16 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     protected virtual Expression ReadDocumentConstructionMember(
         MongoDocumentConstructionExpression construction, string alias, string memberName, MongoFieldExpression field,
         Type memberType)
-        => BsonBinding.CreateGetPropertyValueAtPath(DocParameter, [alias, memberName], field.Property, memberType);
+        => BsonBinding.CreateGetPropertyValueAtPath(
+            DocParameter, [alias, memberName], field.Property, memberType,
+            ReadsNullOfAnOperand(alias + "." + memberName, memberType) || ReadsNullOfADistinct(memberType));
+
+    // The key of a Distinct has null for a member of a nested object that is missing, such as a required text of a reference that isn't there.
+    // It can't be told from a stored null then, and a missing member reads as null without the Distinct.
+    private bool ReadsNullOfADistinct(Type type)
+        => type.IsNullableType()
+           && !ReadsUnprojectedDocuments
+           && _queryExpression.Select is { IsDistinct: true, IsGroupBy: false };
 
     /// <summary>
     /// Create a new compilable <see cref="Expression"/> the shaper can use to obtain the value from the <see cref="BsonDocument"/>.
@@ -1443,9 +1850,22 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             type = complexType.ComplexProperty.DeclaringType;
         }
 
-        var viaNavigation = type is IEntityType owner
+        var viaNavigation = ReadsJoinedEntity(complexValue.Source)
+                            || type is IEntityType owner
                             && !_rootEntityType.IsAssignableFrom(owner) && !owner.IsAssignableFrom(_rootEntityType);
         return (viaOptionalComplex, viaNavigation);
+    }
+
+    // A joined entity can have the root's type, so its type does not tell.
+    private static bool ReadsJoinedEntity(Expression source)
+    {
+        source = source.RemoveConvert();
+        while (source.TryGetMemberOrEFProperty(out var receiver, out _))
+        {
+            source = receiver.RemoveConvert();
+        }
+
+        return source is ObjectAccessExpression access && access.Navigation?.IsEmbedded() != true;
     }
 
     /// <summary>
@@ -1504,7 +1924,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             expression = valueReceiver.RemoveConvert();
         }
 
-        if (expression is MemberExpression memberExpression)
+        if (expression is MemberExpression memberExpression && MongoProjectionBindingExpressionVisitor.IsMemberOfDocument(memberExpression))
         {
             var source = TryResolveFieldAccessSource(memberExpression.Expression);
             var property = source.EntityType?.FindProperty(memberExpression.Member);
@@ -1541,7 +1961,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     // IComplexType after a complex-property hop (TryResolveComplexPropertyDocument).
     private (ITypeBase? EntityType, Expression? DocumentExpression) TryResolveFieldAccessSource(Expression? expression)
     {
-        expression = expression.RemoveConvert();
+        // The hop of `c.Pin.Value.Lat` is the struct's element, as in MongoExpressionTranslator.TryBeginOwnedHopWalk.
+        expression = expression?.RemoveNullableValue();
+
+        // A downcast (`((Dog)a).Bark`) looks its member up on the derived type, in the same document.
+        if (expression != null && MemberOwnerType.StripCasts(expression) is var operand && operand != expression)
+        {
+            var source = TryResolveFieldAccessSource(operand);
+            return source.EntityType == null
+                ? source
+                : (MemberOwnerType.Narrow(source.EntityType, expression), source.DocumentExpression);
+        }
 
         if (expression is EntityTypedExpression entityTypedExpression)
         {
@@ -1551,6 +1981,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         if (expression is RootReferenceExpression rootReferenceExpression)
         {
             return (rootReferenceExpression.EntityType, rootReferenceExpression);
+        }
+
+        if (expression is ObjectAccessExpression joinedAccess && TryGetJoinedEntityKey(joinedAccess, out var joinedKey))
+        {
+            // Not the key's declaring type, which is the base type of a hierarchy.
+            return (joinedAccess.Navigation?.TargetEntityType ?? joinedAccess.EntityType!,
+                BsonBinding.CreateReferenceDocumentOrNull(
+                    CreateGetValueExpression(joinedAccess, (string?)null, false, typeof(BsonDocument)), joinedKey));
         }
 
         if (expression is ObjectAccessExpression objectAccessExpression)
@@ -1581,16 +2019,14 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             {
                 if (_queryExpression.UsesDriverJoinFields)
                 {
-                    var innerDocument = CreateGetValueExpression(DocParameter, "_inner", false, typeof(BsonDocument));
-                    return (shaperEntityType, innerDocument);
+                    return (shaperEntityType, CreateGetJoinedDocument("_inner", shaperEntityType));
                 }
 
                 var joinField = _queryExpression.GetPendingLookups()
                     .FirstOrDefault(l => l.TargetEntityType == shaperEntityType)?.As;
                 if (joinField != null)
                 {
-                    var lookupDocument = CreateGetValueExpression(DocParameter, joinField, false, typeof(BsonDocument));
-                    return (shaperEntityType, lookupDocument);
+                    return (shaperEntityType, CreateGetJoinedDocument(joinField, shaperEntityType));
                 }
             }
 
@@ -1607,7 +2043,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 .FirstOrDefault(e => e.ClrType == parameterExpression.Type);
             if (entityType != null)
             {
-                return (entityType, parameterExpression);
+                // The selector's own row, left in place inside an array (`new object[] { b.Address.City }`, which is also how EF reads
+                // an owned entity's database values): its members live in the root document.
+                return (entityType,
+                    !_queryExpression.IsJoinQuery && _rootEntityType.IsAssignableFrom(entityType) ? DocParameter : parameterExpression);
             }
         }
 

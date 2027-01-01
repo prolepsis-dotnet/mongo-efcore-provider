@@ -35,9 +35,15 @@ public class JsonQueryMongoTest : JsonQueryTestBase<JsonQueryMongoTest.JsonQuery
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: TargetInvocationException while translating or materializing the query EF-X526
-    public override Task Entity_including_collection_with_json_AsNoTrackingWithIdentityResolution(bool async)
-        => SpecFails.ThrowsAsync(() => base.Entity_including_collection_with_json_AsNoTrackingWithIdentityResolution(async));
+    public override async Task Entity_including_collection_with_json_AsNoTrackingWithIdentityResolution(bool async)
+    {
+        await base.Entity_including_collection_with_json_AsNoTrackingWithIdentityResolution(async);
+
+        AssertMql(
+            """
+EntitiesBasic.{ "$lookup" : { "from" : "JsonEntitiesBasic", "localField" : "_id", "foreignField" : "EntityBasicId", "as" : "_lookup_JsonEntityBasics" } }
+""");
+    }
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Entity_including_collection_with_json_and_separate_json_projection_AsNoTrackingWithIdentityResolution(bool async)
@@ -143,7 +149,7 @@ Junk.{ "$match" : { "_id" : { "$eq" : 1 } } }, { "$limit" : 1 }, { "$project" : 
 
         AssertMql(
             """
-Junk.{ "$match" : { "_id" : 2 } }, { "$limit" : 1 }
+Junk.{ "$match" : { "_id" : { "$eq" : 2 } } }, { "$limit" : 1 }, { "$project" : { "Reference" : "$Reference", "_id" : "$_id" } }
 """);
     }
 
@@ -164,7 +170,7 @@ Junk.{ "$match" : { "_id" : 2 } }, { "$limit" : 1 }
 
         AssertMql(
             """
-MyEntity.{ "$sort" : { "_id" : 1 } }, { "$project" : { "ArrayElement" : { "$arrayElemAt" : ["$Reference.IntArray", 0] }, "ListElement" : { "$arrayElemAt" : ["$Reference.ListOfString", 1] }, "_id" : 0 } }
+MyEntity.{ "$sort" : { "_id" : 1 } }, { "$project" : { "ArrayElement" : { "$ifNull" : [{ "$arrayElemAt" : ["$Reference.IntArray", 0] }, null] }, "ListElement" : { "$ifNull" : [{ "$arrayElemAt" : ["$Reference.ListOfString", 1] }, null] }, "_id" : 0 } }
 """);
     }
 
@@ -278,7 +284,7 @@ JsonEntitiesBasic.{ "$project" : { "First" : "$$ROOT", "Second" : "$$ROOT", "_id
 
         AssertMql(
             """
-JsonEntitiesBasic.
+JsonEntitiesBasic.{ "$project" : { "OwnedReferenceRoot" : "$OwnedReferenceRoot", "_id" : "$_id" } }
 """);
     }
 
@@ -288,7 +294,7 @@ JsonEntitiesBasic.
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "OwnedReferenceRoot" : "$OwnedReferenceRoot", "_id" : "$_id" } }
 """);
     }
 
@@ -298,13 +304,19 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "OwnedReferenceRoot" : "$OwnedReferenceRoot", "_id" : "$_id" } }
 """);
     }
 
-    // Fails: KeyNotFoundException while translating or materializing the query EF-X526
-    public override Task Basic_json_projection_owned_collection_root_NoTrackingWithIdentityResolution(bool async)
-        => SpecFails.ThrowsAsync(() => base.Basic_json_projection_owned_collection_root_NoTrackingWithIdentityResolution(async));
+    public override async Task Basic_json_projection_owned_collection_root_NoTrackingWithIdentityResolution(bool async)
+    {
+        await base.Basic_json_projection_owned_collection_root_NoTrackingWithIdentityResolution(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$project" : { "OwnedCollectionRoot" : "$OwnedCollectionRoot", "_id" : "$_id" } }
+""");
+    }
 
     public override async Task Basic_json_projection_owned_reference_branch_NoTrackingWithIdentityResolution(bool async)
     {
@@ -312,7 +324,7 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }
 
         AssertMql(
             """
-JsonEntitiesBasic.
+JsonEntitiesBasic.{ "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch" : "$OwnedReferenceRoot.OwnedReferenceBranch", "_id" : "$_id" } }
 """);
     }
 
@@ -322,7 +334,7 @@ JsonEntitiesBasic.
 
         AssertMql(
             """
-JsonEntitiesBasic.
+JsonEntitiesBasic.{ "$project" : { "OwnedReferenceRoot.OwnedCollectionBranch" : "$OwnedReferenceRoot.OwnedCollectionBranch", "_id" : "$_id" } }
 """);
     }
 
@@ -332,7 +344,7 @@ JsonEntitiesBasic.
 
         AssertMql(
             """
-JsonEntitiesBasic.
+JsonEntitiesBasic.{ "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", "_id" : "$_id" } }
 """);
     }
 
@@ -342,7 +354,7 @@ JsonEntitiesBasic.
 
         AssertMql(
             """
-JsonEntitiesBasic.
+JsonEntitiesBasic.{ "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", "_id" : "$_id" } }
 """);
     }
 
@@ -402,13 +414,19 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.OwnedReferenceBranch.Fracti
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$project" : { "_v" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$project" : { "_v" : { "$strLenCP" : "$_v" }, "_id" : 0 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$group" : { "_id" : { "_v" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } } } }, { "$project" : { "_v" : "$_id._v", "_id" : 0 } }
 """);
     }
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526
-    public override Task Json_subquery_reference_pushdown_reference(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_subquery_reference_pushdown_reference(async));
+    public override async Task Json_subquery_reference_pushdown_reference(bool async)
+    {
+        await base.Json_subquery_reference_pushdown_reference(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot", null] }, null] }, null, { "Id" : "$OwnedReferenceRoot.Id", "Name" : { "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, "Names" : { "$ifNull" : ["$OwnedReferenceRoot.Names", null] }, "Number" : "$OwnedReferenceRoot.Number", "Numbers" : { "$ifNull" : ["$OwnedReferenceRoot.Numbers", null] }, "OwnedCollectionBranch" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "ee", "in" : { "Date" : "$$ee.Date", "Enum" : "$$ee.Enum", "Enums" : { "$ifNull" : ["$$ee.Enums", null] }, "Fraction" : "$$ee.Fraction", "Id" : "$$ee.Id", "NullableEnum" : { "$ifNull" : ["$$ee.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$$ee.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$$ee.OwnedCollectionLeaf", []] }, "as" : "eee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$eee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$$ee.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$$ee.OwnedReferenceLeaf.SomethingSomething", null] } }] } } } }, "OwnedReferenceBranch" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch", null] }, null] }, null, { "Date" : "$OwnedReferenceRoot.OwnedReferenceBranch.Date", "Enum" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum", "Enums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", null] }, "Fraction" : "$OwnedReferenceRoot.OwnedReferenceBranch.Fraction", "Id" : "$OwnedReferenceRoot.OwnedReferenceBranch.Id", "NullableEnum" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch" : "$OwnedReferenceRoot.OwnedReferenceBranch", "_id" : "$_id" } }
+""");
+    }
 
     public override async Task Json_subquery_reference_pushdown_reference_anonymous_projection(bool async)
     {
@@ -424,13 +442,25 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$project" : 
         AssertMql();
     }
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526
-    public override Task Json_subquery_reference_pushdown_reference_pushdown_reference(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_subquery_reference_pushdown_reference_pushdown_reference(async));
+    public override async Task Json_subquery_reference_pushdown_reference_pushdown_reference(bool async)
+    {
+        await base.Json_subquery_reference_pushdown_reference_pushdown_reference(async);
 
-    // Fails: InvalidCastException while translating or materializing the query EF-X526
-    public override Task Json_subquery_reference_pushdown_reference_pushdown_collection(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_subquery_reference_pushdown_reference_pushdown_collection(async));
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot", null] }, null] }, null, { "Id" : "$OwnedReferenceRoot.Id", "Name" : { "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, "Names" : { "$ifNull" : ["$OwnedReferenceRoot.Names", null] }, "Number" : "$OwnedReferenceRoot.Number", "Numbers" : { "$ifNull" : ["$OwnedReferenceRoot.Numbers", null] }, "OwnedCollectionBranch" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "ee", "in" : { "Date" : "$$ee.Date", "Enum" : "$$ee.Enum", "Enums" : { "$ifNull" : ["$$ee.Enums", null] }, "Fraction" : "$$ee.Fraction", "Id" : "$$ee.Id", "NullableEnum" : { "$ifNull" : ["$$ee.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$$ee.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$$ee.OwnedCollectionLeaf", []] }, "as" : "eee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$eee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$$ee.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$$ee.OwnedReferenceLeaf.SomethingSomething", null] } }] } } } }, "OwnedReferenceBranch" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch", null] }, null] }, null, { "Date" : "$OwnedReferenceRoot.OwnedReferenceBranch.Date", "Enum" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum", "Enums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", null] }, "Fraction" : "$OwnedReferenceRoot.OwnedReferenceBranch.Fraction", "Id" : "$OwnedReferenceRoot.OwnedReferenceBranch.Id", "NullableEnum" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$sort" : { "OwnedReferenceRoot.Name" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch", null] }, null] }, null, { "Date" : "$OwnedReferenceRoot.OwnedReferenceBranch.Date", "Enum" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum", "Enums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", null] }, "Fraction" : "$OwnedReferenceRoot.OwnedReferenceBranch.Fraction", "Id" : "$OwnedReferenceRoot.OwnedReferenceBranch.Id", "NullableEnum" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", "_id" : "$_id" } }
+""");
+    }
+
+    public override async Task Json_subquery_reference_pushdown_reference_pushdown_collection(bool async)
+    {
+        await base.Json_subquery_reference_pushdown_reference_pushdown_collection(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot", null] }, null] }, null, { "Id" : "$OwnedReferenceRoot.Id", "Name" : { "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, "Names" : { "$ifNull" : ["$OwnedReferenceRoot.Names", null] }, "Number" : "$OwnedReferenceRoot.Number", "Numbers" : { "$ifNull" : ["$OwnedReferenceRoot.Numbers", null] }, "OwnedCollectionBranch" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "ee", "in" : { "Date" : "$$ee.Date", "Enum" : "$$ee.Enum", "Enums" : { "$ifNull" : ["$$ee.Enums", null] }, "Fraction" : "$$ee.Fraction", "Id" : "$$ee.Id", "NullableEnum" : { "$ifNull" : ["$$ee.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$$ee.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$$ee.OwnedCollectionLeaf", []] }, "as" : "eee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$eee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$$ee.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$$ee.OwnedReferenceLeaf.SomethingSomething", null] } }] } } } }, "OwnedReferenceBranch" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch", null] }, null] }, null, { "Date" : "$OwnedReferenceRoot.OwnedReferenceBranch.Date", "Enum" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum", "Enums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", null] }, "Fraction" : "$OwnedReferenceRoot.OwnedReferenceBranch.Fraction", "Id" : "$OwnedReferenceRoot.OwnedReferenceBranch.Id", "NullableEnum" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$sort" : { "OwnedReferenceRoot.Name" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch", null] }, null] }, null, { "Date" : "$OwnedReferenceRoot.OwnedReferenceBranch.Date", "Enum" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum", "Enums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", null] }, "Fraction" : "$OwnedReferenceRoot.OwnedReferenceBranch.Fraction", "Id" : "$OwnedReferenceRoot.OwnedReferenceBranch.Id", "NullableEnum" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedCollectionLeaf", "_id" : "$_id" } }
+""");
+    }
 
     public override async Task Json_subquery_reference_pushdown_property(bool async)
     {
@@ -438,7 +468,7 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$project" : 
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$project" : { "_v" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", "_id" : 0 } }, { "$group" : { "_id" : "$$ROOT" } }, { "$replaceRoot" : { "newRoot" : "$_id" } }, { "$project" : { "_v" : "$_v.SomethingSomething", "_id" : 0 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$group" : { "_id" : { "k0" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] } }] } }, "_first" : { "$first" : "$$ROOT" } } }, { "$replaceRoot" : { "newRoot" : "$_first" } }, { "$project" : { "_v" : "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", "_id" : 0 } }
 """);
     }
 
@@ -458,7 +488,7 @@ JsonEntitiesCustomNaming.
 
         AssertMql(
             """
-JsonEntitiesCustomNaming.
+JsonEntitiesCustomNaming.{ "$project" : { "OwnedReferenceRoot.OwnedReferenceBranch" : "$OwnedReferenceRoot.OwnedReferenceBranch", "_id" : "$_id" } }
 """);
     }
 
@@ -488,7 +518,7 @@ JsonEntitiesCustomNaming.{ "$project" : { "_v" : "$OwnedReferenceRoot.OwnedRefer
 
         AssertMql(
             """
-JsonEntitiesCustomNaming.
+JsonEntitiesCustomNaming.{ "$project" : { "root" : "$$ROOT", "OwnedReferenceRoot" : "$OwnedReferenceRoot", "OwnedCollectionRoot" : "$OwnedCollectionRoot", "_id" : "$_id" } }
 """);
     }
 
@@ -536,7 +566,7 @@ JsonEntitiesBasic.{ "$lookup" : { "from" : "JsonEntitiesSingleOwned", "localFiel
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "JsonEntitiesSingleOwned", "localField" : "_outer._id", "foreignField" : "_id", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }
+JsonEntitiesBasic.{ "$lookup" : { "from" : "JsonEntitiesSingleOwned", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_JsonEntitySingleOwned" } }, { "$set" : { "_lookup_JsonEntitySingleOwned" : { "$arrayElemAt" : ["$_lookup_JsonEntitySingleOwned", 0] } } }, { "$project" : { "Id1" : "$_id", "Id2" : "$_lookup_JsonEntitySingleOwned._id", "OwnedReferenceRoot" : "$OwnedReferenceRoot", "_id" : "$_id", "Name" : "$_lookup_JsonEntitySingleOwned.Name" } }
 """);
     }
 
@@ -587,7 +617,7 @@ JsonEntitiesInheritance.{ "$project" : { "Id" : "$_id", "ReferenceOnBase" : "$Re
 
         AssertMql(
             """
-JsonEntitiesInheritance.{ "$match" : { "_t" : "JsonEntityInheritanceDerived" } }
+JsonEntitiesInheritance.{ "$match" : { "_t" : { "$eq" : "JsonEntityInheritanceDerived" } } }, { "$project" : { "Id" : "$_id", "ReferenceOnBase" : "$ReferenceOnBase", "ReferenceOnDerived" : "$ReferenceOnDerived", "CollectionOnBase" : "$CollectionOnBase", "CollectionOnDerived" : "$CollectionOnDerived", "_id" : "$_id" } }
 """);
     }
 
@@ -646,17 +676,29 @@ JsonEntitiesInheritance.{ "$match" : { "_t" : "JsonEntityInheritanceDerived" } }
     public override Task Json_collection_index_outside_bounds2(bool async)
         => SpecFails.ThrowsAsync(() => base.Json_collection_index_outside_bounds2(async), "could not be translated");
 
-    // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
-    public override Task Json_collection_index_outside_bounds_with_property_access(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_index_outside_bounds_with_property_access(async), "could not be translated");
+    public override async Task Json_collection_index_outside_bounds_with_property_access(bool async)
+    {
+        await base.Json_collection_index_outside_bounds_with_property_access(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_v" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 25] } }, "in" : "$$item.Number" } }, null] }, "_id" : 0 } }
+""");
+    }
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_collection_index_in_projection_nested(bool async)
         => SpecFails.ThrowsAsync(() => base.Json_collection_index_in_projection_nested(async), "could not be translated");
 
-    // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
-    public override Task Json_collection_index_in_projection_nested_project_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_index_in_projection_nested_project_scalar(async), "could not be translated");
+    public override async Task Json_collection_index_in_projection_nested_project_scalar(bool async)
+    {
+        await base.Json_collection_index_in_projection_nested_project_scalar(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$project" : { "_v" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$literal" : 1 }, 0] }, "then" : { "$arrayElemAt" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 0] } }, "in" : "$$item.OwnedCollectionBranch" } }, { "$literal" : 1 }] }, "else" : null } } }, "in" : "$$item.Date" } }, null] }, "_id" : 0 } }
+""");
+    }
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_collection_index_in_projection_nested_project_reference(bool async)
@@ -676,7 +718,7 @@ JsonEntitiesInheritance.{ "$match" : { "_t" : "JsonEntityInheritanceDerived" } }
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$OwnedCollectionRoot.Name", 0] }, "Foo"] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 0] } }, "in" : "$$item.Name" } }, null] }, { "$literal" : "Foo" }] } } }, { "$project" : { "_id" : "$_id" } }
 """);
     }
 
@@ -686,7 +728,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$Owne
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$OwnedCollectionRoot.Name", 1] }, "Foo"] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$literal" : 1 }, 0] }, "then" : { "$arrayElemAt" : ["$OwnedCollectionRoot", { "$literal" : 1 }] }, "else" : null } } }, "in" : "$$item.Name" } }, null] }, { "$literal" : "Foo" }] } } }, { "$project" : { "_id" : "$_id" } }
 """);
     }
 
@@ -696,7 +738,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$Owne
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : ["$OwnedCollectionRoot.Name", "$_id"] }, "e1_c2"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : ["$_id", 0] }, "then" : { "$arrayElemAt" : ["$OwnedCollectionRoot", "$_id"] }, "else" : null } } }, "in" : "$$item.Name" } }, null] }, { "$literal" : "e1_c2" }] } } }, { "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
@@ -706,13 +748,13 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : ["$Owne
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : ["$OwnedCollectionRoot.Name", { "$cond" : { "if" : { "$eq" : ["$_id", 1] }, "then" : 0, "else" : 1 } }] }, "e1_c1"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$cond" : { "if" : { "$eq" : ["$_id", 1] }, "then" : { "$literal" : 0 }, "else" : { "$literal" : 1 } } }, 0] }, "then" : { "$arrayElemAt" : ["$OwnedCollectionRoot", { "$cond" : { "if" : { "$eq" : ["$_id", 1] }, "then" : { "$literal" : 0 }, "else" : { "$literal" : 1 } } }] }, "else" : null } } }, "in" : "$$item.Name" } }, null] }, { "$literal" : "e1_c1" }] } } }, { "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
-    // Fails: expression not supported by the driver LINQ translator EF-X527
+    // Fails: The query contains an expression that is not translated EF-X527
     public override Task Json_collection_index_in_predicate_using_complex_expression2(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_index_in_predicate_using_complex_expression2(async));
+        => SpecFails.TranslationFailedAsync(() => base.Json_collection_index_in_predicate_using_complex_expression2(async));
 
     public override async Task Json_collection_ElementAt_in_predicate(bool async)
     {
@@ -720,7 +762,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : ["$Owne
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$OwnedCollectionRoot.Name", 1] }, "Foo"] } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 1] } }, "in" : "$$item.Name" } }, null] }, { "$literal" : "Foo" }] } } }, { "$project" : { "_id" : "$_id" } }
 """);
     }
 
@@ -730,13 +772,19 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$arrayElemAt" : ["$Owne
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$let" : { "vars" : { "this" : { "$let" : { "vars" : { "this" : { "$arrayElemAt" : [{ "$let" : { "vars" : { "this" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 1] } }, "in" : "$$this.OwnedCollectionBranch" } }, 0] } }, "in" : "$$this.OwnedCollectionLeaf" } } }, "in" : "$$this.SomethingSomething" } }, { "$subtract" : ["$_id", 1] }] }, "e1_c2_c1_c1"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$subtract" : ["$_id", 1] }, 0] }, "then" : { "$arrayElemAt" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$literal" : 0 }, 0] }, "then" : { "$arrayElemAt" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 1] } }, "in" : "$$item.OwnedCollectionBranch" } }, { "$literal" : 0 }] }, "else" : null } } }, "in" : "$$item.OwnedCollectionLeaf" } }, { "$subtract" : ["$_id", 1] }] }, "else" : null } } }, "in" : "$$item.SomethingSomething" } }, null] }, { "$literal" : "e1_c2_c1_c1" }] } } }
 """);
     }
 
-    // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
-    public override Task Json_collection_ElementAt_and_pushdown(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_ElementAt_and_pushdown(async), "could not be translated");
+    public override async Task Json_collection_ElementAt_and_pushdown(bool async)
+    {
+        await base.Json_collection_ElementAt_and_pushdown(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "CollectionElement" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 0] } }, "in" : "$$item.Number" } }, null] }, "_id" : 0 } }
+""");
+    }
 
     public override async Task Json_collection_Any_with_predicate(bool async)
     {
@@ -754,7 +802,7 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.OwnedCollectionBranch" : { 
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$map" : { "input" : { "$filter" : { "input" : "$OwnedReferenceRoot.OwnedCollectionBranch", "as" : "o", "cond" : { "$eq" : ["$$o.Enum", -3] } } }, "as" : "o", "in" : "$$o.OwnedReferenceLeaf.SomethingSomething" } }, 0] }, "e1_r_c2_r"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : [{ "$filter" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "e", "cond" : { "$eq" : [{ "$ifNull" : ["$$e.Enum", null] }, -3] } } }, 0] } }, "in" : "$$item.OwnedReferenceLeaf.SomethingSomething" } }, null] }, { "$literal" : "e1_r_c2_r" }] } } }
 """);
     }
 
@@ -764,17 +812,22 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$ma
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$map" : { "input" : { "$slice" : ["$OwnedReferenceRoot.OwnedCollectionBranch", 1, 2147483647] }, "as" : "o", "in" : "$$o.OwnedReferenceLeaf.SomethingSomething" } }, 0] }, "e1_r_c2_r"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : [{ "$slice" : [{ "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, 1, 2147483647] }, 0] } }, "in" : "$$item.OwnedReferenceLeaf.SomethingSomething" } }, null] }, { "$literal" : "e1_r_c2_r" }] } } }
 """);
     }
 
     public override async Task Json_collection_OrderByDescending_Skip_ElementAt(bool async)
     {
+        if (!TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
         await base.Json_collection_OrderByDescending_Skip_ElementAt(async);
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$map" : { "input" : { "$slice" : [{ "$sortArray" : { "input" : "$OwnedReferenceRoot.OwnedCollectionBranch", "sortBy" : { "Date" : -1 } } }, 1, 2147483647] }, "as" : "o", "in" : "$$o.OwnedReferenceLeaf.SomethingSomething" } }, 0] }, "e1_r_c1_r"] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : [{ "$slice" : [{ "$sortArray" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "sortBy" : { "Date" : -1 } } }, 1, 2147483647] }, 0] } }, "in" : "$$item.OwnedReferenceLeaf.SomethingSomething" } }, null] }, { "$literal" : "e1_r_c1_r" }] } } }
 """);
     }
 
@@ -784,7 +837,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$arrayElemAt" : [{ "$ma
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$sum" : { "$map" : { "input" : { "$setUnion" : "$OwnedReferenceRoot.OwnedCollectionBranch" }, "as" : "e", "in" : { "$cond" : { "if" : { "$eq" : ["$$e.OwnedReferenceLeaf.SomethingSomething", "e1_r_c2_r"] }, "then" : 1, "else" : 0 } } } } }, 1] } } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$eq" : [{ "$size" : { "$filter" : { "input" : { "$setUnion" : [{ "$map" : { "input" : { "$ifNull" : ["$OwnedReferenceRoot.OwnedCollectionBranch", []] }, "as" : "e", "in" : { "Date" : "$$e.Date", "Enum" : "$$e.Enum", "Enums" : { "$ifNull" : ["$$e.Enums", null] }, "Fraction" : "$$e.Fraction", "Id" : "$$e.Id", "NullableEnum" : { "$ifNull" : ["$$e.NullableEnum", null] }, "NullableEnums" : { "$ifNull" : ["$$e.NullableEnums", null] }, "OwnedCollectionLeaf" : { "$map" : { "input" : { "$ifNull" : ["$$e.OwnedCollectionLeaf", []] }, "as" : "ee", "in" : { "SomethingSomething" : { "$ifNull" : ["$$ee.SomethingSomething", null] } } } }, "OwnedReferenceLeaf" : { "$cond" : [{ "$eq" : [{ "$ifNull" : ["$$e.OwnedReferenceLeaf", null] }, null] }, null, { "SomethingSomething" : { "$ifNull" : ["$$e.OwnedReferenceLeaf.SomethingSomething", null] } }] } } } }] }, "as" : "e", "cond" : { "$eq" : [{ "$ifNull" : ["$$e.OwnedReferenceLeaf.SomethingSomething", null] }, { "$literal" : "e1_r_c2_r" }] } } } }, 1] } } }
 """);
     }
 
@@ -834,9 +887,9 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "OwnedCollection
     public override Task Json_nested_collection_filter_in_projection(bool async)
         => SpecFails.ThrowsAsync(() => base.Json_nested_collection_filter_in_projection(async), "could not be translated");
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_nested_collection_anonymous_projection_in_projection(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_nested_collection_anonymous_projection_in_projection(async));
+        => SpecFails.TranslationFailedAsync(() => base.Json_nested_collection_anonymous_projection_in_projection(async));
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_collection_skip_take_in_projection(bool async)
@@ -887,7 +940,7 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "OwnedCollection
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.Names.0" : "e1_r1" } }
+JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.Names.0" : { "$eq" : "e1_r1" } } }
 """);
     }
 
@@ -897,7 +950,7 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.Names.0" : "e1_r1" } }
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_v" : { "$arrayElemAt" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", 0] }, "_id" : 0 } }
+JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_v" : { "$ifNull" : [{ "$arrayElemAt" : ["$OwnedReferenceRoot.OwnedReferenceBranch.Enums", 0] }, null] }, "_id" : 0 } }
 """);
     }
 
@@ -907,7 +960,7 @@ JsonEntitiesBasic.{ "$sort" : { "_id" : 1 } }, { "$project" : { "_v" : { "$array
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$project" : { "_id" : 0, "_document" : "$$ROOT", "_key1" : { "$arrayElemAt" : ["$OwnedReferenceRoot.Numbers", 0] } } }, { "$sort" : { "_key1" : 1 } }, { "$replaceRoot" : { "newRoot" : "$_document" } }
+JsonEntitiesBasic.{ "$set" : { "__sort0" : { "$ifNull" : [{ "$arrayElemAt" : ["$OwnedReferenceRoot.Numbers", 0] }, null] } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -921,13 +974,25 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.Names" : { "$eq" : "e1_r1" 
 """);
     }
 
-    // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
-    public override Task Json_collection_index_with_parameter_Select_ElementAt(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_index_with_parameter_Select_ElementAt(async), "could not be translated");
+    public override async Task Json_collection_index_with_parameter_Select_ElementAt(bool async)
+    {
+        await base.Json_collection_index_with_parameter_Select_ElementAt(async);
 
-    // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
-    public override Task Json_collection_index_with_expression_Select_ElementAt(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_collection_index_with_expression_Select_ElementAt(async), "could not be translated");
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "CollectionElement" : { "$ifNull" : [{ "$arrayElemAt" : [{ "$map" : { "input" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$literal" : 0 }, 0] }, "then" : { "$arrayElemAt" : ["$OwnedCollectionRoot", { "$literal" : 0 }] }, "else" : null } } }, "in" : "$$item.OwnedCollectionBranch" } }, []] }, "as" : "e", "in" : { "$literal" : "Foo" } } }, 0] }, null] }, "_id" : 0 } }
+""");
+    }
+
+    public override async Task Json_collection_index_with_expression_Select_ElementAt(bool async)
+    {
+        await base.Json_collection_index_with_expression_Select_ElementAt(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$project" : { "_v" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : [{ "$let" : { "vars" : { "item" : { "$cond" : { "if" : { "$gte" : [{ "$add" : [0, "$_id"] }, 0] }, "then" : { "$arrayElemAt" : ["$OwnedCollectionRoot", { "$add" : [0, "$_id"] }] }, "else" : null } } }, "in" : "$$item.OwnedCollectionBranch" } }, 0] } }, "in" : "$$item.OwnedReferenceLeaf.SomethingSomething" } }, null] }, "_id" : 0 } }
+""");
+    }
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_collection_Select_entity_collection_ElementAt(bool async)
@@ -1019,7 +1084,7 @@ JsonEntitiesBasic.{ "$match" : { "OwnedReferenceRoot.Names" : { "$eq" : "e1_r1" 
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Number", { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$OwnedReferenceRoot.Name" } } }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : ["$OwnedReferenceRoot.Number", null] }, { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$OwnedReferenceRoot.Name" } } }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
 """);
     }
 
@@ -1029,7 +1094,7 @@ JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Numbe
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : ["$OwnedReferenceRoot.Name", "$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething"] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
+JsonEntitiesBasic.{ "$match" : { "$expr" : { "$ne" : [{ "$ifNull" : ["$OwnedReferenceRoot.Name", null] }, { "$ifNull" : ["$OwnedReferenceRoot.OwnedReferenceBranch.OwnedReferenceLeaf.SomethingSomething", null] }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }
 """);
     }
 
@@ -1049,21 +1114,21 @@ JsonEntitiesBasic.{ "$group" : { "_id" : "$OwnedReferenceRoot.Name", "Count" : {
 
         AssertMql(
             """
-JsonEntitiesBasic.{ "$group" : { "_id" : { "$arrayElemAt" : ["$OwnedCollectionRoot.Name", 0] }, "__agg0" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$__agg0", "_id" : 0 } }
+JsonEntitiesBasic.{ "$group" : { "_id" : { "$ifNull" : [{ "$let" : { "vars" : { "item" : { "$arrayElemAt" : ["$OwnedCollectionRoot", 0] } }, "in" : "$$item.Name" } }, null] }, "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Count" : "$Count", "_id" : 0 } }
 """);
     }
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Group_by_First_on_json_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Group_by_First_on_json_scalar(async));
+        => SpecFails.TranslationFailedAsync(() => base.Group_by_First_on_json_scalar(async));
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Group_by_FirstOrDefault_on_json_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Group_by_FirstOrDefault_on_json_scalar(async));
+        => SpecFails.TranslationFailedAsync(() => base.Group_by_FirstOrDefault_on_json_scalar(async));
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Group_by_Skip_Take_on_json_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Group_by_Skip_Take_on_json_scalar(async));
+        => SpecFails.TranslationFailedAsync(() => base.Group_by_Skip_Take_on_json_scalar(async));
 
     public override async Task Group_by_json_scalar_Orderby_json_scalar_FirstOrDefault(bool async)
     {
@@ -1073,8 +1138,15 @@ JsonEntitiesBasic.{ "$group" : { "_id" : { "$arrayElemAt" : ["$OwnedCollectionRo
     }
 
     // Fails: InvalidOperationException while translating or materializing the query EF-X526
-    public override Task Group_by_json_scalar_Skip_First_project_json_scalar(bool async)
-        => SpecFails.ThrowsAsync(() => base.Group_by_json_scalar_Skip_First_project_json_scalar(async));
+    public override async Task Group_by_json_scalar_Skip_First_project_json_scalar(bool async)
+    {
+        await base.Group_by_json_scalar_Skip_First_project_json_scalar(async);
+
+        AssertMql(
+            """
+JsonEntitiesBasic.{ "$group" : { "_id" : "$OwnedReferenceRoot.Name", "_v" : { "$first" : "$OwnedReferenceRoot.OwnedReferenceBranch.Enum" } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
+    }
 
     public override async Task Json_with_include_on_json_entity(bool async)
     {
@@ -1106,9 +1178,15 @@ JsonEntitiesBasic.{ "$lookup" : { "from" : "JsonEntitiesBasicForCollection", "lo
 """);
     }
 
-    // Fails: TargetInvocationException while translating or materializing the query EF-X526
-    public override Task Entity_including_collection_with_json(bool async)
-        => SpecFails.ThrowsAsync(() => base.Entity_including_collection_with_json(async));
+    public override async Task Entity_including_collection_with_json(bool async)
+    {
+        await base.Entity_including_collection_with_json(async);
+
+        AssertMql(
+            """
+EntitiesBasic.{ "$lookup" : { "from" : "JsonEntitiesBasic", "localField" : "_id", "foreignField" : "EntityBasicId", "as" : "_lookup_JsonEntityBasics" } }
+""");
+    }
 
     public override async Task Json_with_include_on_entity_collection_and_reference(bool async)
     {
@@ -1445,9 +1523,9 @@ JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
 """);
     }
 
-    // Fails: InvalidOperationException while translating or materializing the query EF-X526
+    // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
     public override Task Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(bool async)
-        => SpecFails.ThrowsAsync(() => base.Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(async));
+        => SpecFails.TranslationFailedAsync(() => base.Json_nested_collection_anonymous_projection_of_primitives_in_projection_NoTrackingWithIdentityResolution(async));
 
     // Fails: a JSON-owned collection that is indexed (ElementAt/indexer), projected or composed in a subquery is not translated EF-X549
     public override Task Json_projection_second_element_through_collection_element_constant_projected_after_owner_nested_AsNoTrackingWithIdentityResolution(bool async)
@@ -1531,6 +1609,9 @@ JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
 
+    private TestServer TestServer
+        => ((MongoTestStore)Fixture.TestStore).TestServer;
+
     public class JsonQueryMongoFixture : JsonQueryFixtureBase
     {
         private ITestStoreFactory? _testStoreFactory;
@@ -1546,7 +1627,7 @@ JsonEntitiesBasic.{ "$project" : { "Id" : "$_id", "x" : "$$ROOT", "_id" : 0 } }
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

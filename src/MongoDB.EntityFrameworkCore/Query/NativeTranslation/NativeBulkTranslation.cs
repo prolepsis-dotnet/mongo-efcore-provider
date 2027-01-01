@@ -18,6 +18,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -35,8 +37,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// All or nothing: <see cref="TryCreate"/> returns <see langword="null"/> when any part (the source, or one value) is not natively
-/// representable, so a plan is never half native. Under <see cref="MongoQueryProvider.Native"/> the caller then falls back to the
-/// driver-LINQ bridge; under <see cref="MongoQueryProvider.NativeOnly"/> it fails the translation.
+/// representable, so a plan is never half native. The caller then fails the translation: a bulk operation is not handed to driver LINQ,
+/// which answers differently and would write or delete the wrong data.
 /// </remarks>
 internal sealed class NativeBulkTranslation
 {
@@ -45,27 +47,32 @@ internal sealed class NativeBulkTranslation
     private readonly MongoPipelineFactory? _filter;
     private readonly MongoPipelineFactory? _targets;
     private readonly MongoPipelineFactory? _values;
+    private readonly IReadOnlyDictionary<string, string> _required;
 
-    private NativeBulkTranslation(MongoPipelineFactory? filter, MongoPipelineFactory? targets, MongoPipelineFactory? values)
+    private NativeBulkTranslation(
+        MongoPipelineFactory? filter, MongoPipelineFactory? targets, MongoPipelineFactory? values,
+        IReadOnlyDictionary<string, string> required)
     {
         _filter = filter;
         _targets = targets;
         _values = values;
+        _required = required;
     }
 
     /// <summary>
     /// Renders the bulk operation natively, or returns <see langword="null"/> and says why in <paramref name="declined"/>.
     /// </summary>
     internal static NativeBulkTranslation? TryCreate(
-        MongoNonQueryExpression nonQuery, MongoQueryProvider mode, out string? declined)
+        MongoNonQueryExpression nonQuery, out string? declined)
     {
         declined = null;
         var query = nonQuery.SourceQuery;
         var entityType = query.CollectionExpression.EntityType;
 
-        if (MongoShapedQueryCompilingExpressionVisitor.ClassifyNativeDisposition(query, mode) != NativeDisposition.Native)
+        if (MongoShapedQueryCompilingExpressionVisitor.ClassifyNativeDisposition(query) != NativeDisposition.Native)
         {
-            declined = "the source query is not natively representable";
+            declined = "the source query can't be translated: "
+                       + QueryLimitations.Explain(query, query.Select.DeclineReason ?? QueryRefusal.NoNativeTranslation);
             return null;
         }
 
@@ -92,6 +99,7 @@ internal sealed class NativeBulkTranslation
         }
 
         MongoPipelineFactory? values = null;
+        var required = new Dictionary<string, string>(StringComparer.Ordinal);
         var selfReferencing = nonQuery.Setters.Where(s => s.IsSelfReferencing).ToList();
         if (selfReferencing.Count > 0)
         {
@@ -101,10 +109,51 @@ internal sealed class NativeBulkTranslation
             {
                 var entityParameter = Expression.Parameter(entityType.ClrType, "e");
                 var body = MongoBulkPlanBuilder.RebindSetterValueParameters(setter.ValueExpression, entityParameter, setter.Property);
-                if (!new MongoExpressionTranslator(entityType, entityParameter).TryTranslateValue(body, out var value))
+                var translator = new MongoExpressionTranslator(entityType, entityParameter);
+                var property = setter.Property as IProperty;
+
+                MongoExpression? value = null;
+                if (property != null && !StoredOrdering.PreservesClrValueForComputation(property))
                 {
-                    declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) is not natively representable";
+                    // The server computes the CLR value, which is not what a converted property stores ("9" for 9), so the value must
+                    // be in the stored form already. A number stored as another type of number takes a computed number too.
+                    if (!translator.TryTranslateInStoredForm(body, property, out value) && !StoredOrdering.StoresClrValue(property))
+                    {
+                        declined = $"the property '{property.DeclaringType.DisplayName()}.{property.Name}' is stored in another form than the value the server computes for it";
+                        return null;
+                    }
+                }
+                else if (property != null)
+                {
+                    translator.TryTranslateStoredEnumName(body, property, out value);
+                }
+
+                if (value is null
+                    && !translator.TryTranslateClockOffset(body, out value)
+                    && (!translator.TryTranslateValue(body, out value) || MongoExpressionTranslator.ComparesUnlikeClient(value)))
+                {
+                    declined = $"the value of the setter for '{setter.Property.Name}' ({ExpressionShapePrinter.Print(body)}) can't be translated";
+                    if (BulkTextFormRefusal.Find([setter.ValueExpression], entityType.Model) is { } conversion)
+                        declined += ". " + BulkTextFormRefusal.Message(conversion);
                     return null;
+                }
+
+                if (property != null && !TryKeepInRange(property, ref value))
+                {
+                    declined = $"the value of the setter for '{setter.Property.Name}' is computed, and the server can't check that it fits "
+                               + $"'{property.ClrType.UnwrapNullableType().ShortDisplayName()}'";
+                    return null;
+                }
+
+                if (property is { IsNullable: false } && CanBeNull(value))
+                {
+                    required[setter.StoredPath] =
+                        $"ExecuteUpdate would write null to the required property {property.DeclaringType.DisplayName()}.{property.Name}";
+                }
+                else
+                {
+                    // A path set twice keeps the last value.
+                    required.Remove(setter.StoredPath);
                 }
 
                 fields[setter.StoredPath] = new MongoProjection(setter.StoredPath, value);
@@ -113,20 +162,103 @@ internal sealed class NativeBulkTranslation
             values = MongoPipelineFactory.Create([new MongoAddFieldsStage(fields.Values.ToList())], Renderer);
         }
 
-        return new NativeBulkTranslation(filter, targets, values);
+        return new NativeBulkTranslation(filter, targets, values, required);
     }
 
+    // The server's arithmetic is wider than the property: an int that overflows becomes a long, a long a double, and a float is computed
+    // as a double. Such a document can't be read back (#357). An int or long is converted to its type on the server, so overflow fails
+    // the update. The server can't check a float, or an unsigned or small integer, so a computed value for one is declined.
+    private static bool TryKeepInRange(IProperty property, ref MongoExpression value)
+    {
+        var type = NumberType(property.ClrType);
+        if (type != typeof(int) && type != typeof(long) && type != typeof(float)
+            && type != typeof(short) && type != typeof(byte) && type != typeof(sbyte)
+            && type != typeof(ushort) && type != typeof(uint) && type != typeof(ulong) && type != typeof(char))
+        {
+            return true;
+        }
+
+        if (IsInRange(value, type))
+        {
+            return true;
+        }
+
+        if (type != typeof(int) && type != typeof(long))
+        {
+            return false;
+        }
+
+        value = new MongoConvertExpression(value, type);
+
+        // Back to the stored type, so that the property doesn't change from one number type to another.
+        var stored = property.GetBsonRepresentation()?.BsonType switch
+        {
+            BsonType.Int32 => typeof(int),
+            BsonType.Int64 => typeof(long),
+            BsonType.Double => typeof(double),
+            BsonType.Decimal128 => typeof(decimal),
+            _ => type
+        };
+        if (stored != type)
+        {
+            value = new MongoConvertExpression(value, stored);
+        }
+
+        return true;
+    }
+
+    // Whether the value is one that a property of the type can hold already: a constant, a copy of such a property, or a choice between
+    // those. A bitwise operator on two of them gives another.
+    private static bool IsInRange(MongoExpression value, Type type) => value switch
+    {
+        MongoConstantExpression or MongoParameterExpression => true,
+        MongoFieldExpression or MongoElementRefExpression => NumberType(value.Type) == type,
+        MongoConditionalExpression conditional => IsInRange(conditional.IfTrue, type) && IsInRange(conditional.IfFalse, type),
+        MongoCoalesceExpression coalesce => IsInRange(coalesce.Left, type) && IsInRange(coalesce.Right, type),
+        MongoBinaryExpression { Operator: MongoBinaryOperator.BitAnd or MongoBinaryOperator.BitOr or MongoBinaryOperator.BitXor } bits
+            => IsInRange(bits.Left, type) && IsInRange(bits.Right, type),
+        _ => false
+    };
+
+    private static Type NumberType(Type type)
+    {
+        type = type.UnwrapNullableType();
+        return type.IsEnum ? Enum.GetUnderlyingType(type) : type;
+    }
+
+    // Whether a value may be null or missing. A wrong yes only adds a check to the command, so a node not listed here may be.
+    private static bool CanBeNull(MongoExpression value) => value switch
+    {
+        MongoConstantExpression constant => constant.Value is null,
+        MongoParameterExpression => MongoAggregationExpressionRenderer.MayBeNullOperand(value),
+        // A nested field is missing where its parent is.
+        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.'),
+        MongoArrayItemExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression or MongoArrayAggregateExpression
+            => true,
+        // Comparisons and logical operators answer true or false, and a null in a concatenation adds nothing.
+        MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression { Operator: MongoUnaryOperator.Not }
+            or MongoConcatExpression or MongoClockExpression => false,
+        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left) && CanBeNull(coalesce.Right),
+        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
+        _ => !value.Children.Any() || value.Children.Any(CanBeNull)
+    };
+
+    // Fails the update where it is evaluated. It reads a field, so the server can't evaluate it ahead of the documents.
+    private static BsonDocument Fail(string message)
+        => new("$toInt", new BsonDocument("$concat", new BsonArray { message + ": ", new BsonDocument("$type", "$_id") }));
+
     // The single-command filter is the AND of every Where's predicate. The stages left out change no document's membership in the
-    // affected set: ordering and whole-entity Distinct (a $group by the whole document, then back to the document), and the lookup
-    // (and its left $unwind) of an Include, which loads related data only. The bulk-source classifier guarantees no Where reads that
-    // lookup (a predicate on a navigation is refused), so nothing dropped here is read by a predicate kept. Any other stage (paging,
-    // an inner unwind, a projection) could change which documents match, so it declines rather than being silently left out.
+    // affected set: ordering and whole-entity Distinct (a $group by the whole document, then back to the document), and a lookup (and
+    // its left $unwind) that only loads related data or is only sorted by. A predicate that reads a lookup's field declines: one command
+    // cannot join, and no stored document has the field, so `!c.Orders.Any()` would match every document. Any other stage (paging, an
+    // inner unwind, a projection) could change which documents match, so it declines rather than being silently left out.
     private static bool TryBuildFilter(
         IReadOnlyList<MongoPipelineStage> stages, out MongoPipelineFactory? filter, out string? declined)
     {
         filter = null;
         declined = null;
         MongoExpression? predicate = null;
+        var lookupAliases = new List<string>();
         foreach (var stage in stages)
         {
             switch (stage)
@@ -137,7 +269,11 @@ internal sealed class NativeBulkTranslation
                         : new MongoBinaryExpression(MongoBinaryOperator.AndAlso, predicate, match.Predicate);
                     break;
 
-                case MongoSortStage or MongoAddFieldsStage or MongoUnsetStage or MongoGroupByRootStage or MongoLookupStage:
+                case MongoLookupStage lookup:
+                    lookupAliases.Add(lookup.Lookup.As);
+                    break;
+
+                case MongoSortStage or MongoAddFieldsStage or MongoUnsetStage or MongoGroupByRootStage { By: null }:
                 case MongoReplaceRootStage { MergeOwnerKeySentinels: false }:
                 case MongoUnwindStage { PreserveNullAndEmptyArrays: true }:
                     break;
@@ -150,7 +286,14 @@ internal sealed class NativeBulkTranslation
 
         if (predicate is not null)
         {
-            filter = MongoPipelineFactory.Create([new MongoMatchStage(predicate)], Renderer);
+            var match = MongoPipelineFactory.Create([new MongoMatchStage(predicate)], Renderer);
+            if (lookupAliases.FirstOrDefault(match.MayReadField) is { } alias)
+            {
+                declined = $"the filter reads '{alias}', which is joined from another collection, and a single command cannot join";
+                return false;
+            }
+
+            filter = match;
         }
 
         return true;
@@ -183,5 +326,18 @@ internal sealed class NativeBulkTranslation
     /// needs). Empty when there is none.
     /// </summary>
     internal BsonDocument BuildSetValues(in MongoNativeBuildContext context)
-        => _values is null ? new BsonDocument() : _values.Build(context)[0]["$set"].AsBsonDocument;
+    {
+        if (_values is null)
+        {
+            return new BsonDocument();
+        }
+
+        var values = _values.Build(context)[0]["$set"].AsBsonDocument;
+        return _required.Count == 0
+            ? values
+            : new BsonDocument(values.Select(
+                v => _required.TryGetValue(v.Name, out var message)
+                    ? new BsonElement(v.Name, new BsonDocument("$ifNull", new BsonArray { v.Value, Fail(message) }))
+                    : v));
+    }
 }

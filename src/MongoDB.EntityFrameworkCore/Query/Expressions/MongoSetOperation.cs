@@ -51,8 +51,16 @@ internal sealed class MongoSetOperation
         OperandsProjected = operandsProjected;
     }
 
+    public MongoSetOperation(MongoSetOperationKind kind, MongoQueryExpression operand, bool operandsProjected)
+        : this(kind, operand.Select, operand.CollectionExpression.CollectionName, operand.CollectionExpression.EntityType, operandsProjected)
+        => OperandQuery = operand;
+
     public MongoSetOperationKind Kind { get; }
     public MongoSelectDefinition OperandSelect { get; }
+
+    /// <summary>The query that <see cref="OperandSelect"/> belongs to, which has the operand's joins. Null only in unit tests, for an operand without any.</summary>
+    public MongoQueryExpression? OperandQuery { get; }
+
     public string OperandCollectionName { get; }
 
     /// <summary>
@@ -67,6 +75,12 @@ internal sealed class MongoSetOperation
     /// <c>$project</c> precedes the combine; <c>false</c> for a whole-entity set op or a projection composed after it.
     /// </summary>
     public bool OperandsProjected { get; }
+
+    /// <summary>
+    /// The alias of the operand's bare value in its own pipeline and the first operand's alias, to which it is renamed at the end of that pipeline.
+    /// Null when the operand projects it under the first operand's alias already.
+    /// </summary>
+    public (string From, string To)? RenamedFrom { get; init; }
 
     /// <summary>
     /// Outer-select ops recorded between the previous link and this one (the <c>OrderBy</c>/<c>Take</c> in

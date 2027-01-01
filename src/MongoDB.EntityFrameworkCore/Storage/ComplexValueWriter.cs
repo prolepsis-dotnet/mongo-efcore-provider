@@ -17,6 +17,7 @@ using System;
 using System.Collections;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Update;
 using MongoDB.Bson;
@@ -89,9 +90,10 @@ internal static class ComplexValueWriter
     /// (including a value whose leaves are all CLR defaults) and the root <see cref="EntityState.Modified"/>; the
     /// property is written whole, or as BSON <c>null</c> (an element present with a null value, matching a null
     /// owned reference in <c>WriteOwnedEntities</c>). <see langword="null"/> to <see langword="null"/> is no change.
-    /// A null <b>required</b> complex property (EF8, EF9 and EF10) or collection (EF10) is rejected by EF itself on
-    /// <c>SaveChanges</c> (<see cref="InvalidOperationException"/> "configured as required (non-nullable) but has a
-    /// null value"), so the provider never writes one.</item>
+    /// A null <b>required</b> complex property or collection is never written, because the document could not be read
+    /// back. EF rejects it on <c>SaveChanges</c> (<see cref="InvalidOperationException"/> "configured as required
+    /// (non-nullable) but has a null value"), but from EF10 on only if the complex type has a required scalar member,
+    /// so <see cref="WriteComplexValue"/> rejects the others with the same message (#279).</item>
     /// <item>Disconnected updates (<c>DbSet.Update(detached)</c>, or <c>Attach</c> then <c>State = Modified</c>) mark
     /// every leaf modified on all three versions, and on EF10 also mark every complex collection modified
     /// (<c>IsModified(IComplexProperty)</c> true), so every complex property, optional and collection included, is
@@ -221,12 +223,18 @@ internal static class ComplexValueWriter
     {
         writer.WriteName(complexProperty.GetElementName());
 
-        // Reached only for an optional complex property or collection (EF10). A null *required* one is rejected by
-        // EF itself at SaveChanges before the provider runs (measured on EF8, EF9 and EF10). BSON null mirrors the
-        // owned-reference path (WriteOwnedEntities) rather than dropping the element; on read an optional one
-        // materializes as null.
+        // BSON null mirrors the owned-reference path (WriteOwnedEntities) rather than dropping the element; on read an
+        // optional one materializes as null.
         if (value == null)
         {
+            // EF10 and later leave this to the provider if the complex type has no required scalar member. All updates
+            // are built before the first one is sent, so nothing is saved.
+            if (!complexProperty.IsOptional())
+            {
+                throw new InvalidOperationException(
+                    CoreStrings.NullRequiredComplexProperty(complexProperty.DeclaringType.DisplayName(), complexProperty.Name));
+            }
+
             writer.WriteNull();
             return;
         }

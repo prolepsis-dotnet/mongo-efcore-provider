@@ -292,13 +292,13 @@ ExtensionContextFilter.{ "$match" : { "IsEnabled" : { "$eq" : true } } }
     public override void Using_DbSet_in_filter_works()
     {
         // Fails: Cross-document navigation access issue EF-216
-        SpecFails.Throws(() => base.Using_DbSet_in_filter_works(), "Unsupported cross-DbSet query");
+        SpecFails.TranslationFailed(() => base.Using_DbSet_in_filter_works());
     }
 
     public override void Using_Context_set_method_in_filter_works()
     {
         // Fails: Cross-document navigation access issue EF-216
-        SpecFails.Throws(() => base.Using_Context_set_method_in_filter_works(), "Unsupported cross-DbSet query");
+        SpecFails.TranslationFailed(() => base.Using_Context_set_method_in_filter_works());
     }
 
     public override void Static_member_from_dbContext_is_inlined()
@@ -364,10 +364,13 @@ MultiContextFilter.{ "$match" : { "IsEnabled" : { "$eq" : true }, "BossId" : { "
 
     public override void Using_multiple_entities_with_filters_reuses_parameters()
     {
-        // Fails: Multiple query roots issue EF-220
-        SpecFails.Throws(() => base.Using_multiple_entities_with_filters_reuses_parameters(), "could not be translated");
-    }
+        base.Using_multiple_entities_with_filters_reuses_parameters();
 
+        AssertMql(
+            """
+DeDupeFilter1.{ "$match" : { "Tenant" : { "$eq" : 1 } } }, { "$lookup" : { "from" : "DeDupeFilter3", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DeDupeFilter1Id", "$$localField"] } } }, { "$match" : { "Tenant" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter3s" } }, { "$lookup" : { "from" : "DeDupeFilter2", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DeDupeFilter1Id", "$$localField"] } } }, { "$match" : { "TenantX" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter2s" } }
+""");
+    }
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
@@ -393,7 +396,7 @@ MultiContextFilter.{ "$match" : { "IsEnabled" : { "$eq" : true }, "BossId" : { "
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

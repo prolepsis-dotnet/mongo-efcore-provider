@@ -126,7 +126,7 @@ public class MongoSelectDefinitionTests
         s.AppendSkip(Const(5));
         s.AppendLimit(Const(10));
 
-        s.DeferPipelineOpsPastConfirmedJoin();
+        s.DeferPipelineOpsPastConfirmedJoin(keepPagingBeforeJoins: false);
 
         Assert.Collection(s.PipelineOps,
             o => Assert.IsType<MongoMatchOp>(o),
@@ -146,7 +146,7 @@ public class MongoSelectDefinitionTests
         s.AddPredicateConjunct(new MongoConstantExpression(true, null));
         s.StartOrReplaceSort(Asc());
 
-        s.DeferPipelineOpsPastConfirmedJoin();
+        s.DeferPipelineOpsPastConfirmedJoin(keepPagingBeforeJoins: false);
 
         Assert.IsType<MongoSortOp>(Assert.Single(s.PipelineOps));
         Assert.Collection(s.PostLookupPagingOps,
@@ -155,16 +155,38 @@ public class MongoSelectDefinitionTests
             o => Assert.IsType<MongoSortOp>(o));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DeferPipelineOpsPastConfirmedJoin_can_keep_the_paging_from_before_any_join(bool keepPagingBeforeJoins)
+    {
+        // OrderBy(...).Take(10).Join(...).Skip(5)
+        var s = new MongoSelectDefinition();
+        s.StartOrReplaceSort(Asc());
+        s.AppendLimit(Const(10));
+        s.MarkPagingRecordedBeforeAnyJoin();
+        s.AppendSkip(Const(5));
+
+        s.DeferPipelineOpsPastConfirmedJoin(keepPagingBeforeJoins);
+
+        Assert.Equal(
+            keepPagingBeforeJoins ? [typeof(MongoSortOp), typeof(MongoLimitOp)] : [typeof(MongoSortOp)],
+            s.PipelineOps.Select(o => o.GetType()));
+        Assert.Equal(
+            keepPagingBeforeJoins ? [typeof(MongoSkipOp)] : [typeof(MongoLimitOp), typeof(MongoSkipOp)],
+            s.PostLookupPagingOps.Select(o => o.GetType()));
+    }
+
     [Fact]
     public void DeferPipelineOpsPastConfirmedJoin_second_call_is_a_no_op_once_PipelineOps_is_empty()
     {
         var s = new MongoSelectDefinition();
         s.AppendSkip(Const(5));
 
-        s.DeferPipelineOpsPastConfirmedJoin();
+        s.DeferPipelineOpsPastConfirmedJoin(keepPagingBeforeJoins: false);
         Assert.Single(s.PostLookupPagingOps);
 
-        s.DeferPipelineOpsPastConfirmedJoin();
+        s.DeferPipelineOpsPastConfirmedJoin(keepPagingBeforeJoins: false);
         Assert.Single(s.PostLookupPagingOps);
         Assert.Empty(s.PipelineOps);
     }
@@ -230,7 +252,7 @@ public class MongoSelectDefinitionTests
     {
         var select = TestSelect();
         select.AddProjection(new MongoProjection("a", new MongoConstantExpression(1, null)));
-        select.MarkNotNativelyRepresentable();
+        select.MarkNotNativelyRepresentable("test");
 
         Assert.Equal(NativeRoute.Fallback, select.Route);
     }
@@ -272,7 +294,7 @@ public class MongoSelectDefinitionTests
         select.Grouping = new MongoGrouping(
             new[] { new MongoGroupingKeyPart(null, new MongoFieldExpression(property: null!, elementName: "country")) },
             new[] { new MongoGroupAccumulator("Count", "$sum", null) });
-        select.MarkNotNativelyRepresentable();
+        select.MarkNotNativelyRepresentable("test");
 
         Assert.Equal(NativeRoute.Fallback, select.Route);
     }
@@ -410,26 +432,17 @@ public class MongoSelectDefinitionTests
     }
 
     [Fact]
-    public void PendingGroupOrderings_and_GroupOrderOp_default_to_null()
-    {
-        var select = TestSelect();
-
-        Assert.Null(select.PendingGroupOrderings);
-        Assert.Null(select.GroupOrderOp);
-    }
-
-    [Fact]
-    public void PendingGroupOrderings_and_GroupOrderOp_are_settable()
+    public void SetGroupOps_replaces_the_pending_operators_on_the_groups()
     {
         var select = TestSelect();
         Expression<Func<int, int>> keySelector = x => x;
+        select.PendingGroupOps.Add(new PendingGroupSort([(true, keySelector)]));
+        Assert.Empty(select.GroupOps);
 
-        select.PendingGroupOrderings = [(true, keySelector)];
-        select.GroupOrderOp = new MongoSortOp([new MongoOrdering(Const(1), Ascending: true)]);
+        var sort = new MongoSortOp([new MongoOrdering(Const(1), Ascending: true)]);
+        select.SetGroupOps([sort]);
 
-        Assert.Single(select.PendingGroupOrderings);
-        Assert.True(select.PendingGroupOrderings[0].Ascending);
-        Assert.Same(keySelector, select.PendingGroupOrderings[0].KeySelector);
-        Assert.NotNull(select.GroupOrderOp);
+        Assert.Same(sort, Assert.Single(select.GroupOps));
+        Assert.Empty(select.PendingGroupOps);
     }
 }

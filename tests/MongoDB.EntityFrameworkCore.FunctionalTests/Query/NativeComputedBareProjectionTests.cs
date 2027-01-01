@@ -23,7 +23,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -34,16 +33,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A bare <c>.Count</c> over a missing or explicit-null array aborts the aggregate with
-/// <c>MongoCommandException</c> if the driver renders it (bare <c>{"$size": "$Posts"}</c>) rather than native
-/// (<c>$size</c> over <c>$ifNull</c>). So every seed carries all four array states — present, empty, absent,
-/// explicit null — and <see cref="Ragged_seed_really_carries_all_four_array_states"/> verifies them in raw BSON.
+/// A bare <c>.Count</c> rendered as <c>{"$size": "$Posts"}</c> would abort the aggregate with
+/// <c>MongoCommandException</c> over a missing or explicit-null array, so it is <c>$size</c> over <c>$ifNull</c>.
+/// Every seed carries all four array states — present, empty, absent, explicit null — and
+/// <see cref="Ragged_seed_really_carries_all_four_array_states"/> verifies them in raw BSON.
 /// </para>
 /// <para>
-/// The parameterized-<c>Where</c> legs are mandatory: a captured local in <c>string.StartsWith</c> makes the
-/// native renderer decline late, after the alias-addressed shaper is committed, which is the fallback path where
-/// these failures live. The explicit-<c>DriverLinq</c> legs are mandatory because <c>UseQueryProvider(DriverLinq)</c>
-/// must keep restoring the previous path.
+/// The "captured filter" legs put a captured local in a <c>string.StartsWith</c> ahead of the <c>Select</c>.
 /// </para>
 /// </remarks>
 public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database)
@@ -101,43 +97,40 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     private static readonly Action<ModelBuilder> InterfaceBlogModel =
         mb => mb.Entity<InterfaceBlog>().OwnsMany(b => b.Posts);
 
-    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<InterfaceBlog> CreateInterfaceContext(
-        TestCollection<InterfaceBlog> collection, MongoQueryProvider mode)
+        TestCollection<InterfaceBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: InterfaceBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static readonly Action<ModelBuilder> SetBlogModel = mb => mb.Entity<SetBlog>().OwnsMany(b => b.Posts);
 
     private static SingleEntityDbContext<SetBlog> CreateSetContext(
-        TestCollection<SetBlog> collection, MongoQueryProvider mode)
+        TestCollection<SetBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: SetBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no AssertMql (that's in SpecificationTests), so MQL is captured via SpyLoggerProvider.
     private static SingleEntityDbContext<Blog> CreateContextWithLogging(
-        TestCollection<Blog> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        TestCollection<Blog> collection, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -150,7 +143,6 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -227,18 +219,6 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         return database.OpenCollection<TaggedBlog>(raw.CollectionNamespace.CollectionName);
     }
 
-    private TestCollection<TaggedBlog> SeedTaggedWellFormed(string name)
-    {
-        var raw = database.MongoDatabase.GetCollection<BsonDocument>(UniqueCollectionName(name + "_wf"));
-        raw.InsertMany(
-        [
-            TaggedRow("q1_two", new BsonArray(["t0", "t1"])),
-            TaggedRow("q2_empty", new BsonArray()),
-            TaggedRow("q3_one", new BsonArray(["t0"]))
-        ]);
-        return database.OpenCollection<TaggedBlog>(raw.CollectionNamespace.CollectionName);
-    }
-
     private static BsonDocument TaggedRow(string title, BsonValue? tags)
     {
         var doc = new BsonDocument {{"_id", ObjectId.GenerateNewId()}, {"Title", title}};
@@ -251,13 +231,12 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     private static SingleEntityDbContext<TaggedBlog> CreateTaggedContext(
-        TestCollection<TaggedBlog> collection, MongoQueryProvider mode)
+        TestCollection<TaggedBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     //
@@ -286,14 +265,13 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         mb => mb.Entity<HopBlog>().OwnsOne(b => b.Home, h => h.OwnsMany(x => x.Notes));
 
     private static SingleEntityDbContext<HopBlog> CreateHopContext(
-        TestCollection<HopBlog> collection, MongoQueryProvider mode)
+        TestCollection<HopBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: HopBlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static BsonDocument HopRow(string title, BsonValue? notes)
@@ -358,74 +336,56 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_count_projection_goes_native_for_every_array_state()
     {
-        // All four states, read into. NativeOnly succeeding is the nativeness proof; Native and explicit
-        // DriverLinq must give the same values.
+        // All four states, read into. NativeOnly succeeding is the nativeness proof; Native must give the same values.
         var (collection, _) = Seed(nameof(Bare_count_projection_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedCounts,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
     }
 
     [Fact]
-    public void Bare_count_projection_answers_correctly_on_the_LATE_decline_route()
+    public void Bare_count_projection_answers_correctly_behind_a_captured_filter()
     {
-        // Late-decline route: the captured local in StartsWith makes the native renderer decline after the shaper
-        // is committed, so the fallback runs through the driver-LINQ bridge — where a bare $size would abort on
-        // missing/null arrays. Every title starts with "p", so all five rows are selected.
-        var (collection, _) = Seed(nameof(Bare_count_projection_answers_correctly_on_the_LATE_decline_route));
+        // Every title starts with "p", so all five rows are selected.
+        var (collection, _) = Seed(nameof(Bare_count_projection_answers_correctly_behind_a_captured_filter));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedCounts,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count).ToList());
     }
 
     [Fact]
-    public void Bare_arithmetic_and_cast_projections_answer_correctly_on_the_LATE_decline_route()
+    public void Bare_arithmetic_and_cast_projections_answer_correctly_behind_a_captured_filter()
     {
-        // Arithmetic ($multiply) and narrowing cast ($toInt) touch no array, so they can't abort on a ragged
-        // one; pinned on the late-decline route over the ragged fixture.
+        // Arithmetic ($multiply) and narrowing cast ($toInt) touch no array, so they can't abort on a ragged one.
         var (collection, _) =
-            Seed(nameof(Bare_arithmetic_and_cast_projections_answer_correctly_on_the_LATE_decline_route));
+            Seed(nameof(Bare_arithmetic_and_cast_projections_answer_correctly_behind_a_captured_filter));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(ExpectedDoubledRanks,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Rank * 2).ToList());
+        Assert.Equal(ExpectedDoubledRanks,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Rank * 2).ToList());
 
-            Assert.Equal(ExpectedNarrowedWeights,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => (int)b.Weight).ToList());
-        }
+        Assert.Equal(ExpectedNarrowedWeights,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => (int)b.Weight).ToList());
     }
 
     [Fact]
     public void Bare_arithmetic_projection_leaf_goes_native_for_every_array_state()
     {
         // Ragged rows are read past (`Rank` exists on every row): $multiply never touches an array. NativeOnly
-        // succeeding is the nativeness proof. Under DriverLinq, populating Projection flips
-        // ProjectionAnalyzer.CanPushDown and the driver renders the Select under its own `_v` alias — the same
-        // reserved alias the Synthetic tier uses, so the shaper's read hits either way.
+        // succeeding is the nativeness proof.
         var (collection, _) = Seed(nameof(Bare_arithmetic_projection_leaf_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedDoubledRanks,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * 2).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedDoubledRanks,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * 2).ToList());
     }
 
     [Fact]
@@ -433,23 +393,19 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         // The only coverage of IsArrayFreeComputedSubtree's MongoParameterExpression arm: every other computed leaf
         // is Field×Constant or Convert(Field), and other parameterized legs put the local in the Where clause.
-        // Without this, deleting that arm would silently drop the shape to fallback with the suite green.
         var (collection, _) = Seed(nameof(Bare_arithmetic_leaf_over_a_CAPTURED_LOCAL_goes_native));
         var factor = 3;
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedTripledRanks,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Rank * factor).ToList());
         }
 
-        // Late-decline leg with the captured local in the leaf as well as the predicate: proves a parameter
-        // placeholder inside a Synthetic-tier projection survives being rendered by the driver. A miss is silent.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        // A captured local in the leaf as well as in the predicate.
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedTripledRanks,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Rank * factor).ToList());
@@ -462,30 +418,25 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // $toInt touches no array. Weight is Rank + 0.5, so truncation gives 1 and 4 for 1.5 and 4.5, not 2 and 5.
         var (collection, _) = Seed(nameof(Bare_cast_projection_leaf_goes_native_for_every_array_state));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedNarrowedWeights,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (int)b.Weight).ToList());
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedNarrowedWeights,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (int)b.Weight).ToList());
     }
 
     [Fact]
     public void Bare_computed_leaves_emit_the_reserved_underscore_v_alias()
     {
-        // Not a routing proof (a driver push-down also emits `_v`). Pins that the emit side chose the reserved
-        // alias: the late-fallback strip is not applied to a Synthetic override, so the shaper's alias must be the
-        // one the driver would write.
+        // Pins that the emit side chose the reserved alias, which is the one the shaper reads.
         var (collection, _) = Seed(nameof(Bare_computed_leaves_emit_the_reserved_underscore_v_alias));
 
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var arithmeticSpy))
+        using (var db = CreateContextWithLogging(collection, out var arithmeticSpy))
         {
             _ = db.Entities.AsNoTracking().Select(b => b.Rank * 2).ToList();
             var mql = arithmeticSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
             Assert.Contains("\"_v\" : { \"$multiply\"", mql);
         }
 
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var castSpy))
+        using (var db = CreateContextWithLogging(collection, out var castSpy))
         {
             _ = db.Entities.AsNoTracking().Select(b => (int)b.Weight).ToList();
             var mql = castSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -494,35 +445,22 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Bare_arithmetic_over_a_collection_count_is_declined_and_answers_correctly()
+    public void Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty()
     {
-        // States read into. `b.Posts.Count * 2` is an arithmetic node (admitted at the top) over a
-        // MongoSizeExpression, which the subtree check declines. Admitted, the un-stripped Synthetic tier lets the
-        // driver render a bare {"$size": "$Posts"}, which aborts with
+        // `b.Posts.Count * 2` is an arithmetic node over a MongoSizeExpression. A bare {"$size": "$Posts"} aborts with
         //   MongoCommandException : The argument to $size must be an array, but was of type: missing
-        // under default Native (late decline) and explicit DriverLinq. NullCoalesceSyntheticBareCountBody only
-        // rewrites a body that is the count itself, so the shape must be declined.
-        var (collection, _) = Seed(nameof(Bare_arithmetic_over_a_collection_count_is_declined_and_answers_correctly));
+        // so the array has to be coalesced in every mode, also when a filter with a captured variable is ahead of the Select.
+        var (collection, _) = Seed(nameof(Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(ExpectedDoubledCounts,
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count * 2).ToList());
+        Assert.Equal(ExpectedDoubledCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count * 2).ToList());
 
-            Assert.Equal(ExpectedDoubledCounts,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count * 2).ToList());
-        }
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count * 2).ToList());
-        }
+        Assert.Equal(ExpectedDoubledCounts,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count * 2).ToList());
     }
 
     [Fact]
@@ -530,12 +468,11 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         // A bare constant goes native. $project reads a bare 0/1 as an exclusion/inclusion flag, so
         // MongoPipelineFactory.RenderProject $literal-wraps bare constant/parameter values (as RenderAddFields does
-        // for $set), matching the driver's `{ "_v" : { "$literal" : 0 }, "_id" : 0 }`. Unwrapped, `0` would render
-        // as a pure exclusion returning whole documents.
+        // for $set). Unwrapped, `0` would render as a pure exclusion returning whole documents.
         var (collection, _) = Seed(nameof(Bare_constant_leaf_now_goes_native_via_the_project_literal_wrap));
 
-        // (1) Native, with the `$literal`-wrapped shape, asserted in both directions.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.Native, out var spy))
+        // The `$literal`-wrapped shape, asserted in both directions.
+        using (var db = CreateContextWithLogging(collection, out var spy))
         {
             Assert.Equal([0, 0, 0, 0, 0],
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
@@ -544,40 +481,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Assert.Contains("\"_v\" : { \"$literal\" : 0 }", mql);
             Assert.DoesNotContain("\"_v\" : 0", mql);
         }
-
-        using (var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq))
-        {
-            Assert.Equal([0, 0, 0, 0, 0],
-                driverLinq.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
-        }
-
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Equal([0, 0, 0, 0, 0],
-                nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => 0).ToList());
-        }
     }
 
     [Fact]
-    public void Interface_typed_collection_navigation_count_answers_correctly_on_every_route()
+    public void Interface_typed_collection_navigation_count_answers_correctly()
     {
-        // ICollection<T>-declared navigation. On the late-decline leg it reaches the driver's un-stripped
-        // push-down and answers 0 for missing/null rows only because TryCreateEmptyCollection coalesced it
-        // against a List<Post>.
-        var collection = SeedInterface(nameof(Interface_typed_collection_navigation_count_answers_correctly_on_every_route));
+        // ICollection<T>-declared navigation.
+        var collection = SeedInterface(nameof(Interface_typed_collection_navigation_count_answers_correctly));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateInterfaceContext(collection, mode);
+            using var db = CreateInterfaceContext(collection);
 
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateInterfaceContext(collection, mode);
+            using var db = CreateInterfaceContext(collection);
 
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
@@ -586,45 +507,28 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Set_typed_collection_navigation_bare_count_is_declined_and_answers_correctly()
+    public void Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty()
     {
-        // ISet<Post> navigation, states read into. List<Post> isn't assignable to ISet<Post>, so
-        // TryCreateEmptyCollection can't build the `??` substitute and the driver would render a bare
-        // {"$size": "$Posts"} — aborting with "The argument to $size must be an array, but was of type: missing"
-        // under explicit DriverLinq and on both late-decline routes. The gate asks the rewrite
-        // (IsFallbackSafeBareSizeLeaf -> TryMatchRewritableBareCountBody), so this declines and falls back.
-        var collection = SeedSet(nameof(Set_typed_collection_navigation_bare_count_is_declined_and_answers_correctly));
+        // ISet<Post> navigation: the $size is over $ifNull, so a missing/null array counts as 0.
+        var collection = SeedSet(nameof(Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty));
         var prefix = "p";
 
         var expected = "[" + string.Join(",", ExpectedCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateSetContext(collection, mode);
+        using var db = CreateSetContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList())));
 
-            legs.Add(($"{mode} late-decline", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
-
-        using (var nativeOnly = CreateSetContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Posts.Count).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Posts.Count).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq direct", expected),
-                ("DriverLinq late-decline", expected),
-                ("NativeOnly", "declined")
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -632,9 +536,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native()
     {
-        // A filtered count over the same ISet navigation stays native: it's admitted by a different arm of
-        // IsFallbackSafeBareSizeLeaf because the driver renders it {$sum: {$map: …}}, and $map tolerates a
-        // missing array. NativeOnly is the routing proof; the late-decline legs prove the driver push-down.
+        // A filtered count over the same ISet navigation is native too. NativeOnly is the routing proof.
         var collection =
             SeedSet(nameof(Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native));
         var prefix = "p";
@@ -642,29 +544,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateSetContext(collection, mode);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateSetContext(collection);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList())));
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateSetContext(collection, mode);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            using var db = CreateSetContext(collection);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList())));
         }
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("DriverLinq direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -672,20 +569,16 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_count_projection_under_a_cardinality_terminator_answers_correctly()
     {
-        // `Select(…).First()`: the pushed-down Select sits under a cardinality terminator, the second chain shape
-        // the count rewrite handles. The captured-local predicate forces a late decline and narrows to the
-        // absent-array row. The terminator must sit directly on the Select; `.Skip(2).First()` is a known gap.
+        // `Select(…).First()`: the Select sits under a cardinality terminator. The predicate narrows to the absent-array
+        // row.
         var (collection, _) = Seed(nameof(Bare_count_projection_under_a_cardinality_terminator_answers_correctly));
         var missingRowPrefix = "p3";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            Assert.Equal(0,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(missingRowPrefix))
-                    .Select(b => b.Posts.Count).First());
-        }
+        Assert.Equal(0,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(missingRowPrefix))
+                .Select(b => b.Posts.Count).First());
     }
 
     [Fact]
@@ -696,20 +589,16 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (collection, _) = Seed(nameof(Bare_filtered_count_leaf_goes_native_for_every_array_state));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedFilteredCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList());
         }
 
-        // Late-decline leg: the count rewrite doesn't cover a filtered count, so the driver renders it with a bare
-        // `$Posts` input — but as {$sum: {$map: …}}, and $map over a missing/null array yields missing rather than
-        // aborting. That is why the filtered kind is safe without a rewrite of its own.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
+        // The same behind a captured filter.
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedFilteredCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList());
@@ -717,15 +606,13 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Bare_count_leaves_render_size_over_ifNull_natively_and_on_the_fallback()
+    public void Bare_count_leaves_render_size_over_ifNull_natively()
     {
         // The MQL pin: values alone can't distinguish bare `{"$size": "$Posts"}` from `$size` over `$ifNull`.
-        // Asserting on both native and explicit DriverLinq proves the count rewrite reaches the fallback.
-        var (collection, _) = Seed(nameof(Bare_count_leaves_render_size_over_ifNull_natively_and_on_the_fallback));
+        var (collection, _) = Seed(nameof(Bare_count_leaves_render_size_over_ifNull_natively));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContextWithLogging(collection, mode, out var spy);
+            using var db = CreateContextWithLogging(collection, out var spy);
             _ = db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
             var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
 
@@ -733,47 +620,35 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
             Assert.DoesNotContain("\"$size\" : \"$Posts\"", mql);
         }
 
-        // Filtered kind: native wraps `$filter`'s input in `$ifNull`; the driver renders
-        // `{$sum: {$map: {input: "$Posts", …}}}` with no `$ifNull`. Safe only because $map tolerates a missing array.
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var nativeSpy))
+        // Filtered kind: native wraps `$filter`'s input in `$ifNull`.
+        using (var db = CreateContextWithLogging(collection, out var nativeSpy))
         {
             _ = db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList();
             var mql = nativeSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
             Assert.Contains("\"$filter\" : { \"input\" : { \"$ifNull\" : [\"$Posts\", []] }", mql);
         }
-
-        using (var db = CreateContextWithLogging(collection, MongoQueryProvider.DriverLinq, out var driverSpy))
-        {
-            _ = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => b.Posts.Count(p => p.Heading == "h0")).ToList();
-            var mql = driverSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
-            Assert.Contains("\"$map\" : { \"input\" : \"$Posts\"", mql);
-        }
     }
 
     [Fact]
     public void Bare_count_leaf_under_a_COMPOSED_slot_operator_answers_correctly()
     {
-        // Skip(1) drops p1_two, leaving the ragged rows. The count rewrite handles only an outermost Select or one
-        // under a no-arg terminator, but nav-expansion applies the pending selector last, so the chain is
-        // `Skip(…).Select(…)` and the rewrite fires: `[$match, $sort, $skip, $project{_v: $size($ifNull(…))}]`.
+        // Skip(1) drops p1_two, leaving the ragged rows. Nav-expansion applies the pending selector last, so the chain is
+        // `Skip(…).Select(…)`: `[$match, $sort, $skip, $project{_v: $size($ifNull(…))}]`.
         var (collection, _) =
             Seed(nameof(Bare_count_leaf_under_a_COMPOSED_slot_operator_answers_correctly));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts.Skip(1),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).Skip(1).ToList());
             Assert.Equal(ExpectedCounts.Take(3),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count).Take(3).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContextWithLogging(collection, mode, out var spy);
+            using var db = CreateContextWithLogging(collection, out var spy);
             Assert.Equal(ExpectedCounts.Skip(1),
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count).Skip(1).ToList());
@@ -787,28 +662,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_count_leaf_spelled_as_the_Enumerable_extension_method_goes_native()
     {
-        // `Count()`/`LongCount()` extension spellings (vs. the `.Count` property). The late-decline leg answering 0
-        // for missing/null rows proves the rewrite matched them.
+        // `Count()`/`LongCount()` extension spellings (vs. the `.Count` property).
         var (collection, _) = Seed(nameof(Bare_count_leaf_spelled_as_the_Enumerable_extension_method_goes_native));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.Count()).ToList());
             Assert.Equal(ExpectedCounts.Select(c => (long)c),
                 db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Posts.LongCount()).ToList());
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             Assert.Equal(ExpectedCounts,
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count()).ToList());
 
-            // LongCount gets its own late-decline leg: the rewrite matches Count and LongCount by separate names.
             Assert.Equal(ExpectedCounts.Select(c => (long)c),
                 db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.LongCount()).ToList());
@@ -816,63 +687,38 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Primitive_collection_bare_count_is_NOT_admitted_and_still_aborts_on_a_ragged_array()
+    public void Primitive_collection_bare_count_is_counted_on_the_client()
     {
-        // Pins measured, not correct, behavior. `b.Tags.Count` over a primitive collection isn't natively
-        // representable, so the projection declines and the driver renders a bare `{"$size": "$Tags"}`, which
-        // aborts on missing/null rows under Native and DriverLinq. The count rewrite doesn't cover it; a future
-        // widening should update this test.
-        var collection = SeedTagged(nameof(Primitive_collection_bare_count_is_NOT_admitted_and_still_aborts_on_a_ragged_array));
+        // `b.Tags.Count` over a primitive collection isn't translated, so the client counts the list as it is read, and
+        // missing/null rows count as empty.
+        var collection = SeedTagged(nameof(Primitive_collection_bare_count_is_counted_on_the_client));
 
-        using (var nativeOnly = CreateTaggedContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
-        }
-
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateTaggedContext(collection, mode);
-            var ex = Assert.Throws<MongoCommandException>(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
-            Assert.Contains("The argument to $size must be an array", ex.Message);
-        }
-
-        // The same leaf over non-ragged rows succeeds, so the abort is about array state, not primitive collections.
-        var wellFormed = SeedTaggedWellFormed(nameof(Primitive_collection_bare_count_is_NOT_admitted_and_still_aborts_on_a_ragged_array));
-        using (var db = CreateTaggedContext(wellFormed, MongoQueryProvider.Native))
-        {
-            Assert.Equal([2, 0, 1],
-                db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
-        }
+        using var db = CreateTaggedContext(collection);
+        Assert.Equal(ExpectedCounts,
+            db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Tags.Count).ToList());
     }
 
     [Fact]
     public void Bare_count_leaf_under_a_REDUCING_operator_no_longer_aborts_on_a_ragged_array()
     {
         // `Select(b => b.Posts.Count)` followed by Distinct, Sum or OrderBy: the Select is neither outermost nor
-        // under a terminator, so NullCoalesceSyntheticBareCountBody doesn't reach it. It still answers correctly
-        // because MongoEFToLinqTranslatingExpressionVisitor.TryRewriteEmbeddedCollectionNavigationCount coalesces
-        // the field wherever `Queryable.Count(AsQueryable(EF.Property(...)))` appears in the driver-LINQ tree.
+        // under a terminator, and a missing/null array still counts as 0.
         var (collection, _) = Seed(nameof(Bare_count_leaf_under_a_REDUCING_operator_no_longer_aborts_on_a_ragged_array));
         var prefix = "p";
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            var distinct = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).Distinct().ToList();
-            Assert.Equal([0, 1, 2], distinct.OrderBy(c => c).ToList());
+        var distinct = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).Distinct().ToList();
+        Assert.Equal([0, 1, 2], distinct.OrderBy(c => c).ToList());
 
-            var sum = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).Sum();
-            Assert.Equal(3, sum);
+        var sum = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).Sum();
+        Assert.Equal(3, sum);
 
-            var ordered = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
-                .Select(b => b.Posts.Count).OrderBy(c => c).ToList();
-            Assert.Equal([0, 0, 0, 1, 2], ordered);
-        }
+        var ordered = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix))
+            .Select(b => b.Posts.Count).OrderBy(c => c).ToList();
+        Assert.Equal([0, 0, 0, 1, 2], ordered);
     }
 
     [Fact]
@@ -895,88 +741,57 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Bare_count_leaf_through_an_owned_reference_HOP_is_declined_and_answers_correctly()
+    public void Bare_count_leaf_through_an_owned_reference_HOP_reads_a_missing_array_as_empty()
     {
-        // Hop navigation, states read into. The count rewrite's IsNavigationOnParameter requires the navigation to
-        // be rooted directly at the selector parameter, so `b.Home.Notes.Count` is never coalesced and the driver
-        // would render a bare {"$size": "$Home.Notes"}, aborting with "The argument to $size must be an array, but
-        // was of type: missing" under explicit DriverLinq and both late-decline routes. The gate declines a dotted
-        // array path, so this falls back with correct values.
-        var (collection, _) = SeedHop(nameof(Bare_count_leaf_through_an_owned_reference_HOP_is_declined_and_answers_correctly));
+        // Hop navigation: the $size of the dotted path is over $ifNull, so a missing/null array counts as 0.
+        var (collection, _) = SeedHop(nameof(Bare_count_leaf_through_an_owned_reference_HOP_reads_a_missing_array_as_empty));
         var prefix = "h";
 
         var expected = "[" + string.Join(",", ExpectedCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateHopContext(collection, mode);
+        using var db = CreateHopContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.Notes.Count).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.Notes.Count).ToList())));
 
-            legs.Add(($"{mode} late-decline", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count).ToList())));
-        }
-
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq direct", expected),
-                ("DriverLinq late-decline", expected),
-                ("NativeOnly", "declined")
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
 
     [Fact]
-    public void Bare_FILTERED_count_leaf_through_an_owned_reference_HOP_is_declined_and_answers_correctly()
+    public void Bare_FILTERED_count_leaf_through_an_owned_reference_HOP_reads_a_missing_array_as_empty()
     {
-        // Hop navigation, filtered kind. It would be safe (the driver's $map tolerates a missing array), but the
-        // dotted-path rule declines both size kinds so there is one rule to check. Widening it should be deliberate.
+        // Hop navigation, filtered kind: also counted by the server.
         var (collection, _) =
-            SeedHop(nameof(Bare_FILTERED_count_leaf_through_an_owned_reference_HOP_is_declined_and_answers_correctly));
+            SeedHop(nameof(Bare_FILTERED_count_leaf_through_an_owned_reference_HOP_reads_a_missing_array_as_empty));
         var prefix = "h";
 
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateHopContext(collection, mode);
+        using var db = CreateHopContext(collection);
 
-            legs.Add(($"{mode} direct", LegOutcome(
-                () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
+        legs.Add(("direct", LegOutcome(
+            () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
 
-            legs.Add(($"{mode} late-decline", LegOutcome(
-                () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
-        }
-
-        using (var nativeOnly = CreateHopContext(collection, MongoQueryProvider.NativeOnly))
-        {
-            legs.Add(("NativeOnly", LegOutcome(
-                () => nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
-                    .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
-        }
+        legs.Add(("captured filter", LegOutcome(
+            () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => b.Home.Notes.Count(n => n.Text == "n0")).ToList())));
 
         Assert.Equal(
             [
-                ("Native direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq direct", expected),
-                ("DriverLinq late-decline", expected),
-                ("NativeOnly", "declined")
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -984,8 +799,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_filtered_count_leaf_with_a_CAPTURED_PARAMETER_goes_native()
     {
-        // A filtered count whose element predicate closes over a captured local, through every leg. The late-decline
-        // leg proves the captured local survives being rendered by the driver on the un-stripped fallback.
+        // A filtered count whose element predicate closes over a captured local, through every leg.
         var (collection, _) = Seed(nameof(Bare_filtered_count_leaf_with_a_CAPTURED_PARAMETER_goes_native));
         var heading = "h0";
         var prefix = "p";
@@ -993,29 +807,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var expected = "[" + string.Join(",", ExpectedFilteredCounts) + "]";
         var legs = new List<(string Leg, string Outcome)>();
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
-            legs.Add(($"{mode} direct", LegOutcome(
+            using var db = CreateContext(collection);
+            legs.Add(("direct", LegOutcome(
                 () => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == heading)).ToList())));
         }
 
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
         {
-            using var db = CreateContext(collection, mode);
-            legs.Add(($"{mode} late-decline", LegOutcome(
+            using var db = CreateContext(collection);
+            legs.Add(("captured filter", LegOutcome(
                 () => db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
                     .Select(b => b.Posts.Count(p => p.Heading == heading)).ToList())));
         }
 
         Assert.Equal(
             [
-                ("NativeOnly direct", expected),
-                ("Native direct", expected),
-                ("DriverLinq direct", expected),
-                ("Native late-decline", expected),
-                ("DriverLinq late-decline", expected)
+                ("direct", expected),
+                ("captured filter", expected)
             ],
             legs);
     }
@@ -1050,7 +859,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // projection in the query (a projection-vs-projection comparison would test this code against itself).
         var (collection, _) = Seed(nameof(Whole_entity_materialization_is_the_oracle_for_every_array_state));
 
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
 
         var oracle = db.Entities.AsNoTracking().ToList()
             .OrderBy(b => b.Title).Select(b => b.Posts.Count).ToList();
@@ -1071,24 +880,24 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_leaf_goes_native_bare_and_wrapped));
 
-        var bare = NativeModeAssert.NativeAndParity(mode =>
+        var bare = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, bare);
 
-        var wrapped = NativeModeAssert.NativeAndParity(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -b.Rank }).ToList();
         });
         Assert.Equal(ExpectedNegatedRanks, wrapped.Select(r => r.N).ToArray());
 
         // A double operand, beside a plain member so the wrapped read is not the only leaf.
-        var doubles = NativeModeAssert.NativeAndParity(mode =>
+        var doubles = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new { b.Title, W = -b.Weight }).ToList();
         });
@@ -1101,9 +910,9 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_negate_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)-b.Rank).ToList();
         });
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
@@ -1114,17 +923,17 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Negate_over_widening_cast_reads_the_server_value_once));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -(long)b.Rank).ToList();
         });
         Assert.All(results, r => Assert.True(r < 0)); // double negation would make these positive
         Assert.Equal(ExpectedNegatedRanksAsLong, results);
 
-        var wrapped = NativeModeAssert.NativeAndParity(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { N = -(long)b.Rank }).ToList();
         });
         Assert.Equal(ExpectedNegatedRanksAsLong, wrapped.Select(r => r.N).ToArray());
@@ -1135,87 +944,80 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         var (collection, _) = Seed(nameof(Widening_cast_over_arithmetic_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => (long)(b.Rank + b.Rank * 10)).ToList();
         });
         Assert.Equal([11L, 22L, 33L, 44L, 55L], results);
     }
 
     [Fact]
-    public void Narrowing_cast_over_arithmetic_stays_declined()
+    public void Narrowing_cast_over_arithmetic_is_evaluated_on_the_client()
     {
         // A narrowing cast is outside IsNumericComputedLeafShape, and `(short)` has no $toX ($toInt semantics differ
-        // from C#'s unchecked truncation), so it must stay declined. DeclinesCleanly can't be used: the driver has no
-        // oracle either (it throws "conversion to System.Int16 is not supported"), so every mode must fail loudly
-        // rather than return a value.
-        var (collection, _) = Seed(nameof(Narrowing_cast_over_arithmetic_stays_declined));
+        // from C#'s unchecked truncation), so the client evaluates it.
+        var (collection, _) = Seed(nameof(Narrowing_cast_over_arithmetic_is_evaluated_on_the_client));
 
-        List<short> Run(MongoQueryProvider mode)
+        List<short> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => (short)(b.Rank + (long)b.Rank)).ToList();
         }
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-        Assert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => Run(MongoQueryProvider.Native));
-        Assert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => Run(MongoQueryProvider.DriverLinq));
+        Assert.Equal([2, 4, 6, 8, 10], Run());
     }
 
     [Fact]
-    public void Negate_over_a_collection_count_goes_native_wrapped_and_declines_bare()
+    public void Negate_over_a_collection_count_goes_native_wrapped_and_bare()
     {
         // The read side keys on structural equality with the staged leaf, not on the operand's shape: an earlier
         // operand-shape heuristic mis-bound `new { N = -b.Posts.Count }`. Wrapped, the count renders as $size over
         // $ifNull, so missing/null arrays read 0.
-        var (collection, _) = Seed(nameof(Negate_over_a_collection_count_goes_native_wrapped_and_declines_bare));
+        var (collection, _) = Seed(nameof(Negate_over_a_collection_count_goes_native_wrapped_and_bare));
 
-        var wrapped = NativeModeAssert.NativeAndParity(mode =>
+        var wrapped = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new { b.Title, N = -b.Posts.Count }).ToList();
         });
-        Assert.Equal([-2, 0, 0, 0, -1], wrapped.Select(r => r.N).ToArray());
+        Assert.Equal(
+            [("p1_two", -2), ("p2_empty", 0), ("p3_missing", 0), ("p4_null", 0), ("p5_one", -1)],
+            wrapped.Select(r => (r.Title, r.N)));
 
-        // Bare, the Synthetic `_v` tier's IsArrayFreeComputedSubtree declines the nested $size (its un-stripped
-        // fallback would render a bare $size that aborts on a missing array); the fallback answers correctly.
-        var bare = NativeModeAssert.DeclinesCleanly(mode =>
+        // Bare, it is a computed `_v` whose $size is over $ifNull too.
+        var bare = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => -b.Posts.Count).ToList();
         });
         Assert.Equal([-2, 0, 0, 0, -1], bare);
     }
 
     [Fact]
-    public void Negate_leaf_answers_correctly_beside_a_whole_entity_and_on_the_LATE_decline_route()
+    public void Negate_leaf_answers_correctly_beside_a_whole_entity_and_behind_a_captured_filter()
     {
         var (collection, _) =
-            Seed(nameof(Negate_leaf_answers_correctly_beside_a_whole_entity_and_on_the_LATE_decline_route));
+            Seed(nameof(Negate_leaf_answers_correctly_beside_a_whole_entity_and_behind_a_captured_filter));
         var prefix = "p";
 
-        var mixed = NativeModeAssert.NativeAndParity(mode =>
+        var mixed = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => new { b, N = -b.Rank }).ToList()
                 .Select(r => (r.b.Title, r.N)).ToList();
         });
-        Assert.Equal(ExpectedNegatedRanks, mixed.Select(r => r.N).ToArray());
+        Assert.Equal([("p1_two", -1), ("p2_empty", -2), ("p3_missing", -3), ("p4_null", -4), ("p5_one", -5)], mixed);
 
-        // Late decline: the captured local in StartsWith declines after the shaper is committed, so the driver renders
-        // the projection and the shaper must still read it once.
-        foreach (var mode in new[] {MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
-            Assert.Equal(ExpectedNegatedRanks,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => -b.Rank).ToList());
-            Assert.Equal(ExpectedNegatedRanksAsLong,
-                db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
-                    .Select(b => new { N = -(long)b.Rank }).ToList().Select(r => r.N).ToArray());
-        }
+        // Behind a captured filter the shaper must still negate the value only once.
+        using var db = CreateContext(collection);
+        Assert.Equal(ExpectedNegatedRanks,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => -b.Rank).ToList());
+        Assert.Equal(ExpectedNegatedRanksAsLong,
+            db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
+                .Select(b => new { N = -(long)b.Rank }).ToList().Select(r => r.N).ToArray());
     }
 }

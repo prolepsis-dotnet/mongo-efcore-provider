@@ -43,14 +43,14 @@ public class NorthwindQueryFiltersQueryMongoTest
     {
         // Fails: GroupBy aggregates through navigation properties are not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/17
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_aggregate_through_filtered_navigation(async), typeof(ArgumentException));
+            () => base.GroupBy_aggregate_through_filtered_navigation(async));
     }
 
     public override async Task GroupBy_aggregate_through_filtered_navigation_with_total(bool async)
     {
         // Fails: GroupBy aggregates through navigation properties are not supported. https://github.com/prolepsis-dotnet/mongo-efcore-provider/issues/17
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.GroupBy_aggregate_through_filtered_navigation_with_total(async), typeof(ArgumentException));
+            () => base.GroupBy_aggregate_through_filtered_navigation_with_total(async));
     }
 
     public override async Task GroupBy_aggregate_through_filtered_navigation_ignore_query_filters(bool async)
@@ -138,9 +138,10 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
     public override async Task Include_query(bool async)
     {
         await base.Include_query(async);
+
         AssertMql(
             """
-Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^B", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }
+Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^B", "options" : "s" } } } }, { "$lookup" : { "from" : "Orders", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$CustomerID", "$$localField"] } } }, { "$lookup" : { "from" : "Customers", "let" : { "localField" : "$CustomerID" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : "^B", "options" : "s" } } } }], "as" : "_lookup_Customer" } }, { "$unwind" : { "path" : "$_lookup_Customer", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Customer" : { "$ne" : null }, "_lookup_Customer.CompanyName" : { "$ne" : null } } }, { "$unset" : ["_lookup_Customer"] }], "as" : "_lookup_Orders" } }
 """);
     }
 
@@ -159,23 +160,13 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
         // $lookup target makes the join inner a filtered sub-query, which is not supported EF-X022
         await SpecFails.ThrowsAsync<Exception>(() => base.Included_many_to_one_query(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Orders.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Project_reference_that_itself_has_query_filter_with_another_reference(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Project_reference_that_itself_has_query_filter_with_another_reference(async), typeof(ArgumentException));
+            () => base.Project_reference_that_itself_has_query_filter_with_another_reference(async));
 
         AssertMql(
         );
@@ -206,13 +197,6 @@ Customers.{ "$match" : { "CompanyName" : { "$regularExpression" : { "pattern" : 
 
     public override async Task Entity_Equality(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Entity equality issue EF-202; on EF10 the query filter on the $lookup target
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Entity_Equality(async));
-            return;
-        }
-
         // On EF10 the query filter on the $lookup target makes the join inner a filtered scan, which the native
         // pipeline carries in the $lookup sub-pipeline; the base test checks the rows.
         await base.Entity_Equality(async);
@@ -229,17 +213,7 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Products.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Included_many_to_one_query2(bool async)
@@ -248,37 +222,16 @@ Products.
         // $lookup target makes the join inner a filtered sub-query, which is not supported EF-X022
         await SpecFails.ThrowsAsync<Exception>(() => base.Included_many_to_one_query2(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Orders.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Included_one_to_many_query_with_client_eval(bool async)
     {
-        // Fails: Limited support on client evaluation EF-X003 (driver-LINQ mode throws a wrapped
-        // ExpressionNotSupportedException); native-only mode rejects the shape outright.
+        // Fails: Limited support on client evaluation EF-X003
         await SpecFails.ThrowsAsync<System.Exception>(
             () => base.Included_one_to_many_query_with_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                Products.
-                """);
-        }
+        AssertMql();
     }
 
     private void AssertMql(params string[] expected)

@@ -37,11 +37,11 @@ public class NavigationsCollectionMongoTest(NavigationsMongoFixture fixture)
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task OrderBy_ElementAt()
-        => SpecFails.ThrowsAsync(() => base.OrderBy_ElementAt());
+        => SpecFails.TranslationFailedAsync(() => base.OrderBy_ElementAt());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Distinct()
-        => SpecFails.ThrowsAsync(() => base.Distinct());
+        => SpecFails.TranslationFailedAsync(() => base.Distinct());
 
     // Fails: Query over associate documents in a separate collection cannot be translated (subquery/SelectMany/aggregate) EF-X852
     public override Task Distinct_projected(QueryTrackingBehavior queryTrackingBehavior)
@@ -49,30 +49,35 @@ public class NavigationsCollectionMongoTest(NavigationsMongoFixture fixture)
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Distinct_over_projected_nested_collection()
-        => SpecFails.ThrowsAsync(() => base.Distinct_over_projected_nested_collection());
+        => SpecFails.TranslationFailedAsync(() => base.Distinct_over_projected_nested_collection());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Distinct_over_projected_filtered_nested_collection()
-        => SpecFails.ThrowsAsync(() => base.Distinct_over_projected_filtered_nested_collection());
+        => SpecFails.TranslationFailedAsync(() => base.Distinct_over_projected_filtered_nested_collection());
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Index_constant()
-        => base.Index_constant();
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Index_constant(), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Index_parameter()
-        => base.Index_parameter();
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Index_parameter(), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Index_column()
-        => base.Index_column();
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Index_column(), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Index_on_nested_collection()
-        => base.Index_on_nested_collection();
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Index_on_nested_collection(), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Index_out_of_bounds()
-        => base.Index_out_of_bounds();
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Index_out_of_bounds(), "NativeTranslationNotSupportedException");
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task GroupBy()
-        => SpecFails.ThrowsAsync(() => base.GroupBy());
+        => SpecFails.TranslationFailedAsync(() => base.GroupBy());
 
     // Fails: Query over associate documents in a separate collection cannot be translated (subquery/SelectMany/aggregate) EF-X852
     public override Task Select_within_Select_within_Select_with_aggregates()

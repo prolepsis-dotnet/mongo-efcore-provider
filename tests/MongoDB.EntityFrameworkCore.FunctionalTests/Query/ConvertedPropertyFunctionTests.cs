@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -35,9 +34,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// keeps working (the stored value goes through the property's serializer, which is injective).
 /// </summary>
 /// <remarks>
-/// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is run under
-/// <see cref="MongoQueryProvider.Native"/>, <see cref="MongoQueryProvider.NativeOnly"/> and <see cref="MongoQueryProvider.DriverLinq"/>
-/// against an oracle computed in memory over the materialized entities.
+/// <c>Name</c> converts <c>v =&gt; "pfx-" + v</c> and <c>Num</c> converts <c>v =&gt; v * 2</c>; each case is compared
+/// with an oracle computed in memory over the materialized entities.
 /// </remarks>
 public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -52,6 +50,7 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         public bool Flag { get; set; }
         public bool? NFlag { get; set; }
         public List<int> Scores { get; set; } = [];
+        public DateTimeOffset Sent { get; set; }
     }
 
     public enum Color
@@ -61,6 +60,8 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     }
 
     private static readonly (int Seq, string Name, int Num)[] Rows = [(1, "abcdef", 1), (2, "ab", 2), (3, "abc", 3)];
+
+    private static readonly DateTime Cutoff = new(2024, 6, 3, 0, 0, 0, DateTimeKind.Utc);
 
     private static Color ColorOf(int seq) => seq == 2 ? Color.Green : Color.Red;
 
@@ -77,14 +78,23 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
         ["Where_modulo"] = q => q.Where(x => x.Num % 2 == 1).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Where_plus_equal"] = q => q.Where(x => x.Num + 1 == 3).Select(x => x.Seq).ToList(),
         ["Where_Math_Abs_equal"] = q => q.Where(x => Math.Abs(x.Num) == 2).Select(x => x.Seq).ToList(),
-        // A converted bool tested by truthiness: the stored "True"/"False" are both truthy (EF-466).
-        ["Where_conditional_truth"] = q => q.Where(x => x.Flag ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        // A value read from a converted bool and tested by truthiness: the stored "True"/"False" are both truthy (EF-466).
         ["Where_conditional_value"] = q => q.Where(x => (x.Flag ? 1 : 0) == 0).Select(x => x.Seq).ToList(),
         ["Count_conditional_value"] = q => q.Count(x => (x.Flag ? 1 : 0) == 1),
         ["Where_conditional_coalesce_truth"] = q => q.Where(x => (x.NFlag ?? false) ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         // Two operands stored differently: a default-stored list against a converted property compares the stored forms (EF-467).
         ["Where_stored_list_Contains_converted"] = q => q.Where(x => x.Scores.Contains(x.Num)).Select(x => x.Seq).ToList(),
         ["Where_stored_list_Any_equal_converted"] = q => q.Where(x => x.Scores.Any(s => s == x.Num)).Select(x => x.Seq).ToList(),
+        // The instant is in the document that a DateTimeOffset is stored as by default. A text has no such field, and a missing one sorts below every date.
+        ["Where_UtcDateTime_less"] = q => q.Where(x => x.Sent.UtcDateTime < Cutoff).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_greater"] = q => q.Where(x => x.Sent.UtcDateTime > Cutoff).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_not_equal"] = q => q.Where(x => x.Sent.UtcDateTime != Cutoff).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_Year"] = q => q.Where(x => x.Sent.UtcDateTime.Year == 2024).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        ["Where_UtcDateTime_AddDays"] = q => q.Where(x => x.Sent.UtcDateTime.AddDays(1) < Cutoff).Select(x => x.Seq).ToList(),
+        ["OrderBy_UtcDateTime"] = q => q.OrderByDescending(x => x.Sent.UtcDateTime).Select(x => x.Seq).ToList(),
+        ["Max_UtcDateTime"] = q => q.Max(x => x.Sent.UtcDateTime),
+        ["GroupBy_UtcDateTime"] = q => q.GroupBy(x => x.Sent.UtcDateTime).Select(g => new { g.Key, N = g.Count() }).OrderBy(a => a.Key).ToList(),
+        ["Select_anonymous_UtcDateTime"] = q => q.OrderBy(x => x.Seq).Select(x => new { x.Seq, U = x.Sent.UtcDateTime }).ToList(),
         ["Select_Length"] = q => q.OrderBy(x => x.Seq).Select(x => x.Name.Length).ToList(),
         ["Select_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Num + 1).ToList(),
         ["Select_concat"] = q => q.OrderBy(x => x.Seq).Select(x => x.Name + "!").ToList(),
@@ -119,33 +129,36 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     };
 
     // Shapes the stored-form guard must not refuse: a function of a property stored as its own ToString() (EF built-in enum-to-string
-    // converter), and arithmetic over EF built-in casting converter to a wider type (int stored as long). The native translator or the
-    // driver may still decline them loudly for other reasons; the answer, when there is one, is right.
+    // converter), and arithmetic over EF built-in casting converter to a wider type (int stored as long).
     private static readonly Dictionary<string, Func<IQueryable<Item>, object>> NotRefusedQueries = new()
     {
         ["Where_ToString_StartsWith"] = q => q.Where(x => x.Color.ToString().StartsWith("R")).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
-        ["Where_ToString_Length"] = q => q.Where(x => x.Color.ToString().Length == 3).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Where_stored_list_Contains_alike"] = q => q.Where(x => x.Scores.Contains(x.Seq)).Select(x => x.Seq).ToList(),
         ["Where_numeric_cast_modulo"] = q => q.Where(x => x.Wide % 2 == 1).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Select_numeric_cast_plus"] = q => q.OrderBy(x => x.Seq).Select(x => x.Wide + 1).ToList()
     };
 
-    private static readonly MongoQueryProvider[] Modes = [MongoQueryProvider.Native, MongoQueryProvider.NativeOnly, MongoQueryProvider.DriverLinq];
-
     public static IEnumerable<object[]> RefusedCases()
-        => from query in RefusedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in RefusedQueries.Keys select new object[] { query };
 
     public static IEnumerable<object[]> NotRefusedCases()
-        => from query in NotRefusedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in NotRefusedQueries.Keys select new object[] { query };
 
     public static IEnumerable<object[]> AllowedCases()
-        => from query in AllowedQueries.Keys from mode in Modes select new object[] { query, mode };
+        => from query in AllowedQueries.Keys select new object[] { query };
 
     [Theory]
     [MemberData(nameof(RefusedCases))]
-    public void Function_over_converted_property_is_refused(string query, MongoQueryProvider mode)
+    public void Function_over_converted_property_is_refused_on_the_server(string query)
     {
-        var (oracle, run) = Arrange(query, RefusedQueries[query], mode);
+        var (oracle, run) = Arrange(query, RefusedQueries[query]);
+
+        if (query.StartsWith("Select", StringComparison.Ordinal))
+        {
+            // The client evaluates it over the value as the converter reads it.
+            Assert.Equal(oracle, run());
+            return;
+        }
 
         var ex = Record.Exception(run);
         if (ex is null)
@@ -153,50 +166,67 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
             Assert.Equal(oracle, run());
         }
 
-        Assert.NotNull(ex);
-        if (mode == MongoQueryProvider.NativeOnly)
-        {
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
-        }
-        else if (query.StartsWith("GroupBy", StringComparison.Ordinal))
-        {
-            // A fallback GroupBy whose key the native binder left unbound fails at compile time, before the bridge runs.
-            Assert.True(ex is NotSupportedException or InvalidOperationException, ex.ToString());
-        }
-        else
-        {
-            Assert.Matches(@"Item.(Name|Num|Flag|NFlag|Scores)'", Assert.IsType<NotSupportedException>(ex).Message);
-        }
+        Assert.IsType<NativeTranslationNotSupportedException>(ex);
     }
 
     [Theory]
     [MemberData(nameof(AllowedCases))]
-    public void Reading_or_comparing_converted_property_keeps_working(string query, MongoQueryProvider mode)
+    public void Reading_or_comparing_converted_property_keeps_working(string query)
     {
-        var (oracle, run) = Arrange(query, AllowedQueries[query], mode);
+        var (oracle, run) = Arrange(query, AllowedQueries[query]);
 
         Assert.Equal(oracle, run());
     }
 
     [Theory]
     [MemberData(nameof(NotRefusedCases))]
-    public void Function_over_exactly_stored_property_is_not_refused(string query, MongoQueryProvider mode)
+    public void Function_over_exactly_stored_property_is_not_refused(string query)
     {
-        var (oracle, run) = Arrange(query, NotRefusedQueries[query], mode);
+        var (oracle, run) = Arrange(query, NotRefusedQueries[query]);
 
-        var ex = Record.Exception(run);
-        if (ex is null)
-        {
-            Assert.Equal(oracle, run());
-            return;
-        }
-
-        Assert.DoesNotContain("value converter or a BsonRepresentation", ex.Message);
+        Assert.Equal(oracle, run());
     }
 
-    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Item>, object> shape, MongoQueryProvider mode)
+    // Not translated, though the stored text is the value's own ToString().
+    [Fact]
+    public void Length_of_the_text_of_an_exactly_stored_enum_is_refused()
     {
-        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(ConvertedPropertyFunctionTests), query, mode)
+        var (_, run) = Arrange(
+            "Where_ToString_Length", q => q.Where(x => x.Color.ToString().Length == 3).Select(x => x.Seq).ToList());
+
+        Assert.Throws<NativeTranslationNotSupportedException>(run);
+    }
+
+    [Fact]
+    public void ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing()
+    {
+        var name = Seed(nameof(ExecuteDelete_by_the_instant_of_a_converted_property_deletes_nothing));
+
+        using var db = CreateContext(database.OpenCollection<Item>(name));
+        Assert.NotNull(Record.Exception(() => db.Entities.Where(x => x.Sent.UtcDateTime < Cutoff).ExecuteDelete()));
+        Assert.Equal(Rows.Length, db.Entities.Count());
+    }
+
+    private (string Oracle, Func<string> Run) Arrange(string query, Func<IQueryable<Item>, object> shape)
+    {
+        var collection = database.OpenCollection<Item>(Seed(query));
+
+        using var materializing = CreateContext(collection);
+        var entities = materializing.Entities.AsNoTracking().ToList();
+        Assert.Equal(Rows.Select(r => r.Name), entities.OrderBy(e => e.Seq).Select(e => e.Name));
+        Assert.Equal(Rows.Select(r => r.Num), entities.OrderBy(e => e.Seq).Select(e => e.Num));
+        var oracle = Normalize(shape(entities.AsQueryable()));
+
+        return (oracle, () =>
+        {
+            using var db = CreateContext(collection);
+            return Normalize(shape(db.Entities.AsNoTracking()));
+        });
+    }
+
+    private string Seed(params object[] test)
+    {
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(ConvertedPropertyFunctionTests), test)
                    + Guid.NewGuid().ToString("N")[..8];
 
         // Seeded as BsonDocument: the driver's POCO serializer ignores EF's converter.
@@ -211,25 +241,14 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
                 { "Flag", r.Seq != 2 ? "1" : "0" },
                 { "NFlag", r.Seq == 3 ? BsonNull.Value : (BsonValue)(r.Seq == 1 ? "1" : "0") },
                 { "Scores", new BsonArray { r.Seq == 1 ? 9 : r.Seq == 2 ? 4 : 3 } },
-                { "Wide", (long)r.Seq }
+                { "Wide", (long)r.Seq },
+                { "Sent", $"2024-06-0{r.Seq + 1} 00:00:00+00:00" }
             }));
 
-        var collection = database.OpenCollection<Item>(name);
-
-        using var materializing = CreateContext(collection, MongoQueryProvider.Native);
-        var entities = materializing.Entities.AsNoTracking().ToList();
-        Assert.Equal(Rows.Select(r => r.Name), entities.OrderBy(e => e.Seq).Select(e => e.Name));
-        Assert.Equal(Rows.Select(r => r.Num), entities.OrderBy(e => e.Seq).Select(e => e.Num));
-        var oracle = Normalize(shape(entities.AsQueryable()));
-
-        return (oracle, () =>
-        {
-            using var db = CreateContext(collection, mode);
-            return Normalize(shape(db.Entities.AsNoTracking()));
-        });
+        return name;
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -240,11 +259,11 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
                 mb.Entity<Item>().Property(e => e.Wide).HasConversion<long>();
                 mb.Entity<Item>().Property(e => e.Flag).HasConversion<string>();
                 mb.Entity<Item>().Property(e => e.NFlag).HasConversion<string>();
+                mb.Entity<Item>().Property(e => e.Sent).HasConversion<string>();
             },
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string Normalize(object? value)

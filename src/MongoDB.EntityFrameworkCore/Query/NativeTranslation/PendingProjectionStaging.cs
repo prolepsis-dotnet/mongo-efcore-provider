@@ -37,10 +37,55 @@ internal sealed class PendingProjectionStaging
     public List<LookupExpression> BareCountStamps { get; } = [];
 
     /// <summary>
+    /// Lookups whose whole array a selected collection reads, stamped <see cref="LookupExpression.IsProjectedCollection"/> at commit, so that a
+    /// paged Include bound after it gets a lookup of its own.
+    /// </summary>
+    public List<LookupExpression> ProjectedCollections { get; } = [];
+
+    /// <summary>
+    /// What each leaf reads of a lookup's array (a bare Count, a bare Any or the elements), applied at commit with <see cref="ApplyUses"/>: recording it
+    /// earlier would change a lookup an earlier query operator already registered, even if this leaf then declines.
+    /// </summary>
+    public List<(LookupExpression Lookup, MongoExpressionTranslator.ReferencedUse Use)> LookupUses { get; } = [];
+
+    /// <summary>Applies <paramref name="uses"/> to their lookups. Call only after every gate has passed.</summary>
+    internal static void ApplyUses(IEnumerable<(LookupExpression Lookup, MongoExpressionTranslator.ReferencedUse Use)> uses)
+    {
+        foreach (var (staged, use) in uses)
+        {
+            // AddLookup may have dropped the staged instance as a duplicate: the use belongs to the lookup that survived.
+            var lookup = staged.MergedInto ?? staged;
+            switch (use)
+            {
+                case MongoExpressionTranslator.ReferencedUse.Count:
+                    lookup.HasCountConsumer = true;
+                    break;
+                case MongoExpressionTranslator.ReferencedUse.Presence:
+                    lookup.HasPresenceConsumer = true;
+                    break;
+                default:
+                    lookup.IsReadAsArray = true;
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
     /// Element leaves (<c>c.Orders.OrderBy(..).ToList()</c>, <c>.FirstOrDefault()</c>): each one's keyed lookup and the alias the read side
     /// finds it by.
     /// </summary>
     public List<(LookupExpression Lookup, string Alias)> ElementLeaves { get; } = [];
+
+    /// <summary>Takes back what was staged after <paramref name="mark"/>, for a value that is declined after all.</summary>
+    internal void RollBackTo((int Lookups, int Stamps, int Uses) mark)
+    {
+        Lookups.RemoveRange(mark.Lookups, Lookups.Count - mark.Lookups);
+        BareCountStamps.RemoveRange(mark.Stamps, BareCountStamps.Count - mark.Stamps);
+        LookupUses.RemoveRange(mark.Uses, LookupUses.Count - mark.Uses);
+    }
+
+    /// <summary>What is staged of referenced collections so far, for <see cref="RollBackTo"/>.</summary>
+    internal (int Lookups, int Stamps, int Uses) Mark => (Lookups.Count, BareCountStamps.Count, LookupUses.Count);
 
     /// <summary>Registers everything staged on <paramref name="mongoQ"/>. Call only after every gate has passed.</summary>
     public void CommitTo(MongoQueryExpression mongoQ)
@@ -51,6 +96,9 @@ internal sealed class PendingProjectionStaging
             mongoQ.AddCorrelatedReducerLeaf(reducerLeaf);
         foreach (var lookupToStamp in BareCountStamps)
             lookupToStamp.IsBareCountSizeSource = true;
+        foreach (var projectedCollection in ProjectedCollections)
+            (projectedCollection.MergedInto ?? projectedCollection).IsProjectedCollection = true;
+        ApplyUses(LookupUses);
         foreach (var (elementLookup, elementAlias) in ElementLeaves)
         {
             if (!elementLookup.ElementLeafAliases.Contains(elementAlias))

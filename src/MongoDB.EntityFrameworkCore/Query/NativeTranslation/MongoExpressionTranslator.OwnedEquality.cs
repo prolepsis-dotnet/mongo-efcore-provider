@@ -46,7 +46,7 @@ internal sealed partial class MongoExpressionTranslator
         Expression leftSide, Expression rightSide, bool isNotEqual, [NotNullWhen(true)] out MongoExpression? result)
     {
         result = null;
-        if (_innerPrefix is not null || _outerParam is not null || ProjectedAliasScope is not null)
+        if (_innerPrefix is not null || _outerScopes is not null || ProjectedAliasScope is not null)
             return false;
 
         var left = Unwrap(leftSide);
@@ -89,7 +89,7 @@ internal sealed partial class MongoExpressionTranslator
                 var name = GetPropertyFieldPath(property);
                 return new MongoBinaryExpression(
                     isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
-                    new MongoFieldExpression(property, prefix.Length == 0 ? name : prefix + "." + name),
+                    new MongoFieldExpression(property, prefix.Length == 0 ? name : prefix + "." + name, ReadsMissingAsNull),
                     value);
             },
             combineWithAnd: !isNotEqual);
@@ -151,7 +151,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
         }
 
-        var element = Expression.Parameter(elementType.ClrType, "__e");
+        var element = Expression.Parameter(elementType.ClrType, "e");
         var elementTranslator = new MongoExpressionTranslator(elementType) { ElementParam = element };
         if (!elementTranslator.TryTranslateOwnedEntityEquality(element, item, isNotEqual: false, out var predicate)
             || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(predicate))

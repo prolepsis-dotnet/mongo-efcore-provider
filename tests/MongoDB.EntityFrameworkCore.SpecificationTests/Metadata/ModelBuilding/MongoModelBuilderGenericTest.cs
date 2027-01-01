@@ -70,44 +70,37 @@ public class MongoModelBuilderGenericTest : MongoModelBuilderTest
 
         public override void Can_call_Property_on_a_field()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Can_call_Property_on_a_field());
+            base.Can_call_Property_on_a_field();
         }
 
         public override void Can_ignore_a_field()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Can_ignore_a_field());
+            base.Can_ignore_a_field();
         }
 
         public override void IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties());
+            base.IEnumerable_properties_with_value_converter_set_are_not_discovered_as_complex_properties();
         }
 
         public override void Properties_can_be_ignored()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_be_ignored());
+            base.Properties_can_be_ignored();
         }
 
         public override void Properties_can_have_field_set()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_field_set());
+            base.Properties_can_have_field_set();
         }
 
         public override void Properties_can_have_value_converter_configured_by_type()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_value_converter_configured_by_type());
+            base.Properties_can_have_value_converter_configured_by_type();
         }
 
         public override void Value_converter_type_is_checked()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Value_converter_type_is_checked());
+            base.Value_converter_type_is_checked();
         }
     }
 
@@ -125,20 +118,17 @@ public class MongoModelBuilderGenericTest : MongoModelBuilderTest
 
         public override void Properties_can_be_ignored()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_be_ignored());
+            base.Properties_can_be_ignored();
         }
 
         public override void Properties_can_have_field_set()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Properties_can_have_field_set());
+            base.Properties_can_have_field_set();
         }
 
         public override void Value_converter_type_is_checked()
         {
-            // Fails: Model builder fixture reuses one owned type under several navigations #35
-            global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGap(() => base.Value_converter_type_is_checked());
+            base.Value_converter_type_is_checked();
         }
     }
 #endif

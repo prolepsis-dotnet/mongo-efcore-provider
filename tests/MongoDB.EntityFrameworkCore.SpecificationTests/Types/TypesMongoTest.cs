@@ -72,7 +72,7 @@ public abstract class MongoTypeFixture<T> : TypeFixtureBase<T>
     public override async LifetimeTask InitializeAsync()
     {
         TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-        _testStoreFactory = new MongoTestStoreFactory(TestServer, pinDefaultQueryProvider: true);
+        _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
         await base.InitializeAsync();
     }
@@ -107,9 +107,9 @@ public class ByteTypeMongoTest(ByteTypeMongoTest.ByteTypeMongoFixture fixture)
     }
 
 #if EF11
-    // Fails: A byte[] primitive collection (byte array) cannot be queried as an array: ByteArraySerializer is not an IBsonArraySerializer EF-X815
+    // Fails: A byte[] primitive collection (byte array) cannot be queried as an array EF-X815
     public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "must implement IBsonArraySerializer");
+        => SpecFails.TranslationFailedAsync(() => base.Primitive_collection_in_query());
 #endif
 }
 
@@ -122,12 +122,6 @@ public class SByteTypeMongoTest(SByteTypeMongoTest.SByteTypeMongoFixture fixture
 
         public override sbyte OtherValue { get; } = (sbyte)9;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class ShortTypeMongoTest(ShortTypeMongoTest.ShortTypeMongoFixture fixture)
@@ -150,12 +144,6 @@ public class UShortTypeMongoTest(UShortTypeMongoTest.UShortTypeMongoFixture fixt
 
         public override ushort OtherValue { get; } = (ushort)4321;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class IntTypeMongoTest(IntTypeMongoTest.IntTypeMongoFixture fixture)
@@ -178,12 +166,6 @@ public class UIntTypeMongoTest(UIntTypeMongoTest.UIntTypeMongoFixture fixture)
 
         public override uint OtherValue { get; } = 654321u;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class LongTypeMongoTest(LongTypeMongoTest.LongTypeMongoFixture fixture)
@@ -206,12 +188,6 @@ public class ULongTypeMongoTest(ULongTypeMongoTest.ULongTypeMongoFixture fixture
 
         public override ulong OtherValue { get; } = 2234567890123uL;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class FloatTypeMongoTest(FloatTypeMongoTest.FloatTypeMongoFixture fixture)
@@ -223,12 +199,6 @@ public class FloatTypeMongoTest(FloatTypeMongoTest.FloatTypeMongoFixture fixture
 
         public override float OtherValue { get; } = -7.25f;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class DoubleTypeMongoTest(DoubleTypeMongoTest.DoubleTypeMongoFixture fixture)
@@ -251,12 +221,6 @@ public class DecimalTypeMongoTest(DecimalTypeMongoTest.DecimalTypeMongoFixture f
 
         public override decimal OtherValue { get; } = -654.321m;
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class StringTypeMongoTest(StringTypeMongoTest.StringTypeMongoFixture fixture)
@@ -279,12 +243,6 @@ public class CharTypeMongoTest(CharTypeMongoTest.CharTypeMongoFixture fixture)
 
         public override char OtherValue { get; } = 'b';
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class GuidTypeMongoTest(GuidTypeMongoTest.GuidTypeMongoFixture fixture)
@@ -296,12 +254,6 @@ public class GuidTypeMongoTest(GuidTypeMongoTest.GuidTypeMongoFixture fixture)
 
         public override Guid OtherValue { get; } = new Guid("0c2d4e6f-1a3b-4c5d-9e7f-8a9b0c1d2e3f");
     }
-
-#if EF11
-    // Fails: Guid array elements in a primitive collection query cannot be serialized (GuidRepresentation Unspecified) EF-X814
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<MongoDB.Bson.BsonSerializationException>(() => base.Primitive_collection_in_query(), "GuidRepresentation is Unspecified");
-#endif
 }
 
 public class DateTimeTypeMongoTest(DateTimeTypeMongoTest.DateTimeTypeMongoFixture fixture)
@@ -324,12 +276,6 @@ public class DateTimeOffsetTypeMongoTest(DateTimeOffsetTypeMongoTest.DateTimeOff
 
         public override DateTimeOffset OtherValue { get; } = new DateTimeOffset(2021, 6, 7, 8, 9, 10, TimeSpan.Zero);
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class DateOnlyTypeMongoTest(DateOnlyTypeMongoTest.DateOnlyTypeMongoFixture fixture)
@@ -341,12 +287,6 @@ public class DateOnlyTypeMongoTest(DateOnlyTypeMongoTest.DateOnlyTypeMongoFixtur
 
         public override DateOnly OtherValue { get; } = new DateOnly(2021, 6, 7);
     }
-
-#if EF11
-    // Fails: DateOnly/TimeOnly array elements in a primitive collection query are serialized through the object serializer and rejected EF-X813
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<MongoDB.Bson.BsonSerializationException>(() => base.Primitive_collection_in_query(), "is not configured as a type that is allowed to be serialized");
-#endif
 }
 
 public class TimeOnlyTypeMongoTest(TimeOnlyTypeMongoTest.TimeOnlyTypeMongoFixture fixture)
@@ -358,12 +298,6 @@ public class TimeOnlyTypeMongoTest(TimeOnlyTypeMongoTest.TimeOnlyTypeMongoFixtur
 
         public override TimeOnly OtherValue { get; } = new TimeOnly(8, 9, 10);
     }
-
-#if EF11
-    // Fails: DateOnly/TimeOnly array elements in a primitive collection query are serialized through the object serializer and rejected EF-X813
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<MongoDB.Bson.BsonSerializationException>(() => base.Primitive_collection_in_query(), "is not configured as a type that is allowed to be serialized");
-#endif
 }
 
 public class TimeSpanTypeMongoTest(TimeSpanTypeMongoTest.TimeSpanTypeMongoFixture fixture)
@@ -375,12 +309,6 @@ public class TimeSpanTypeMongoTest(TimeSpanTypeMongoTest.TimeSpanTypeMongoFixtur
 
         public override TimeSpan OtherValue { get; } = new TimeSpan(4, 5, 6);
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class ByteArrayTypeMongoTest(ByteArrayTypeMongoTest.ByteArrayTypeMongoFixture fixture)
@@ -394,12 +322,6 @@ public class ByteArrayTypeMongoTest(ByteArrayTypeMongoTest.ByteArrayTypeMongoFix
 
     public override Func<byte[], byte[], bool> Comparer { get; } = (a, b) => a.AsSpan().SequenceEqual(b);
     }
-
-#if EF11
-    // Fails: A primitive collection query (array.Count(a => a.Equals(value)) == 2) silently matches no document for this element type: wrong results EF-X812
-    public override Task Primitive_collection_in_query()
-        => SpecFails.ThrowsAsync<System.InvalidOperationException>(() => base.Primitive_collection_in_query(), "Sequence contains no elements");
-#endif
 }
 
 public class EnumTypeMongoTest(EnumTypeMongoTest.EnumTypeMongoFixture fixture)

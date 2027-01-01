@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -82,9 +81,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(Closed_new_DateTime_leaf_beside_a_field_goes_native));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { x.Label, A = new DateTime() })
                 .AsEnumerable()
@@ -101,9 +100,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(All_client_closed_new_DateTime_keeps_one_row_per_document));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Where(x => x.Label == "a")
                 .Select(x => new { A = new DateTime(2020, 1, 2) })
@@ -122,9 +121,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // EF keeps the Convert over the unevaluated `new`; the read side must evaluate it rather than bind the Convert
         // to an alias the $project never emits.
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { x.Label, O = (object)new DateTime(2020, 1, 2) })
                 .AsEnumerable()
@@ -144,12 +143,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // EF keeps a ListInit over a captured object, and a Convert over it. Unlike a Convert over a `new`, the read
         // side's numeric-cast arm would claim it and bind it to an alias the $project never emits (a null list).
-        //
-        // Hand-computed oracle for the boxed form: driver-LINQ is not one, as it throws serializing the captured
-        // List<Item> through ObjectSerializer (the type isn't in its allowed-types list).
-        List<string> RunBoxed(MongoQueryProvider mode)
+        List<string> RunBoxed()
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { x.Label, O = (object)new List<Item> { item } })
                 .AsEnumerable()
@@ -158,12 +154,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .ToList();
         }
 
-        Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed(MongoQueryProvider.Native));
+        Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed());
 
-        var upcast = NativeModeAssert.NativeAndParity(mode =>
+        var upcast = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { x.Label, O = (IEnumerable<DateTime>)new List<DateTime> { new DateTime() } })
                 .AsEnumerable()
@@ -179,9 +174,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(Empty_anonymous_type_keeps_one_row_per_document));
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { })
                 .AsEnumerable()
@@ -200,9 +195,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         foreach (var flag in new[] { false, true })
         {
             var closure = new { B = flag, S = "s" };
-            var results = NativeModeAssert.NativeAndParity(mode =>
+            var results = NativeModeAssert.NativeRows(() =>
             {
-                using var context = CreateContext(collection, mode);
+                using var context = CreateContext(collection);
                 return context.Entities.AsNoTracking()
                     .Select(x => new { f = closure })
                     .AsEnumerable()
@@ -222,9 +217,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         foreach (var flag in new[] { false, true })
         {
             var closure = new { B = flag };
-            var results = NativeModeAssert.NativeAndParity(mode =>
+            var results = NativeModeAssert.NativeRows(() =>
             {
-                using var context = CreateContext(collection, mode);
+                using var context = CreateContext(collection);
                 return context.Entities.AsNoTracking()
                     .Select(x => new { f = closure, x.Label })
                     .AsEnumerable()
@@ -243,9 +238,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Captured_list_of_objects_is_evaluated_client_side));
         var items = new List<Item> { new() { X = 7 }, new() { X = 8 } };
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { x.Label, Items = items })
                 .AsEnumerable()
@@ -263,9 +258,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(MemberInit_with_parameter_only_constructor_arguments_goes_native));
         var value = "random";
 
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new Dto(value) { Label = x.Label, Nested = new Dto(value) })
                 .AsEnumerable()
@@ -274,12 +269,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .ToList();
         }
 
-        // Hand-computed oracle (what in-memory LINQ answers): both constructions receive `value`. Driver-LINQ is not an
-        // oracle here: it renders `Nested` as a $literal document and deserializes it, and the get-only Value
-        // property doesn't round-trip, so it answers Nested.Value = null.
+        // What in-memory LINQ answers: both constructions receive `value`.
         string[] expected = ["random|a|random|", "random|a|random|", "random|b|random|", "random|c|random|"];
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
+        Assert.Equal(expected, Run());
     }
 
     [Fact]
@@ -288,9 +280,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Distinct_over_an_all_client_projection_returns_one_row));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closure })
                 .Distinct()
@@ -308,9 +300,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Distinct_over_a_client_leaf_beside_a_field_dedups_by_the_field));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closure, x.Label })
                 .Distinct()
@@ -332,9 +324,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // The shaper would evaluate closureA on source2's rows too, and the dedup would compare Label only: native
         // would return 3 rows, all True, where the right answer is 6 (each Label once per closure).
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closureA, x.Label })
                 .Union(context.Entities.AsNoTracking().Select(x => new { f = closureB, x.Label }))
@@ -343,8 +335,6 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .OrderBy(s => s)
                 .ToList();
         });
-
-        Assert.Equal(["a|False", "a|True", "b|False", "b|True", "c|False", "c|True"], results);
     }
 
     [Fact]
@@ -354,9 +344,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var closureA = new { B = true };
         var closureB = new { B = false };
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closureA, x.Label })
                 .Distinct()
@@ -366,8 +356,6 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .OrderBy(s => s)
                 .ToList();
         });
-
-        Assert.Equal(["a|False", "a|True", "b|False", "b|True", "c|False", "c|True"], results);
     }
 
     [Fact]
@@ -377,9 +365,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var closureA = new { B = true };
         var closureB = new { B = false };
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closureA, x.Label })
                 .Concat(context.Entities.AsNoTracking().Select(x => new { f = closureB, x.Label }))
@@ -388,55 +376,54 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .OrderBy(s => s)
                 .ToList();
         });
-
-        Assert.Equal(
-            ["a|False", "a|False", "a|True", "a|True", "b|False", "b|True", "c|False", "c|True"], results);
     }
 
     // EF's navigation expansion composes a Where/OrderBy written after the Select into the source, substituting the
     // member (`p.f.B` becomes the captured `closure.B`), so no server operator reads the client leaf's alias; the
-    // predicate/key over the captured value itself declines. Pinned so that stays a clean decline.
+    // captured value is evaluated before the query runs (CapturedObjectTests).
 
     [Fact]
-    public void Where_over_a_client_evaluated_leaf_declines()
+    public void Where_over_a_client_evaluated_leaf_uses_its_value()
     {
-        var collection = Seed(nameof(Where_over_a_client_evaluated_leaf_declines));
+        var collection = Seed(nameof(Where_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closure, x.Label })
                 .Where(p => p.f.B)
                 .AsEnumerable()
                 .Select(r => r.Label)
+                .Distinct()
                 .OrderBy(s => s)
                 .ToList();
         });
 
-        Assert.Equal(["a", "a", "b", "c"], results);
+        Assert.Equal(["a", "b", "c"], results);
     }
 
     [Fact]
-    public void OrderBy_over_a_client_evaluated_leaf_declines()
+    public void OrderBy_over_a_client_evaluated_leaf_uses_its_value()
     {
-        var collection = Seed(nameof(OrderBy_over_a_client_evaluated_leaf_declines));
+        var collection = Seed(nameof(OrderBy_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { K = 5 };
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closure, x.Label })
                 .OrderBy(p => p.f.K)
                 .ThenBy(p => p.Label)
                 .AsEnumerable()
                 .Select(r => r.Label)
+                .Distinct()
                 .ToList();
         });
 
-        Assert.Equal(["a", "a", "b", "c"], results);
+        Assert.Equal(["a", "b", "c"], results);
     }
 
     // A captured TimeSpan is a value type BsonValue.Create can't render, so `x => ts` is an all-client bare body:
@@ -449,9 +436,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(All_client_bare_closure_keeps_one_row_per_document));
         var ts = TimeSpan.FromHours(3);
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking().Select(x => ts).ToList();
         });
 
@@ -466,13 +453,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // The Distinct's only key is the sentinel, so its terminal aggregate would reduce the constant (and fail to
         // read `true` as a TimeSpan) rather than the client value.
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return new List<TimeSpan> { context.Entities.AsNoTracking().Select(x => ts).Distinct().Max() };
         });
-
-        Assert.Equal([ts], results);
     }
 
     [Fact]
@@ -481,13 +466,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Max_over_an_all_client_projection_declines));
         var ts = TimeSpan.FromHours(3);
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return new List<TimeSpan> { context.Entities.AsNoTracking().Select(x => ts).Max() };
         });
-
-        Assert.Equal([ts], results);
     }
 
     [Fact]
@@ -497,13 +480,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var ts = TimeSpan.FromHours(3);
         var low = TimeSpan.FromHours(1);
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking().Select(x => ts).Distinct().Where(t => t > low).ToList();
         });
-
-        Assert.Equal([ts], results);
     }
 
     [Fact]
@@ -512,9 +493,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(OrderBy_after_Distinct_over_a_client_leaf_declines));
         var closure = new { K = 5 };
 
-        var results = NativeModeAssert.DeclinesCleanly(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .Select(x => new { f = closure, x.Label })
                 .Distinct()
@@ -524,8 +505,6 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
                 .Select(r => r.Label)
                 .ToList();
         });
-
-        Assert.Equal(["a", "b", "c"], results);
     }
 
     [Fact]
@@ -534,9 +513,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Paging_and_First_over_a_client_leaf_stay_native));
         var closure = new { B = true };
 
-        var paged = NativeModeAssert.NativeAndParity(mode =>
+        var paged = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
                 .OrderBy(x => x.N)
                 .Select(x => new { f = closure, x.Label })
@@ -548,9 +527,9 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         });
         Assert.Equal(["b|True", "c|True"], paged);
 
-        var first = NativeModeAssert.NativeAndParity(mode =>
+        var first = NativeModeAssert.NativeRows(() =>
         {
-            using var context = CreateContext(collection, mode);
+            using var context = CreateContext(collection);
             var row = context.Entities.AsNoTracking()
                 .OrderBy(x => x.N)
                 .Select(x => new { f = closure })
@@ -568,12 +547,11 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

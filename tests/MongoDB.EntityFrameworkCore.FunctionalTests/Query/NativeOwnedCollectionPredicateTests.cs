@@ -21,21 +21,19 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Any/All/Count over an owned (embedded) collection translates natively to <c>$elemMatch</c>/<c>$exists</c>.
-/// Admitted shapes assert a NativeOnly routing proof plus NativeOnly == DriverLinq parity; excluded shapes
-/// assert a clean decline.
+/// Admitted shapes assert the rows under NativeOnly; excluded shapes a refusal.
 /// </summary>
 public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -43,7 +41,6 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -189,48 +186,32 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     private TestCollection<Blog> SeedBlogs(string name)
         => Seed(name, MatchRow(), NoMatchRow(), EmptyPostsRow(), MissingPostsRow(), NullPostsRow());
 
-    // SeedBlogs without the "missing"/"null" rows, on which the DriverLinq oracle crashes (see AssertNativeOnlyMatches).
+    // SeedBlogs without the "missing"/"null" rows.
     private TestCollection<Blog> SeedWellFormedBlogs(string name)
         => Seed(name, MatchRow(), NoMatchRow(), EmptyPostsRow());
 
     private List<string> RunTitles(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, MongoQueryProvider mode)
+        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, mode, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
-    private List<string> AssertNativeAndParity(
+    private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query, bool allowEmpty = false)
-        => NativeModeAssert.NativeAndParity(mode => RunTitles(collection, query, mode), allowEmpty);
+        => NativeModeAssert.NativeRows(() => RunTitles(collection, query), allowEmpty);
 
-    private List<string> AssertDeclinesCleanly(
-        TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.DeclinesCleanly(mode => RunTitles(collection, query, mode));
-
-    // The driver's Any()/Count() translation ($expr $anyElementTrue/$size) fails the whole aggregate when a document's
-    // array is missing or null, so there's no DriverLinq oracle over the full SeedBlogs matrix. Those shapes are proven
-    // by NativeOnly succeeding plus hand-verified titles.
+    // Unlike NativeTitles, permits an empty result.
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => RunTitles(collection, query, MongoQueryProvider.NativeOnly);
+        => RunTitles(collection, query);
 
-    // For a declining shape over the full matrix: NativeOnly declines cleanly, and the fallback hits the same
-    // driver MongoCommandException described above (asserted by concrete type).
-    private void AssertDeclinesCleanlyNoFallbackOracle(
+    private void AssertRefused(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(
-                () => query(db.Entities.AsNoTracking()).ToList());
-        }
-
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = CreateContext(collection, mode, BlogModel);
-            Assert.ThrowsAny<MongoCommandException>(() => query(db.Entities.AsNoTracking()).ToList());
-        }
+        using var db = CreateContext(collection, BlogModel);
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => query(db.Entities.AsNoTracking()).ToList());
     }
 
     [Fact]
@@ -243,7 +224,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         Assert.Equal(["match"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(Owned_collection_Any_with_predicate_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == "x")));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == "x")));
         Assert.Equal(["match"], wfTitles);
     }
 
@@ -265,11 +246,11 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         var wellFormed = SeedWellFormedBlogs(
             nameof(Owned_collection_Any_multi_condition_requires_one_element_to_satisfy_all) + "_WellFormed");
 
-        var wfBoth = AssertNativeAndParity(
+        var wfBoth = NativeTitles(
             wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == "x" && p.Rank == 5)));
         Assert.Equal(["match"], wfBoth);
 
-        var wfSplit = AssertNativeAndParity(
+        var wfSplit = NativeTitles(
             wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == "z" && p.Rank == 5)), allowEmpty: true);
         Assert.Empty(wfSplit);
     }
@@ -284,7 +265,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         Assert.Equal(["match", "nomatch"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(Owned_collection_bare_Any_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Any()));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Any()));
         Assert.Equal(["match", "nomatch"], wfTitles);
     }
 
@@ -302,11 +283,11 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         var wellFormed = SeedWellFormedBlogs(nameof(Negated_owned_collection_Any_goes_native) + "_WellFormed");
 
-        var wfNegatedPredicate = AssertNativeAndParity(
+        var wfNegatedPredicate = NativeTitles(
             wellFormed, q => q.Where(b => !b.Posts.Any(p => p.Heading == "x")));
         Assert.Equal(["empty", "nomatch"], wfNegatedPredicate);
 
-        var wfNegatedBare = AssertNativeAndParity(wellFormed, q => q.Where(b => !b.Posts.Any()));
+        var wfNegatedBare = NativeTitles(wellFormed, q => q.Where(b => !b.Posts.Any()));
         Assert.Equal(["empty"], wfNegatedBare);
     }
 
@@ -321,7 +302,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         Assert.Equal(["match"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(Nested_owned_collection_Any_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(
+        var wfTitles = NativeTitles(
             wellFormed, q => q.Where(b => b.Posts.Any(p => p.Comments.Any(c => c.Text == "t"))));
         Assert.Equal(["match"], wfTitles);
     }
@@ -337,15 +318,13 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         var wellFormed = SeedWellFormedBlogs(
             nameof(Owned_collection_Any_through_owned_reference_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Home.Notes.Any(n => n.Body == "b")));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Home.Notes.Any(n => n.Body == "b")));
         Assert.Equal(["match"], wfTitles);
     }
 
     [Fact]
     public void Owned_collection_Any_composes_with_other_conjuncts_natively()
     {
-        // Full matrix without an oracle: DriverLinq would only survive the missing/null rows if the server
-        // happened to evaluate the Title conjunct first, which isn't guaranteed.
         var collection = SeedBlogs(nameof(Owned_collection_Any_composes_with_other_conjuncts_natively));
 
         var titles = AssertNativeOnlyMatches(
@@ -354,7 +333,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         var wellFormed = SeedWellFormedBlogs(
             nameof(Owned_collection_Any_composes_with_other_conjuncts_natively) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(
+        var wfTitles = NativeTitles(
             wellFormed, q => q.Where(b => b.Title == "match" && b.Posts.Any(p => p.Rank > 3)));
         Assert.Equal(["match"], wfTitles);
     }
@@ -372,7 +351,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         var wellFormed = SeedWellFormedBlogs(
             nameof(Owned_collection_Any_with_captured_parameter_element_predicate_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == heading)));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Heading == heading)));
         Assert.Equal(["match"], wfTitles);
     }
 
@@ -383,14 +362,14 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         // by name against Post.Title. Owner-scoped (correct) gives ["match"]; element-scoped (wrong) gives ["nomatch"].
         var wellFormed = SeedWellFormedBlogs(nameof(Correlated_element_predicate_now_goes_native_since_EF421));
 
-        var titles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Any(p => b.Title == "match")));
+        var titles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Any(p => b.Title == "match")));
         Assert.Equal(["match"], titles);
 
         // Mixed element-only and correlated conjuncts: owner-scoped gives ["match"], element-scoped gives []
         // (the only post titled "match" has Rank 2).
         var mixed = SeedWellFormedBlogs(
             nameof(Correlated_element_predicate_now_goes_native_since_EF421) + "_Mixed");
-        var mixedTitles = AssertNativeAndParity(
+        var mixedTitles = NativeTitles(
             mixed, q => q.Where(b => b.Posts.Any(p => b.Title == "match" && p.Rank > 3)));
         Assert.Equal(["match"], mixedTitles);
     }
@@ -400,7 +379,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_collection_Any_is_correct_when_tracked));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         var blogs = db.Entities.Where(b => b.Posts.Any(p => p.Heading == "x")).ToList();
 
         Assert.Equal(["match"], blogs.Select(b => b.Title));
@@ -408,16 +387,14 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     }
 
     [Fact]
-    public void Field_to_field_element_predicate_declines_cleanly()
+    public void Field_to_field_element_predicate_goes_native()
     {
-        var collection = SeedBlogs(nameof(Field_to_field_element_predicate_declines_cleanly));
+        var collection = SeedBlogs(nameof(Field_to_field_element_predicate_goes_native));
 
-        AssertDeclinesCleanlyNoFallbackOracle(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
+        Assert.Equal(["match"], AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
 
-        var wellFormed = SeedWellFormedBlogs(
-            nameof(Field_to_field_element_predicate_declines_cleanly) + "_WellFormed");
-        var wfTitles = AssertDeclinesCleanly(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other)));
-        Assert.Equal(["match"], wfTitles);
+        var wellFormed = SeedWellFormedBlogs(nameof(Field_to_field_element_predicate_goes_native) + "_WellFormed");
+        Assert.Equal(["match"], AssertNativeOnlyMatches(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Rank > p.Other))));
     }
 
     [Fact]
@@ -432,7 +409,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
 
         var wellFormed = SeedWellFormedBlogs(
             nameof(Nested_owned_scalar_leaf_in_element_now_goes_native_via_EF424) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Geo.Country == "US")));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Any(p => p.Geo.Country == "US")));
         Assert.Equal(["match"], wfTitles);
     }
 
@@ -444,38 +421,22 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         var collection = SeedBlogs(nameof(Primitive_collection_Any_now_goes_native_via_the_Contains_path));
 
         List<string> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             native = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
                 .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
-        List<string> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driver = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-        }
-
-        Assert.Equal(driver, native);
         Assert.Equal(["match"], native);
-
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            var nativeOnly = db.Entities.AsNoTracking().Where(b => b.Tags.Any(t => t == "x"))
-                .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
-            Assert.Equal(["match"], nativeOnly);
-        }
     }
 
     [Fact]
     public void Owned_SelectMany_with_an_inner_Any_filter_now_works()
     {
         // Any filter inside an owned SelectMany: TryBuildOwnedInnerFilter resolves "Comments" relative to Post and
-        // MongoFieldPrefixRewriter composes "Posts.Comments". No driver-LINQ oracle (fails in every mode); anonymous
-        // projection because TryReadProjection rejects a bare scalar SelectMany leaf. Expected value is hand-computed.
+        // MongoFieldPrefixRewriter composes "Posts.Comments".
         var collection = SeedBlogs(nameof(Owned_SelectMany_with_an_inner_Any_filter_now_works));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var headings = db.Entities.AsNoTracking()
             .SelectMany(b => b.Posts.Where(p => p.Comments.Any(c => c.Text == "t")), (b, p) => new { p.Heading })
@@ -500,7 +461,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         Assert.Equal(["empty", "missing", "null"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(All_over_owned_collection_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.All(p => p.Heading == "x")));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.All(p => p.Heading == "x")));
         Assert.Equal(["empty"], wfTitles);
     }
 
@@ -508,7 +469,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
     public void Owned_collection_Count_predicate_goes_native()
     {
         // .Count in a predicate uses the array-index existence form ({"Posts.1": {$exists: true}}), a plain
-        // dotted-path match that, unlike the driver's $size, doesn't crash on missing/null arrays.
+        // dotted-path match that, unlike $size, doesn't fail on missing/null arrays.
         var collection = SeedBlogs(nameof(Owned_collection_Count_predicate_goes_native));
 
         var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count > 1));
@@ -519,7 +480,7 @@ public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture databa
         Assert.Equal(["match"], titles);
 
         var wellFormed = SeedWellFormedBlogs(nameof(Owned_collection_Count_predicate_goes_native) + "_WellFormed");
-        var wfTitles = AssertNativeAndParity(wellFormed, q => q.Where(b => b.Posts.Count > 1));
+        var wfTitles = NativeTitles(wellFormed, q => q.Where(b => b.Posts.Count > 1));
         Assert.Equal(["match"], wfTitles);
     }
 }

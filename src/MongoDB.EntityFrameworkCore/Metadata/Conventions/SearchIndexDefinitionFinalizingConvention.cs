@@ -23,9 +23,9 @@ using MongoDB.EntityFrameworkCore.Extensions;
 namespace MongoDB.EntityFrameworkCore.Metadata.Conventions;
 
 /// <summary>
-/// Runs when the model has been built to clear the build-time <see cref="Microsoft.EntityFrameworkCore.Metadata.IMutableEntityType"/>
-/// reference from every search index definition. The containing-element name was already captured into the definition
-/// at configuration time, so this reference is no longer needed; nulling it ensures the persisted
+/// Runs when the model has been built to put the final element names into every search index definition, and to clear the build-time
+/// <see cref="Microsoft.EntityFrameworkCore.Metadata.IMutableEntityType"/> reference from it. The names were taken when the index was
+/// configured, and can have been changed after that. The reference is not needed any more then; nulling it ensures the persisted
 /// <c>Mongo:SearchIndexDefinitions</c> annotation payload does not carry a mutable build-time reference across model
 /// finalization (which would otherwise be retained by compiled models).
 /// </summary>
@@ -52,6 +52,7 @@ internal sealed class SearchIndexDefinitionFinalizingConvention : IModelFinalizi
     {
         foreach (var definition in entityType.GetSearchIndexDefinitions())
         {
+            definition.ResolveElementNames();
             definition.ClearEntityType();
         }
 

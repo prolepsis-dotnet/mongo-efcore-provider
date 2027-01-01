@@ -140,7 +140,7 @@ public class NorthwindBulkUpdatesMongoTest : NorthwindBulkUpdatesTestBase<Northw
     // Fails: ExecuteUpdate/ExecuteDelete source restricted to a Where predicate; SelectMany unsupported EF-X016
     // The reference SelectMany declines with NotSupportedException (whole-inner-entity guard).
     public override Task Delete_SelectMany(bool async)
-        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => base.Delete_SelectMany(async), typeof(NotSupportedException));
+        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => base.Delete_SelectMany(async));
 
     // Fails: ExecuteUpdate/ExecuteDelete source restricted to a Where predicate; SelectMany unsupported EF-X016
     public override Task Delete_SelectMany_subquery(bool async)
@@ -305,7 +305,7 @@ public class NorthwindBulkUpdatesMongoTest : NorthwindBulkUpdatesTestBase<Northw
     // Fails: ExecuteUpdate/ExecuteDelete source restricted to a Where predicate; SelectMany unsupported EF-X016
     // The reference SelectMany declines with NotSupportedException (whole-inner-entity guard).
     public override Task Update_Where_SelectMany_set_null(bool async)
-        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => base.Update_Where_SelectMany_set_null(async), typeof(NotSupportedException));
+        => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(() => base.Update_Where_SelectMany_set_null(async));
 
     // Fails: ExecuteUpdate/ExecuteDelete source restricted to a Where predicate; SelectMany unsupported EF-X016
     public override Task Update_Where_SelectMany_subquery_set_null(bool async)
@@ -342,13 +342,13 @@ public class NorthwindBulkUpdatesMongoTest : NorthwindBulkUpdatesTestBase<Northw
         => AssertTranslationFailed(() => base.Update_unmapped_property_throws(async));
 
     // Fails: cross-collection join (translatable post-EF-117) — the conformance asserter's before/after
-    // snapshot reads the filtered-inner join, which the driver's LINQ provider cannot translate, so a
+    // snapshot reads the filtered-inner join, which is not translated, so a
     // non-translation exception surfaces before the bulk path's own rejection, but still throws EF-X002
     public override Task Update_with_LeftJoin(bool async)
         => SpecFails.ThrowsAsync<Exception>(() => base.Update_with_LeftJoin(async));
 
     // Fails: cross-collection join (translatable post-EF-117) — the conformance asserter's before/after
-    // snapshot reads the filtered-inner join, which the driver's LINQ provider cannot translate, so a
+    // snapshot reads the filtered-inner join, which is not translated, so a
     // non-translation exception surfaces before the bulk path's own rejection, but still throws EF-X002
     public override Task Update_with_LeftJoin_via_flattened_GroupJoin(bool async)
         => SpecFails.ThrowsAsync<Exception>(() => base.Update_with_LeftJoin_via_flattened_GroupJoin(async));
@@ -386,7 +386,7 @@ public class NorthwindBulkUpdatesMongoTest : NorthwindBulkUpdatesTestBase<Northw
 
 
     // Fails: cross-collection join (translatable post-EF-117) — the conformance asserter's before/after
-    // snapshot reads the filtered-inner join, which the driver's LINQ provider cannot translate, so a
+    // snapshot reads the filtered-inner join, which is not translated, so a
     // non-translation exception surfaces before the bulk path's own rejection, but still throws EF-X002
     public override Task Update_with_join_set_constant(bool async)
         => SpecFails.ThrowsAsync<Exception>(() => base.Update_with_join_set_constant(async));
@@ -405,8 +405,7 @@ public class NorthwindBulkUpdatesMongoTest : NorthwindBulkUpdatesTestBase<Northw
 
     // Out-of-subset bulk shapes (and the base *_throws cases) are rejected during translation: the
     // MongoDB provider surfaces them as an InvalidOperationException whose message reports the LINQ
-    // expression could not be translated (driver-LINQ mode) or a NativeTranslationNotSupportedException
-    // (native-only mode).
+    // expression could not be translated or a NativeTranslationNotSupportedException.
     private static Task AssertTranslationFailed(Func<Task> query)
         => MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(query);
 

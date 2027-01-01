@@ -24,71 +24,19 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Binds owned-collection <c>SelectMany</c> to a native <c>$unwind</c> + <c>$project</c>. <see cref="TryBind"/> handles the inner-<c>Select</c> form
-/// (<c>o =&gt; o.Items.AsQueryable().Select(i =&gt; new { o.X, i.Y })</c>); the result-selector / query-syntax form normalizes to a bare nav selector plus a
-/// trailing <c>Select</c> over <c>TransparentIdentifier(Outer, Inner)</c>: <see cref="TryBindBareNavUnwind"/> sets the unwind source and
-/// <see cref="TryBindTransparentIdentifierProjection"/> binds the projection. Outer and inner members resolve through two translators by
-/// parameter identity (see <c>Query/AGENTS.md</c>). A <see langword="false"/> return leaves the select untouched; for the first two the caller
-/// then returns <see langword="null"/> and EF hard-fails translation.
+/// Binds <c>SelectMany</c> over a collection of the row to a native <c>$unwind</c>. Every form arrives as a bare nav selector plus a trailing
+/// <c>Select</c> over <c>TransparentIdentifier(Outer, Inner)</c>, a <c>Select</c> in the collection selector too (<see cref="InnerSelectHoistingVisitor"/>):
+/// <see cref="TryBindBareNavUnwind"/> and <see cref="TryBindReferenceNavUnwind"/> set the unwind source and
+/// <see cref="TryBindTransparentIdentifierProjection"/> binds the projection. A <see langword="false"/> return leaves the select untouched; for the
+/// first two the caller then returns <see langword="null"/> and EF hard-fails translation.
 /// </summary>
 internal static class NativeSelectManyBinder
 {
-    internal static bool TryBind(MongoQueryExpression mongoQ, LambdaExpression collectionSelector)
-    {
-        var outerParam = collectionSelector.Parameters[0];
-
-        if (collectionSelector.Body is not MethodCallExpression
-            {
-                Method: { Name: nameof(System.Linq.Queryable.Select), DeclaringType: var selDecl },
-                Arguments: [var selectSource, var innerLambdaArg]
-            }
-            || selDecl != typeof(System.Linq.Queryable))
-            return false;
-
-        if (!TryResolveOwnedUnwind(mongoQ, outerParam, selectSource, out var unwind))
-            return false;
-        var unwindPath = unwind.InnerScopePath;
-
-        var innerLambda = innerLambdaArg.UnwrapLambdaFromQuote();
-        if (innerLambda.Parameters.Count != 1)
-            return false;
-        var innerParam = innerLambda.Parameters[0];
-
-        if (!innerLambda.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true))
-            return false;
-
-        var outerTranslator = new MongoExpressionTranslator(mongoQ.CollectionExpression.EntityType);
-        var innerTranslator = new MongoExpressionTranslator(unwind.InnerEntityType);
-        var projections = new List<MongoProjection>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var (alias, argExpr) in members)
-        {
-            if (!argExpr.TryGetMemberOrEFProperty(out var root, out _))
-                return false;
-
-            bool isInner;
-            if (ReferenceEquals(root, outerParam)) isInner = false;
-            else if (ReferenceEquals(root, innerParam)) isInner = true;
-            else return false;
-
-            if (!TryTranslateScopedField(outerTranslator, innerTranslator, unwindPath, argExpr, isInner, out var field))
-                return false;
-
-            if (!seen.Add(alias)) return false;
-            projections.Add(new MongoProjection(alias, field));
-        }
-
-        mongoQ.Select.AddUnwindSource(unwind);
-        foreach (var p in projections)
-            mongoQ.Select.AddProjection(p);
-        return true;
-    }
-
     /// <summary>
     /// Binds the bare-nav collection selector (<c>o =&gt; o.Items.AsQueryable()</c>) nav-expansion produces for the result-selector and query-syntax
     /// forms; sets only <see cref="MongoSelectDefinition.UnwindSource"/> (the projection is bound by <see cref="TryBindTransparentIdentifierProjection"/>).
@@ -122,10 +70,11 @@ internal static class NativeSelectManyBinder
         if (navigation.TargetEntityType.GetContainingElementName() is not { } unwindPath)
             return false;
 
-        if (!TryBuildOwnedInnerFilter(userPredicates, navigation.TargetEntityType, unwindPath, outerParam, outerEntityType, out var filter))
+        var source = MongoUnwindSource.Owned(unwindPath, navigation.TargetEntityType);
+        if (!TryBuildOwnedInnerFilter(userPredicates, source, outerParam, outerEntityType, out var filter))
             return false;
 
-        unwind = MongoUnwindSource.Owned(unwindPath, navigation.TargetEntityType);
+        unwind = source;
         unwind.Filter = filter;
         return true;
     }
@@ -231,9 +180,10 @@ internal static class NativeSelectManyBinder
                 rewritten, level1Source.InnerEntityType, level1Param, root.EntityType, requireEmbedded: false, out var navigation))
             return false;
 
-        var scope2 = LookupExpression.GetLookupAlias(navigation);
-        var lookup2 = new LookupExpression(navigation, forceUnwind: true) { PreserveNullAndEmptyArrays = false };
-        lookup2.LocalField = level1Source.InnerScopePath + "." + lookup2.LocalField;
+        // Both levels can go through navigations of one name (a self-reference), and AddLookup drops a second lookup under a used alias.
+        var scope2 = mongoQ.GetUnusedLookupAlias(LookupExpression.GetLookupAlias(navigation));
+        var lookup2 = new LookupExpression(navigation, forceUnwind: true) { PreserveNullAndEmptyArrays = false, As = scope2 };
+        lookup2.ReadLocalFieldThrough(level1Source.InnerScopePath, mayBeMissing: false);
         mongoQ.AddLookup(lookup2);
         mongoQ.Select.AddUnwindSource(MongoUnwindSource.Reference(scope2, navigation.TargetEntityType, lookup2));
         return true;
@@ -374,9 +324,9 @@ internal static class NativeSelectManyBinder
         var isBareBody = !selector.Body.TryGetProjectionMembers(out var members, allowPositionalConstructorArguments: true);
         if (isBareBody)
         {
-            // Only an arithmetic computed body is admitted bare: a bare member access would need its document path as alias for the late-fallback read
-            // (NativeProjectionBinder tier 1); `ti.Inner` (whole element) is the caller's WholeElement branch.
-            if (!NativeProjectionBinder.IsArithmeticLeafShape(selector.Body))
+            // `ti.Inner` (whole element) is the caller's WholeElement branch.
+            if (MongoTransparentScopeResolver.TryResolveScopeDepth(
+                    selector.Body, ti, MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count, out _))
                 return false;
 
             // EF folds `SelectMany(o => o.Items).Select(i => i.Price * 2)` into `ti => ti.Inner.Price * 2`; with no member name it takes the reserved `_v` alias
@@ -396,24 +346,27 @@ internal static class NativeSelectManyBinder
             scopeParams[i + 1] = Expression.Parameter(sources[i].InnerEntityType.ClrType, "s" + (i + 1));
         }
 
+        if (NativeJoinScopeTranslator.TryGetRowScope(mongoQ) is not { } rowScope)
+            return false;
+
         var projections = new List<MongoProjection>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clientMembers = new List<(string MemberName, IReadOnlyDictionary<Expression, string> Reads)>();
 
         foreach (var (alias, argExpr) in members)
         {
             MongoExpression projected;
+            var canBeNull = false;
 
-            if (argExpr is MemberExpression member
+            // The scope parameter is typed as the COLLECTION root; after OfType<TDerived>() the outer scope is the
+            // derived type and a derived-declared member (`ti.Outer.Level`) isn't defined on it, so MakeMemberAccess
+            // would throw ArgumentException. TryStageRowValue reads such a member.
+            if (UnwrapBoxedValue(argExpr) is MemberExpression member
                 && MongoTransparentScopeResolver.TryResolveScopeDepth(
                     member.Expression, ti, MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count,
-                    out var scopeIndex))
+                    out var scopeIndex)
+                && member.Member.DeclaringType?.IsAssignableFrom(scopeParams[scopeIndex].Type) == true)
             {
-                // The scope parameter is typed as the COLLECTION root; after OfType<TDerived>() the outer scope is the
-                // derived type and a derived-declared member (`ti.Outer.Level`) isn't defined on it, so MakeMemberAccess
-                // would throw ArgumentException in every mode. Decline instead (the ScopeRerootingVisitor guard, mirrored).
-                if (member.Member.DeclaringType?.IsAssignableFrom(scopeParams[scopeIndex].Type) != true)
-                    return false;
-
                 var rerooted = Expression.MakeMemberAccess(scopeParams[scopeIndex], member.Member);
                 if (!translators[scopeIndex].TryTranslateField(rerooted, out var field))
                     return false;
@@ -423,28 +376,56 @@ internal static class NativeSelectManyBinder
                     : field;
             }
             else if (NativeProjectionBinder.IsArithmeticLeafShape(argExpr)
+                     && !ReadsUnwoundCollection(argExpr)
+                     && !MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, argExpr)
                      && TryTranslateComputedLeaf(argExpr, ti, sources, translators, scopeParams, out var computed))
             {
+                // `o.Extra!.Value + l.Qty`: the server answers null, which is not 0 (#577).
+                var read = MongoAggregationExpressionRenderer.ClassifyNonNullableValueRead(NativeSlotPopulator.UnwrapBoxingToObjectType(argExpr), computed);
+                if (read == NonNullableValueRead.Decline)
+                    return false;
+
+                canBeNull = read == NonNullableValueRead.ThrowOnNull;
                 projected = computed;
+            }
+            else if (NativeJoinScopeProjectionBinder.TryStageRowValue(
+                         mongoQ, rowScope, ti, alias, argExpr, projections, seen, clientMembers))
+            {
+                continue;
             }
             else
             {
                 return false;
             }
 
-            // As in NativeProjectionBinder's tier-2 arm: a `$size` in a bare `_v` leaf renders as a bare `$size` on the un-stripped fallback, a hard server error on a missing/null array.
-            if (isBareBody && !NativeProjectionBinder.IsArrayFreeComputedSubtree(projected))
-                return false;
-
             if (!seen.Add(alias)) return false;
-            projections.Add(new MongoProjection(alias, projected));
+            projections.Add(NativeJoinScopeProjectionBinder.CreateValueProjection(rowScope, alias, argExpr, projected, canBeNull: canBeNull));
         }
 
+        // Nothing is read from the rows, but there still is a result for each.
+        if (projections.Count == 0)
+            projections.Add(new MongoProjection(NativeProjectionBinder.ClientEvaluatedSentinelAlias, new MongoConstantExpression(true, null)));
+
+        // A value that the client computes from more than one is none of them.
+        var isRow = isBareBody && projections.Count == 1 && clientMembers.Count == 0;
         foreach (var p in projections)
-            mongoQ.Select.AddProjection(p);
+            mongoQ.Select.AddProjection(isRow ? p with { IsRow = true } : p);
+        foreach (var (memberName, reads) in clientMembers)
+            mongoQ.Select.AddJoinedClientMember(memberName, reads);
         if (isBareBody)
             bareLeafAlias = members[0].MemberName;
         return true;
+
+        // A boxed value is read as what it is, and boxed by the shaper (BindProjectionByAlias).
+        static Expression UnwrapBoxedValue(Expression leaf)
+            => NativeProjectionBinder.UnwrapContainerElementBoxing(leaf) is { Type.IsValueType: true } value ? value : leaf;
+
+        bool ReadsUnwoundCollection(Expression leaf)
+        {
+            var visitor = new MongoTransparentScopeResolver.ScopeRerootingVisitor(
+                ti, MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count, scopeParams);
+            return NativeJoinScopeTranslator.ReadsUnwoundCollection(mongoQ, visitor.Visit(leaf), scopeParams[0]);
+        }
     }
 
     /// <summary>
@@ -551,7 +532,9 @@ internal static class NativeSelectManyBinder
             scope = 0;
         }
 
-        if (!translators[scope].TryTranslateValue(rerooted, out var computed))
+        if (MongoExpressionTranslator.BelongsOnClientInSelect(rerooted)
+            || !translators[scope].TryTranslateValue(rerooted, out var computed)
+            || MongoExpressionTranslator.ComparesUnlikeClient(computed))
             return false;
 
         if (scope == 0)
@@ -561,33 +544,6 @@ internal static class NativeSelectManyBinder
         }
 
         return MongoFieldPrefixRewriter.TryRewrite(computed, sources[scope - 1].InnerScopePath, out result);
-    }
-
-    /// <summary>Translates a member access rooted on its scope's parameter with the outer or inner translator, prefixing an inner field with <paramref name="unwindPath"/>.</summary>
-    private static bool TryTranslateScopedField(
-        MongoExpressionTranslator outerTranslator, MongoExpressionTranslator innerTranslator,
-        string unwindPath, Expression memberAccess, bool isInner, [NotNullWhen(true)] out MongoFieldExpression? field)
-    {
-        if (!isInner)
-        {
-            if (!outerTranslator.TryTranslateField(memberAccess, out var outerField))
-            {
-                field = null;
-                return false;
-            }
-
-            field = outerField;
-            return true;
-        }
-
-        if (!innerTranslator.TryTranslateField(memberAccess, out var innerField))
-        {
-            field = null;
-            return false;
-        }
-
-        field = new MongoFieldExpression(innerField.Property, unwindPath + "." + innerField.ElementName);
-        return true;
     }
 
     /// <summary>Peels <c>Where(...)</c> layers off an owned collection selector down to the nav access, collecting their predicates (all user filters).</summary>
@@ -608,24 +564,40 @@ internal static class NativeSelectManyBinder
     }
 
     /// <summary>
-    /// Translates the peeled owned-element predicates and ANDs them into <paramref name="filter"/>: inner-only layers are prefixed with <paramref name="unwindPath"/>;
-    /// layers referencing the outer parameter (<c>i.Name == o.Name</c>) use the two-scope translator (by parameter identity, rendered as <c>$expr</c>). A null filter
+    /// Translates the peeled owned-element predicates and ANDs them into <paramref name="filter"/>: inner-only layers are prefixed with the path of
+    /// <paramref name="source"/>; layers referencing the outer parameter (<c>i.Name == o.Name</c>) use the two-scope translator (by parameter identity, rendered as
+    /// <c>$expr</c>), with a third scope for the array itself (<c>o.Items.Count</c>), because the filter runs after the <c>$unwind</c>. A null filter
     /// when there are no predicates. A decline hard-fails in every mode: a correlated owned <c>SelectMany</c> has no driver-LINQ oracle.
     /// </summary>
     private static bool TryBuildOwnedInnerFilter(
-        IReadOnlyList<LambdaExpression> userPredicates, IEntityType innerEntityType, string unwindPath,
+        IReadOnlyList<LambdaExpression> userPredicates, MongoUnwindSource source,
         ParameterExpression outerParam, IEntityType outerEntityType, out MongoExpression? filter)
     {
         filter = null;
         if (userPredicates.Count == 0)
             return true;
 
+        var (innerEntityType, unwindPath) = (source.InnerEntityType, source.InnerScopePath);
         var innerTranslator = new MongoExpressionTranslator(innerEntityType);
+        var outer = new MongoExpressionTranslator.JoinedScope(outerParam, outerEntityType, Path: null, MayBeMissing: false);
         foreach (var userPredicate in userPredicates)
         {
-            if (userPredicate.Parameters.Count != 1
-                || !TryTranslateScopedFilterLayer(
-                    userPredicate.Body, innerTranslator, innerEntityType, unwindPath, outerParam, outerEntityType, out var conjunct))
+            var body = userPredicate.Body;
+            MongoExpressionTranslator.JoinedScope? keptArrays = null;
+            if (userPredicate.Parameters is not [var element]
+                || !NativeJoinScopeTranslator.TryReadKeptArrays([source], outer, ref body, ref keptArrays))
+                return false;
+
+            MongoExpression? conjunct;
+            if (keptArrays is { } kept)
+            {
+                var translator = new MongoExpressionTranslator(
+                    [outer, new MongoExpressionTranslator.JoinedScope(element, innerEntityType, unwindPath, MayBeMissing: false), kept]);
+                if (!translator.TryTranslate(body, out conjunct))
+                    return false;
+            }
+            else if (!TryTranslateScopedFilterLayer(
+                         body, innerTranslator, innerEntityType, unwindPath, outerParam, outerEntityType, out conjunct))
                 return false;
 
             filter = filter == null

@@ -4,31 +4,1957 @@ Please note that this provider **does not follow traditional semantic versioning
 
 In order to evolve the provider as we introduce new features, we will be using the minor version number for breaking and significant changes to our EF Core provider. Please bear this in mind when upgrading to newer versions of the MongoDB EF Core Provider and ensure you read the release notes and this document for the latest in breaking change information.
 
-## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
+## Breaking changes since 8.5.0 / 9.2.0 / 10.1.0 / 11.0.0
 
-The default `MongoQueryProvider` is now `Native`: the provider's own query translator, which falls back to the driver's LINQ provider for a query it cannot translate. Earlier releases defaulted to `DriverLinq`, the driver's LINQ provider alone, and `UseQueryProvider(MongoQueryProvider.DriverLinq)` selects it again. The entries below apply by default. Each says which query providers it affects; where it says "every query provider", `DriverLinq` is affected too, so selecting it does not restore the previous behavior.
+These changes are not in a released version yet.
 
-The first entry below is the change of default. Where the native translator answers a query differently from the driver's LINQ provider, the differences are listed in [Differences between the native translator and the driver's LINQ provider](#differences-between-the-native-translator-and-the-drivers-linq-provider) and now apply by default.
-
-### The default query provider is now `Native`
+### A query that can't be translated throws instead of running through the driver's LINQ provider
 
 #### Old behavior
 
-`MongoQueryProvider.DriverLinq`, the driver's LINQ provider, translated every query unless `UseQueryProvider` selected another provider.
+Queries were translated by the LINQ provider of the MongoDB C# driver (`MongoQueryProvider.DriverLinq`, the default), or by it as a fallback (`MongoQueryProvider.Native`).
 
 #### New behavior
 
-`MongoQueryProvider.Native` is the default. The provider's own translator handles every query it supports, and a query it declines runs through the driver's LINQ provider, so the queries that worked before still work. Where the two answer differently the native answer now applies; see [Differences between the native translator and the driver's LINQ provider](#differences-between-the-native-translator-and-the-drivers-linq-provider). The MQL that is sent also changes for many queries, which shows in logs and in anything that records the command text. A context whose options log `QueryProvider` now logs it only when it is not `Native`.
+The provider translates every query itself. A query that it can't translate throws `InvalidOperationException`, whose message names the part that can't be translated. Nothing is sent to the server, and no part of the query is evaluated on the client without your asking for it. Only a final `Select` computes on the client what the server can't, with [one exception](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws).
+
+Most queries are not affected. The entries that follow list the kinds of query that worked in 8.5.0, 9.2.0, 10.1.0 and 11.0.0 and throw now, with what to write instead:
+
+- [Sorting and comparing by `ToUpper` or `ToLower`](#sorting-and-comparing-by-toupper-or-tolower-throws)
+- [`ToUpper` or `ToLower` with a count of related entities, in a final `Select`](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws)
+- [The driver's own LINQ methods, such as `Truncate` and `Sample`](#the-drivers-own-linq-methods-throw)
+- [`DateTime.Parse` over a stored text, and `ToString` of a date](#datetimeparse-over-a-stored-text-and-tostring-of-a-date-throw)
+- [A part of a `Local` date from a related collection or a group](#a-part-of-a-local-date-from-a-related-collection-or-a-group-throws)
+- [An operator that needs a value only the client has](#an-operator-that-needs-a-value-only-the-client-has-throws)
+- [`Concat`, `Union` and other set operations](#some-set-operations-throw)
+- [An operator after a `Distinct` or a set operation](#some-operators-after-a-distinct-or-a-set-operation-throw)
+- [`GroupBy`](#some-forms-of-groupby-throw)
+- [A value that can be missing behind a non-nullable type](#an-operator-over-a-value-that-can-be-missing-behind-a-non-nullable-type-throws)
+- [An operator over an object that the query constructs](#some-operators-over-objects-that-the-query-constructs-throw)
+- [Casts, and values that are stored in another form](#some-casts-and-operations-over-values-stored-in-another-form-throw)
+- [Array fields, owned collections and derived types](#some-conditions-over-array-fields-owned-collections-and-derived-types-throw)
+
+`ExecuteUpdate` and `ExecuteDelete` refuse the same filters, see [their own entry](#executeupdate-and-executedelete-no-longer-run-through-the-drivers-linq-provider). A form of the current date and time that the server can't compute is described in [its entry](#the-current-date-and-time-in-a-query-comes-from-the-server).
 
 #### Why
 
-One translator is easier to keep correct than two, and the native one avoids client-side evaluation and several driver-LINQ limits.
+One translator is easier to keep correct than two. The driver's LINQ provider gave answers that differ from .NET without an error, and doesn't know the EF Core model.
 
 #### Mitigations
 
-`UseQueryProvider(MongoQueryProvider.DriverLinq)` restores the previous behavior for the whole context. `MongoQueryProvider.NativeOnly` never falls back: a query the native translator cannot translate throws.
+Rewrite the query as the entry for its kind shows. Every rewrite there runs on the server unless it says otherwise. Where there is none, do the rest of the query in memory, after `AsEnumerable()`. Filter first, so that only the documents that are needed are read:
+
+```csharp
+db.Orders.Where(o => o.Year == 2024)      // on the server
+    .AsEnumerable()
+    .OrderBy(o => o.Title.ToUpper());     // in memory
+```
+
+### `UseQueryProvider`, `WithQueryProvider` and `MongoQueryProvider` are removed
+
+#### Old behavior
+
+The query provider could be selected for a context or for one query, with `MongoQueryProvider.DriverLinq` (the default), `Native` or `NativeOnly`:
+
+```csharp
+optionsBuilder.UseMongoDB(connectionString, databaseName, o => o.UseQueryProvider(MongoQueryProvider.Native));
+
+db.Orders.WithQueryProvider(MongoQueryProvider.Native).Where(o => o.Rank > 1);
+```
+
+#### New behavior
+
+There is one query provider, which translates every query itself, as `NativeOnly` did. These members no longer exist, so code that uses them doesn't compile:
+
+- the enum `MongoQueryProvider`
+- `MongoDbContextOptionsBuilder.UseQueryProvider`
+- `MongoQueryableExtensions.WithQueryProvider`
+- `MongoOptionsExtension.QueryProvider` and `MongoOptionsExtension.WithQueryProvider`
+- `IRootQueryable<T>`, which only `WithQueryProvider` returned, and the two `VectorSearch` overloads that take it
+- `MongoQueryCompilationContext.QueryProvider`, and the constructor of `MongoQueryCompilationContext` that takes a `MongoQueryProvider`
+- the constructor of `MongoQueryCompilationContextFactory` that takes an `IDbContextOptions`
+
+A library that was compiled against an earlier version and calls one of them fails with `MissingMethodException` or `TypeLoadException`.
+
+#### Why
+
+There is nothing left to select: [the driver's LINQ provider is no longer used](#a-query-that-cant-be-translated-throws-instead-of-running-through-the-drivers-linq-provider).
+
+#### Mitigations
+
+Remove the calls. `VectorSearch` is called on the `DbSet<T>` itself. If you selected `DriverLinq`, or didn't select a provider, see the entry above for the queries that throw now, and [the differences in results](#differences-between-the-native-translator-and-the-drivers-linq-provider).
+
+### Sorting and comparing by `ToUpper` or `ToLower` throws
+
+#### Old behavior
+
+The server changed the case of the letters A to Z only, so `é` and `É` were different:
+
+```csharp
+db.Orders.OrderBy(o => o.Title.ToUpper());
+db.Orders.Where(o => o.Title.ToLower() == o.Name);              // two values of the document
+db.Orders.Where(o => o.Title.ToLower().Contains(o.Name));
+db.Orders.Where(o => o.Title.CompareTo(o.Title.ToUpper()) != 0);
+db.Orders.Select(o => o.Title.ToLower()).Max();
+db.Orders.Select(o => o.Title.ToUpper()).Distinct().Count();
+```
+
+#### New behavior
+
+These queries throw. A comparison with a known value still works, and changes the case of other letters too: `o.Title.ToLower() == title`, `o.Title.ToLower().Contains("abc")`. So do a `Select` of the changed text and its `Distinct()` as a list.
+
+#### Why
+
+Other letters than A to Z were sorted and compared wrongly without an error, and no index could be used.
+
+#### Mitigations
+
+- Sort or compare in memory, after `AsEnumerable()`.
+- Store the text a second time in upper or lower case, set it with the original, and sort and compare by that property. It can have an index.
+- For the number of different values: `Select(o => o.Title.ToUpper()).Distinct().ToList().Count`.
+
+### A final `Select` that uses `ToUpper` or `ToLower` with a count of related entities throws
+
+#### Old behavior
+
+```csharp
+db.Customers.Select(c => c.Name.ToUpper() + c.Orders.Count);
+db.Customers.Select(c => new { c.Id, Text = c.Name.ToLower() + c.Orders.Count });
+db.Customers.Select(c => c.Orders.Count > 1 ? c.Name.ToUpper() : c.Name);
+```
+
+#### New behavior
+
+These queries throw. The two as separate members, `new { T = c.Name.ToUpper(), N = c.Orders.Count }`, work, and so does a count of an owned collection.
+
+#### Why
+
+The change of case is computed on the client and the count on the server, and one value that needs both is not translated yet.
+
+#### Mitigations
+
+Select the count, and combine the two in memory:
+
+```csharp
+db.Customers.Select(c => new { c.Name, N = c.Orders.Count })
+    .AsEnumerable()
+    .Select(x => x.Name.ToUpper() + x.N);
+```
+
+### The driver's own LINQ methods throw
+
+#### Old behavior
+
+The driver adds methods of its own for LINQ queries, in `MongoDB.Driver.Linq` and `Mql`. They could be used in EF Core queries:
+
+```csharp
+db.Orders.GroupBy(o => o.Date.Truncate(DateTimeUnit.Month)).Select(g => new { g.Key, N = g.Count() });
+db.Orders.GroupBy(o => o.Country).Select(g => new { g.Key, S = g.Select(o => o.Ratio).StandardDeviationPopulation() });
+db.Orders.Where(o => o.Name.StringIn("a", "b"));
+db.Orders.Sample(10);
+```
+
+#### New behavior
+
+They throw, in a final `Select` too. Only `Mql.Field`, `Mql.Exists`, `Mql.IsMissing` and `Mql.IsNullOrMissing` are translated.
+
+#### Why
+
+They are part of the driver's LINQ provider.
+
+#### Mitigations
+
+| Method | Instead |
+|---|---|
+| `Truncate` to a day, as a key | `GroupBy(o => o.Date.Date)` |
+| `Truncate` to a month, as a key | `GroupBy(o => new { o.Date.Year, o.Date.Month })`, or `GroupBy(o => new DateTime(o.Date.Year, o.Date.Month, 1))` |
+| `Truncate` to a week, as a key | `GroupBy(o => o.Date.Date.AddDays(-(int)o.Date.DayOfWeek))`, for weeks that start on Sunday |
+| `Truncate` in a filter | a range: `o.Date >= first && o.Date < first.AddMonths(1)` |
+| `Truncate` in a `Select` | `new DateTime(o.Date.Year, o.Date.Month, 1)` |
+| `Add` with a unit, `AddWeeks` | `o.Date.AddMonths(1)`, `o.Date.AddDays(7)` |
+| `Subtract` with a unit | compare with a computed date: `o.Date > day.AddDays(20)` |
+| `StringIn`, `AnyStringIn` | `list.Contains(o.Name)`, `o.Tags.Any(t => list.Contains(t))`, or `Regex.IsMatch(o.Name, "^a")` for a pattern |
+| `StrLenBytes`, `SubstrBytes` | `Length` and `Substring`, which count characters and not bytes |
+| `MongoDBMath.DegreesToRadians` | the formula: `o.Ratio * Math.PI / 180` |
+| `StandardDeviationPopulation` of a group | select `A = g.Average(o => o.Ratio)` and `Q = g.Average(o => o.Ratio * o.Ratio)`; in memory, `Math.Sqrt(Q - A * A)` |
+| `Median` of a group | select the sorted values, `g.OrderBy(o => o.Ratio).Select(o => o.Ratio).ToList()`, and take the middle one in memory |
+| `StandardDeviationSample`, `Percentile`, `Week`, `ToString(format, timezone)`, `Mql.Convert`, `Mql.DateFromString` | compute it in memory |
+
+For `Sample`, `AppendStage`, or a stage of your own, run an aggregation on the driver's `IMongoCollection<T>`. It doesn't use the EF Core model, and returns untracked objects.
+
+### `DateTime.Parse` over a stored text, and `ToString` of a date, throw
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => DateTime.Parse(o.DateText) > day);
+db.Orders.OrderBy(o => DateTime.Parse(o.DateText));
+db.Orders.GroupBy(o => DateTime.Parse(o.DateText).Month).Select(g => new { g.Key, N = g.Count() });
+db.Orders.Max(o => DateTime.Parse(o.DateText));
+db.Orders.Where(o => o.Date.ToString().Contains("2024"));
+```
+
+The server read the text as UTC and by its own rules, not with the current culture. It also wrote the text of a date in its own format, whatever format the query gave.
+
+#### New behavior
+
+These queries throw. In a final `Select` both still work, and are computed by .NET.
+
+#### Why
+
+The server's rules for the text of a date are not those of .NET, so a filter could miss rows without an error.
+
+#### Mitigations
+
+Text in ISO form, such as `2024-03-01`, sorts as its dates do:
+
+```csharp
+db.Orders.Where(o => o.DateText.CompareTo("2024-03-01") > 0);
+db.Orders.Where(o => o.DateText.StartsWith("2024-03"));
+db.Orders.OrderBy(o => o.DateText);
+db.Orders.GroupBy(o => o.DateText.Substring(0, 7)).Select(g => new { g.Key, N = g.Count() });
+db.Orders.Max(o => o.DateText);
+```
+
+For text in another form, store a date, or parse it in memory. Instead of the text of a date, use its parts: `o.Date.Year == 2024`.
+
+### A part of a `Local` date from a related collection or a group throws
+
+#### Old behavior
+
+`LocalAt` has `HasDateTimeKind(DateTimeKind.Local)`:
+
+```csharp
+db.Customers.Select(c => new { c.Id, c.Orders.Max(o => o.LocalAt).Month });
+db.Customers.OrderBy(c => c.Orders.Max(o => o.LocalAt).Month);
+db.Orders.GroupBy(o => o.Country).Select(g => new { g.Key, g.Max(o => o.LocalAt).Month });
+```
+
+The month was that of the time in UTC, not of the local time, so it could be wrong on a computer that isn't on UTC.
+
+#### New behavior
+
+These queries throw, as a part of the property itself does already. So do a `GroupBy` on such a part after a `Concat` or `Union`, and selecting a whole composite key (`g.Key`) that holds a `Local` date.
+
+#### Why
+
+The result was wrong without an error.
+
+#### Mitigations
+
+Select the date and take its part in memory:
+
+```csharp
+db.Customers.Select(c => new { c.Id, Last = c.Orders.Max(o => o.LocalAt) })
+    .AsEnumerable()
+    .Select(c => new { c.Id, c.Last.Month });
+```
+
+Instead of a whole key, select its members: `g => new { g.Key.Y, g.Key.L, N = g.Count() }`.
+
+### An operator that needs a value only the client has throws
+
+#### Old behavior
+
+A variable in a `Select` could be used by an operator after it. `day` and `span` are variables, and so are `customer`, an entity, and `address`, an owned object:
+
+```csharp
+db.Orders.Select(o => new { C = customer, o.Id }).Where(x => x.C.Name == "Ann");
+db.Orders.Select(o => new { A = address, o.Id }).Concat(..);
+db.Orders.Select(o => new { o.Id, At = day }).Concat(..);                   // also a Guid or a ulong
+db.Orders.Select(o => new { K = text }).Concat(..);                         // nothing but variables
+db.Orders.Select(o => day.AddDays(o.Rank)).Distinct();
+db.Orders.Select(o => o.Date.Add(span)).Distinct();
+db.Orders.Select(o => new { o.Name, D = o.Paid ? o.Date : day }).Distinct().Where(x => x.D.Hour == 3);
+db.Orders.GroupBy(o => new { Y = o.Sent ?? day, o.Country }).Select(g => g.Key).Max(x => x.Y);
+db.Orders.Where(o => (o.Sent ?? DateTime.Now).Date == DateTime.Today);
+```
+
+#### New behavior
+
+These queries throw. The same variable in a filter, in a final `Select`, or as a number, a text, a `bool` or an enum beside a member of the row in a set operation still works.
+
+#### Why
+
+The value is not in the documents. A date that came back from the server had lost its `Kind`, and a part of it could be that of another time.
+
+#### Mitigations
+
+- Add the value at the end, in memory: `Select(o => o.Id).Concat(..).AsEnumerable().Select(id => new { Id = id, At = day })`.
+- Compute with a variable after the `Distinct`: `Select(o => o.Rank).Distinct().AsEnumerable().Select(r => day.AddDays(r))`, and `Select(o => o.Date).Distinct().Select(d => d.Add(span))`.
+- Compute the part of a date that can be a variable beside the date, and use that: `new { o.Name, D = o.Paid ? o.Date : day, H = (o.Paid ? o.Date : day).Hour }`. Before a `Concat`, do so on both sides. In a `GroupBy`, put the part in the key.
+- For a `Max`, take it over the rows: `db.Orders.Max(o => o.Sent ?? day)`.
+- For `DateTime.Now` as a default: `Where(o => o.Sent == null || o.Sent.Value.Date == DateTime.Today)`.
+
+### Some set operations throw
+
+#### Old behavior
+
+These `Concat` and `Union` queries worked. `Level` is an enum stored as a number, `TextLevel` and `OtherTextLevel` have `HasConversion<string>()`, and `LocalAt` has `HasDateTimeKind(DateTimeKind.Local)`:
+
+```csharp
+db.Orders.Select(o => o.Level).Concat(db.Orders.Select(o => o.TextLevel));              // stored differently
+db.Orders.Select(o => o.TextLevel).Concat(db.Orders.Select(o => o.OtherTextLevel));     // two converted properties
+db.Orders.Select(o => o.Date).Concat(db.Orders.Select(o => o.LocalAt));                 // two kinds of date
+db.Orders.SelectMany(o => o.Items, (o, i) => new { i.Name, N = new { o.Rank, i.Price } }).Concat(..);  // a nested object
+db.Orders.Select(o => new { P = new { Kind = "a", o.Rank } }).Concat(..);               // a constant in a nested object
+db.Orders.Join(.., (o, c) => new { Kind = 1 }).Concat(..);                              // only constants, over a join
+db.Orders.Select(o => (object)o.Price).Concat(db.Orders.Select(o => (object)o.Rank));   // objects of two types: the ranks were decimals too
+db.Orders.Select(o => (object)o.Rank).Union(db.Orders.Select(o => (object)o.LongRank)); // numbers of two types: the long ones were int too
+db.Orders.Where(o => o.Customer.Name == "Ann").Select(o => new { Order = o, o.Id }).Concat(..);  // whole entities, and a join
+grouped.Select(g => new { A = g.Count() }).Distinct().Union(..);                        // Distinct over a part of the groups
+db.Orders.Select(o => o.Placed.UtcDateTime).Union(..);                                  // the UTC time of a DateTimeOffset
+db.Orders.Select(o => o.Placed.UtcDateTime.Date).Union(..).OrderBy(x => x);             // its day, then a filter or a sort
+groupedTwice.Union(..);                                                                 // a side with two GroupBys
+db.Orders.Select(o => o.TextQty).Concat(db.Orders.GroupBy(o => o.TextQty).Select(g => g.Key));  // an int stored as text, and as a key
+```
+
+#### New behavior
+
+They throw. Whole numbers that are stored as different types of number can still be combined, and so can whole owned objects. With the key of a `GroupBy` on one side and the property itself on the other, a number that is stored as text is refused. If each side selects a single value, so are other properties that are stored in another form, such as an enum stored as text.
+
+#### Why
+
+The two sides are compared and read as they are stored, so they have to be stored in the same way. The other forms are rare, and not translated.
+
+#### Mitigations
+
+- Don't nest the object: `new { i.Name, o.Rank, i.Price }`, `new { Kind = "a", o.Rank }`.
+- For values of two types as `object`, give each type a member of its own: `Select(o => new { Price = (decimal?)o.Price, Rank = (int?)null }).Concat(Select(o => new { Price = (decimal?)null, Rank = (int?)o.Rank }))`. Or leave out the cast to `object` and give both sides one type: `Select(o => (long)o.Rank).Union(Select(o => o.LongRank))`.
+- For two `int` properties of which one or both are stored as text, cast both sides to `long?`, also if they can't be `null`: `Select(o => (long?)o.TextQty).Concat(Select(o => (long?)o.OtherTextQty))`. This works for a single value, not inside an object.
+- Select the members that you need instead of a whole entity.
+- Leave out a `Distinct` before a `Union`, which removes the duplicates itself.
+- Use `Distinct` instead of a `GroupBy` that only gives its keys: `Select(o => o.TextQty).Concat(db.Orders.Select(o => o.TextQty).Distinct())`.
+- For the UTC day of a `DateTimeOffset`, filter each side before the `Union`, and sort in memory.
+- Otherwise run two queries and combine them in memory: `first.AsEnumerable().Concat(second)`.
+
+### Some operators after a `Distinct` or a set operation throw
+
+#### Old behavior
+
+In these queries `S` is `db.Orders.Select(o => o.Date).Union(db.Orders.Select(o => o.Other))`, and `T` is the same with two texts:
+
+```csharp
+S.Select(x => x.Date).Max();                 // also Min
+S.Select(x => x.Date).Distinct();            // also Union, Concat
+S.Select(x => x.Date).Contains(day);
+T.Select(x => x.Length).Sum();
+T.Average(x => x.Length);
+db.Orders.Select(o => o.Country).Distinct().Select(c => c.Length).Contains(2);
+db.Orders.Select(o => new { o.CustomerId }).Distinct().Join(db.Customers, ..);
+db.Orders.Select(o => o.Price.ToString()).Distinct();                             // decimal, double, Guid, an enum stored as text
+db.Orders.Select(o => new { o.Rank, C = o.Customer == null ? null : new { o.Customer.Id } }).Distinct();
+db.Orders.Join(.., (o, c) => new { o, c }).Select(x => (object)x.c).Distinct();
+db.Orders.Join(.., (o, c) => new { o.Id, c.Rank }).Union(..).Where(x => x.Rank > 1);
+R.Join(db.Orders, r => r.Year, ..);
+R.Select(r => new { r.Country, Past = r.Year < DateTime.UtcNow.Year });           // the current time in a Select, also DateTime.Now
+```
+
+`R` has the rows of a record: `db.Orders.Select(o => new PlaceRow(o.Country, o.Year)).Concat(..)`, or the same with `Union` or `Distinct`.
+
+#### New behavior
+
+They throw.
+
+#### Why
+
+They are rare, and not translated.
+
+#### Mitigations
+
+| Instead of | Write |
+|---|---|
+| `S.Select(x => x.Date).Max()` | `S.Max(x => x.Date)` |
+| `S.Select(x => x.Date).Distinct()` | compute it on both sides: `Select(o => o.Date.Date).Union(Select(o => o.Other.Date))` |
+| `S.Select(x => x.Date).Contains(day)` | `S.Any(x => x.Date == day)` |
+| `T.Select(x => x.Length).Sum()` | `T.Sum(x => x.Length)` |
+| `T.Average(x => x.Length)` | `(double)T.Sum(x => x.Length) / T.Count()` |
+| `Distinct()`, then `Join` | `Join`, then `Distinct()` |
+| `Select(o => o.Price.ToString()).Distinct()` | `Select(o => o.Price).Distinct().AsEnumerable().Select(p => p.ToString())` |
+| an object that can be null, then `Distinct()` | its members: `new { o.Rank, Id = (int?)o.Customer.Id }` |
+| a filter after a set operation with a joined side | the filter on each side |
+| a set operation over records, then `Join` | the `Join` on each side |
+| `R.Select(r => new { .., Past = r.Year < DateTime.UtcNow.Year })` | `var year = DateTime.UtcNow.Year;`, then `R.Select(r => new { .., Past = r.Year < year })` |
+
+### Some forms of `GroupBy` throw
+
+#### Old behavior
+
+```csharp
+groupedTwice.GroupBy(x => x.N);                                                              // a third GroupBy
+a.Concat(b).GroupBy(x => x.Name).Select(g => new { N = g.Count() }).Distinct();              // a third step after a Concat
+grouped.Select(g => new { g.Key.Name, N = g.Count() }).Distinct().GroupBy(x => x.Name);      // Distinct between two GroupBys
+grouped.Select(g => new { g.Key, N = g.Count() }).GroupBy(x => x);                           // the whole row as the key
+grouped.Select(g => g.Key).Select(x => x.Rank + 1).Max();                                    // a computed Select over the keys
+grouped.Select(g => new { g.Key, N = new { First = g.OrderBy(o => o.Id).Select(o => o.Rank).First() } }); // First in a nested object
+grouped.Select(g => g.OrderBy(o => o.Id).Select(o => o.Items.Count(i => i.Price < o.Rank)).ToList());     // a lambda in a lambda, over sorted elements
+grouped.Select(g => g.Max(o => o.Name.Length)).Average();                                    // Average of Max or Min of a value that can be null
+db.Customers.GroupBy(c => c.City).Select(g => g.OrderBy(c => c.Id).Select(c => c.Orders.Count()).First());
+db.Orders.Join(..).Select(x => x.c).Distinct().GroupBy(c => c.City).Select(g => g.OrderBy(c => c.Id).Select(c => c.Name).ToList());
+a.Concat(b).GroupBy(x => x.Name).Select(g => g.OrderBy(x => x.V).Select(x => x.V).ToList()); // a sorted list after a Concat
+a.Concat(b).GroupBy(x => x);                                                                 // the whole row, also after a Union
+a.Concat(b).GroupBy(x => x.Nested);                                                          // a nested object as the key
+a.Concat(b).GroupBy(x => x.Date.Date).Select(g => new { g.Key.Year, N = g.Count() });        // a part of a computed date
+```
+
+So did a date that is constructed from parts of a stored date, `new DateTime(o.Date.Year, o.Date.Month, 1)`, wherever the server needs it: in a filter, a sort, a `Max` or a list of a group, or with a computed part or `AddMonths` in the key.
+
+#### New behavior
+
+They throw. `new DateTime(o.Date.Year, o.Date.Month, 1)` as the key itself is translated.
+
+#### Why
+
+They are rare, and not translated. A `Max` on the server skips a null, where .NET throws.
+
+#### Mitigations
+
+- After the second `GroupBy`, and for a third step after a `Concat`, continue in memory, after `AsEnumerable()`. Do the same for a list of a group's elements that isn't translated.
+- Name the members of the key: `GroupBy(x => new { x.Key, x.N })`, `GroupBy(x => new { x.Name, x.Rank })`, `GroupBy(x => new { x.Nested.Country, x.Nested.City })`.
+- For a part of a computed date after a `Concat`, compute the part on both sides, `new { D = o.Date.Date, Y = o.Date.Year }`, and put it in the key: `GroupBy(x => new { x.D, x.Y })`.
+- For a `Distinct` between two `GroupBy`s, count the different values in the second: `GroupBy(x => x.Name).Select(g => new { g.Key, N = g.Select(x => x.N).Distinct().Count() })`.
+- Compute in the aggregate instead of in a `Select` before it: `Select(g => g.Key).Max(x => x.Rank + 1)`.
+- Don't nest the `First`: `new { g.Key, First = g.OrderBy(o => o.Id).Select(o => o.Rank).First() }`.
+- For an `Average` of a `Max`, leave out the nulls first: `g.Where(o => o.Name != null).Max(o => o.Name.Length)`.
+- Select a value from a related collection before the `GroupBy`, and group in memory: `Select(c => new { c.Id, c.City, N = c.Orders.Count() }).AsEnumerable().GroupBy(c => c.City)`.
+- Compute with a constructed date after grouping by it: `GroupBy(o => new DateTime(o.Date.Year, o.Date.Month, 1)).Select(g => new { Key = g.Key.AddMonths(1), N = g.Count() })`. Filter and sort by the parts: `o.Date.Year == 2024 && o.Date.Month == 3`, `OrderBy(o => o.Date.Year).ThenBy(o => o.Date.Month)`. For the `Max` of a group, take `g.Max(o => o.Date)` and make the date in memory.
+
+### An operator over a value that can be missing behind a non-nullable type throws
+
+#### Old behavior
+
+`o.Customer.Rank` has no value if the order has no customer, and `o.Score!.Value` none if `Score` is `null`. After a `Distinct`, a set operation or a `GroupBy`, a missing value counted as less than every number, as one more value, or as `0`:
+
+```csharp
+db.Orders.Select(o => o.Customer.Rank).Concat(db.Orders.Select(o => o.Rank)).Where(x => x < 2);   // also OrderBy, Sum, GroupBy
+db.Orders.Select(o => o.Box.Zip).Concat(db.Orders.Select(o => o.Rank)).Count(x => x > 1);         // a value of an owned object
+db.Orders.Select(o => o.Address.Built.Date).Union(db.Orders.Select(o => o.Date.Date)).OrderBy(x => x); // also a required date of an owned object
+db.Orders.Select(o => new { V = o.Name.Length }).Concat(..).GroupBy(x => x.V);
+db.Orders.Select(o => new { V = o.Customer.Rank }).Distinct().GroupBy(x => x.V < 3);
+db.Orders.Select(o => new { P = new { o.Customer.Rank } }).Distinct().Min(x => x.P.Rank);
+db.Orders.Select(o => new { o.Customer.Since, o.Name }).Distinct().Where(x => x.Since.Month == 2);
+db.Orders.Select(o => o.Score!.Value).Distinct().GroupBy(x => x % 2);
+db.Orders.GroupBy(o => o.Country).Select(g => g.Select(o => o.Score!.Value).Distinct().Count());
+db.Orders.Select(o => new { V = o.Customer.Active ? o.Customer.Rank : 0 }).Concat(..).Where(x => x.V > 1);
+db.Orders.Where(o => o.Sent != null).GroupBy(o => new { D = o.Sent!.Value.Date, o.Country }).Select(g => g.Key).Max(x => x.D);
+```
+
+#### New behavior
+
+These queries throw, also if every document has the value.
+
+#### Why
+
+.NET throws for a missing value. The server used it, so the result was right only if no value was missing.
+
+#### Mitigations
+
+Select a value that can be `null`. On both sides, in a set operation:
+
+```csharp
+db.Orders.Select(o => (int?)o.Customer.Rank).Concat(db.Orders.Select(o => (int?)o.Rank)).Where(x => x < 2);
+db.Orders.Select(o => new { V = (int?)o.Customer.Rank }).Distinct().GroupBy(x => x.V < 3);
+db.Orders.Select(o => new { Since = (DateTime?)o.Customer.Since, o.Name }).Distinct().Where(x => x.Since != null && x.Since.Value.Month == 2);
+db.Orders.Select(o => o.Score).Distinct().GroupBy(x => x % 2);
+```
+
+- For a property that is stored in another form, such as an enum with `HasConversion<string>()`, the cast works before a `Distinct` if the property is one of a reference. For one of an owned object it is [refused](#some-casts-and-operations-over-values-stored-in-another-form-throw): leave out the missing objects instead, `Where(o => o.Box != null).Select(o => new { V = o.Box.TextLevel }).Distinct()`. Two different properties with a converter [can't be combined](#some-set-operations-throw) in a set operation, with or without the cast: combine them in memory, or see there for an `int` stored as text.
+- To count the different values in a group, leave out the nulls: `g.Where(o => o.Score != null).Select(o => o.Score!.Value).Distinct().Count()`.
+- In a condition, test the reference first: `o.Customer != null && o.Customer.Active ? o.Customer.Rank : 0`. Test a member that can be null itself: `o.Customer.Discount != null ? o.Customer.Discount.Value : 0`.
+- From a composite key, select the member and not the whole key: `Select(g => g.Key.D).Max()`.
+
+### Some operators over objects that the query constructs throw
+
+#### Old behavior
+
+`PlaceRow` and `NameRow` are records, `Place` is a record struct, and `Mixed` is a class with a constructor parameter and a settable property:
+
+```csharp
+db.Orders.Select(o => new PlaceRow(o.Country, o.Year)).Where(r => r == new PlaceRow("UK", 2024));
+db.Orders.Select(o => new NameRow(o.Title)).OrderBy(r => r);
+db.Orders.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct();
+db.Orders.Select(o => new Mixed(o.Name) { Number = o.Rank }).Where(x => x.Name == "a");
+db.Orders.Select(o => new { P = o.Rank > 1 ? new PlaceRow(o.Name, o.Rank) : null }).Where(x => x.P != null);
+db.Orders.Select(o => new { P = (Place?)new Place(o.Name, o.Rank) }).Distinct();
+db.Orders.Select(o => new { A = new { X = o.Id + 1 }, B = new { X = o.Rank + 2 } }).Distinct();   // two computed members named X
+db.Orders.Select(o => new { P = new { o.Name, o.Rank } }).Concat(..).Where(x => x.P != null);
+db.Orders.Where(o => new Tuple<Guid, int>(o.Code, o.Rank).Equals(pair));
+db.Orders.Select(o => new KeyValuePair<int, string>(o.Rank, o.Name)).Where(r => r.Key > 1);       // also Any, Count, Max and GroupBy
+db.Orders.Where(o => new PlaceRow(o.Country, o.Year).Year == 2024);                               // an object made in the filter, also a tuple
+db.Orders.Select(o => new { o.Title }).Distinct().Where(x => x.GetType() == typeof(Order));
+```
+
+#### New behavior
+
+They throw. Filters and sorts on a member of a constructed object still work, if the constructor has a parameter with the member's name. Of a `KeyValuePair`, only sorts do. If the filter itself makes the object, a member of an anonymous type or of an object initializer still works.
+
+#### Why
+
+The type decides what is equal and how it sorts, and the server doesn't know that. The server compared the contents. A member of a `KeyValuePair`, or of an object made in the filter, is rare and not translated.
+
+#### Mitigations
+
+- Compare and sort by the members: `Where(r => r.Country == "UK" && r.Year == 2024)`, `OrderBy(r => r.Name)`, `o.Code == code && o.Rank == rank`.
+- Choose the argument, not the object: `new NameRow(o.Year > 2020 ? o.Country : o.City)`.
+- Filter before the `Select`: `Where(o => o.Name == "a").Select(o => new Mixed(o.Name) { Number = o.Rank })`, `Where(o => o.Rank > 1).Select(o => new { P = new PlaceRow(o.Name, o.Rank) })`.
+- Use an anonymous type instead of a `KeyValuePair`: `Select(o => new { Key = o.Rank, Value = o.Name }).Where(r => r.Key > 1)`. Instead of an object made in the filter, use the value: `Where(o => o.Year == 2024)`.
+- Leave out a cast to a nullable struct, and give computed members of two nested objects different names.
+- Leave out a comparison of a constructed object with `null`, and a test of its type: the answer doesn't depend on the data.
+
+### Some casts, and operations over values stored in another form, throw
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => (byte)o.Rank >= 3);                         // the cast was ignored: 259 counted as 259, not as 3
+db.Orders.Select(o => (byte)o.Level).Distinct();
+db.Orders.Where(o => o.Big + 1 > 3);                             // a ulong with HasBsonRepresentation(BsonType.Decimal128)
+db.Orders.Join(db.Orders, a => a.AsDouble, b => b.Rank, ..);     // an int stored as a double, and one stored as an int
+db.Orders.Where(o => o.TextLevel.ToString().Length == 3);        // an enum with HasConversion<string>()
+db.Orders.Select(o => (Level?)o.TextLevel).Distinct();          // a converted property, cast to its own nullable type
+db.Orders.Select(o => (Level?)o.Box.TextLevel).Concat(..);       // also of an owned object, and before Union
+db.Orders.GroupBy(o => (int)o.TextLevel).Select(..);             // an enum stored as text, cast to a number
+db.Orders.Select(o => (int)o.TextLevel).Distinct();              // also before Concat and Union, and with (int?)
+db.Orders.GroupBy(o => o.Country).Select(g => new { g.Key, L = g.Select(o => (int)o.TextLevel).ToList() });  // also the first item
+```
+
+#### New behavior
+
+They throw. A join is refused whenever its two keys are stored as different types of number, for an enum too. Computing with an `int`, `short`, `byte` or `uint` that is stored as another type of number still works, and so do filters, sorts, `Max` and `Min` over a `ulong` itself. For an enum stored as text, `==`, `StartsWith` and `Contains` on its `ToString()` still work. A cast of a converted property to its own nullable type is refused only before `Distinct`, `Concat` and `Union`, and only for a property of the entity itself or of its owned object. On an owned object that includes a number stored as another type of number, and a `Guid` stored as text. It still works for an `int` or `decimal` that is stored as text and, on the entity itself, for a whole number stored as another type of number and for a property with `HasBsonRepresentation`. The cast of an enum stored as text to a number still works in a final `Select`, and with `==` in a filter.
+
+#### Why
+
+The server has no conversion that wraps as an unchecked cast does, and no `ulong`. It doesn't know the number of an enum that is stored as text. In a join, two nulls matched, which they don't in .NET. The length of an enum's text is rare, and not translated. Nor is the cast to a nullable type yet.
+
+#### Mitigations
+
+- Leave out the cast if every value fits. To wrap as `(byte)o.Rank` does, write `o.Rank & 255`.
+- Store both keys of a join in the same way, or join in memory, after `AsEnumerable()`.
+- Compute with a `ulong` in memory, or store it in its default form.
+- Use the enum itself, and cast it in memory: `GroupBy(o => o.TextLevel).Select(g => new { g.Key, N = g.Count() }).AsEnumerable().Select(x => new { Key = (int)x.Key, x.N })`, `Select(o => o.TextLevel).Distinct().AsEnumerable().Select(l => (int)l)`.
+- Leave out the cast of a converted property to its nullable type: `Select(o => o.TextLevel).Distinct()`. For an optional owned object, don't only leave it out: a missing object would then count as the default value, such as `0`, without an error. Filter first, `Where(o => o.Box != null).Select(o => o.Box.TextLevel).Distinct()`, or keep the cast and do the rest in memory, `Select(o => (Level?)o.Box.TextLevel).AsEnumerable().Distinct()`.
+- List the values of the enum first: `var levels = Enum.GetValues<Level>().Where(l => l.ToString().Length == 3).ToList();`, then `Where(o => levels.Contains(o.TextLevel))`.
+
+### Some conditions over array fields, owned collections and derived types throw
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => o.Numbers.Distinct().First() == 2);                // MongoDB defines no order here: could be wrong
+db.Orders.Where(o => o.Numbers.Union(o.Others).Skip(3).Any());
+db.Orders.Where(o => o.Numbers.Except(list).SequenceEqual(other));
+db.Orders.SelectMany(o => o.Items, (o, i) => new { o, i }).Where(x => x.o.Items.Contains(x.i));
+db.Orders.Where(o => o.Items.Any(i => o.Box != null && i.Price > o.Box.Zip));
+db.Customers.Where(c => c.Name != "Dee").Select(c => c.Rank / c.Orders.Count).Contains(2);
+db.Orders.Where(o => o.DateText.Split('-', StringSplitOptions.TrimEntries)[1] == "03");
+db.Orders.Where(o => o.DateText.Split(new[] { '-' }, 2)[0] == "2024");     // a count: could be wrong
+db.Orders.Where(o => EF.Property<string>(o, "Unknown") == null);        // not a property of the model: always null
+(from a in db.Animals join c in db.Clinics on a.ClinicId equals c.Id where c.Name == "x" select a).OfType<Dog>().Where(d => d.Id > 2);
+db.Animals.Where(a => a.Clinic.Name == "x").OfType<Dog>().Where(d => d.Id > 2);   // also OrderBy, First and Take, and Any or Count with a condition
+db.Animals.OfType<Dog>().Select(d => new { V = d.DogName.Length }).Distinct().GroupBy(x => x.V < 3);
+db.Animals.Where(a => a is Dog && (Dog)a == dog);                       // dog is an entity in a variable
+db.Animals.Where(a => a is Dog && dogs.Contains((Dog)a));
+```
+
+#### New behavior
+
+They throw.
+
+#### Why
+
+The first three depend on an order that MongoDB doesn't define. A `Split` with a count or with `TrimEntries` gave other parts than .NET for some texts, without an error. A property that isn't in the model is almost always a typing mistake. The server can divide before it filters, and fails for a zero. The others are rare, and not translated.
+
+#### Mitigations
+
+- Sort before you take a position or compare with a list: `o.Numbers.Distinct().OrderBy(n => n).First()`. For a number of values, count them: `o.Numbers.Union(o.Others).Count() > 3`.
+- Compare the members of an owned object: `x.o.Items.Any(j => j.Name == x.i.Name && j.Price == x.i.Price)`.
+- Test an object of the row outside the `Any`: `o.Box != null && o.Items.Any(i => i.Price > o.Box.Zip)`.
+- Multiply instead of dividing: `db.Customers.Any(c => c.Orders.Count > 0 && c.Rank == 2 * c.Orders.Count)`, if the division has no remainder.
+- Instead of `TrimEntries`, trim the part: `o.DateText.Split('-', StringSplitOptions.None)[1].Trim()`. Instead of a count, take the first part of the whole `Split`, and the rest of the text with `o.DateText.Substring(o.DateText.IndexOf("-") + 1)`. One separator, also in an array, with or without `RemoveEmptyEntries`, is translated.
+- Map the member that `EF.Property` names, for example as a shadow property.
+- Put `OfType` before the join: `from d in db.Animals.OfType<Dog>() join c in db.Clinics ..`. Put it before a filter or a sort on a reference too: `db.Animals.OfType<Dog>().Where(d => d.Clinic.Name == "x").Where(d => d.Id > 2)`. Compute a condition on a property of a derived type in the first `Select`: `new { Short = d.DogName.Length < 3, L = d.DogName.Length }`.
+- Compare an entity without the cast: `a is Dog && a == dog`. For a list, use `as`: `dogs.Contains(a as Dog)`. The cast of a reference, `(Dog)v.Animal == dog`, is translated.
+
+### Different search indexes with the same name in one collection are rejected
+
+#### Old behavior
+
+If two entity types mapped to one collection, such as a base type and a derived type, each configured a search index with the same name (`HasSearchIndex()` without a name uses `default`), only one of them was created. Searches on the fields of the other returned nothing.
+
+#### New behavior
+
+The model is rejected with an `InvalidOperationException` that names both types. Two identical definitions are still accepted, because one index does for both.
+
+#### Why
+
+A collection can have only one index of a name, and nothing reported that the other was left out.
+
+#### Mitigations
+
+Give one of them a name, such as `HasSearchIndex("dogs")`, and use that name in searches. Or configure the fields of both types in one index.
+
+### A search index uses element names that are configured after it
+
+#### Old behavior
+
+`HasSearchIndex` took the element names at the moment it was called. If `HasElementName` came later, the index was created on a field that no document has, and searches returned nothing.
+
+#### New behavior
+
+The index uses the names that the model ends up with, whatever the order.
+
+#### Why
+
+The index was useless, and nothing reported it.
+
+#### Mitigations
+
+`EnsureCreated` keeps an existing index that has the same name. Drop an index that was created with the old names, so that it is created again.
+
+### A row version that was not stored is no longer kept on the tracked entity
+
+#### Old behavior
+
+Row versions are counters, so a version that a context generated but did not store is the one the next writer stores. The context kept it in these cases, and its next save could then overwrite the other writer's change without a `DbUpdateConcurrencyException`:
+
+* after a transaction was rolled back, or ended in another way without a commit
+* after an interceptor suppressed a conflict in `ISaveChangesInterceptor.ThrowingConcurrencyException`
+
+After a conflict was resolved by setting the original values only (`entry.OriginalValues.SetValues(entry.GetDatabaseValues())`), the next save stored a version that was already in use, with the same result for a third writer.
+
+#### New behavior
+
+* In the first two cases the row version of the tracked entity is set to `0`, or to an empty array for a `byte[]`. No stored document has that version, so the next save of the entity throws `DbUpdateConcurrencyException`. After a rollback it usually did so before, too. Entities saved with `SaveChanges(acceptAllChangesOnSuccess: false)` keep the version they were loaded with, and can be saved again.
+* If an interceptor reloads the entity, or takes its original values from the database, before it suppresses the conflict, the entity keeps the version that was read.
+* If `CommitTransaction` or `IDbContextTransaction.Commit` fails, it is not always known whether the transaction was applied. The row versions are set to `0` then as well.
+* The next version is counted from the original value of the property.
+
+#### Why
+
+Changes were lost without an error.
+
+#### Mitigations
+
+After a rollback or a suppressed conflict, call `ChangeTracker.Clear()` and load the entities again, or `Reload()` them. Do not send the row version of a tracked entity to a client after its transaction was rolled back.
+
+This is still needed to avoid lost changes in cases that the provider does not see: when the commit fails of a session of your own that was passed to `UseTransaction`, and for an entity that was queried again or detached in the transaction before it was rolled back.
+
+### Owned entities no longer store internal key values
+
+#### Old behavior
+
+In some models every owned entity had the same key, 0. When two owners were loaded in one context, the owned entity of the second came back as `null`, and the next `SaveChanges` wrote that `null` over the stored one. Adding two such owners in one save, or an owned collection with two items, threw `InvalidOperationException` ("another instance with the same key value").
+
+This happened when the foreign key to the owner was not the one EF Core assumed first:
+
+* the owned class has a property for it, such as `OrderId` in a `Line` owned by an `Order`, or `WithOwner().HasForeignKey(...)` names another one
+* the owner has a composite key configured with `HasKey`
+* the owner's key has another name than `Id`, and is configured with `HasKey` and `HasElementName("_id")`, or in some models with `[BsonId]`
+
+These models also stored internal values in the owned entities:
+
+```json
+{ "_id": 1, "First": { "OrderId1": 0, "Name": "a", "OrderId": 1 }, "Lines": [{ "_id": { "OrderId1": 0, "Id": 0 }, "Name": "b", "OrderId": 1 }] }
+```
+
+To see whether a model is affected, look in the stored owned entities for a field that is not a property of the class, with a name such as `OrderId1` or `SeatTempId`.
+
+#### New behavior
+
+The key is the owner's, so the owned entities are loaded and kept. The placeholder (`OrderId1`) and the `_id` of the items of an owned collection are no longer stored. The real foreign key values, such as `OrderId`, or `SeatRow` and `SeatNumber` for a composite key, are still stored, and can still be used in queries and indexes.
+
+```json
+{ "_id": 1, "First": { "OrderId": 1, "Name": "a" }, "Lines": [{ "OrderId": 1, "Name": "b" }] }
+```
+
+Documents that hold the internal values can be read. The values are removed when the document is next saved.
+
+In the model of an affected application:
+
+* The placeholder property is gone. `Entry(line).Property("OrderId1")` throws, and the key values of a tracked owned entity are the owner's.
+* An owned entity stops being tracked, or is deleted, together with its owner.
+* The index that EF Core adds for a foreign key (`First.OrderId`) is no longer created, as it never was for other owned entities, because the foreign key is now the key. Existing indexes are not dropped. An index configured with `HasIndex` is still created.
+* `HasData` for such an owned type, and some models that use one owned type in several places, were refused because of the placeholder and are now accepted.
+
+#### Why
+
+The old key caused silent data loss. The internal values are a consequence of it, and other models never stored them.
+
+#### Mitigations
+
+**Regenerate compiled models.** A compiled model that an earlier version generated (`dotnet ef dbcontext optimize`) contains the old key, so an application that uses one still loses data after the upgrade until the model is generated again.
+
+Earlier versions throw when they read a document of an affected model without the placeholder ("Document element is missing for required non-nullable property 'OrderId1'"). If several applications share such a database, upgrade all of them before any of them saves, and do not go back to an earlier version afterwards. Models that did not store a placeholder are not affected.
+
+A placeholder never held a useful value, so nothing should depend on one. The items of an owned collection have no identifier of their own any more, only their position in the array.
+
+### `DateTimeOffset.UtcDateTime` is compared with a `DateTime` of unspecified kind as UTC
+
+#### Old behavior
+
+A `DateTime` whose `Kind` is `Unspecified` was taken as local time, so the result depended on the time zone of the machine:
+
+```csharp
+db.Events.Where(e => e.At.UtcDateTime == new DateTime(2024, 7, 15, 18, 30, 0)); // 16:30 UTC on a machine at UTC+2
+```
+
+#### New behavior
+
+It is taken as UTC, which is what .NET does: it compares the two values without looking at their kinds. A value of kind `Local` is still converted to UTC.
+
+#### Why
+
+The previous result was wrong on every machine whose local time is not UTC.
+
+#### Mitigations
+
+To compare with a local time, give the value a kind: `DateTime.SpecifyKind(value, DateTimeKind.Local)`.
+
+### A group key constructed from the parts of a date is of unspecified kind
+
+#### Old behavior
+
+The keys came back with the kind `Utc`, and a value of kind `Unspecified` or `Local` that they were compared with was converted from local time to UTC:
+
+```csharp
+db.Orders
+    .GroupBy(o => new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 1))
+    .Where(g => g.Key >= new DateTime(2024, 2, 1)) // 5:00 UTC on a machine at UTC-5, which left February out
+    .Select(g => new { g.Key, Count = g.Count() });
+```
+
+#### New behavior
+
+The keys are of kind `Unspecified`, and are compared with the date and time that the value shows, whatever its kind, as in .NET.
+
+A date that doesn't exist, such as `new DateTime(o.PlacedAt.Year, month, 1)` with month 13 or
+`new DateTime(o.PlacedAt.Year, o.PlacedAt.Month, 31)` with an order placed in April, now fails the query with a `MongoCommandException`. It used to be carried over into the next month or year without an error.
+
+The same applies to a key constructed from stored numbers, such as `new DateTime(p.Year, p.Month, 1)`. A number that is null or missing in a document also fails
+the query, where the key used to be null.
+
+#### Why
+
+The previous results were not those of the same query in .NET, and depended on the time zone of the machine.
+
+#### Mitigations
+
+For keys of kind `Utc`, call `DateTime.SpecifyKind(row.Key, DateTimeKind.Utc)` on the results.
+
+### `EndsWith` with an empty value from the document matches
+
+#### Old behavior
+
+`Where(x => x.Name.EndsWith(x.Suffix))` did not match a document whose `Suffix` is an empty string, although `StartsWith` and `Contains` did.
+
+#### New behavior
+
+It matches, as in .NET, where every string ends with the empty string.
+
+#### Why
+
+The previous result was wrong.
+
+#### Mitigations
+
+To exclude an empty value, test for it: `x.Suffix != "" && x.Name.EndsWith(x.Suffix)`.
+
+### A count by a converted `bool`, and `|` and `&` over `bool?`, answer as in .NET
+
+#### Old behavior
+
+- A `bool` with a value converter, such as `HasConversion<string>()`, counted as true whatever its value, because the stored text is not empty: `x.Items.Count(i => i.Done)` counted every item, and `x.Items.Count(i => !i.Done)` none.
+- `|` and `&` over `bool?` read a `null` as `false`: `(x.A | x.B) == false` was true for `null` and `false`.
+
+#### New behavior
+
+- The stored value is compared with what the converter stores for `true`.
+- The result is `null` if one side is `null` and the other doesn't decide it, so `null | false` is neither `true` nor `false`, and `null | true` is `true`.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To read a `null` as `false`, say so: `((x.A ?? false) | (x.B ?? false)) == false`.
+
+### `Count == 0` over an array of simple values also matches a missing or `null` array
+
+This applies to a collection of simple values: `List<int>`, `string[]` and so on, also inside an owned object. **It changes which documents `ExecuteUpdate` and `ExecuteDelete` (EF9 and later) select.**
+
+#### Old behavior
+
+`Count == 0`, `Count() == 0` and `Length == 0` matched only documents with an empty array. Documents without the array, or with `null`, were left out:
+
+```csharp
+db.Rows.Where(x => x.Nums.Count == 0).ToList();        // only rows with "Nums": []
+db.Rows.Where(x => x.Nums.Count == 0).ExecuteDelete(); // deleted only those
+```
+
+Other ways to write the same condition did match them: `Count < 1`, `!x.Nums.Any()`, and `Count == 0` over an owned collection. `Count >= 0` matched no document at all.
+
+#### New behavior
+
+A missing or `null` array counts as an empty one, however the condition is written. The query above returns, and the `ExecuteDelete` above deletes, the documents without the array too. `Count >= 0` matches every document.
+
+#### Why
+
+The result depended on how the condition was written. A missing array is also an empty one for the other operators on arrays.
+
+#### Mitigations
+
+Check your `ExecuteUpdate` and `ExecuteDelete` calls with such a filter before you upgrade. To select only documents that have the array, say so: `Where(x => x.Nums != null && x.Nums.Count == 0)`.
+
+### Ordering a `TimeSpan` stored as text is now refused
+
+#### Old behavior
+
+A `TimeSpan` is stored as text by default (`"1.02:03:04"`). `OrderBy`, `<`, `<=`, `>`, `>=` and `Max`/`Min` over groups compared the text, so they returned wrong results: `"2.00:00:00"` is greater than `"11.00:00:00"`, and `"-01:00:00"` is less than `"-02:00:00"`.
+
+#### New behavior
+
+These queries throw. That includes a comparison with `TimeSpan.Zero`, which the text did answer correctly: the value reaches the server as a parameter, so it cannot be told apart from any other. Equality is unaffected.
+
+#### Why
+
+The server can only compare what is stored.
+
+#### Mitigations
+
+Store the value as a number, with `HasConversion<long>()` on the property. Existing documents hold text, so convert them first. Or evaluate the operation on the client, for example after `AsEnumerable()`. If every value you store does order as text (all non-negative and under a day, say), declare it with `HasOrderPreservingStorage()`.
+
+### `Contains` over objects after `Distinct` or a set operation finds them
+
+#### Old behavior
+
+```csharp
+db.Orders.Select(o => new { o.Country }).Distinct().Contains(new { Country = "US" }); // false, although an order is from the US
+```
+
+The same was true of tuples and records, and after `Concat` and `Union`.
+
+#### New behavior
+
+The item is found, as in LINQ over the loaded rows: the rows are read from the server and compared on the client with their own
+`Equals`. Where this can't be done, the query now throws a `NotSupportedException` instead of returning `false`.
+
+#### Why
+
+The previous result was wrong.
+
+### A non-nullable `Max`, `Min` or `Average` over a computed value that is null in some row now throws
+
+#### Old behavior
+
+```csharp
+db.Orders.Max(o => o.Shipped!.Value.Date); // some rows have no Shipped
+db.Orders.Select(o => o.Shipped!.Value.Year).Max();
+db.Orders.Average(o => o.Shipped!.Value.Year);
+```
+
+`Max` and `Average` skipped the rows without a value and used the others. `Min` threw a `FormatException`.
+
+#### New behavior
+
+All throw `InvalidOperationException` ("Nullable object must have a value."), as the same query does over objects. So does `Average` over the length of a text that is null in some row, which threw a `MongoCommandException`.
+
+Unchanged: `Max` and `Average` over the property itself (`o.Shipped!.Value`), over arithmetic such as `o.Quantity!.Value + 1`, and in a `GroupBy` result still skip null rows.
+
+#### Why
+
+The query asks for a value that cannot be null, and some rows have none.
+
+#### Mitigations
+
+To skip those rows, filter them out (`Where(o => o.Shipped != null)`) or select a nullable value: `Max(o => (DateTime?)o.Shipped!.Value.Date)`.
+
+### `Max` and `Min` over no rows are null for text and other types that can be null
+
+#### Old behavior
+
+```csharp
+db.Orders.Where(o => o.Id < 0).Max(o => o.Name);          // string
+db.Orders.Where(o => o.Id < 0).Min(o => o.Discount);      // int?
+```
+
+Both threw `InvalidOperationException` ("Sequence contains no elements").
+
+#### New behavior
+
+Both return `null`. So does a query over rows that all have `null` there. `Max` and `Min` of a type that can't be null, such as `int`, still throw.
+
+#### Why
+
+It is what the same query does over objects, and in EF Core's relational providers.
+
+#### Mitigations
+
+To tell that there were no rows, use `Any`.
+
+### A count compared with `null` is false
+
+#### Old behavior
+
+Released versions matched every document with `Count > limit` when `limit` was `null`, and from 10.1.0 `ExecuteDelete` with such a
+filter deleted them all. Inside `Any` or `All` over an owned collection the same happened:
+
+```csharp
+int? limit = null;
+db.Orders.Where(o => o.Lines.Count > limit);                        // every order
+db.Orders.Where(o => o.Lines.Any(l => l.Parts.Count > limit));      // every order with a part
+db.Orders.Where(o => !o.Lines.Any(l => l.Parts.Count > o.Limit));   // left out the orders whose Limit is null
+```
+
+#### New behavior
+
+A comparison with `null` is false, and true under `!`, as in C#: the first two queries return nothing, and the third returns the
+orders whose `Limit` is `null` too.
+
+#### Mitigations
+
+To treat a missing limit as no limit, say so: `Where(o => limit == null || o.Lines.Count > limit)`.
+
+### `<=` or `>=` with a variable that is null matches nothing
+
+#### Old behavior
+
+`<=` and `>=` with a variable that is `null` matched the documents that have `null`, or don't have the element:
+
+```csharp
+int? max = null;
+db.Orders.Where(o => o.Discount <= max);                    // the orders without a discount
+db.Orders.Where(o => o.Discount <= max).ExecuteDelete();    // deleted them
+```
+
+Where the server computes the value that is compared, every document could match, also with `<` or `>`: `Where(o => o.Placed.Year > year)` with a
+`year` that is `null` returned all orders.
+
+#### New behavior
+
+A comparison with `null` is false, and true under `!`, as in C#: both queries match nothing.
+
+#### Mitigations
+
+To select the documents without a value, say so: `Where(o => o.Discount == null)`. To treat a missing limit as no limit:
+`Where(o => max == null || o.Discount <= max)`.
+
+### An array with a null item is not null
+
+#### Old behavior
+
+`x.Tags == null` in a filter also matched the documents whose array contains `null`, and `x.Tags != null` left them out:
+
+```csharp
+// { _id: 1, Tags: [null, "a"] }
+db.Items.Where(x => x.Tags == null);                                  // returned document 1
+db.Items.Where(x => x.Tags != null && x.Tags.Contains("a"));          // didn't
+db.Items.Where(x => x.Tags == null).ExecuteDelete();                  // deleted it
+```
+
+#### New behavior
+
+Only an array that is itself `null`, or missing, is `null`. This is about arrays whose items can be `null`, such as `List<string>` or `int?[]`.
+The same goes for `lists.Contains(x.Tags)` when one of the `lists` is `null`.
+
+#### Mitigations
+
+To find the arrays that contain `null` too, say so: `Where(x => x.Tags == null || x.Tags.Contains(null))`.
+
+### An array of arrays is not equal to one of its items
+
+#### Old behavior
+
+A filter that compared a whole array of arrays with a value also matched the documents in which one of the items has that value:
+
+```csharp
+// { _id: 1, Nested: [] }, { _id: 2, Nested: [[]] }
+List<List<string>> empty = [];
+db.Items.Where(x => x.Nested == empty);                  // returned documents 1 and 2
+db.Items.Where(x => x.Nested == empty).ExecuteDelete();  // deleted both
+db.Items.Where(x => x.Nested != empty);                  // returned neither
+```
+
+The same was true of `lists.Contains(x.Nested)`. A property that a value converter stores as an array was equal to `null` if one of its items was.
+
+#### New behavior
+
+Only the array itself is compared.
+
+#### Mitigations
+
+To look for an item, use `x.Nested.Any(n => n.Count == 0)`, for example.
+
+### A `bool` of a missing reference is neither true nor false
+
+#### Old behavior
+
+A filter for a `bool` that is false also returned the entities whose optional reference is not there:
+
+```csharp
+db.Orders.Where(o => !o.Customer.Active);         // also returned the orders without a customer
+db.Orders.Where(o => o.Customer.Active == false); // the same
+db.Orders.Select(o => !o.Customer.Active ? "no" : "other"); // "no" for an order without a customer
+```
+
+#### New behavior
+
+An order without a customer satisfies neither `o.Customer.Active` nor `!o.Customer.Active`. `OrderBy(o => !o.Customer.Active)` sorts it first, as `null`, and `Select(o => !o.Customer.Active)` throws `InvalidOperationException` for it, as for any other missing value that can't be `null`.
+
+The same holds where such a value is part of a larger condition, as C# defines it for a `bool?`: `o.Customer.Active ^ o.Paid` is not true for that order either, and `Select(o => o.Customer.Active || o.Paid)` throws for it unless the order is paid.
+
+A negated comparison has not changed: `!(o.Customer.Rank > 5)` is true for an order without a customer, as in C#.
+
+#### Why
+
+The value is missing, so it is not known to be false. EF Core's relational providers leave these rows out too.
+
+#### Mitigations
+
+To include the entities without the reference, say so: `Where(o => o.Customer == null || !o.Customer.Active)`. To select the value, cast it to a nullable type: `Select(o => (bool?)!o.Customer.Active)`.
+
+### A missing member counts as null
+
+#### Old behavior
+
+A document without an element, or without the optional owned value above it, often did not answer as one that stores `null`:
+
+```csharp
+db.Orders.Where(o => o.Discount == o.Coupon);        // missed an order with one of them missing and the other null
+db.Orders.Where(o => o.Address.Floor < o.Floors);    // returned an order without an Address
+db.Blogs.Select(b => b.Posts.Count(p => p.Rank == null)); // did not count a post without a Rank
+db.Orders.Select(o => o.Discount).Union(db.Orders.Select(o => o.Coupon)); // could return null twice
+```
+
+The same was true of `!=`, `Equals`, `Contains` over a list holding `null`, and ordering comparisons of computed values.
+
+#### New behavior
+
+A missing element and an element that stores `null` give the same result, at the root and inside a collection, as they do in LINQ
+over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a missing value is false, also for a non-nullable
+property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
+`ExecuteDelete` and `ExecuteUpdate`.
+
+### `DateTimeOffset` values are compared by their instants
+
+#### Old behavior
+
+A comparison with a `DateTimeOffset` property compared the whole stored value, `{ DateTime, Ticks, Offset }`. Two values for the same instant with different offsets were not equal, although they are in .NET:
+
+```csharp
+// One row holds 23:30 +05:00, which is the same instant as 18:30 +00:00
+db.Events.Where(e => e.At == new DateTimeOffset(2024, 3, 15, 18, 30, 0, TimeSpan.Zero)); // did not find it
+```
+
+`!=`, `<`, `>`, `Equals` and `Contains` were wrong in the same way.
+
+#### New behavior
+
+They compare the instants, to the tick, as .NET does.
+
+A query with such a comparison can still use an index on the property: it first selects a range of the stored values.
+
+The `DateTimeOffset` values in a stored array are compared in the same way: `e.Times.Contains(value)`, `e.Times.Any(t => t > value)`, `e.Times[0] == value`. So is a value chosen from stored ones,
+such as `(e.Sent ?? e.Received) == value`.
+
+`GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
+the first stored value, with its offset. `Include` still compares the offset of a key too, as EF Core does
+when it connects the entities.
+
+Unchanged: sorting, `Max` and `Min`. These go by the stored value: the millisecond, and then the local time. So instants that are less than a millisecond apart can be
+out of order if their offsets differ. An exact order would have to be computed for every document, and could not use an index.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To match the offset too, compare it as well, for example with `e.At == value && e.At.DateTime == value.DateTime`.
+
+### `DateTimeOffset.DateTime`, `.Date` and `TimeOfDay` are read from the stored ticks
+
+#### Old behavior
+
+A filter that compared `.DateTime` or `.Date` with a `DateTime` value, and a filter or sort on `TimeOfDay`, used the driver LINQ provider. It computed the value from the stored date, to the millisecond.
+
+#### New behavior
+
+They compare to the tick. `e.At.DateTime == value` no longer matches a value that differs below a millisecond, and `.Value.DateTime < value` no longer matches rows where the property is null or missing.
+
+A value compared with `.DateTime` or `.Date` later in the query (after `Distinct`, as a group's key or its `Max`, in a conditional) counts as the date and time that it shows, whatever its `Kind` is, as in .NET. It was converted from local time to UTC, so the result depended on the time zone of the machine. In these places a returned `.DateTime` or `.Date` now has the kind `Unspecified`, as in .NET; it was `Utc`:
+
+```csharp
+db.Events.Select(e => e.At.DateTime).Distinct().Where(d => d == new DateTime(2024, 7, 1, 10, 0, 0)); // found nothing on a machine at UTC+1
+```
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+To compare to the millisecond, give a range.
+
+### A selected value that the server can't compute now has the result it has in C#
+
+#### Old behavior
+
+A final `Select` that computes a value (a conditional over constructed objects, `ToString()` of a `bool` or an enum, arithmetic over a count,
+a method of your own) was translated to the server by the driver, which could give a result that differs from .NET: `ToString()` of `true` gave
+`"true"`, and a computed value over a required property without a value in the document, such as `(byte)x.Value`, gave `0`.
+
+#### New behavior
+
+Such a selector is evaluated on the client over the whole documents, as in EF Core's other providers: `ToString()` of `true` gives `"True"`, and
+a required property without a value throws, as loading the entity does. More data is read from the server than before.
+
+#### Why
+
+A query has to answer as it would over objects.
+
+#### Mitigations
+
+To read less, select the properties that the computation needs, and compute after `AsEnumerable()`.
+
+### The text of a `bool`, an enum or a `char` in a query is the .NET text
+
+#### Old behavior
+
+`ToString()` and string concatenation used the text of the stored form, so a filter matched nothing and a result had the wrong text, with no error:
+
+```csharp
+db.Items.Where(i => i.Flag.ToString() == "True")       // no rows: the text was "true"
+db.Items.Where(i => i.Name + i.Status == "aGreen")     // no rows: the text was "a1"
+db.Items.Select(i => i.Name + i.Letter)                // "a97" for the letter 'a'
+```
+
+#### New behavior
+
+The text of a `bool` is `True` or `False`, and that of an enum the name of the value. `ToString()` of a nullable without a value is `""`, not `null`.
+
+The server can't write the text of a `char` that is stored as a number (the default), of an enum with `[Flags]`, or of an enum over `uint` or `ulong`. A final
+`Select` computes it on the client, also over the elements of an owned collection. In a filter, a sort, a group key, an operator after the `Select`, or a
+`Select` over the elements of a complex collection or of a group, the query throws.
+
+A query that compared with the stored text, such as `i.Flag.ToString() == "true"`, no longer matches.
+
+A `bool`, an enum or a `char` that the query has as an `object`, such as `Select(i => new { V = (object)i.Status })` followed by an operator that makes text of
+`V`, still gives the text of the stored form.
+
+#### Why
+
+The results were wrong.
+
+#### Mitigations
+
+Compare the value itself (`i.Flag`, `i.Letter == 'a'`, `i.Marks.HasFlag(Marks.Red)`), or continue on the client after `AsEnumerable()`.
+
+### An `Include` of a collection no longer ignores filters, ordering, paging and owned types
+
+#### Old behavior
+
+This applies to an `Include` of a collection of entities stored in another MongoDB collection.
+
+**Saving an included entity could erase its stored owned data.** The owned types of an included entity, and of an entity referenced from it by a `ThenInclude`, were not loaded: the owned navigations were `null` or empty. When a tracked entity loaded this way was changed and saved, those empty values overwrote the ones in the database:
+
+```csharp
+// Order has OwnsOne(o => o.ShippingAddress) and OwnsMany(o => o.Lines)
+var order = db.Customers.Include(c => c.Orders).First().Orders[0];
+order.Status = "Shipped";
+db.SaveChanges(); // also stored ShippingAddress: null and Lines: []
+```
+
+**Filters could be ignored.** A filter on an included collection could not be translated, and normally threw. In the following cases, parts of the query were silently ignored instead:
+
+- The included entity type has an owned type, the `Include` is followed by a `ThenInclude`, or the included type has an auto-included reference. A `Where`, `OrderBy`, `Skip` or `Take` in the `Include` was ignored, and so was a `HasQueryFilter` on the included type.
+- On EF Core 8 and 9, a `Where` in the `Include`, or a `HasQueryFilter`, uses a captured variable or a member of the context, for example `HasQueryFilter(o => o.Year == CurrentYear)`. The filter was ignored.
+- A `Where` in the `Include`, or a `HasQueryFilter` on the included type, reads a navigation, for example `HasQueryFilter(o => o.Customer.IsActive)`. The filter was ignored.
+- A `Where` in the `Include` reads the entity that has the collection, for example `Include(c => c.Orders.Where(o => o.Total > c.Limit))`. The whole `Where` was ignored, also its other conditions. It throws now, as it does in EF Core with SQLite.
+- `Skip` or `Take` uses a captured variable. The paging was ignored.
+- The target of a reference `ThenInclude` has a `HasQueryFilter`. That filter was ignored.
+
+A `ThenInclude` from the included entity's owned type to another collection, a second `ThenInclude` past a referenced entity, and a `ThenInclude` of a many-to-many navigation left the navigation `null` or empty without an error. So did a navigation in one of these places that is configured with `AutoInclude()`.
+
+An `OrderBy` on a property of the included entity's composite key was not applied, so `Skip` and `Take` after it returned arbitrary entities.
+
+#### New behavior
+
+- Included entities, and the entities referenced from them, are loaded with their owned types, so saving them keeps the stored data. As for any other query, a document without a value for a required owned navigation throws.
+- `Where`, `HasQueryFilter`, `OrderBy`, and `Skip` and `Take` with a constant are applied. The filters can read a reference navigation of the included entity (`o => o.Customer.IsActive`), and the referenced type's own `HasQueryFilter` is applied to it.
+- `null` is treated as by a `Where` on the query root, so a filter means the same in an `Include` as in the query. Also when an optional navigation is missing, `o => o.Customer.Region != "North"` includes an order without a customer, and `o => !o.Customer.IsActive` does not ([a `bool` of a missing reference](#a-bool-of-a-missing-reference-is-neither-true-nor-false)). When the navigation is required, an order without a customer is not included. A negated string method matches a `null` string, so `!o.Code.StartsWith("x")` includes an order without a `Code`; EF Core's in-memory provider leaves it out.
+- A filter that can't be translated throws `InvalidOperationException` ("could not be translated"), as do `Skip` and `Take` with a captured variable. This includes a filter that would exclude nothing, so a query that returned the right entities can throw now.
+- An `OrderBy` on a member of an owned type is applied, and one on a member of a referenced entity throws the same exception. It was ignored, or sorted by the included entity's own property of the same name.
+- The forms of `ThenInclude` that were left `null` or empty throw the same exception. A navigation configured with `AutoInclude()` throws in the same places, so an `Include` with no `ThenInclude` can throw too.
+
+#### Why
+
+The previous results were wrong, and could destroy data. They contained entities that the query, or the model's own filter, excluded, and entities with data missing that is in the database.
+
+#### Mitigations
+
+If the query throws, load the filtered or paged entities with a query of their own; in a tracking query, EF Core connects them to their principals. Do the same for a navigation whose `ThenInclude` now throws. If you do want the result without the filter, remove it from the query, use `IgnoreQueryFilters()` for a `HasQueryFilter`, or `IgnoreAutoIncludes()` for a navigation configured with `AutoInclude()`.
+
+If your application saved entities loaded by such an `Include`, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
+
+### A selected collection of entities is loaded with its owned types
+
+#### Old behavior
+
+Selecting a whole collection of entities stored in another MongoDB collection loaded the entities without their owned types. The owned navigations were `null` or empty, and changing and saving one of the entities overwrote the stored owned data with those empty values:
+
+```csharp
+// Order has OwnsOne(o => o.ShippingAddress) and OwnsMany(o => o.Lines)
+var customer = db.Customers.Select(c => new { c.Id, Orders = c.Orders.ToList() }).First();
+customer.Orders[0].Status = "Shipped";
+db.SaveChanges(); // also stored ShippingAddress: null and Lines: []
+```
+
+#### New behavior
+
+The entities are loaded with their owned types, so saving them keeps the stored data. So are the entities of a further collection that is configured with `AutoInclude()`. As for any other query, a document without a value for a required owned navigation throws.
+
+#### Why
+
+The previous result was missing data that is in the database, and could destroy it.
+
+#### Mitigations
+
+None are needed to read the data. If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
+
+### Following a reference that is not there no longer returns unrelated entities
+
+#### Old behavior
+
+This applies to a query that goes through an optional reference to a second navigation whose foreign key is optional and on the other side. For an entity without the first reference, the query returned every entity whose foreign key was `null` or missing, and repeated the row for each of them:
+
+```csharp
+// Order 2 has no customer. Cards 2 and 3 belong to no customer.
+db.Orders.Select(o => new { o.Id, o.Customer.Card }); // order 2 with card 2, and order 2 with card 3
+db.Orders.Include(o => o.Customer.Card);              // order 2 twice
+```
+
+A filter was tested against those unrelated entities, so `Where(o => o.Customer.Card.Number == "x")` could return order 2 because of a card that is not the customer's, and `== null` could leave it out. An explicit left join on the key of an entity that an earlier left join did not find did the same. A `ThenInclude` of a collection returned the right rows, but read the unrelated entities from the database.
+
+#### New behavior
+
+The row is returned once, and what follows the missing reference is `null`, also in a filter. `Count`, `Skip` and `Take` after the join count each row once.
+
+An explicit join on a single property that is `null` in both entities no longer matches them either (see [A `null` join key matches nothing](#a-null-join-key-matches-nothing)).
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+None are needed to read the data. Remove a `Distinct`, or any other workaround, that was only there to drop the repeated rows. If your application updated or deleted entities selected by such a filter, check that they were the right ones.
+
+### A `null` join key matches nothing
+
+#### Old behavior
+
+`Join`, `LeftJoin` and `join ... on ... equals` on a single property matched an entity whose key was `null` with every entity whose key was `null` or missing:
+
+```csharp
+// One order and one card have no coupon.
+db.Orders.Join(db.Cards, o => o.Coupon, c => c.Coupon, (o, c) => new { o, c }); // included that order with that card
+```
+
+`GroupJoin` with an aggregate already gave such a key an empty group on EF Core 10 and later.
+
+#### New behavior
+
+A single `null` key matches nothing, as in LINQ to Objects. A left join returns the row without a match. An anonymous key is unchanged: `new { o.Coupon } equals new { c.Coupon }` still matches two `null` members, as anonymous objects compare in C#.
+
+#### Why
+
+The previous results differed from LINQ to Objects.
+
+#### Mitigations
+
+To match the entities without a value, use an anonymous key.
+
+### A join on keys that are stored differently is refused
+
+#### Old behavior
+
+A join on one property that is stored in another form on each side, such as an enum stored as a string on one side and as a number on the other, returned no rows.
+
+#### New behavior
+
+The query throws `InvalidOperationException`, as with such a property in an anonymous key. So does a join on two numbers that are stored as different types of number, see [casts and stored forms](#some-casts-and-operations-over-values-stored-in-another-form-throw).
+
+#### Why
+
+The server compares the stored values, which never match.
+
+#### Mitigations
+
+Store both properties the same way, with the same value converter or BSON representation.
+
+### A collection selected in a query that joins another entity is no longer empty
+
+#### Old behavior
+
+When a query selected a collection of entities stored in another MongoDB collection, and also joined one other entity, the collection was always empty if its entities have an owned type:
+
+```csharp
+db.Orders.Select(o => new { Lines = o.Lines.ToList(), o.Customer }).ToList(); // Lines was empty
+```
+
+If the entity itself was selected before its collection (`new { o, Lines = o.Lines.ToList() }`), the query threw `NullReferenceException`.
+
+There were related problems in queries that join another entity:
+
+- A value of a joined entity that is not there could be `0` instead of `null`, although it was cast to a nullable type: `(int?)o.Customer.Rank` beside a selected collection, or `(int?)o.Customer.Rank + 1` beside the order.
+- A value could be read from the wrong document. `o.Address.City`, where `Address` is an owned type, was `null` (or `0` for a number) beside a selected reference. `e.Manager.Name`, where the manager is another employee, was the employee's own name beside a selected collection.
+- When an `Include` of a reference and its collection was combined with an `Include` of another collection and a reference of its elements (`Include(o => o.Customer).ThenInclude(c => c.Notes).Include(o => o.Lines).ThenInclude(l => l.Product)`), the reference of every element was created from the first reference's document: `Product` had the customer's values.
+- An entity reached through two references (`Select(o => o.Customer.Region)`) was always `null` if it has an owned type, or if the query also included a navigation (`Include(o => o.Customer.Region).Select(o => o.Customer)`).
+
+#### New behavior
+
+The collection is loaded, in either order. Values are read from the entity they belong to, and a value of an entity that is not there is `null` if its type in the query is nullable. If the entities of the collection have no owned type, a query that also joins another entity still throws `InvalidOperationException`, as before.
+
+A query over two or more references that selects one of their entities and also includes a navigation now throws `InvalidOperationException`, because it cannot be translated.
+
+#### Why
+
+The previous results were missing entities that are in the database, or had values that are not.
+
+#### Mitigations
+
+For a query that now throws, include the navigations without the `Select`, and take the entity from the result: `Include(o => o.Customer.Region).ToList().Select(o => o.Customer)`.
+
+### A query that reads the generated key of an owned entity throws, and reloading an owned entity works
+
+#### Old behavior
+
+The key of an owned entity can be a value that EF Core generates and that is not stored in the document. This is the default for an owned reference, and for an element of an owned collection when its type has no `Id` property. It is also the case for an `int` key configured as `HasKey("OrderId", "Id")` with the foreign key of the owner. A query that read such a key ran as if the value were missing: a filter such as `Where(o => o.Lines.Any(l => l.Id == 2))` matched nothing, and `SelectMany(o => o.Lines, (o, l) => new { o.Number, l.Id })` returned `0` for every element.
+
+EF Core uses the same key to look up an owned entity, so it took the entity for deleted: `Entry(order.Address).Reload()` detached the address and removed it from its order, and `GetDatabaseValues()` returned `null`.
+
+#### New behavior
+
+The query throws `InvalidOperationException`, because the server can't read the value, unless the provider can replace the key with the key of the owner or with the position in the collection. It can for `Reload` and `GetDatabaseValues`, which now read an owned entity again, also inside an element of an owned collection. They throw for an element of an owned collection that is configured with a key of its own, and for an element inside such an element; the entity is not changed then.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+Filter by a property that is stored in the document, or load the entities and read the key on the client. If an owned entity can't be reloaded, query for its owner with `AsNoTracking()` for the current values.
+
+### An array element that does not exist is `null` in a query
+
+This applies to an index, `ElementAt`, `First`, `Last`, `Max`, `Min`, `Average`, `Contains(null)`, element predicates, `Where`, `Skip`, `Take`, sorting, `Reverse`, `Append`, `Prepend`, `Concat`, `Union`, `Intersect`, `Except`, `SequenceEqual` and comparisons of their results with a list, over a property that is an array in the document: a collection of simple values, or an owned collection. The same applies to a list in the query, if the query reads the entity inside it or combines it with an array: `list[x.Rank]`, `list.Count(i => i > x.Rank)`, `new[] { x.A, x.B }.Max()`, `list.Union(x.Nums)`.
+
+#### Old behavior
+
+These queries were run by the driver's LINQ provider. When the array was missing, `null`, empty or too short, the result depended on the MQL that the driver chose, and some results were wrong for complete documents too:
+
+- `x.Addresses[1].City`, where `Addresses` is an owned collection, skipped every address without a `City` in the document, and returned the city of a later address.
+- `x.Addresses[1].Zip < 30` and `x.Nums[1] < x.Rank` were true if there was no such element. So was `x.Nums.Max() < 3` for an empty array.
+- `list.Count(i => i > x.NullableRank)` counted every item if `NullableRank` was `null`, and `nullableList.Count(i => i < x.Rank)` counted an item that is `null`, because MongoDB orders `null` before numbers.
+- `(x.Name + "z").Contains(x.Name + "")` was false if `Name` was `null`.
+- `x.NullableNums[1] == null` was true for a missing array, but false for an array that was too short.
+- `x.NullableNums.Contains(null)` and `x.NullableNums.Any(n => n == null)` were true for a document without the array.
+- `x.Nums[x.Rank]` and `list[x.Rank]` counted from the end of the array if `Rank` was negative.
+- `x.Nums.FirstOrDefault() == 0`, `x.Nums.Skip(1).Contains(2)`, `x.Nums.Where(n => n > 1).Count() == 0` and others failed with a `MongoCommandException` if any document did not have the array.
+- `x.Nums.Concat(x.Arr).Count()`, `x.Nums.Union(x.Arr).Count()`, `x.Nums.Intersect(x.Arr).Any()`, `x.Nums.Append(9).Count()` and `x.Nums.TakeLast(1).Contains(3)` failed in the same way, also if a captured list in the query was `null`.
+- `x.Nums.Skip(1) == null` was true for a missing or `null` array. `x.Nums.SequenceEqual(emptyList)` and `x.Nums.Where(n => n > 1) == emptyList` were false for one.
+- Projecting a sequence computed from a missing or `null` array, for example `Select(x => x.Nums.Concat(x.Arr).ToList())` or `Select(x => x.Nums.OrderBy(n => n).ToList())`, returned `null`.
+- Projecting an element that does not exist as a non-nullable type, for example `Select(x => x.Nums[1])` or `Select(x => x.Nums.First())`, returned the default value of the type (`0`) if the array was empty or too short, and threw `FormatException` if the document did not have the array. `Max`, `Min` and `Average` threw `FormatException` in both cases.
+
+#### New behavior
+
+A missing or `null` array is an empty array. An element that does not exist, and the `Max`, `Min` or `Average` of an empty array, is `null`, as in EF Core's relational providers:
+
+- `== value` and the relational operators are false, `!= value` is true, `== null` is true, and `!= null` is false. `string.Compare` and `CompareTo` order it before every string, as .NET does with `null`.
+- Inside a lambda over a list in the query, `<`, `<=`, `>` and `>=` are false if either side is `null`, as in .NET.
+- A `null` in a string concatenation is an empty string, also in the argument of `StartsWith`, `EndsWith` and `Contains`, as in .NET. An argument that is itself `null` matches nothing.
+- `FirstOrDefault`, `LastOrDefault` and `ElementAtOrDefault` return the default value of the element type.
+- A negative index is not an element of the array.
+- A sequence computed from an array is never `null`. If the array is missing or `null`, `x.Nums.Concat(x.Arr)` contains the elements of `x.Arr`, and `x.Nums.OrderBy(n => n)` is empty. A captured list that is `null` is an empty list in these operators, in `Count`, `Any` and `All`, and in an index.
+- `x.Nums.SequenceEqual(emptyList)` is true for a missing or `null` array. Comparing the property itself has not changed: `x.Nums == emptyList` is false for one, and `x.Nums == null` is true.
+- `Contains(null)` is true only if the array contains a `null`.
+- Projecting such a value as a non-nullable type throws `InvalidOperationException` ("Nullable object must have a value."). Cast it to a nullable type, `Select(x => (int?)x.Nums[1])`, to get `null` instead.
+
+#### Why
+
+The old results depended on how the array was stored and on how the query was written, and could contain entities that do not match the filter.
+
+#### Mitigations
+
+To exclude entities whose array is too short from a `!=` or `== null` comparison, also test the length: `x.Nums.Count > 1 && x.Nums[1] != 2`.
+
+### Selecting a non-nullable value of a reference that is not there now throws
+
+#### Old behavior
+
+Selecting a non-nullable value of an entity referenced from another MongoDB collection returned the default value of its type when there is no such entity, because the foreign key is `null` or refers to a document that doesn't exist:
+
+```csharp
+db.Orders.Select(o => o.Customer.Rank).ToList(); // 0 for an order without a customer
+db.Orders.Select(o => new { o.Id, CustomerId = o.Customer.Id }).ToList(); // also 0
+```
+
+So did a value from the right-hand side of a left join, and a value selected by a conditional (`new { Rank = o.IsPaid ? 0 : o.Customer.Rank }`). `Select(o => o.Customer.Rank).Min()` could return `0` for the same reason.
+
+#### New behavior
+
+The query throws `InvalidOperationException` with the message of reading the `Value` of a `null` `Nullable<T>` ("Nullable object must have a value." up to .NET 10), as it does with EF Core's relational providers. `Select(o => o.Customer.Rank).Min()` and `.Max()` skip the entities that are not there, and throw if there are no others.
+
+A value that is `null`, or not used, when the entity is not there is not affected: `(int?)o.Customer.Rank`, `o.Customer.Name`, `o.Customer == null ? -1 : o.Customer.Rank`, a comparison such as `o.Customer.Rank > 3`, or a condition in a `Where`. Neither is an entity that is there, but whose document has no element for the property.
+
+#### Why
+
+The value could not be told from one that is stored in the database.
+
+#### Mitigations
+
+Cast the value to its nullable type, and supply a default if you want one: `(int?)o.Customer.Rank` or `(int?)o.Customer.Rank ?? 0`.
+
+### A filtered `Include` ordered by a key that is stored in another order throws
+
+#### Old behavior
+
+`Include(c => c.Orders.OrderBy(o => o.Level).Take(2))` sorted by the stored value. With `Level` an enum or a number stored as a string, that sorts as text, so `"10"` came before `"9"` and `Take` loaded the wrong entities.
+
+#### New behavior
+
+The query throws `InvalidOperationException`, also without `Take` or `Skip`.
+
+#### Why
+
+The loaded entities were not the ones the query asked for.
+
+#### Mitigations
+
+Store the property as a number, declare the storage order-preserving with `HasOrderPreservingStorage()` if it is, or sort and take after loading.
+
+### An `Include` of a derived type's reference no longer drops rows
+
+#### Old behavior
+
+An `Include` of a reference that is declared on a derived type, starting from the base type, returned only the entities that have the referenced entity. The others were missing from the result, without an error. So was selecting the reference, `Select(a => ((Dog)a).Kennel)`.
+
+```csharp
+// Dog derives from Animal and has an optional Kennel
+var animals = db.Animals.Include(a => ((Dog)a).Kennel).ToList(); // only the dogs that have a kennel
+```
+
+This applied to a cast, to `as`, and to the string form, `Include("Kennel")`. `OfType<Dog>().Include(d => d.Kennel)` was not affected.
+
+#### New behavior
+
+All the entities are returned, as on other EF Core providers. The reference is loaded where there is one.
+
+#### Why
+
+An `Include` only loads related data. It must not filter the entities the query returns.
+
+#### Mitigations
+
+If your application relied on the missing rows, add the filter to the query: `Where(a => ((Dog)a).Kennel != null)`.
+
+### A query filter on a derived type is no longer ignored in a chain of references
+
+#### Old behavior
+
+A query that reads two or more references, where one of them is to a derived type and that type's hierarchy has a `HasQueryFilter`, ignored the filter. It returned entities that the filter hides, without an error.
+
+```csharp
+// Animal has HasQueryFilter(a => !a.Deleted), and Dog derives from Animal
+db.Visits.Include(v => v.Guide.Kennel)                 // Guide is a Dog
+db.Visits.Include(v => v.Guide).Include(v => v.Other)
+db.Visits.Select(v => v.Guide.Kennel.Name)
+```
+
+#### New behavior
+
+These queries throw, with a message that says the join filters its inner side.
+
+#### Why
+
+The filter was silently ignored, so the results contained entities that the model hides. A reference to a type that is not derived already threw or applied the filter.
+
+#### Mitigations
+
+Load the filtered entities with a query of their own, `db.Dogs.Where(d => ids.Contains(d.Id))`. In a tracking query, EF Core connects them to the entities that refer to them.
+
+### A comparison with a value of a reference that is not there gives the result it has in C#
+
+#### Old behavior
+
+This applies to a query that uses a value of a referenced entity inside a larger expression, a sort or an aggregate. It ran through the driver's LINQ provider, which gives different results when the reference, or the value, is missing:
+
+```csharp
+// Order 2 has no customer, and no label.
+db.Orders.Where(o => o.Customer.Name == o.Label);         // did not return order 2
+db.Orders.Where(o => o.Customer.Rank < o.Total);          // returned order 2
+db.Orders.Select(o => o.Label + "/" + o.Customer.Name);   // was null when either value is missing
+db.Orders.Min(o => (int?)o.Customer.Rank);                // null when any order has no customer
+db.Orders.OrderBy(o => o.Customer.Name.Length);           // threw when any order has no customer
+```
+
+#### New behavior
+
+A value of a missing reference is `null` in the whole expression. `null == null` is true, `<` and `>` with `null` are false, `+` treats `null` as an empty string, and `Min`, `Max`, `Sum` and `Average` ignore it.
+
+#### Why
+
+The previous results differ from the ones that EF Core defines for these queries.
+
+#### Mitigations
+
+A condition that is there to work around the previous results, such as `o.Customer != null &&` before `<`, does no harm and can stay.
+
+### A comparison with an entity in a variable compares the keys, also in a `Select`
+
+#### Old behavior
+
+```csharp
+var badge = new Badge();                                         // its key, a string, is still null
+db.Visits.Where(v => v.Badge == badge);                          // returned every visit without a badge
+db.Visits.Where(v => v.Badge != badge);                          // left those visits out
+db.Visits.Select(v => new { v.Id, IsRex = v.Animal == rex });    // IsRex was false for every visit
+```
+
+The last one, and `animals.Contains(v.Animal)` in a `Select`, compared the .NET objects. They were right only if the query and the entity in the variable were both tracked by the same context.
+
+#### New behavior
+
+An entity whose key is `null` equals nothing, also as an item of a list. A `Select` compares the keys, as a `Where` does. A variable that is itself `null` still equals a missing reference.
+
+#### Why
+
+A new entity is not the same as no entity, and a `Select` and a `Where` should agree.
+
+#### Mitigations
+
+To find the entities without a reference, compare with `null`: `Where(v => v.Badge == null)`.
+
+### An `Include` of a collection compares every property of a composite foreign key
+
+#### Old behavior
+
+An `Include` of a collection whose foreign key has two or more properties compared only the first one. In a no-tracking query, every entity got all the included entities that match on that property:
+
+```csharp
+// Item has HasForeignKey(i => new { i.CrateA, i.CrateB }); the crates are (1, 1) and (1, 2)
+var crates = db.Crates.Include(c => c.Items).AsNoTracking().ToList(); // both crates had the items of both
+```
+
+A tracking query returned the right entities, but read the others too.
+
+#### New behavior
+
+All the properties are compared, so each entity gets its own included entities.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+None needed. Code that filtered the additional entities out keeps working.
+
+### `Distinct` throws after selecting one of two joined entities
+
+#### Old behavior
+
+`Distinct` after a `Select` that chooses between joined entities with `??` or `?:` compared the joined documents together instead of the chosen entity, so it could return an entity more than once. The same went for a choice inside an object, such as `new { Node = p ?? n }`:
+
+```csharp
+var query = (from n in db.Nodes
+             join p in db.Nodes on n.ParentId equals p.Id into parents
+             from p in parents.DefaultIfEmpty()
+             select p ?? n).Distinct(); // a node with two children was returned twice
+```
+
+#### New behavior
+
+The query throws `InvalidOperationException` ("could not be translated").
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+After `AsEnumerable()`, call `Distinct` in a tracking query, or `DistinctBy` with the key in any query.
+
+### The current date and time in a query comes from the server
+
+#### Old behavior
+
+`DateTime.UtcNow`, `DateTime.Now`, `DateTime.Today`, `DateTimeOffset.UtcNow` and `DateTimeOffset.Now` inside a query were read from the clock of the client, once for each execution.
+
+#### New behavior
+
+They are read from the clock of the server (`$$NOW`), in filters, sorts and projections, and in the value lambda of an `ExecuteUpdate`:
+
+```csharp
+db.Sessions.Where(s => s.Expires < DateTime.UtcNow);                           // the server's clock
+db.Sessions.ExecuteUpdate(u => u.SetProperty(s => s.Seen, s => DateTime.UtcNow)); // the server's clock
+
+var now = DateTime.UtcNow;
+db.Sessions.Where(s => s.Expires < now);                                        // the client's clock, as before
+```
+
+`Now` and `Today` still use the time zone of the client. As in .NET, adding to them moves the time on the clock, also where daylight saving time begins or ends in between.
+
+In a `Select`, `DateTime.Now` and `DateTime.Today` now have the kind `Local`, as in .NET. They were returned as UTC values.
+
+`ExecuteUpdate` throws if the value lambda uses the current date and time for a property that is stored in another form than a date, for example with `HasConversion` or `HasBsonRepresentation`.
+
+The server doesn't compute every form. These throw:
+
+* a comparison with a property that is stored in another form than a date
+* `ToString()` in a filter or an `ExecuteUpdate`, `TimeOnly.FromDateTime`, `TimeOfDay`, and `DateTimeOffset.UtcNow.DateTime` and `.Date`
+* a method of your own in a `Select`, such as `Select(s => Format(DateTime.UtcNow))`
+* a `Select` of nothing but the current time followed by `Max` or `Min`, such as `Select(s => DateTime.Today).Max()`
+* a ternary between two objects where one holds the current time
+* the filter of a vector search, where the server doesn't accept its own clock
+
+#### Why
+
+All clients of a database get the same time, whatever their own clocks say. EF Core's relational providers also use the time of the database.
+
+#### Mitigations
+
+To use the time of the client, read the date and time into a variable before the query. Do the same if a query or an `ExecuteUpdate` throws.
+
+### `ExecuteUpdate` and `ExecuteDelete` no longer run through the driver's LINQ provider
+
+#### Old behavior
+
+`ExecuteUpdate` and `ExecuteDelete` ran through the driver's LINQ provider, which can answer differently from .NET with no error. A `null` in a string concatenation made the whole text `null`:
+
+```csharp
+db.Items.Where(i => i.Name + i.Nickname != "a b").ExecuteDelete();                  // deleted "a b" with no nickname
+db.Items.ExecuteUpdate(s => s.SetProperty(i => i.Label, i => i.Name + i.Nickname)); // stored null
+```
+
+#### New behavior
+
+The provider translates the operation itself: a `null` in a concatenation is an empty text, as in .NET. An operation whose filter or value can't be translated throws `InvalidOperationException` before anything is written, and says what couldn't be translated. This also covers operations that the driver ran correctly. The filters that are refused are those of [queries](#a-query-that-cant-be-translated-throws-instead-of-running-through-the-drivers-linq-provider).
+
+#### Why
+
+The stored data or the deleted documents could be wrong.
+
+#### Mitigations
+
+Write the filter or value with operations that translate, compute values before the call and pass them in, or load the entities, change them and call `SaveChanges`.
+
+### `ExecuteUpdate` and `ExecuteDelete` select the documents that `Where` selects
+
+#### Old behavior
+
+With `ToUpper`, `ToLower` or `Substring` of a null or missing string in the filter, a bulk operation could change documents that the same `Where` didn't return:
+
+```csharp
+db.Users.Where(u => u.Nick!.ToUpper() + "!" != "!").ToList();          // didn't return the user with no nickname
+db.Users.Where(u => u.Nick!.ToUpper() + "!" != "!").ExecuteDelete();   // deleted that user too
+```
+
+#### New behavior
+
+The bulk operation changes the documents that `Where` returns. The `ToUpper` and `ToLower` filters above throw (see the previous entry).
+
+#### Why
+
+A delete removed documents that the filter, run as a query, did not select.
+
+#### Mitigations
+
+If documents with no value should be changed too, say so in the filter: `u => u.Nick == null || ...`.
+
+### `ExecuteUpdate` no longer stores a computed number that doesn't fit the property
+
+#### Old behavior
+
+The server's arithmetic is wider than .NET's, and `ExecuteUpdate` stored its result as it was. An `int` that overflowed was stored as a 64-bit integer, a `long` as a double, and a `float` computed as a double that usually isn't a `float`. Reading the entity then threw `OverflowException` or `TruncationException`, or returned a different number.
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Ratio, i => i.Ratio + 1));   // float: the item couldn't be read back
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Count, i => i.Count + 1));   // int.MaxValue: the same
+```
+
+#### New behavior
+
+* An `int` or `long` value that is computed is converted to that type on the server, so a value that doesn't fit fails the update with `MongoWriteException`. As with any server error outside a transaction, documents updated before the failing one stay updated.
+* A computed value for a `float`, `uint`, `ulong`, `short`, `ushort`, `byte`, `sbyte` or `char` property is refused with `InvalidOperationException`, including ones that would have fit. Constants, captured values, copies of properties of the same type, choices between these (`?:`, `??`) and bitwise operators on enum flags are still accepted.
+
+#### Why
+
+The stored document couldn't be read, or held another number.
+
+#### Mitigations
+
+Use a wider property type, or load the entities, change them and call `SaveChanges`. Run the update in a transaction if a failure must leave every document unchanged.
+
+### A computed `ExecuteUpdate` value no longer writes `null` into a required property
+
+#### Old behavior
+
+A computed value that was `null` or missing was stored in a required property, or the field was removed from the document. A required string or owned value then couldn't be read, and a required number, `bool` or date was read as `0`, `false` or `0001-01-01`.
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Count, i => i.OptionalCount.Value));  // stored null, read back as 0
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, i => i.OptionalPart.Title));    // removed Name
+```
+
+#### New behavior
+
+A value that turns out to be `null` or missing for a document fails the update with `MongoWriteException`. Documents whose value is there are updated as before. As with any server error outside a transaction, documents updated before the failing one stay updated. A constant or captured `null` set directly is refused before anything is written, see below.
+
+#### Why
+
+.NET throws for such a value, and a relational database rejects it.
+
+#### Mitigations
+
+Say what to store instead (`i => i.OptionalCount ?? 0`), or leave such documents out (`.Where(i => i.OptionalCount != null)`).
+
+### `ExecuteUpdate` refuses `null` for a required property
+
+#### Old behavior
+
+A constant or captured `null` was stored in a required property, and the entity could then not be loaded:
+
+```csharp
+string name = null;
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Name, name));  // Name is required
+```
+
+#### New behavior
+
+The update throws `InvalidOperationException` before any document is changed, as it already did for a required member of a complex property.
+
+#### Why
+
+`SaveChanges` rejects such an entity, and a relational database rejects the update.
+
+#### Mitigations
+
+Make the property optional (`string?` or `IsRequired(false)`), or set another value.
+
+### A bulk operation that would write or match the wrong text throws
+
+#### Old behavior
+
+`ToString()` and string concatenation ran on the server, whose text for some types is not the .NET text. The update stored it, and a filter compared with it, with no error:
+
+```csharp
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.Name + i.Letter));             // stored the number of the char, not the char
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Out, i => i.When.ToString("yyyy-MM-dd"))); // stored the text "yyyy-MM-dd"
+db.Items.Where(i => i.Letter.ToString() != "a").ExecuteDelete();                            // deleted every item
+```
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. This covers:
+
+* a `char`, `DateTime`, `DateOnly` or `TimeOnly` value
+* an enum with `[Flags]`, or over `uint` or `ulong`, that is not stored as a string
+* `ToUpper`, `ToLower` and their `Invariant` forms in a value lambda, which changed only ASCII letters (`é` stayed `é` under `ToUpper`). In a filter they still work against a known value, as in `i.Name.ToUpper() == name` or `StartsWith`. Other forms, such as a comparison of two properties, throw
+
+Concatenation is covered also when the date in it is a variable or a constant, such as `i.Name + date`, and when one of the values in a choice is such a value,
+such as `i.Name + (i.Flag ? (object)i.When : i.Name)`. So is `EF.Property<object>(i, "When")`, by
+the type of the property. A variable of type `object`, or of an interface such as `IFormattable`, is turned into text by .NET, so `i.Name + value` stores the
+.NET text of a date in it.
+
+A `bool` and any other enum are written as in .NET: `i.Flag.ToString()` stores `True`, and `i.Name + i.Status` the name of the status.
+
+A number is not covered. The server writes it in its own format, which each database does differently: `1e+16` where .NET writes `1E+16`, and a `float` as the `double` it is stored as, so `0.1f` is `0.10000000149011612`.
+
+#### Why
+
+The stored data or the deleted documents were wrong.
+
+#### Mitigations
+
+Compare the value itself (`i.Letter == 'a'`), turn a variable into text before concatenating it (`i.Name + date.ToString()`), change the case of a value before the operation, or load the entities, change them and call `SaveChanges`.
+
+### A bulk update that would store a value in another form than its property throws
+
+#### Old behavior
+
+A value computed from the document was written as the server holds it, also where the target property is stored in another form, with no error:
+
+```csharp
+// Total has HasBsonRepresentation(BsonType.String), and so does KindName
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Total, i => i.Count));   // stored the number 7, not the text "7"
+db.Items.ExecuteUpdate(u => u.SetProperty(i => i.Kind, i => i.KindName)); // stored the text "First" in an enum stored as a number
+```
+
+A filter on the property then no longer matched the document, and in the second case the entity could not be read.
+
+#### New behavior
+
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, an integer or enum written into a property stored as another type of number, and a value that the provider converts still work. A `double` written into a property stored as a decimal, or a `decimal` into one stored as a double, throws: the server holds them as different numbers. So does such a copy from an optional owned object, which would remove the field from a document without the object.
+
+#### Why
+
+The stored data was wrong.
+
+#### Mitigations
+
+Pass a constant or a captured value, which is written in the property's own form, or load the entities, change them and call `SaveChanges`.
+
+### A test of the first character of a string no longer matches an empty or null string
+
+#### Old behavior
+
+`x.Name[0] != 'A'` ran through the driver's LINQ provider and also matched a document whose `Name` was empty, `null` or missing, so `ExecuteDelete` deleted those documents too:
+
+```csharp
+db.Items.Where(i => i.Name[0] != 'A').ExecuteDelete(); // also deleted the items with no name
+```
+
+#### New behavior
+
+`x.Name[0] == 'A'` and `!=` compare the first character. An empty, `null` or missing string has no first character, and matches neither, nor `!(x.Name[0] == 'A')`.
+
+#### Why
+
+Over objects the same code throws for such a value.
+
+#### Mitigations
+
+To include them, say so: `i.Name == null || i.Name == "" || i.Name[0] != 'A'`.
+
+### Vector index names that would collide are now qualified, or rejected
+
+This affects only models with more than one vector index of the same name in one collection.
+
+#### Old behavior
+
+The default name of a vector index is the property name followed by `VectorIndex`, so vector indexes on same-named properties of different owned types, or of different types in a hierarchy, got the same name. Only one of them was created, with no error. The same happened to different indexes that were given one name explicitly.
+
+#### New behavior
+
+- When default names would collide, each index on an owned type is prefixed with its path, for example `Front_VecVectorIndex` and `Back_VecVectorIndex`. An index on the document root keeps `VecVectorIndex`. A default name is also prefixed when it matches an explicit name given to a different index. Names that don't collide are unchanged.
+- Building the model throws `InvalidOperationException` ("... has more than one vector index named ...") if different indexes in one collection still have the same name. This happens when:
+  - two types derived from the same entity type each have a vector index on a property of the same name, and the properties are stored in different elements or the indexes have different options, such as the number of dimensions. Both indexes are on the document root, so neither name gets a prefix.
+  - different indexes have the same explicit name.
+
+  Two indexes with the same name and the same definition are still accepted, because one index serves both.
+
+#### Why
+
+Index names must be unique within a collection, so the other indexes could never be created.
+
+#### Mitigations
+
+- Create the new indexes, for example with `Database.CreateMissingVectorIndexes`, before querying. The index created under the old name is not removed, so drop it once it is no longer used.
+- Queries that pass the old name in `VectorQueryOptions.IndexName` must be updated.
+- To choose the names yourself, or to keep the existing index, name each index in `HasIndex`.
+
+### `WaitForVectorIndexes` and `WaitForSearchIndexes` throw when the timeout expires
+
+#### Old behavior
+
+If the timeout expired between two status checks, the wait could return normally while an index was still building. This includes the wait made by `EnsureCreated`.
+
+#### New behavior
+
+The wait throws `InvalidOperationException` ("Index creation timed out...") if an index is not ready at the timeout.
+
+#### Why
+
+A normal return means the indexes are ready to query.
+
+#### Mitigations
+
+Pass a longer timeout, or `TimeSpan.Zero` to wait without one.
+
+### Queryable Encryption schemas now describe value-converted properties and shared collections as they are stored
+
+This affects only models that use Queryable Encryption.
+
+#### Old behavior
+
+- The schema declared an encrypted property with a value converter as its CLR type, not the type the converter stores. For example, an enum with `HasConversion<string>()` was declared as `int`. Inserting a non-null value into such a property failed, because the stored value did not match the schema.
+- The schema was generated for each entity type instead of for each collection. If more than one entity type in a collection had encrypted properties, including inherited ones, the first query or save threw `ArgumentException` ("An item with the same key has already been added").
+- If one entity type encrypted an element and another in the same collection stored that element as a different type, the model was accepted. Saving a value from the second entity type then failed.
+
+#### New behavior
+
+- `QueryableEncryptionSchemaGenerator.GenerateSchemas`, and the schema the provider gives the client, declare the `bsonType` that the converter stores. An explicit BSON representation still takes precedence. Properties without a converter, or whose converter stores the same BSON type, are unchanged.
+- One schema is generated for each collection, merging the encrypted elements of every entity type stored in it.
+- Model validation throws `InvalidOperationException` when entity types sharing a collection:
+  - encrypt the same element differently,
+  - use the same data key for different elements,
+  - store an element that another of them encrypts as a different BSON type, or
+  - store an array where another of them has a nested encrypted element.
+- Range encryption is validated against the stored type, so it is now accepted for a string stored as an `int` and rejected for an enum stored as a string.
+
+An unencrypted property on an element that another entity type encrypts is still accepted when both store the same BSON type. Its value is encrypted too, as before.
+
+#### Why
+
+The schema has to match the stored documents, and MongoDB applies it to a collection and not to an entity type. The mismatches failed when data was saved, and are now either corrected or reported when the model is built.
+
+#### Mitigations
+
+- Recreate any collection that was created with the wrong `bsonType`. The server keeps the schema a collection was created with, so inserts into it fail with `Document failed validation` (code 121) until it is recreated.
+- If validation now rejects the model, give the conflicting properties different element names with `HasElementName`, or configure them identically. An application that only read the data, or never saved the conflicting entity type, could run with such a model before.
+
+## Breaking changes in 8.5.0 / 9.2.0 / 10.1.0
+
+The default `MongoQueryProvider` in these versions is `DriverLinq`, the driver's LINQ provider that earlier releases use. The entries below apply by default. Each says which query providers it affects; where it says "every query provider" or "default and `DriverLinq`", `DriverLinq` is affected too, so selecting it does not restore the previous behavior.
+
+### Selecting an owned object by itself now returns the stored object
+
+#### Old behavior
+
+When the model uses an owned type only once, a query that selected the owned object by itself read it from the wrong place in the document. It returned `null` for every row, or threw `InvalidOperationException` if the navigation is required:
+
+```csharp
+// Customer has OwnsOne(c => c.Address)
+var addresses = db.Customers.AsNoTracking().Select(c => c.Address).ToList(); // all null
+```
+
+Selecting an owned collection of an owned object by itself (`c => c.Address.Tags`) threw `InvalidOperationException` ("required but not present") when a document has no `Address`.
+
+#### New behavior
+
+The stored objects are returned, and `null` for a document that has none. The owned collection of an owned object that is not there is empty, as it already was in `new { c.Address.Tags }`. This includes an `Address` that is configured as required.
+
+#### Why
+
+The previous result was wrong.
+
+#### Mitigations
+
+None are needed. Remove any workaround for the `null` values.
 
 ### `EnsureCreated` and `EnsureCreatedAsync` now run the `UseSeeding` and `UseAsyncSeeding` delegates (EF9 and later)
+
+#### Old behavior
+
+A delegate configured with `UseSeeding` or `UseAsyncSeeding` was silently ignored by `Database.EnsureCreated()` and `Database.EnsureCreatedAsync()`: the provider only wrote the model's `HasData` rows, and only when the database did not exist.
+
+#### New behavior
+
+- After the collections, indexes and `HasData` rows exist, `EnsureCreated` runs the `UseSeeding` delegate and `EnsureCreatedAsync` runs the `UseAsyncSeeding` delegate, as EF Core's relational providers do. The delegate runs on every call, including when nothing was created, so a delegate that is not idempotent now seeds the same data again on every start-up. Its `bool` argument is `true` when the database did not exist before the call, which is the value `EnsureCreated` returns (it is `false` when the database existed but some collections had to be created).
+- If only the other kind of delegate is configured (`UseAsyncSeeding` alone with `EnsureCreated`, or `UseSeeding` alone with `EnsureCreatedAsync`), the call throws `InvalidOperationException` (EF Core's `MissingSeeder` error, which asks for the matching delegate to be set; its text speaks of a "synchronous" operation even for `EnsureCreatedAsync`), as it does for relational providers. It used to succeed, ignoring the delegate.
+- Unlike relational providers, the delegate is not wrapped in a transaction. Its own `SaveChanges` is transactional as usual (so it needs a replica set or sharded cluster only if it writes several root entities) and works with `EnableRetryOnFailure`.
+- A class derived from `MongoDatabaseCreator` that still calls the original five-argument constructor compiles and behaves as before, and so runs no seeding delegates. Use the new constructor, which also takes `IDbContextOptions` and `ICurrentDbContext`, to get them.
+
+#### Why
+
+`UseSeeding` and `UseAsyncSeeding` are EF Core's supported way to seed data and are documented to run from `EnsureCreated`; ignoring them meant data seeded that way was never written.
+
+#### Mitigations
+
+Make a seeding delegate safe to run repeatedly, for example by checking whether the data exists first or by using the `bool` argument to run only when the database was just created. Configure both `UseSeeding` and `UseAsyncSeeding` with the same logic, as EF Core recommends. If you called `EnsureCreated` and then seeded by hand to work around the old behavior, remove one of the two, or the data is written twice.
+
 ### Commands that write to the database throw `NotSupportedException` when an ambient `System.Transactions` transaction exists
 
 #### Old behavior
@@ -213,9 +2139,9 @@ returned every order of each matching customer, including those with `OrderID >=
 
 #### New behavior
 
-The `DriverLinq` query provider (the default in earlier releases) cannot honor a filter on a join's inner source, so it now throws an exception whose message names the unsupported query shape instead of returning unfiltered rows. The same applies to a `Native`-mode query that falls back to driver-LINQ after the native translator declines for a different reason.
+The default query provider, `MongoQueryProvider.DriverLinq`, cannot honor a filter on a join's inner source, so it now throws an exception whose message names the unsupported query shape instead of returning unfiltered rows. The same applies to a `Native`-mode query that falls back to driver-LINQ after the native translator declines for a different reason.
 
-With the `Native` (default) or `NativeOnly` query provider the filter is honored: it is applied inside the join's `$lookup`, so only the filtered rows are joined, with or without an `Include`. Left joins keep the outer row with a `null` inner when no inner row passes the filter, and a parameter in the filter is read on each execution.
+With the opt-in `Native` or `NativeOnly` query provider, and in later versions, the filter is honored: it is applied inside the join's `$lookup`, so only the filtered rows are joined, with or without an `Include`. Left joins keep the outer row with a `null` inner when no inner row passes the filter, and a parameter in the filter is read on each execution.
 
 The same applies when the filtered entity is reached by following two or more reference navigations (for example `r.Mid.Secret.Canary`, or `Include(r => r.Mid).ThenInclude(m => m.Secret)`) and the joined entity has a `HasQueryFilter` (such as a tenant or soft-delete filter). The default provider previously dropped those filters and returned the other tenants' or deleted rows; it now throws, and `Native`/`NativeOnly` apply the filters.
 
@@ -488,11 +2414,13 @@ A type that is embedded by convention becomes an independent entity type, stored
 - another entity type that is not its owner navigates to it, and it navigates back (an inverse pair, by reference or by collection);
 - it holds a collection of its would-be owner, so the two are related documents rather than parent and embedded child;
 - it holds a collection of an entity type that you registered or configured explicitly (`DbSet<T>`, `Entity<T>()`), so the documents of that type hold a foreign key to it;
-- it is the join entity type of a skip navigation (`UsingEntity<T>()`), which both sides of the relationship depend on.
+- it is the join entity type of a skip navigation (`UsingEntity<T>()`), which both sides of the relationship depend on, unless exactly one of the two sides holds a collection of it (see below).
 
 Only navigations that EF Core maps count: a collection that is marked `[NotMapped]` or is ignored in the model does not make a type independent.
 
 A type that is only reached by one-way navigations from one or more owners is still embedded in each of them, as a separate owned entity type per owner. A reference back to the owner is part of the embedding and does not change that. A type configured with `OwnsOne`, `OwnsMany`, `[Owned]` or `Owned<T>()` is never changed, and neither is a type that is embedded from more than one place and that other types also reference (EF Core cannot make such a type independent, so the model is rejected as before).
+
+The join entity type of a many-to-many relationship is still embedded when only one of the two sides holds a collection of it. If `Category` has a `List<ProductCategory>` and `Product` does not, the links are stored in the category's document. They are saved and loaded with the category, but `Set<ProductCategory>()` throws. If both sides hold a collection of it, or neither does, it is stored in its own collection.
 
 A type that stops being embedded is a document of its own and needs a key like any other independent entity type: a property named `_id` or `Id`. It no longer keeps the shadow key it had as an embedded type. If it has none, building the model fails with "The entity type '...' requires a primary key to be defined".
 
@@ -509,6 +2437,16 @@ A model that built before and embedded such a type will store it in its own coll
 If a type that stopped being embedded needs a key, add an `Id` or `_id` property.
 
 If you call `Set<T>()` for a type that is embedded, register it with `modelBuilder.Entity<T>()` so that it is an independent entity type.
+
+For the join entity type of a many-to-many relationship, add a `DbSet<T>` or call `modelBuilder.Entity<T>()` before you configure the relationship. Calling it afterwards throws if the type is already embedded:
+
+```c#
+modelBuilder.Entity<ProductCategory>();
+modelBuilder.Entity<Product>().HasMany(p => p.Categories).WithMany(c => c.Products)
+    .UsingEntity<ProductCategory>(j => j.HasKey(x => new { x.ProductId, x.CategoryId }));
+```
+
+Links that are already stored in the documents of one side are not read from the new collection, so migrate them.
 
 ### The connection string is no longer written to logs
 
@@ -592,12 +2530,12 @@ These queries throw `NotSupportedException` naming the property (default and `Dr
 
 Unchanged:
 
-* An `int`, `long`, `double` or `decimal` property stored as a string (`HasBsonRepresentation(BsonType.String)`, `HasConversion<string>()`, or a numeric cast with a string representation). The server converts the stored string to the number, so comparisons, sorting and aggregates return numerically correct results (see the entry on numeric properties stored as strings). `MongoQueryProvider.NativeOnly` still refuses these shapes, because the native translator does not convert.
+* An `int`, `long`, `double` or `decimal` property stored as a string (`HasBsonRepresentation(BsonType.String)`, `HasConversion<string>()`, or a numeric cast with a string representation). The server converts the stored string to the number, so comparisons, sorting and aggregates return numerically correct results (see the entry on numeric properties stored as strings).
 * Equality (`==`, `!=`, `Contains`) over any such property.
 * A property the model declares order-preserving (see Mitigations), and EF Core's stateless `DateTimeToTicksConverter`, `TimeSpanToTicksConverter` and `BoolToZeroOneConverter`, whose stored order is the .NET order.
 * Properties whose stored value is exactly the .NET value in a BSON type the server orders the same way:
     * a `BsonRepresentation` equal to the type's default (for example `[BsonRepresentation(BsonType.String)]` on a `string`);
-    * a numeric (or enum) property stored as a numeric `BsonRepresentation` that holds every value exactly (for example `int` as `Int64`, `Double` or `Decimal128`; `decimal` as `Decimal128`);
+    * a numeric (or enum) property stored as a numeric `BsonRepresentation` that holds every value exactly (for example `int` as `Int64`, `Double` or `Decimal128`; `decimal` as `Decimal128`), and a `TimeSpan` stored as its ticks (`Int64`);
     * a `string` stored as `ObjectId`, and an `ObjectId` stored as `String`;
     * EF Core's built-in numeric casting converter and enum-to-number converter to a type that holds every value exactly (for example `HasConversion<long>()` or `HasConversion<double>()` on an `int`, `HasConversion<long>()` on an enum), for comparisons, sorting and aggregates;
     * the integral narrowing converters above (`HasConversion<int>()` on a `long`), for sorting and aggregates only.
@@ -645,7 +2583,7 @@ Unchanged:
 * A string stored as `ObjectId` and an `ObjectId` stored as `String` still compare, sort and test for equality, but a string function over them now throws.
 * `ToString()` of a property stored as that very string (EF Core's built-in enum, Guid or number to-string converters on a non-nullable property), and string functions of it (`x.Color.ToString().StartsWith("R")`). A nullable such property, or an enum with `BsonRepresentation(String)`, is not exempt and now throws.
 * An `int`, `long`, `double` or `decimal` property stored as a string: the server converts the stored string to the number, so arithmetic and member access over it return numerically correct results (see the entry on numeric properties stored as strings).
-* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`).
+* Arithmetic over EF Core's numeric casting converters, including integral narrowing (`long` stored as `int`). The server converts an integer (except a `ulong`), `double` or `decimal` that is stored as another type of number before it computes with it. One result differs from earlier versions, which computed with the stored value: dividing an integer that is stored as `Double` or `Decimal128` now drops the remainder as .NET does (`x.Count / 2` is `4` for a stored `9.0`, where it was `4.5`).
 * A string function applied to a top-level projected value (`Select(x => x.Name.ToUpper())`), which is evaluated on the client after the value is read.
 
 #### Mitigations
@@ -734,7 +2672,7 @@ These queries throw `InvalidOperationException` in the default and `DriverLinq` 
 
 Unchanged:
 
-* `DateTime.Now` and `DateTime.UtcNow`: they are evaluated afresh on every execution of the query.
+* `DateTime.Now` and `DateTime.UtcNow`: every execution of the query reads the clock again.
 
 #### Mitigations
 
@@ -771,7 +2709,7 @@ Unchanged:
 
 * A value that is not a lambda, `SetProperty(o => o.Status, Guid.NewGuid().ToString())`: it reads as one value for every document, and on EF10 and later
   the C# compiler evaluates it inside your delegate, so the provider only sees the result. It behaves like a variable computed first.
-* `DateTime.Now` and `DateTime.UtcNow`: they are evaluated afresh on every execution of the update.
+* `DateTime.Now` and `DateTime.UtcNow`: every execution of the update reads the clock again.
 
 #### Why
 
@@ -1022,7 +2960,7 @@ properties, before saving.
 
 ## Differences between the native translator and the driver's LINQ provider
 
-`MongoQueryProvider.Native` (the default) and `NativeOnly` use the provider's own query translator. The following describe where it answers a query differently from the driver's LINQ provider, which earlier releases used by default. They are breaking changes if you upgrade without choosing a provider; `UseQueryProvider(MongoQueryProvider.DriverLinq)` keeps the driver's behavior.
+The provider translates queries itself. The following describe where it answers a query differently from the driver's LINQ provider, which 8.5.0, 9.2.0, 10.1.0 and earlier releases used by default. They are breaking changes if you upgrade from one of these.
 
 ### Query results can differ for a numeric cast in a `Where` clause
 
@@ -1034,7 +2972,7 @@ A numeric cast applied to a mapped property inside a `Where` clause — `(int)x.
 context.Blogs.Where(x => (int)x.Score > 0);   // ran as though it were: x.Score > 0
 ```
 
-#### With the `Native` query provider
+#### With the provider's own translator
 
 The provider's own MQL translator now renders the cast explicitly, as `$toInt` / `$toLong` / `$toDouble` / `$toDecimal`, instead of handing the query to the driver's LINQ provider. Two observable consequences, compared with the driver's LINQ provider, for a query that ran successfully in the latest released `10.0.x` / `9.1.x` / `8.4.x`:
 
@@ -1050,20 +2988,9 @@ The overflow case is a deliberate choice between three answers that all differ: 
 
 #### Choosing
 
-In preference order:
+If the cast was incidental, remove it (`Where(x => x.D > 0)`) — that is the query the old behavior actually ran. If a stored value genuinely cannot fit the cast's target type, either widen the target (`(long)`, `(double)`) or correct the document.
 
-1. **Fix the expression or the data.** If the cast was incidental, remove it (`Where(x => x.D > 0)`) — that is the query the old behavior actually ran. If a stored value genuinely cannot fit the cast's target type, either widen the target (`(long)`, `(double)`) or correct the document.
-
-2. **Use the driver's LINQ provider for the whole context**, which was the default in earlier releases and gives the previous behavior:
-
-    ```c#
-    optionsBuilder.UseMongoDB(connectionString, databaseName)
-        .UseQueryProvider(MongoQueryProvider.DriverLinq);
-    ```
-
-    This routes every query through the driver's LINQ provider, as in earlier versions, and gives the old result for both consequences above.
-
-Queries with no numeric cast in their filter are unaffected, as are casts whose stored values all fit the target type and whose truncation does not change the comparison's outcome. A relational comparison (`<`, `<=`, `>`, `>=`) whose cast is applied to a **nullable** property is also unaffected: that shape still routes through the driver's LINQ provider, so it keeps the old behavior described above rather than either new consequence.
+Queries with no numeric cast in their filter are unaffected, as are casts whose stored values all fit the target type and whose truncation does not change the comparison's outcome.
 
 ### A document missing a field now compares equal to `null` in a projection or ordering
 
@@ -1071,13 +2998,23 @@ Queries with no numeric cast in their filter are unaffected, as are casts whose 
 
 A null comparison used as a projected value or an ordering key — `Select(x => x.Text == null)`, `Select(x => x.NullableInt == null)`, `Select(x => string.IsNullOrEmpty(x.Text))`, `OrderBy(x => x.Text == null)` — answered `false` (and sorted as non-null) for a document with no element for that property at all, because the driver's aggregation `$eq` distinguishes a missing element from `null`.
 
-#### With the `Native` query provider
+#### With the provider's own translator
 
 A missing element is treated as `null`: those expressions answer `true` and sort as null for such documents. This matches LINQ-to-objects over the materialized entities, and the same comparison in a `Where`, which already matched missing elements.
 
+### A `!=` bit test of an integer in a `Where` now matches `null`
+
+#### With the driver's LINQ provider (the default in earlier releases)
+
+`Where(x => (x.NullableInt & 1) != 0)` and `Where(x => (x.NullableInt & 1) != 1)` left out documents where the property was `null` or missing, and the negated form `Where(x => !((x.NullableInt & 1) != 0))` included them. The same `!=` tests on a nullable enum already included them.
+
+#### With the provider's own translator
+
+The `!=` tests include those documents and the negated form leaves them out, as in C#: `null & 1` is `null`, which is not equal to `0` or `1`. A document with no element for a non-nullable property is treated the same way.
+
 #### Choosing
 
-`UseQueryProvider(MongoQueryProvider.DriverLinq)` keeps the driver's behavior.
+Add `&& x.NullableInt != null` to leave those documents out, or `|| x.NullableInt == null` to include them.
 
 ### `Equals(…, StringComparison.OrdinalIgnoreCase)` in a `Where` is Unicode-aware
 
@@ -1087,13 +3024,28 @@ A missing element is treated as `null`: those expressions answer `true` and sort
 
 `Where(x => x.Text.ToLower() == "seattle")` / `ToUpper() == "SEATTLE"` already ran as an anchored case-insensitive regex (`/^seattle$/is`), which also matched a value with a trailing newline (`"seattle\n"`).
 
-#### With the `Native` query provider
+#### With the provider's own translator
 
 A case-insensitive comparison against a constant is an anchored case-insensitive regex that folds non-ASCII characters too, so `"ÉCOLE"` now matches `"école"`. The regex is anchored with `\z`, so neither form matches a trailing newline any more: `"seattle\n"` no longer matches `ToLower() == "seattle"`.
 
-#### Choosing
+### A property read through a cast is empty on entities of another type
 
-`UseQueryProvider(MongoQueryProvider.DriverLinq)` keeps the driver's behavior.
+#### With the driver's LINQ provider (the default in earlier releases)
+
+Two types derived from the same base can each have a property stored under the same element name, for example `Cat.Mood` and `Fox.Mood`. `Select(a => ((Fox)a).Mood)` and `Where(a => ((Fox)a).Mood == "calm")` also read the value a `Cat` stored.
+
+A comparison of two fields, or a projected comparison, treated a property that the entity does not have as less than any number: `Select(a => ((Dog)a).Bark < 3)` answered `true` for a `Cat`.
+
+#### With the provider's own translator
+
+A property read through a cast is `null` for an entity that is not of that type, and `<`, `<=`, `>` and `>=` answer `false` for it. Where the property is not nullable and another type stores a value under its element name, `Select(a => ((Fox)a).Lives)` throws `InvalidOperationException` for such an entity; use `(int?)((Fox)a).Lives`, or filter with `a is Fox`. So does a non-nullable `Min`, `Max` or `Average` in a `GroupBy`, for a group that has no value.
+
+`(a as Dog) == null` is `true` for an entity that is not a `Dog`. It was `false` for every entity.
+
+`(a as Dog) == dog` and `dogs.Contains(a as Dog)` compare the type as well as the key, so a `Cat` with the key of `dog` no longer matches.
+
+Selecting a whole owned object, `Select(a => ((Fox)a).Home)`, is not changed: where `Cat` stores its own `Home` under the same element name, the cat's object is still returned. Add `Where(a => a is Fox)`.
+
 
 ## Breaking changes in 8.4.0 / 9.1.0 / 10.0.0
 

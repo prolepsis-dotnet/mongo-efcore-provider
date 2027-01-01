@@ -65,16 +65,6 @@ RootEntity.?
 
     public override async Task Select_value_type_property_on_null_associate_throws(QueryTrackingBehavior queryTrackingBehavior)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails under DriverLinq: the driver's projection throws NullReferenceException on the missing member where the
-            // test expects InvalidOperationException EF-X916
-            await SpecFails.ThrowsAsync(
-                () => base.Select_value_type_property_on_null_associate_throws(queryTrackingBehavior),
-                "Exception type was not an exact match");
-            return;
-        }
-
         await base.Select_value_type_property_on_null_associate_throws(queryTrackingBehavior);
 
         AssertMql(
@@ -155,13 +145,6 @@ RootEntity.?
 
     public override async Task Select_required_associate_via_optional_navigation(QueryTrackingBehavior queryTrackingBehavior)
     {
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            // NativeOnly: the shape is not natively representable, so the driver-LINQ fallback it needs is refused.
-            await AssertTranslationFailed(() => base.Select_required_associate_via_optional_navigation(queryTrackingBehavior));
-            return;
-        }
-
         await base.Select_required_associate_via_optional_navigation(queryTrackingBehavior);
 
         AssertMql(
@@ -188,18 +171,12 @@ RootEntity.?
 
     public override async Task Select_untranslatable_method_on_associate_scalar_property(QueryTrackingBehavior queryTrackingBehavior)
     {
-#if EF10
-        // Fails: Query shape (cross-collection subquery, left-join pushdown, SelectMany) not translated #35
-        await global::MongoDB.EntityFrameworkCore.SpecificationTests.Query.MongoSpecTestHelpers.AssertKnownGapAsync(() => base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior));
-#else
         await base.Select_untranslatable_method_on_associate_scalar_property(queryTrackingBehavior);
 
         AssertMql(
-"""
+            """
 RootEntity.?
 """);
-    
-#endif
     }
 
     public override async Task Select_associate_collection(QueryTrackingBehavior queryTrackingBehavior)

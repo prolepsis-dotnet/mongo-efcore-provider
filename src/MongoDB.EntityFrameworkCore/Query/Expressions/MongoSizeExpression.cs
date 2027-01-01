@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections.Generic;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -29,8 +30,9 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </remarks>
 internal sealed class MongoSizeExpression : MongoExpression
 {
-    public MongoSizeExpression(string fieldName, Type type, bool nullSafe = false)
+    public MongoSizeExpression(string fieldName, Type type, bool nullSafe = false, LookupExpression? countSource = null)
     {
+        CountSource = countSource;
         FieldName = fieldName;
         Type = type;
         NullSafe = nullSafe;
@@ -39,10 +41,20 @@ internal sealed class MongoSizeExpression : MongoExpression
     public string FieldName { get; }
 
     /// <summary>
+    /// The <c>$lookup</c> this size reads, when it is a collection navigation's. If that lookup <see cref="LookupExpression.RendersAsCount"/>, the size is
+    /// the count it holds rather than <c>$size</c> of an array of every related document.
+    /// </summary>
+    public LookupExpression? CountSource { get; }
+
+    /// <summary>
     /// Whether the path is wrapped in <c>$ifNull</c> so a missing or null array counts as empty instead of
     /// aborting the aggregate.
     /// </summary>
     public bool NullSafe { get; }
+
+    /// <inheritdoc />
+    public override IEnumerable<MongoExpression> Children
+        => [];
 
     /// <inheritdoc />
     public override Type Type { get; }

@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -30,13 +29,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A whole-entity query over an entity with an owned collection (OwnsMany, auto-included) goes native and streams:
 /// IsOwnedEmbeddedIncludeSelector admits the synthetic <c>Select(x => IncludeExpression(x, ownedCollection))</c>.
-/// Each case asserts Native == DriverLinq parity plus a NativeOnly routing proof.
+/// Each case runs under NativeOnly and asserts the values from the seeded documents.
 /// </summary>
 public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -44,7 +43,6 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -81,30 +79,10 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
                 new BsonDocument { { "Heading", p.heading }, { "Rank", p.rank } })) }
         };
 
-    private List<Blog> AssertNativeAndParity(TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
+    private List<Blog> RunNativeOnly(TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        List<Blog> nativeOnly;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
-        {
-            nativeOnly = query(db.Entities.AsNoTracking()).ToList();
-        }
-
-        List<Blog> driver;
-        using (var db = CreateContext(collection, MongoQueryProvider.DriverLinq, BlogModel))
-        {
-            driver = query(db.Entities.AsNoTracking()).ToList();
-        }
-
-        Assert.Equal(driver.Count, nativeOnly.Count);
-        for (var i = 0; i < driver.Count; i++)
-        {
-            Assert.Equal(driver[i].Title, nativeOnly[i].Title);
-            Assert.Equal(
-                driver[i].Posts.Select(p => (p.Heading, p.Rank)),
-                nativeOnly[i].Posts.Select(p => (p.Heading, p.Rank)));
-        }
-
-        return nativeOnly;
+        using var db = CreateContext(collection, BlogModel);
+        return query(db.Entities.AsNoTracking()).ToList();
     }
 
     [Fact]
@@ -113,7 +91,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Populated_owned_collection_goes_native_and_preserves_order),
             BlogDoc("Alpha", ("intro", 1), ("body", 2), ("outro", 3)));
 
-        var blog = Assert.Single(AssertNativeAndParity(collection, q => q));
+        var blog = Assert.Single(RunNativeOnly(collection, q => q));
 
         Assert.Equal("Alpha", blog.Title);
         Assert.Equal(["intro", "body", "outro"], blog.Posts.Select(p => p.Heading));
@@ -126,7 +104,7 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Empty_owned_collection_materializes_empty_list),
             BlogDoc("Empty"));
 
-        var blog = Assert.Single(AssertNativeAndParity(collection, q => q));
+        var blog = Assert.Single(RunNativeOnly(collection, q => q));
 
         Assert.Equal("Empty", blog.Title);
         Assert.Empty(blog.Posts);
@@ -138,10 +116,11 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         var collection = Seed(nameof(Owned_collection_with_root_where_goes_native),
             BlogDoc("Alpha", ("a", 1)), BlogDoc("Beta", ("b", 2)));
 
-        var blog = Assert.Single(AssertNativeAndParity(collection, q => q.Where(b => b.Title == "Beta")));
+        var blog = Assert.Single(RunNativeOnly(collection, q => q.Where(b => b.Title == "Beta")));
 
         Assert.Equal("Beta", blog.Title);
         Assert.Equal(["b"], blog.Posts.Select(p => p.Heading));
+        Assert.Equal([2], blog.Posts.Select(p => p.Rank));
     }
 
     private class Shop
@@ -181,17 +160,10 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Shop>(coll.CollectionNamespace.CollectionName);
 
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, ShopModel))
-        {
-            var shop = Assert.Single(native.Entities.AsNoTracking().ToList());
-            Assert.Equal("NYC", shop.Address.City);
-            Assert.Equal(["A1", "B2"], shop.Items.Select(i => i.Sku));
-        }
-
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, ShopModel);
-        var shopD = Assert.Single(driver.Entities.AsNoTracking().ToList());
-        Assert.Equal("NYC", shopD.Address.City);
-        Assert.Equal(["A1", "B2"], shopD.Items.Select(i => i.Sku));
+        using var db = CreateContext(collection, ShopModel);
+        var shop = Assert.Single(db.Entities.AsNoTracking().ToList());
+        Assert.Equal("NYC", shop.Address.City);
+        Assert.Equal(["A1", "B2"], shop.Items.Select(i => i.Sku));
     }
 
     private class Team
@@ -232,17 +204,10 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Team>(coll.CollectionNamespace.CollectionName);
 
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, TeamModel))
-        {
-            var team = Assert.Single(native.Entities.AsNoTracking().ToList());
-            Assert.Equal(["Ann", "Bob"], team.Members.Select(m => m.Name));
-            Assert.Equal(["X1", "X2"], team.Members.Select(m => m.Badge.Code));
-        }
-
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, TeamModel);
-        var teamD = Assert.Single(driver.Entities.AsNoTracking().ToList());
-        Assert.Equal(["Ann", "Bob"], teamD.Members.Select(m => m.Name));
-        Assert.Equal(["X1", "X2"], teamD.Members.Select(m => m.Badge.Code));
+        using var db = CreateContext(collection, TeamModel);
+        var team = Assert.Single(db.Entities.AsNoTracking().ToList());
+        Assert.Equal(["Ann", "Bob"], team.Members.Select(m => m.Name));
+        Assert.Equal(["X1", "X2"], team.Members.Select(m => m.Badge.Code));
     }
 
     private class Library
@@ -286,16 +251,10 @@ public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture data
         });
         var collection = database.OpenCollection<Library>(coll.CollectionNamespace.CollectionName);
 
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly, LibraryModel))
-        {
-            var lib = Assert.Single(native.Entities.AsNoTracking().ToList());
-            var shelf = Assert.Single(lib.Shelves);
-            Assert.Equal("SciFi", shelf.Label);
-            Assert.Equal(["Dune"], shelf.Books.Select(b => b.Title));
-        }
-
-        using var driver = CreateContext(collection, MongoQueryProvider.DriverLinq, LibraryModel);
-        var libD = Assert.Single(driver.Entities.AsNoTracking().ToList());
-        Assert.Equal(["Dune"], Assert.Single(libD.Shelves).Books.Select(b => b.Title));
+        using var db = CreateContext(collection, LibraryModel);
+        var lib = Assert.Single(db.Entities.AsNoTracking().ToList());
+        var shelf = Assert.Single(lib.Shelves);
+        Assert.Equal("SciFi", shelf.Label);
+        Assert.Equal(["Dune"], shelf.Books.Select(b => b.Title));
     }
 }

@@ -19,14 +19,12 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// EF-375: two joins onto the SAME target entity type must still flatten. Flattening was triggered by counting
-/// distinct inner entity types, so a same-typed pair collapsed to one entry and the driver's second <c>LeftJoin</c>
-/// re-nested the document a level deeper than the shaper expected.
+/// EF-375: two joins onto the SAME target entity type must give a document of their own each: a same-typed pair must not
+/// collapse to one.
 /// </summary>
 public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -94,9 +92,9 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     {
         var names = Seed();
 
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new StJoinDbContext(database, names, null, mode);
+            using var db = new StJoinDbContext(database, names, null);
             var rows = db.Employees.OrderBy(e => e.Id).Select(e => new object[] { e, e.Manager }).ToList();
 
             Assert.Equal(3, rows.Count);
@@ -263,23 +261,18 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
         private readonly CollectionNames _names;
 
         public StJoinDbContext(
-            TemporaryDatabaseFixture database, CollectionNames names, Action<string>? logTo, MongoQueryProvider? mode = null)
-            : base(Build(database, logTo, mode))
+            TemporaryDatabaseFixture database, CollectionNames names, Action<string>? logTo)
+            : base(Build(database, logTo))
         {
             _names = names;
         }
 
-        private static DbContextOptions Build(TemporaryDatabaseFixture database, Action<string>? logTo, MongoQueryProvider? mode)
+        private static DbContextOptions Build(TemporaryDatabaseFixture database, Action<string>? logTo)
         {
             var builder = new DbContextOptionsBuilder<StJoinDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-
-            if (mode is { } queryProvider)
-            {
-                new MongoDbContextOptionsBuilder(builder).UseQueryProvider(queryProvider);
-            }
 
             if (logTo != null)
             {

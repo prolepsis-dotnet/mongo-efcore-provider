@@ -44,7 +44,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     protected override ShapedQueryExpression? TranslateLeftJoin(ShapedQueryExpression outer, ShapedQueryExpression inner,
         LambdaExpression outerKeySelector, LambdaExpression innerKeySelector, LambdaExpression resultSelector)
-        => TranslateJoinCore(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: true);
+        => TryTranslateJoinFromUnwoundRows(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: true)
+           ?? TranslateJoinCore(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: true);
 
     protected override ShapedQueryExpression? TranslateRightJoin(ShapedQueryExpression outer, ShapedQueryExpression inner,
         LambdaExpression outerKeySelector, LambdaExpression innerKeySelector, LambdaExpression resultSelector) =>
@@ -58,7 +59,121 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     protected override ShapedQueryExpression? TranslateJoin(ShapedQueryExpression outer, ShapedQueryExpression inner,
         LambdaExpression outerKeySelector, LambdaExpression innerKeySelector, LambdaExpression resultSelector)
-        => TranslateJoinCore(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: false);
+        => TryTranslateJoinFromUnwoundRows(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: false)
+           ?? TranslateJoinCore(outer, inner, outerKeySelector, innerKeySelector, resultSelector, isLeftOuter: false);
+
+    /// <summary>
+    /// A join from the rows of a <c>SelectMany</c> (<c>from o in owners from i in o.Items join p in products on i.ProductId equals p.Id</c>): one more
+    /// source of the rows (<see cref="MongoUnwindSource.Join"/>), whose <c>$lookup</c> runs after the <c>$unwind</c>s and reads its key from any
+    /// document of the row. <see langword="null"/>, with nothing changed, if it can't be one.
+    /// </summary>
+    private ShapedQueryExpression? TryTranslateJoinFromUnwoundRows(
+        ShapedQueryExpression outer, ShapedQueryExpression inner,
+        LambdaExpression outerKeySelector, LambdaExpression innerKeySelector, LambdaExpression resultSelector, bool isLeftOuter)
+    {
+        var query = (MongoQueryExpression)outer.QueryExpression;
+        var innerQuery = (MongoQueryExpression)inner.QueryExpression;
+        var select = query.Select;
+        if (select is not { IsUnwindTerminalOnly: true, HasUnsupportedOperator: false, Cardinality: null, Projection.Count: 0, WholeElementSource: null }
+            || query.Joins.Count > 0
+            || inner.ShaperExpression is not StructuralTypeShaperExpression { StructuralType: IEntityType innerType }
+            || innerQuery.Select is { IsBareCollectionScan: false, IsOrderOnlyCollectionScan: false, IsFilterOnlyCollectionScan: false }
+            || !TryResolveUnwoundRowKeys(query, innerType, outerKeySelector, innerKeySelector, out var keys, out var missingSource))
+        {
+            return null;
+        }
+
+        var alias = query.GetUnusedLookupAlias($"_lookup_{innerType.ShortName()}");
+        var collectionType = innerQuery.CollectionExpression.EntityType;
+        var parentPath = missingSource?.InnerScopePath ?? "";
+        var keyGuard = !TryGetAnonymousJoinKeyMembers(outerKeySelector, innerKeySelector, out _, out _)
+            ? LookupKeyGuard.ForSingleKey(
+                parentPath, keys[0].OuterMayBeNull || missingSource is not null, keys[0].Pair.ForeignField, keys[0].InnerMayBeNull)
+            : missingSource is null
+                ? null
+                : LookupKeyGuard.Create(parentPath, keys.Select(k => (k.OuterMayBeNull, k.Pair.ForeignField, k.InnerMayBeNull)).ToList());
+        var lookup = keys.Count == 1
+            ? new LookupExpression(
+                collectionType, collectionType.GetCollectionName(), keys[0].Pair.LocalField, keys[0].Pair.ForeignField, alias, forceUnwind: true)
+            {
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard, ComparesInstants = keys[0].Pair.ComparesInstants
+            }
+            : new LookupExpression(
+                collectionType, collectionType.GetCollectionName(), keys.Select(k => k.Pair).ToList(), alias, forceUnwind: true)
+            {
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard
+            };
+
+        if (innerQuery.Select.IsFilterOnlyCollectionScan && !TryCarryInnerFilterOnLookup(innerQuery.Select, collectionType, lookup))
+        {
+            return null;
+        }
+
+        // A reference to a derived type (`v.Dog`): its inner side is the bare set of dogs, which the preprocessor narrows only where the query names it.
+        if (collectionType.BaseType is not null && collectionType.FindDiscriminatorProperty() is not null)
+        {
+            if (lookup.CompositeKey is not null
+                || !MongoDiscriminatorPredicate.TryBuild(collectionType, includeDerived: true, negated: false, out var isOfType))
+            {
+                return null;
+            }
+
+            lookup.InnerPredicate = isOfType;
+            lookup.PipelineKind = LookupPipelineKind.FilteredJoinInner;
+        }
+
+        query.AddLookup(lookup);
+        select.AddUnwindSource(MongoUnwindSource.Join(innerType, lookup));
+        return BuildBareNavWrappedShaper(outer, query, resultSelector);
+    }
+
+    // The fields that a join from the rows of a SelectMany compares, the local ones from the root of the row. missingSource is the document that they
+    // are read from, if a left join can leave it out.
+    private static bool TryResolveUnwoundRowKeys(
+        MongoQueryExpression query, IEntityType innerType, LambdaExpression outerKeySelector, LambdaExpression innerKeySelector,
+        out List<(LookupKeyPair Pair, bool OuterMayBeNull, bool InnerMayBeNull)> keys, out MongoUnwindSource? missingSource)
+    {
+        keys = [];
+        missingSource = null;
+
+        if (!TryGetAnonymousJoinKeyMembers(outerKeySelector, innerKeySelector, out var outerMembers, out var innerMembers))
+        {
+            (outerMembers, innerMembers) = ([outerKeySelector.Body], [innerKeySelector.Body]);
+        }
+
+        for (var i = 0; i < outerMembers.Count; i++)
+        {
+            if (!TryResolveJoinKeyField(innerType, innerMembers[i], innerKeySelector.Parameters[0], out var innerKey)
+                || !NativeJoinScopeTranslator.TryRewriteJoined(query, outerKeySelector.Parameters[0], outerMembers[i], out var outerKey)
+                || !outerKey.Translator.TryTranslateField(outerKey.Body, out var field)
+                || !IsStoredEqualityFaithfulKeyPair(field.Property, innerKey.Property))
+            {
+                return false;
+            }
+
+            if (query.Select.UnwindSources.FirstOrDefault(
+                    s => s.MayBeMissing && field.ElementName.StartsWith(s.InnerScopePath + ".", StringComparison.Ordinal)) is { } source)
+            {
+                if (missingSource is not null && missingSource != source)
+                {
+                    return false;
+                }
+
+                missingSource = source;
+            }
+
+            var outerMayBeNull = field.Property.IsNullable || field.NullSafe;
+            keys.Add((
+                new LookupKeyPair(
+                    field.ElementName, innerKey.Path, outerMayBeNull || innerKey.MayBeNull)
+                {
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerKey.Property)
+                },
+                outerMayBeNull, innerKey.MayBeNull));
+        }
+
+        return true;
+    }
 
     // isLeftOuter carries the LINQ operator's join semantics to the emitted $lookup/$unwind: Join is inner, LeftJoin/
     // GroupJoin are left-outer. EF lowers a REQUIRED reference navigation to Queryable.Join, which drops principals with
@@ -69,10 +184,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     {
         var outerQueryExpression = (MongoQueryExpression)outer.QueryExpression;
         var innerQueryExpression = (MongoQueryExpression)inner.QueryExpression;
+        ((MongoQueryExpression)outer.QueryExpression).Select.InheritDeclineReasonFrom(innerQueryExpression.Select);
 
         // A join over a grouped source can't be native, and its driver-LINQ fallback silently returns empty joined
         // entities, so mark it fallback-unsafe to fail cleanly.
-        if (outerQueryExpression.Select.IsGroupBy || innerQueryExpression.Select.IsGroupBy)
+        if (outerQueryExpression.Select.HasGroupBy || innerQueryExpression.Select.HasGroupBy)
         {
             outerQueryExpression.Select.MarkGroupByFallbackUnsafe();
         }
@@ -80,12 +196,19 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // join), but its fallback is correct, so just mark non-native. See MongoSelectDefinition.IsDistinct.
         else if (outerQueryExpression.Select.IsDistinct || innerQueryExpression.Select.IsDistinct)
         {
-            outerQueryExpression.Select.MarkNotNativelyRepresentable();
+            outerQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A join can't follow a projected 'Distinct'.");
         }
 
         // The gate only reads the outermost MongoQueryExpression, so propagate a wrong-data verdict from an inner
         // subquery (EF-344).
         outerQueryExpression.Select.PropagateFallbackWrongDataFrom(innerQueryExpression.Select);
+
+        // The rows of a join are a TransparentIdentifier until a Select takes an entity out of them.
+        var selectedEntity = outerQueryExpression.Joins.Count > 0
+            ? outer.ShaperExpression.UnwrapIncludes() as StructuralTypeShaperExpression
+            : null;
+        outerQueryExpression.Select.HasJoinAfterSelectedEntity |= selectedEntity is not null;
 
         var innerEntityType = innerQueryExpression.CollectionExpression.EntityType;
         outerQueryExpression.AddInnerCollection(innerEntityType);
@@ -103,21 +226,48 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var reboundInnerShaper = RebindInnerShaperToOuterQuery(
             inner.ShaperExpression, innerQueryExpression, outerQueryExpression, outerKeySelector, innerKeySelector, joinInfo);
 
-        // Paging/dedup already in PostJoinOps (a Where/OrderBy reaching an earlier join's Inner side flipped ActiveOps) lowers
+        // Paging already in PostJoinOps (a Where/OrderBy reaching an earlier join's Inner side flipped ActiveOps) lowers
         // after EVERY $lookup/$unwind, including this join's. Unless this join provably neither drops nor multiplies rows, that
-        // would page/dedup its joined rows instead of the rows the op was written over. Checked once Navigation/Lookup are
+        // would page its joined rows instead of the rows the op was written over, so this join gets a place of its own among
+        // those ops, and so does every join after it, which may read this one's document. Checked once Navigation/Lookup are
         // resolved, so it covers every consuming Select arm. Fails closed: no Lookup is not row-count-preserving.
-        if (outerQueryExpression.Select.HasNonCommutingPostJoinOp && !joinInfo.IsRowCountPreserving)
+        // Paging recorded after an earlier join, but still ahead of every $lookup, is moved between the two joins first. Paging from before any join
+        // stays ahead of them.
+        if (outerQueryExpression.Select.HasPagingDeferredPastAChainJoin && !outerQueryExpression.AreAllJoinsRowCountPreserving())
         {
-            outerQueryExpression.Select.MarkNotNativelyRepresentable();
+            outerQueryExpression.Select.MovePagingPastRecordedJoins();
+        }
+
+        // `Join(..).Take(2).OfType<Dog>().Include(d => d.Kennel)`: the paging was deferred already.
+        if (outerQueryExpression.Select.PostLookupPagingOps.Count > 0 && !joinInfo.IsRowCountPreserving)
+        {
+            outerQueryExpression.Select.MoveDeferredPagingAheadOfNextJoin();
+        }
+
+        if (outerQueryExpression.Select.HasPlacedJoin
+            || outerQueryExpression.Select.HasNonCommutingPostJoinOp
+            && !joinInfo.IsRowCountPreserving)
+        {
+            // Not after a Distinct: over a bare join leaf it narrows the row to one document, which this join's key path doesn't know.
+            if (joinInfo.Lookup is null || outerQueryExpression.Select.HasPostJoinDistinct)
+            {
+                outerQueryExpression.Select.MarkNotNativelyRepresentable(
+                    "A join can't follow this operator, such as Skip, Take or Distinct.");
+            }
+            else
+            {
+                outerQueryExpression.Select.AppendJoin(joinInfo);
+            }
         }
 
         // Computed for every join so a later join can tell whether every join so far is eligible. This only
         // builds JoinScope; confirming ($lookup registration) is deferred to the consuming Select arm.
-        var eligibleApartFromInnerShape =
-            !outerQueryExpression.Select.IsGroupBy && !innerQueryExpression.Select.IsGroupBy
+        var eligibleForIncludeApartFromInnerShape =
+            !outerQueryExpression.Select.HasGroupBy && !innerQueryExpression.Select.HasGroupBy
             && !outerQueryExpression.Select.IsDistinct && !innerQueryExpression.Select.IsDistinct
             && JoinLookupImplementsKeySelectors(joinInfo, outerQueryExpression, outerKeySelector, innerKeySelector);
+        var eligibleApartFromInnerShape =
+            eligibleForIncludeApartFromInnerShape && !ReadsKeyOfASiblingType(joinInfo, outerKeySelector);
 
         // A filter-only inner rides on this join's own $lookup instead of being dropped (M22). Only for a join that is
         // otherwise eligible, so an ineligible join never carries a predicate that a fallback would silently lose.
@@ -128,23 +278,29 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // is a bare collection scan; record that here, the only point the inner's select is in hand. An inner whose filter this
         // join's own lookup carries is not recorded: that lookup is an explicit join (an Include level carrying a predicate is
         // declined separately via LookupExpression.HasInnerPredicate).
-        if (!innerQueryExpression.Select.IsBareCollectionScan && !innerFilterCarried)
+        var innerIsBare = innerQueryExpression.Select.IsBareCollectionScan || innerQueryExpression.Select.IsOrderOnlyCollectionScan;
+        if (!innerIsBare && !innerFilterCarried)
         {
             outerQueryExpression.Select.MarkSawNonBareJoinInner();
         }
 
         joinInfo.IsNativelyEligible =
             eligibleApartFromInnerShape
-            && (innerQueryExpression.Select.IsBareCollectionScan || innerFilterCarried);
+            && (innerIsBare || innerFilterCarried);
+        joinInfo.IsEligibleForIncludeOnly =
+            eligibleForIncludeApartFromInnerShape && !eligibleApartFromInnerShape && innerIsBare;
 
         // JoinScope covers only an unbroken run of eligible joins; one ineligible join stops it.
         if (outerQueryExpression.Joins.All(j => j.IsNativelyEligible))
         {
-            outerQueryExpression.Select.JoinScope = new MongoJoinScope(
-                outerQueryExpression.CollectionExpression.EntityType,
-                outerQueryExpression.Joins
-                    .Select(j => new MongoJoinScopeLevel(j.InnerEntityType, j.Alias, j.IsLeftOuter))
-                    .ToList());
+            // `OfType<Dog>()` ahead of the first join narrows the outer side; a later join's outer is that join's result, or the entity that the
+            // query started with, selected from it and perhaps narrowed since.
+            var outerScopeType = outerQueryExpression.Joins.Count > 1
+                ? selectedEntity is not null && !outerQueryExpression.Select.HasBareJoinInnerEntityLeaf
+                    ? selectedEntity.StructuralType as IEntityType
+                    : outerQueryExpression.Select.JoinScope?.OuterEntityType
+                : (outer.ShaperExpression as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+            outerQueryExpression.Select.JoinScope = CreateJoinScope(outerQueryExpression, outerScopeType);
         }
 
         var newResultSelector = ReplacingExpressionVisitor.Replace(
@@ -155,6 +311,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         return outer.UpdateShaperExpression(newResultSelector);
     }
+
+    private static MongoJoinScope CreateJoinScope(MongoQueryExpression query, IEntityType? outerScopeType)
+        => new(
+            outerScopeType is not null && query.CollectionExpression.EntityType.IsAssignableFrom(outerScopeType)
+                ? outerScopeType
+                : query.CollectionExpression.EntityType,
+            query.Joins
+                .Select(j => new MongoJoinScopeLevel(
+                    j.Lookup is { IsNarrowedReference: true } narrowed ? narrowed.TargetEntityType : j.InnerEntityType,
+                    j.Alias, j.IsLeftOuter))
+                .ToList());
 
     /// <summary>
     /// Moves a filter-only join inner's predicates onto <paramref name="joinInfo"/>'s own <c>$lookup</c>
@@ -167,18 +334,32 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </returns>
     private static bool TryCarryInnerFilterOnLookup(MongoSelectDefinition innerSelect, JoinInfo joinInfo)
     {
+        // A reference to a derived type (`Visit.Dog`): its own lookup already narrows to that type, which is all the inner filters on.
+        if (joinInfo.Lookup is { IsNarrowedReference: true } narrowed
+            && innerSelect.IsFilterOnlyCollectionScan
+            && innerSelect.PipelineOps.OfType<MongoMatchOp>().ToList() is [var typeTest]
+            && MongoDiscriminatorPredicate.IsOfTypeTest(narrowed.TargetEntityType, typeTest.Predicate))
+        {
+            return true;
+        }
+
+        return joinInfo.Lookup is { } lookup && TryCarryInnerFilterOnLookup(innerSelect, joinInfo.InnerEntityType, lookup);
+    }
+
+    private static bool TryCarryInnerFilterOnLookup(MongoSelectDefinition innerSelect, IEntityType innerEntityType, LookupExpression lookup)
+    {
         // A TPH-derived root is normally rewritten to OfType<TDerived>(root) by the preprocessor (DerivedEntityRootNarrower), so
         // the discriminator is part of the carried predicate. A derived collection type can only reach here un-narrowed (the
         // preprocessor skips a vector search), and a filter with no discriminator would join sibling-type documents: decline.
         if (!innerSelect.IsFilterOnlyCollectionScan
-            || joinInfo.InnerEntityType.BaseType is not null
-            || joinInfo.Lookup is not { CompositeKey: null, PipelineKind: LookupPipelineKind.None } lookup)
+            || innerEntityType.BaseType is not null
+            || lookup is not { CompositeKey: null, PipelineKind: LookupPipelineKind.None })
         {
             return false;
         }
 
         MongoExpression? predicate = null;
-        foreach (var op in innerSelect.PipelineOps.Cast<MongoMatchOp>())
+        foreach (var op in innerSelect.PipelineOps.OfType<MongoMatchOp>())
         {
             predicate = predicate is null
                 ? op.Predicate
@@ -188,6 +369,31 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         lookup.InnerPredicate = predicate;
         lookup.PipelineKind = LookupPipelineKind.FilteredJoinInner;
         return true;
+    }
+
+    /// <summary>
+    /// Whether the outer key is read through a cast (<c>((Fox)a).Home</c>) from an element a sibling type also writes (<c>Cat.HomeId</c>).
+    /// The <c>$lookup</c> would then match a cat's home too. An Include may still use it: its fix-up skips rows of other types.
+    /// </summary>
+    private static bool ReadsKeyOfASiblingType(JoinInfo joinInfo, LambdaExpression outerKeySelector)
+    {
+        return KeyParts(outerKeySelector.Body).Any(ReadsSiblingElement);
+
+        bool ReadsSiblingElement(Expression key)
+            => GetKeySelectorTargetObject(key) is { } target
+               && MemberOwnerType.IsDowncast(target, out _, out var castType)
+               && key.TryGetSimplePropertyName() is { } keyName
+               && joinInfo.InnerEntityType.Model.GetEntityTypes().Any(
+                   t => t.ClrType == castType && MemberOwnerType.SharesElementWithSibling(t, keyName));
+
+        // The parts of a composite key: `new { a.X, a.Y }`, or EF's own `new AnonymousObject(new object[] { .. })`.
+        static IEnumerable<Expression> KeyParts(Expression key)
+            => key switch
+            {
+                NewExpression created => created.Arguments.SelectMany(KeyParts),
+                NewArrayExpression array => array.Expressions.SelectMany(KeyParts),
+                _ => [key]
+            };
     }
 
     /// <summary>
@@ -230,7 +436,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         if (joinInfo.Navigation == null)
         {
             // Navigation-less: the Lookup was built directly from these key selectors, so it matches by
-            // construction (the raw-key builder resolves only direct reads: IsDirectKeyRead).
+            // construction (TryResolveJoinKeyField).
             return true;
         }
 
@@ -255,7 +461,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // The inner key is looked up by name on the inner ROOT type, so it must be a direct read (IsDirectKeyRead): a hop key
         // `a => a.Ref.Id` would otherwise match the PK `Id` and keep the navigation's `_id` $lookup. The outer key resolves on
         // the navigation's declaring type, which already accounts for owned segments (EF-380).
-        if (outerKeyName == null || innerKeyName == null || !IsDirectKeyRead(innerKeySelector))
+        // One written key is not the whole of a composite foreign key, which the navigation's lookup compares.
+        if (outerKeyName == null || innerKeyName == null || !IsDirectKeyRead(innerKeySelector) || lookup.CompositeKey != null)
         {
             return false;
         }
@@ -296,40 +503,108 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         {
             // Transitive join: match against the already-unwound intermediate document; an owned/embedded navigation (EF-380)
             // inserts its path between the intermediate's alias and the field.
-            var throughAlias = embeddedPath != null ? $"{throughJoin.Alias}.{embeddedPath}" : throughJoin.Alias;
-            lookup.LocalField = $"{throughAlias}.{lookup.LocalField}";
+            lookup.ReadLocalFieldThrough(throughJoin.Alias, throughJoin.IsLeftOuter, embeddedPath);
         }
         else if (embeddedPath != null)
         {
             // Direct from root, but through an owned/embedded navigation (EF-380).
-            lookup.LocalField = $"{embeddedPath}.{lookup.LocalField}";
+            lookup.PrefixLocalField(embeddedPath);
         }
 
         return lookup;
     }
 
+    /// <summary>A field that a join compares: the property, its stored path in the document it is read from, and whether it can be null or missing there.</summary>
+    private readonly record struct JoinKeyField(IProperty Property, string Path, bool MayBeNull);
+
     /// <summary>
-    /// Resolves the raw outer/inner key properties a navigation-less (EF-377) join <c>$lookup</c> is built from: the outer
-    /// key selector's property on <paramref name="fkOwnerEntityType"/> (the root, or a transitive hop's target) and the
-    /// inner key selector's on <paramref name="innerEntityType"/>. Both must be direct reads (<see cref="IsDirectKeyRead"/>).
+    /// Resolves the raw outer/inner key fields a navigation-less (EF-377) join <c>$lookup</c> is built from: the outer
+    /// key selector's on <paramref name="fkOwnerEntityType"/> (the root, or a transitive hop's target) and the
+    /// inner key selector's on <paramref name="innerEntityType"/>.
     /// </summary>
-    private static bool TryResolveRawKeyJoinProperties(
+    private static bool TryResolveRawKeyJoinFields(
         IEntityType fkOwnerEntityType,
         IEntityType innerEntityType,
         LambdaExpression outerKeySelector,
         LambdaExpression innerKeySelector,
-        [NotNullWhen(true)] out IProperty? outerProperty,
-        [NotNullWhen(true)] out IProperty? innerProperty)
+        out (JoinKeyField Outer, JoinKeyField Inner) pair)
     {
-        if (!IsDirectKeyRead(outerKeySelector) || !IsDirectKeyRead(innerKeySelector))
+        pair = default;
+        if (!TryResolveJoinKeyField(fkOwnerEntityType, outerKeySelector.Body, outerKeySelector.Parameters[0], out var outer)
+            || !TryResolveJoinKeyField(innerEntityType, innerKeySelector.Body, innerKeySelector.Parameters[0], out var inner))
         {
-            outerProperty = innerProperty = null;
             return false;
         }
 
-        return TryResolveRawKeyJoinProperties(
-            fkOwnerEntityType, innerEntityType, outerKeySelector.Body.TryGetSimplePropertyName(),
-            innerKeySelector.Body.TryGetSimplePropertyName(), out outerProperty, out innerProperty);
+        // A key read directly may be of any type that the $lookup compares, but both sides must be stored the same way. One inside an owned or
+        // complex object must be a scalar too.
+        if (IsDirectKeyRead(outerKeySelector) && IsDirectKeyRead(innerKeySelector)
+                ? !IsStoredAlikeKeyPair(outer.Property, inner.Property)
+                : !IsStoredEqualityFaithfulKeyPair(outer.Property, inner.Property))
+        {
+            return false;
+        }
+
+        pair = (outer, inner);
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves a join key, or one member of an anonymous one, to the field it reads: off the key parameter or an <c>Outer</c>/<c>Inner</c> chain
+    /// over it, directly or through owned and complex objects (<c>x.Ship.City</c>). The whole chain is resolved, never the last name alone, which
+    /// can also be the name of a property of <paramref name="scope"/>, or of the key of a navigation.
+    /// </summary>
+    private static bool TryResolveJoinKeyField(IEntityType scope, Expression key, ParameterExpression parameter, out JoinKeyField field)
+    {
+        field = default;
+
+        var names = new List<string>();
+        var receiver = key;
+        while (receiver.RemoveConvert() is { } step
+               && !(step is MemberExpression member && member.IsTransparentIdentifierOuterOrInnerAccess())
+               && step.TryGetMemberOrEFProperty(out var next, out var name))
+        {
+            names.Insert(0, name);
+            receiver = next;
+        }
+
+        if (names.Count == 0)
+        {
+            return false;
+        }
+
+        var target = MemberOwnerType.StripCasts(receiver);
+        while (target is MemberExpression hop && hop.IsTransparentIdentifierOuterOrInnerAccess())
+        {
+            target = hop.Expression!.RemoveConvert()!;
+        }
+
+        if (!ReferenceEquals(target, parameter))
+        {
+            return false;
+        }
+
+        if (names.Count == 1)
+        {
+            if (scope.FindProperty(names[0]) is not { } property)
+            {
+                return false;
+            }
+
+            field = new JoinKeyField(property, LookupExpression.GetFieldPath(property), property.IsNullable);
+            return true;
+        }
+
+        if (MemberOwnerType.ReadsSiblingElementThroughCast(scope, receiver, names[0])
+            || !StructuralPath.TryResolve(scope, names, names.Count - 1, out var resolved)
+            || resolved.Leaf is not IProperty leaf)
+        {
+            return false;
+        }
+
+        // The object that holds the key can be missing.
+        field = new JoinKeyField(leaf, string.Join(".", resolved.Segments), MayBeNull: true);
+        return true;
     }
 
     /// <summary>
@@ -341,7 +616,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </summary>
     internal static bool IsDirectKeyRead(LambdaExpression keySelector)
     {
-        var target = GetKeySelectorTargetObject(keySelector.Body)?.RemoveConvert();
+        var target = GetKeySelectorTargetObject(keySelector.Body) is { } receiver ? MemberOwnerType.StripCasts(receiver) : null;
         while (target is MemberExpression step && step.IsTransparentIdentifierOuterOrInnerAccess())
         {
             target = step.Expression?.RemoveConvert();
@@ -350,24 +625,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         return target != null && ReferenceEquals(target, keySelector.Parameters[0]);
     }
 
-    private static bool TryResolveRawKeyJoinProperties(
-        IEntityType fkOwnerEntityType,
-        IEntityType innerEntityType,
-        string? fkPropertyName,
-        string? innerKeyPropertyName,
-        [NotNullWhen(true)] out IProperty? outerProperty,
-        [NotNullWhen(true)] out IProperty? innerProperty)
-    {
-        outerProperty = fkPropertyName != null ? fkOwnerEntityType.FindProperty(fkPropertyName) : null;
-        innerProperty = innerKeyPropertyName != null ? innerEntityType.FindProperty(innerKeyPropertyName) : null;
-        return outerProperty != null && innerProperty != null;
-    }
-
     /// <summary>
-    /// Recognizes an anonymous-type join key of simple properties. Both sides construct the same anonymous type, so members
+    /// Recognizes an anonymous-type join key of properties. Both sides construct the same anonymous type, so members
     /// pair by position (<c>new { a.X, Y = a.Z } equals new { b.X, Y = b.W }</c>): each is a property read (<c>x.P</c> or
-    /// <c>EF.Property(x, "P")</c>), optionally lifted to its nullable type; each inner member reads directly off the inner
-    /// parameter. Hop, scalar-ness and storage are checked by <see cref="TryResolveAnonymousKeyJoinProperties"/>.
+    /// <c>EF.Property(x, "P")</c>), optionally lifted to its nullable type. What each reads is resolved by
+    /// <see cref="TryResolveJoinKeyField"/>; scalar-ness and storage are checked by <see cref="TryResolveAnonymousKeyJoinFields"/>.
     /// </summary>
     /// <remarks>
     /// Anything else declines: constant or computed members, nested anonymous types, non-anonymous constructions (they compare
@@ -377,10 +639,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         LambdaExpression outerKeySelector,
         LambdaExpression innerKeySelector,
         out IReadOnlyList<Expression> outerMembers,
-        out IReadOnlyList<string> innerPropertyNames)
+        out IReadOnlyList<Expression> innerMembers)
     {
         outerMembers = [];
-        innerPropertyNames = [];
+        innerMembers = [];
 
         if (outerKeySelector.Body is not NewExpression { Arguments.Count: > 0 } outerNew
             || innerKeySelector.Body is not NewExpression innerNew
@@ -392,7 +654,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
 
         var outer = new List<Expression>(outerNew.Arguments.Count);
-        var inner = new List<string>(innerNew.Arguments.Count);
+        var inner = new List<Expression>(innerNew.Arguments.Count);
         for (var i = 0; i < outerNew.Arguments.Count; i++)
         {
             var outerMember = StripNullableLift(outerNew.Arguments[i]);
@@ -400,18 +662,17 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             if (outerMember is null
                 || innerMember is null
                 || outerMember.TryGetSimplePropertyName() == null
-                || GetKeySelectorTargetObject(innerMember)?.RemoveConvert() is not { } innerTarget
-                || !ReferenceEquals(innerTarget, innerKeySelector.Parameters[0]))
+                || innerMember.TryGetSimplePropertyName() == null)
             {
                 return false;
             }
 
             outer.Add(outerMember);
-            inner.Add(innerMember.TryGetSimplePropertyName()!);
+            inner.Add(innerMember);
         }
 
         outerMembers = outer;
-        innerPropertyNames = inner;
+        innerMembers = inner;
         return true;
 
         // `(int?)x.P` over an `int` P preserves equality; any other conversion (narrowing, enum-to-int, boxing) may
@@ -464,7 +725,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     /// <summary>
     /// Builds a navigation-less raw-key <c>$lookup</c> (EF-377/EF-436) for <paramref name="joinInfo"/> over the given
-    /// outer/inner key-property pairs, forced to unwind and preserving unmatched rows for a left-outer join. One pair keeps
+    /// outer/inner key fields, forced to unwind and preserving unmatched rows for a left-outer join. One pair keeps
     /// the localField/foreignField form; more render as <c>let</c> + <c>$and</c>.
     /// </summary>
     /// <remarks>
@@ -474,50 +735,59 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </remarks>
     private static LookupExpression BuildRawKeyJoinLookup(
         IEntityType innerEntityType,
-        IReadOnlyList<(IProperty Outer, IProperty Inner)> pairs,
+        IReadOnlyList<(JoinKeyField Outer, JoinKeyField Inner)> pairs,
         JoinInfo? throughJoin,
-        JoinInfo joinInfo)
+        JoinInfo joinInfo,
+        bool isAnonymousKey)
     {
         var keyPairs = pairs
-            .Select(p =>
+            .Select(p => new LookupKeyPair(
+                throughJoin != null ? $"{throughJoin.Alias}.{p.Outer.Path}" : p.Outer.Path,
+                p.Inner.Path,
+                p.Outer.MayBeNull || p.Inner.MayBeNull)
             {
-                var outerFieldPath = LookupExpression.GetFieldPath(p.Outer);
-                return new LookupKeyPair(
-                    throughJoin != null ? $"{throughJoin.Alias}.{outerFieldPath}" : outerFieldPath,
-                    LookupExpression.GetFieldPath(p.Inner),
-                    p.Outer.IsNullable || p.Inner.IsNullable);
+                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(p.Inner.Property)
             })
             .ToList();
+
+        // A null member of an anonymous key in a document that is there still matches null (#243). A single null key matches nothing.
+        var parentPath = throughJoin?.Alias ?? "";
+        var keyGuard = !isAnonymousKey
+            ? LookupKeyGuard.ForSingleKey(
+                parentPath, pairs[0].Outer.MayBeNull || throughJoin is { IsLeftOuter: true }, pairs[0].Inner.Path, pairs[0].Inner.MayBeNull)
+            : throughJoin is { IsLeftOuter: true }
+                ? LookupKeyGuard.Create(parentPath, pairs.Select(p => (p.Outer.MayBeNull, p.Inner.Path, p.Inner.MayBeNull)).ToList())
+                : null;
 
         return keyPairs.Count == 1
             ? new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs[0].LocalField, keyPairs[0].ForeignField,
                 joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard, ComparesInstants = keyPairs[0].ComparesInstants
             }
             : new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs, joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard
             };
     }
 
     /// <summary>
-    /// Resolves an anonymous join key (<see cref="TryGetAnonymousJoinKeyMembers"/>) to its property pairs: every outer member
-    /// must read off the same hop (the root, or one prior join's inner side; no owned-navigation segment) and name a mapped
-    /// property. Each pair must also compare in the database as in C# (<see cref="IsStoredEqualityFaithfulKeyPair"/>), else the
+    /// Resolves an anonymous join key (<see cref="TryGetAnonymousJoinKeyMembers"/>) to its pairs of fields: every outer member
+    /// must read off the same document (the root, or one prior join's inner side). Each pair must also compare in the database as in C# (<see cref="IsStoredEqualityFaithfulKeyPair"/>), else the
     /// <c>$lookup</c> silently answers differently.
     /// </summary>
-    private static bool TryResolveAnonymousKeyJoinProperties(
+    private static bool TryResolveAnonymousKeyJoinFields(
         MongoQueryExpression outerQueryExpression,
         IEntityType innerEntityType,
         LambdaExpression outerKeySelector,
         IReadOnlyList<Expression> outerMembers,
-        IReadOnlyList<string> innerPropertyNames,
+        LambdaExpression innerKeySelector,
+        IReadOnlyList<Expression> innerMembers,
         int priorJoinCount,
         out JoinInfo? throughJoin,
-        [NotNullWhen(true)] out List<(IProperty Outer, IProperty Inner)>? pairs)
+        [NotNullWhen(true)] out List<(JoinKeyField Outer, JoinKeyField Inner)>? pairs)
     {
         throughJoin = null;
         pairs = null;
@@ -526,13 +796,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var member in outerMembers)
         {
             // RemoveConvert: EF.Property(x, "P") takes its entity as `(object)x`.
-            var (target, embeddedSegments) = PeelEmbeddedSegments(
+            var (target, _) = PeelEmbeddedSegments(
                 GetKeySelectorTargetObject(member)?.RemoveConvert(), outerKeySelector.Parameters[0]);
-            if (embeddedSegments.Count > 0)
-            {
-                return false;
-            }
-
             var memberHop = AnalyzeKeySelectorTarget(target, outerKeySelector.Parameters[0], priorJoinCount);
             if (hop != null && hop != memberHop)
             {
@@ -549,23 +814,28 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return false;
         }
 
-        var resolved = new List<(IProperty Outer, IProperty Inner)>(outerMembers.Count);
+        var resolved = new List<(JoinKeyField Outer, JoinKeyField Inner)>(outerMembers.Count);
         for (var i = 0; i < outerMembers.Count; i++)
         {
-            if (!TryResolveRawKeyJoinProperties(
-                    fkOwnerEntityType, innerEntityType, outerMembers[i].TryGetSimplePropertyName(),
-                    innerPropertyNames[i], out var outerProperty, out var innerProperty)
-                || !IsStoredEqualityFaithfulKeyPair(outerProperty, innerProperty))
+            if (!TryResolveJoinKeyField(fkOwnerEntityType, outerMembers[i], outerKeySelector.Parameters[0], out var outerField)
+                || !TryResolveJoinKeyField(innerEntityType, innerMembers[i], innerKeySelector.Parameters[0], out var innerField)
+                || !IsStoredEqualityFaithfulKeyPair(outerField.Property, innerField.Property))
             {
                 return false;
             }
 
-            resolved.Add((outerProperty, innerProperty));
+            resolved.Add((outerField, innerField));
         }
 
         pairs = resolved;
         return true;
     }
+
+    // An enum stored as a string on one side and an int on the other never matches. A collection would match by the elements it shares.
+    private static bool IsStoredAlikeKeyPair(IProperty outerProperty, IProperty innerProperty)
+        => !outerProperty.IsPrimitiveCollection
+           && !innerProperty.IsPrimitiveCollection
+           && StoredSerialization.StoredAlike(outerProperty, innerProperty);
 
     /// <summary>
     /// Whether stored-value equality of an anonymous-key pair agrees with the member-wise C# equality.
@@ -575,15 +845,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// other reference types (<c>byte[]</c>, lists) compare by reference in C#. Both sides must be stored alike
     /// (<see cref="StoredSerialization.StoredAlike"/>, shared with the projected set op): an enum stored as a string on one side
     /// and an int on the other never matches, nor do <c>BoolToStringConverter</c>s with different constants. Stricter than the
-    /// single-key path, which isn't gated.
+    /// single-key path, which doesn't require a scalar.
     /// </remarks>
     private static bool IsStoredEqualityFaithfulKeyPair(IProperty outerProperty, IProperty innerProperty)
     {
         return IsScalarKeyType(outerProperty.ClrType)
                && IsScalarKeyType(innerProperty.ClrType)
-               && !outerProperty.IsPrimitiveCollection
-               && !innerProperty.IsPrimitiveCollection
-               && StoredSerialization.StoredAlike(outerProperty, innerProperty);
+               && IsStoredAlikeKeyPair(outerProperty, innerProperty);
 
         static bool IsScalarKeyType(Type type)
         {
@@ -647,8 +915,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // types. Owned navigation segments (Buyer.Address.RegionId, EF-380) are peeled first so the walk sees a pure chain.
         var (outerInnerTarget, embeddedSegments) = PeelEmbeddedSegments(
             GetKeySelectorTargetObject(outerKeySelector.Body), outerKeySelector.Parameters[0]);
+        // A navigation declared on a derived type is keyed through a cast to it: `EF.Property(a as Dog, "KennelId")`.
         var (isDirectFromRoot, throughLevel) = AnalyzeKeySelectorTarget(
-            outerInnerTarget, outerKeySelector.Parameters[0], priorJoinCount);
+            outerInnerTarget is null ? null : MemberOwnerType.StripCasts(outerInnerTarget), outerKeySelector.Parameters[0], priorJoinCount);
 
         INavigation? navigation = null;
         JoinInfo? throughJoin = null;
@@ -663,6 +932,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         {
             // Walk embedded segments via the navigation graph (not CLR type) so sibling owned navigations sharing a CLR type
             // (ShippingAddress/BillingAddress) resolve to the right one, using each segment's mapped element name for the path.
+            anchorEntityType = (IEntityType)MemberOwnerType.Narrow(anchorEntityType, outerInnerTarget!);
             var searchEntityType = anchorEntityType;
             if (embeddedSegments.Count > 0)
             {
@@ -689,22 +959,25 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 }
             }
 
-            // An unresolvable key path resolves no navigation; the raw-key branch declines a hop key too (IsDirectKeyRead).
-            if (!unresolvableKeyPath && fkPropertyName != null)
+            // An unresolvable key path resolves no navigation; the raw-key branch resolves the key's whole path (TryResolveJoinKeyField).
+            if (!unresolvableKeyPath)
             {
                 // IsOnDependent disambiguates a self-referencing relationship declared with both a reference nav (Manager) and its
                 // inverse collection nav (DirectReports): both share the same IForeignKey, and picking the collection nav flips the
                 // $lookup's join direction (LookupExpression branches on IsOnDependent).
-                navigation = searchEntityType.GetNavigations()
-                    .FirstOrDefault(n => n.TargetEntityType == innerEntityType
-                                         && n.IsOnDependent
-                                         && n.ForeignKey.Properties.Any(p => p.Name == fkPropertyName));
-            }
+                var candidates = searchEntityType.GetNavigations()
+                    .Where(n => n.TargetEntityType == innerEntityType)
+                    .OrderByDescending(n => n.IsOnDependent && n.ForeignKey.Properties.Any(p => p.Name == fkPropertyName))
+                    .ToList();
 
-            if (!unresolvableKeyPath)
-            {
-                navigation ??= searchEntityType.GetNavigations()
-                    .FirstOrDefault(n => n.TargetEntityType == innerEntityType);
+                // Several navigations can have this target. The join is the one that compares the written keys.
+                var throughCandidate = throughJoin;
+                var embeddedCandidatePath = embeddedPath;
+                navigation = candidates.FirstOrDefault(
+                                 n => LookupImplementsKeySelectors(
+                                     BuildNavigationJoinLookup(n, alias: "", joinInfo.IsLeftOuter, throughCandidate, embeddedCandidatePath),
+                                     n, innerEntityType, outerKeySelector, innerKeySelector))
+                             ?? candidates.FirstOrDefault();
             }
         }
 
@@ -719,9 +992,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             && !LookupImplementsKeySelectors(
                 BuildNavigationJoinLookup(navigation, alias: "", joinInfo.IsLeftOuter, throughJoin, embeddedPath),
                 navigation, innerEntityType, outerKeySelector, innerKeySelector)
-            && TryResolveRawKeyJoinProperties(
-                throughJoin?.InnerEntityType ?? outerEntityType, innerEntityType, outerKeySelector, innerKeySelector,
-                out _, out _))
+            && TryResolveRawKeyJoinFields(
+                anchorEntityType ?? outerEntityType, innerEntityType, outerKeySelector, innerKeySelector, out _))
         {
             navigation = null;
         }
@@ -734,12 +1006,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // reads from that plus UsesDriverJoinFields, so the projection is never retroactively rewritten.
         // An anonymous-type key (EF-436) never resolves a navigation (GetKeySelectorTargetObject of a `new` is null) and is built
         // here as a navigation-less raw-key $lookup over every member pair.
-        List<(IProperty Outer, IProperty Inner)>? anonymousKeyPairs = null;
+        List<(JoinKeyField Outer, JoinKeyField Inner)>? anonymousKeyPairs = null;
         JoinInfo? anonymousKeyThroughJoin = null;
         if (navigation == null
-            && TryGetAnonymousJoinKeyMembers(outerKeySelector, innerKeySelector, out var outerMembers, out var innerNames)
-            && TryResolveAnonymousKeyJoinProperties(
-                outerQueryExpression, innerEntityType, outerKeySelector, outerMembers, innerNames, priorJoinCount,
+            && TryGetAnonymousJoinKeyMembers(outerKeySelector, innerKeySelector, out var outerMembers, out var innerMembers)
+            && TryResolveAnonymousKeyJoinFields(
+                outerQueryExpression, innerEntityType, outerKeySelector, outerMembers, innerKeySelector, innerMembers, priorJoinCount,
                 out anonymousKeyThroughJoin, out var resolvedPairs))
         {
             anonymousKeyPairs = resolvedPairs;
@@ -760,18 +1032,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
         else if (anonymousKeyPairs != null)
         {
-            joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, anonymousKeyPairs, anonymousKeyThroughJoin, joinInfo);
+            joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, anonymousKeyPairs, anonymousKeyThroughJoin, joinInfo, isAnonymousKey: true);
         }
         else if (fkPropertyName != null)
         {
             // Bare key-equality Join hop with no model navigation (EF-377): build the $lookup from the raw outer/inner key property
             // paths. The FK-owning type is the root when isDirectFromRoot, else the through-hop's target.
-            if (TryResolveRawKeyJoinProperties(
-                    throughJoin?.InnerEntityType ?? outerEntityType, innerEntityType, outerKeySelector, innerKeySelector,
-                    out var outerProperty, out var innerProperty))
+            if (TryResolveRawKeyJoinFields(
+                    anchorEntityType ?? outerEntityType, innerEntityType, outerKeySelector, innerKeySelector, out var keyPair))
             {
-                joinInfo.Lookup = BuildRawKeyJoinLookup(
-                    innerEntityType, [(outerProperty, innerProperty)], throughJoin, joinInfo);
+                joinInfo.Lookup = BuildRawKeyJoinLookup(innerEntityType, [keyPair], throughJoin, joinInfo, isAnonymousKey: false);
             }
         }
 
@@ -898,18 +1168,115 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     /// <summary>
     /// Disambiguates a join's <c>_lookup_&lt;Navigation&gt;</c> alias against registered joins: two joins can resolve the same
-    /// navigation (a LINQ cross product), so each needs its own output field; the first keeps the unsuffixed name.
+    /// navigation (a LINQ cross product), so each needs its own output field; the first keeps the unsuffixed name. So does a <c>Count</c> or
+    /// <c>Any</c> before the join, which looked up the same collection whole.
     /// </summary>
     private static string UniquifyLookupAlias(
         string baseAlias, MongoQueryExpression queryExpression, JoinInfo joinInfo)
     {
         var alias = baseAlias;
         var suffix = 0;
-        while (queryExpression.Joins.Any(j => !ReferenceEquals(j, joinInfo) && j.Alias == alias))
+        while (queryExpression.Joins.Any(j => !ReferenceEquals(j, joinInfo) && j.Alias == alias)
+               || queryExpression.Select.ReferenceCollectionCountPredicateConfirmed
+               && queryExpression.GetPendingLookups().Any(lookup => lookup.As == alias))
         {
             alias = $"{baseAlias}_{++suffix}";
         }
 
         return alias;
+    }
+
+    /// <summary>
+    /// Translates a selector that is one of the entities of a join scope, chosen with <c>??</c> or <c>?:</c> on whether an entity is there. Every
+    /// entity in it is read, as if they were the elements of an array, and the shaper chooses. <see langword="null"/> if it is anything else.
+    /// </summary>
+    private ShapedQueryExpression? TryTranslateJoinedEntityChoice(
+        ShapedQueryExpression source, MongoQueryExpression query, LambdaExpression selector)
+    {
+        if (query.Select.JoinScope is not { } scope || selector.Body is not (BinaryExpression or ConditionalExpression))
+        {
+            return null;
+        }
+
+        var parameter = selector.Parameters.Single();
+        var entities = new List<Expression>();
+        if (!TryReplaceChosenEntities(selector.Body, parameter, scope.Levels.Count, entity => { entities.Add(entity); return entity; }, out _))
+        {
+            return null;
+        }
+
+        var allEntities = Expression.NewArrayInit(typeof(object), entities.Select(entity => Expression.Convert(entity, typeof(object))));
+        if (!NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(query, out var join)
+            || !NativeJoinScopeProjectionBinder.TryBindProjection(query, Expression.Lambda(allEntities, parameter), join))
+        {
+            return null;
+        }
+
+        query.Select.MarkJoinLookupConfirmed();
+        var shapers = (NewArrayExpression)BuildSelectManyResultShaper(
+            query, allEntities, _projectionBindingExpressionVisitor,
+            ReplacingExpressionVisitor.Replace(parameter, source.ShaperExpression, allEntities), allowContainerElements: true);
+
+        var index = 0;
+        TryReplaceChosenEntities(
+            selector.Body, parameter, scope.Levels.Count, _ => ((UnaryExpression)shapers.Expressions[index++]).Operand, out var shaper);
+        return source.UpdateShaperExpression(shaper!);
+    }
+
+    // Replaces each entity of a choice between entities, in a fixed order, those a condition tests included.
+    private static bool TryReplaceChosenEntities(
+        Expression expression, ParameterExpression parameter, int joinCount, Func<Expression, Expression> replace,
+        [NotNullWhen(true)] out Expression? replaced)
+    {
+        replaced = null;
+        switch (expression)
+        {
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.TypeAs, Method: null } convert when !convert.Type.IsValueType:
+                if (TryReplaceChosenEntities(convert.Operand, parameter, joinCount, replace, out var operand))
+                {
+                    replaced = convert.Update(operand);
+                }
+
+                break;
+
+            case BinaryExpression { NodeType: ExpressionType.Coalesce, Conversion: null } coalesce:
+                if (TryReplaceChosenEntities(coalesce.Left, parameter, joinCount, replace, out var left)
+                    && TryReplaceChosenEntities(coalesce.Right, parameter, joinCount, replace, out var right))
+                {
+                    replaced = coalesce.Update(left, null, right);
+                }
+
+                break;
+
+            case ConditionalExpression { Test: BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test } conditional:
+                var isNullFirst = test.Left.RemoveConvert() is ConstantExpression { Value: null };
+                if ((isNullFirst || test.Right.RemoveConvert() is ConstantExpression { Value: null })
+                    && TryReplaceChosenEntities(isNullFirst ? test.Right : test.Left, parameter, joinCount, replace, out var tested)
+                    && TryReplaceChosenEntities(conditional.IfTrue, parameter, joinCount, replace, out var ifTrue)
+                    && TryReplaceChosenEntities(conditional.IfFalse, parameter, joinCount, replace, out var ifFalse))
+                {
+                    replaced = conditional.Update(
+                        Expression.MakeBinary(test.NodeType, tested, Expression.Constant(null, tested.Type)), ifTrue, ifFalse);
+                }
+
+                break;
+
+            default:
+                var entity = expression;
+                while (entity is IncludeExpression include)
+                {
+                    entity = include.EntityExpression;
+                }
+
+                if (MongoTransparentScopeResolver.TryResolveScopeDepth(
+                        entity, parameter, MongoTransparentScopeResolver.TransparentIdentifierHops, joinCount, out _))
+                {
+                    replaced = replace(expression);
+                }
+
+                break;
+        }
+
+        return replaced != null;
     }
 }

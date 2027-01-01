@@ -331,7 +331,7 @@ public class MongoQueryLanguageRendererTests
 
         var rendered = new MongoQueryLanguageRenderer().Render(pred, new PlaceholderTable());
 
-        Assert.Equal(BsonDocument.Parse("{ $expr: { $eq: ['$Age', '$Score'] } }"), rendered);
+        Assert.Equal(BsonDocument.Parse("{ $expr: { $eq: [{ $ifNull: ['$Age', null] }, { $ifNull: ['$Score', null] }] } }"), rendered);
     }
 
     // mixed AND keeps the indexable branch in query dialect
@@ -351,7 +351,7 @@ public class MongoQueryLanguageRendererTests
         var rendered = new MongoQueryLanguageRenderer().Render(pred, new PlaceholderTable());
 
         Assert.Equal(
-            BsonDocument.Parse("{ $and: [ { $expr: { $eq: ['$Age', '$Score'] } }, { Age: { $gt: 20 } } ] }"),
+            BsonDocument.Parse("{ $and: [ { $expr: { $eq: [{ $ifNull: ['$Age', null] }, { $ifNull: ['$Score', null] }] } }, { Age: { $gt: 20 } } ] }"),
             rendered);
     }
 
@@ -589,7 +589,7 @@ public class MongoQueryLanguageRendererTests
         var result = new MongoQueryLanguageRenderer().Render(expr, new PlaceholderTable());
 
         Assert.Equal(
-            """{ "$expr" : { "$eq" : [{ "$indexOfCP" : ["$Name", "$Nickname"] }, 0] } }""",
+            """{ "$expr" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$Nickname", null] }, null] }, "then" : false, "else" : { "$eq" : [{ "$indexOfCP" : ["$Name", "$Nickname"] }, 0] } } } }""",
             result.ToJson());
     }
 
@@ -841,7 +841,7 @@ public class MongoQueryLanguageRendererTests
         var rendered = new MongoQueryLanguageRenderer().Render(pred, new PlaceholderTable());
 
         Assert.Equal(
-            BsonDocument.Parse("{ $expr: { $not: [ { $gt: [\"$Rank\", \"$Other\"] } ] } }"),
+            BsonDocument.Parse("{ $expr: { $not: [ { $and: [ { $gt: [\"$Other\", null] }, { $gt: [\"$Rank\", \"$Other\"] } ] } ] } }"),
             rendered);
     }
 

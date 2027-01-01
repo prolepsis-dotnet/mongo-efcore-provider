@@ -130,7 +130,8 @@ internal class EntitySerializer<TValue> :
     }
 
     private IReadOnlyProperty[] GetStoredKeyProperties()
-        => _entityType.FindPrimaryKey()?.Properties.Where(p => p.GetElementName() != "").ToArray() ?? [];
+        => _entityType.FindPrimaryKey()?.Properties
+            .Where(p => p.GetElementName() != "" && !p.IsStoredOwnedTypeKey()).ToArray() ?? [];
 
     public IDiscriminatorConvention DiscriminatorConvention { get; }
 }

@@ -22,19 +22,18 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// EF-425: an operator (<c>Distinct</c>, <c>Take</c>, <c>Reverse</c>, <c>DefaultIfEmpty</c>, <c>Concat</c>)
-/// between an owned-collection <c>Select</c> and a materializing terminal must fail with an
-/// <see cref="InvalidOperationException"/> naming the operator and navigation, in every mode.
+/// EF-425: an operator between an owned-collection <c>Select</c> and a materializing terminal is applied by the server
+/// (<c>Distinct</c>, <c>Take</c>, <c>Reverse</c>) or fails with an <see cref="InvalidOperationException"/> naming the
+/// operator and navigation (<c>DefaultIfEmpty</c>, <c>Concat</c>), in every mode.
 /// </summary>
 /// <remarks>
-/// The failure fires during projection binding, before the gate reads <see cref="MongoQueryProvider"/>, so
-/// <c>NativeOnly</c> gets the same <see cref="InvalidOperationException"/>, not
+/// The failure fires during projection binding, so it is an
+/// <see cref="InvalidOperationException"/>, not
 /// <see cref="NativeTranslationNotSupportedException"/>. <c>Concat</c> already failed cleanly and is the control.
 /// </remarks>
 public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture database)
@@ -55,17 +54,13 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
 
     private static readonly Action<ModelBuilder> BlogModel = mb => mb.Entity<Blog>().OwnsMany(b => b.Posts);
 
-    private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.Native, MongoQueryProvider.DriverLinq, MongoQueryProvider.NativeOnly];
-
-    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -87,7 +82,7 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
                     {
                         new BsonDocument("Heading", "a"),
                         new BsonDocument("Heading", "b"),
-                        new BsonDocument("Heading", "a")
+                        new BsonDocument("Heading", "b")
                     }
                 }
             },
@@ -97,79 +92,93 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// Asserts a clean decline in every mode with a message naming the interposed operator.
+    /// Asserts a clean decline with a message naming the interposed operator.
     /// </summary>
     /// <remarks>
     /// The operator-name check discriminates: the old <see cref="ArgumentException"/> messages did not name it.
     /// </remarks>
-    private void AssertDeclinesCleanlyInEveryMode(
+    private void AssertDeclinesCleanly(
         TestCollection<Blog> collection,
         string operatorName,
         Func<IQueryable<Blog>, IQueryable<object>> query)
     {
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
+        var ex = Assert.Throws<InvalidOperationException>(() => query(db.Entities.AsNoTracking()).ToList());
 
-            Assert.Contains("could not be translated", ex.Message);
-            Assert.Contains(operatorName, ex.Message);
-        }
+        Assert.Contains("could not be translated", ex.Message);
+        Assert.Contains(operatorName, ex.Message);
     }
 
-    [Fact]
-    public void Interposed_Distinct_declines_cleanly_in_every_mode()
+    /// <summary>
+    /// Asserts that the server applies the operator to the stored array. <c>Distinct</c> has no defined order.
+    /// </summary>
+    private void AssertServed(
+        TestCollection<Blog> collection,
+        Func<IQueryable<Blog>, IQueryable<List<string?>>> query,
+        string[] expected,
+        bool ordered = true)
     {
-        var collection = Seed(nameof(Interposed_Distinct_declines_cleanly_in_every_mode));
-
-        AssertDeclinesCleanlyInEveryMode(
-            collection,
-            "Distinct",
-            q => q.Select(b => b.Posts.Select(p => p.Heading).Distinct().ToList()).Cast<object>());
+        using var db = CreateContext(collection);
+        Assert.Equal(
+            expected,
+            query(db.Entities.AsNoTracking().OrderBy(b => b.Title)).ToList()
+                .Select(l => string.Join(",", ordered ? l : l.Order(StringComparer.Ordinal))));
     }
 
     [Fact]
-    public void Interposed_Take_declines_cleanly_in_every_mode()
+    public void Interposed_Distinct_is_served()
+    {
+        var collection = Seed(nameof(Interposed_Distinct_is_served));
+
+        AssertServed(
+            collection,
+            q => q.Select(b => b.Posts.Select(p => p.Heading).Distinct().ToList()),
+            ["", "a,b"],
+            ordered: false);
+    }
+
+    [Fact]
+    public void Interposed_Take_is_served()
     {
         // EF pushes the projection inside Take.
-        var collection = Seed(nameof(Interposed_Take_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_Take_is_served));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertServed(
             collection,
-            "Take",
-            q => q.Select(b => b.Posts.Select(p => p.Heading).Take(2).ToList()).Cast<object>());
+            q => q.Select(b => b.Posts.Select(p => p.Heading).Take(2).ToList()),
+            ["", "a,b"]);
     }
 
     [Fact]
-    public void Interposed_Reverse_declines_cleanly_in_every_mode()
+    public void Interposed_Reverse_is_served()
     {
-        var collection = Seed(nameof(Interposed_Reverse_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_Reverse_is_served));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertServed(
             collection,
-            "Reverse",
-            q => q.Select(b => b.Posts.Select(p => p.Heading).Reverse().ToList()).Cast<object>());
+            q => q.Select(b => b.Posts.Select(p => p.Heading).Reverse().ToList()),
+            ["", "b,b,a"]);
     }
 
     [Fact]
-    public void Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode()
+    public void Interposed_DefaultIfEmpty_is_served_natively()
     {
-        var collection = Seed(nameof(Interposed_DefaultIfEmpty_declines_cleanly_in_every_mode));
+        var collection = Seed(nameof(Interposed_DefaultIfEmpty_is_served_natively));
+        using var db = CreateContext(collection);
 
-        AssertDeclinesCleanlyInEveryMode(
-            collection,
-            "DefaultIfEmpty",
-            q => q.Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).Cast<object>());
+        // An empty collection has one item, null.
+        var headings = db.Entities.AsNoTracking().Select(b => b.Posts.Select(p => p.Heading).DefaultIfEmpty().ToList()).ToList();
+        Assert.Equal(["<null>", "a,b,b"], headings.Select(h => string.Join(",", h.Select(v => v ?? "<null>"))).Order(StringComparer.Ordinal));
     }
 
     [Fact]
-    public void Interposed_Concat_declines_cleanly_in_every_mode()
+    public void Interposed_Concat_declines_cleanly()
     {
-        // Control: already declined cleanly naming Concat; pins that the guard didn't change it.
-        var collection = Seed(nameof(Interposed_Concat_declines_cleanly_in_every_mode));
+        // EF Core itself refuses this one, before the provider sees it.
+        var collection = Seed(nameof(Interposed_Concat_declines_cleanly));
 
-        AssertDeclinesCleanlyInEveryMode(
+        AssertDeclinesCleanly(
             collection,
             "Concat",
             q => q.Select(b => b.Posts.Select(p => p.Heading).Concat(new[] {"z"}).ToList()).Cast<object>());
@@ -182,18 +191,15 @@ public class Ef425InterposedCollectionOperatorTests(TemporaryDatabaseFixture dat
         // fix would pass this while the shapes above silently returned wrong data. Native as a bare body (#122).
         var collection = Seed(nameof(Owned_collection_Select_with_no_interposed_operator_still_works));
 
-        foreach (var mode in new[] {MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq})
-        {
-            using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
 
-            var rows = db.Entities.AsNoTracking()
-                .OrderBy(b => b.Title)
-                .Select(b => b.Posts.Select(p => p.Heading).ToList())
-                .ToList();
+        var rows = db.Entities.AsNoTracking()
+            .OrderBy(b => b.Title)
+            .Select(b => b.Posts.Select(p => p.Heading).ToList())
+            .ToList();
 
-            Assert.Equal(2, rows.Count);
-            Assert.Empty(rows[0]);                                  // "empty"
-            Assert.Equal(new[] { "a", "b", "a" }, rows[1].ToArray());       // "two"
-        }
+        Assert.Equal(2, rows.Count);
+        Assert.Empty(rows[0]);                                  // "empty"
+        Assert.Equal(new[] { "a", "b", "b" }, rows[1].ToArray());       // "two"
     }
 }

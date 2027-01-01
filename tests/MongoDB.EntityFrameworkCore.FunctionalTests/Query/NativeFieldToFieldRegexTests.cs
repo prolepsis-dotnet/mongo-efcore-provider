@@ -21,16 +21,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native field-to-field <c>StartsWith</c>/<c>Contains</c>/<c>EndsWith</c> (<c>c.A.StartsWith(c.B)</c>), the shape
-/// behind Northwind's <c>All_top_level_column</c>. Renders via <c>$indexOfCP</c>/<c>$strLenCP</c>, matching
-/// driver-LINQ for the un-negated form; negation renders as <c>$expr:{$not:[...]}</c> rather than the fallback's
-/// <c>$nor:[{$expr:...}]</c> (logically identical).
+/// behind Northwind's <c>All_top_level_column</c>. Renders via <c>$indexOfCP</c>/<c>$strLenCP</c>; negation renders
+/// as <c>$expr:{$not:[...]}</c>.
 /// </summary>
 public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -43,56 +42,245 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void StartsWith_with_matching_prefix_column()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "Hello" }, new Row { A = "Hello world", B = "world" }],
             r => r.A.StartsWith(r.B));
 
     [Fact]
     public void StartsWith_with_same_column_on_both_sides()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello" }, new Row { A = "" }],
             r => r.A.StartsWith(r.A));
 
     [Fact]
     public void Contains_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "lo wo" }, new Row { A = "Hello world", B = "xyz" }],
             r => r.A.Contains(r.B));
 
     [Fact]
     public void EndsWith_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "world" }, new Row { A = "Hello world", B = "Hello" }],
             r => r.A.EndsWith(r.B));
 
     [Fact]
     public void Negated_starts_with_column_term()
-        => AssertMatchesOracleAndDriverLinq(
+        => AssertMatchesOracle(
             [new Row { A = "Hello world", B = "Hello" }, new Row { A = "Hello world", B = "xyz" }],
             r => !r.A.StartsWith(r.B));
 
-    // Pins current behavior for a missing/null term column (the term is deliberately not $ifNull-guarded, for driver
-    // parity; see RenderRegexAsExpr). The CLR oracle can't referee (StartsWith(null) throws), so compare against
-    // driver-LINQ only: both throw the same server exception, neither returns wrong rows.
-    [Fact]
-    public void StartsWith_with_null_term_column_matches_driver_linq()
+    public class NullableRow
     {
-        var collection = Seed([new Row { A = "Hello world", B = null! }]);
-        Expression<Func<Row, bool>> predicate = r => r.A.StartsWith(r.B);
+        public string Id { get; set; } = null!;
+        public string? A { get; set; }
+        public string? B { get; set; }
+    }
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
-        var nativeEx = Record.Exception(
-            () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList());
+    // B is a prefix, a suffix and a substring of A in "match" and "empty term".
+    private static readonly BsonDocument[] NullAndMissingRows =
+    [
+        new() { { "_id", "match" }, { "A", "aba" }, { "B", "a" } },
+        new() { { "_id", "no match" }, { "A", "aba" }, { "B", "x" } },
+        new() { { "_id", "empty term" }, { "A", "aba" }, { "B", "" } },
+        new() { { "_id", "null term" }, { "A", "aba" }, { "B", BsonNull.Value } },
+        new() { { "_id", "missing term" }, { "A", "aba" } },
+        new() { { "_id", "null receiver" }, { "A", BsonNull.Value }, { "B", "a" } },
+        new() { { "_id", "missing receiver" }, { "B", "a" } },
+        new() { { "_id", "both null" }, { "A", BsonNull.Value }, { "B", BsonNull.Value } },
+        new() { { "_id", "both missing" } }
+    ];
 
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqEx = Record.Exception(
-            () => driverLinq.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList());
+    public static TheoryData<string> StringMethods => new() { "StartsWith", "Contains", "EndsWith" };
 
-        Assert.NotNull(nativeEx);
-        Assert.NotNull(driverLinqEx);
-        Assert.IsType<MongoCommandException>(nativeEx);
-        Assert.IsType<MongoCommandException>(driverLinqEx);
-        Assert.Equal(driverLinqEx.Message, nativeEx.Message);
+    // #408: a null or missing term used to fail the whole query with a server error. It matches nothing, like a null receiver.
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_null_or_missing_column_on_either_side_does_not_match(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var matches = method switch
+        {
+            "StartsWith" => rows.Where(r => r.A!.StartsWith(r.B!)),
+            "Contains" => rows.Where(r => r.A!.Contains(r.B!)),
+            _ => rows.Where(r => r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(["empty term", "match"], matches.Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_negated_match_includes_the_rows_with_a_null_or_missing_column(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var matches = method switch
+        {
+            "StartsWith" => rows.Where(r => !r.A!.StartsWith(r.B!)),
+            "Contains" => rows.Where(r => !r.A!.Contains(r.B!)),
+            _ => rows.Where(r => !r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(
+            ["both missing", "both null", "missing receiver", "missing term", "no match", "null receiver", "null term"],
+            matches.Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    // Followed by a sort on the value, so that the match is computed on the server.
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_match_with_a_null_or_missing_column_sorts_as_false(string method)
+    {
+        using var db = CreateNullableContext(method);
+        var rows = db.Entities.AsNoTracking();
+
+        var sorted = method switch
+        {
+            "StartsWith" => rows.OrderByDescending(r => r.A!.StartsWith(r.B!)),
+            "Contains" => rows.OrderByDescending(r => r.A!.Contains(r.B!)),
+            _ => rows.OrderByDescending(r => r.A!.EndsWith(r.B!))
+        };
+
+        Assert.Equal(["empty term", "match"], sorted.ThenBy(r => r.Id).Select(r => r.Id).ToList().Take(2));
+        Assert.Equal("both missing", sorted.ThenBy(r => r.Id).Select(r => r.Id).ToList()[2]);
+    }
+
+    [Fact]
+    public void A_null_column_compared_with_itself_does_not_match()
+    {
+        using var db = CreateNullableContext("Same");
+
+        Assert.Equal(
+            ["empty term", "match", "missing term", "no match", "null term"],
+            db.Entities.AsNoTracking().Where(r => r.A!.StartsWith(r.A!)).Select(r => r.Id).ToList().Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void All_is_false_when_a_column_is_null()
+    {
+        using var db = CreateNullableContext("All");
+        var rows = db.Entities.AsNoTracking();
+
+        Assert.True(rows.Where(r => r.Id == "match").All(r => r.A!.EndsWith(r.B!)));
+        Assert.False(rows.Where(r => r.Id == "match" || r.Id == "null term").All(r => r.A!.EndsWith(r.B!)));
+        Assert.False(rows.Where(r => r.Id == "match" || r.Id == "missing receiver").All(r => r.A!.StartsWith(r.B!)));
+        Assert.True(rows.Where(r => r.Id == "both missing").All(r => !r.A!.Contains(r.B!)));
+    }
+
+    public class Order
+    {
+        public int Id { get; set; }
+        public string? Label { get; set; }
+        public int? CustomerId { get; set; }
+        public Customer? Customer { get; set; }
+        public List<Part> Parts { get; set; } = [];
+    }
+
+    public class Customer
+    {
+        public int Id { get; set; }
+        public string? Name { get; set; }
+    }
+
+    public class Part
+    {
+        public string? A { get; set; }
+        public string? B { get; set; }
+    }
+
+    private class OrderContext(DbContextOptions options, string suffix) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Order>(b =>
+            {
+                b.ToCollection("orders" + suffix);
+                b.Property(o => o.Id).ValueGeneratedNever();
+                b.HasOne(o => o.Customer).WithMany().HasForeignKey(o => o.CustomerId);
+                b.OwnsMany(o => o.Parts);
+            });
+            modelBuilder.Entity<Customer>(b =>
+            {
+                b.ToCollection("customers" + suffix);
+                b.Property(c => c.Id).ValueGeneratedNever();
+            });
+        }
+    }
+
+    private OrderContext CreateOrderContext()
+    {
+        var builder = new DbContextOptionsBuilder<OrderContext>()
+            .EnableServiceProviderCaching(false)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName);
+        var db = new OrderContext(builder.Options, Guid.NewGuid().ToString("N")[..8]);
+        db.AddRange(new Customer { Id = 1, Name = "a" }, new Customer { Id = 2, Name = null });
+        db.AddRange(
+            new Order { Id = 1, Label = "aba", CustomerId = 1, Parts = [new Part { A = "aba", B = "a" }, new Part { A = "aba", B = null }] },
+            new Order { Id = 2, Label = "xyz", CustomerId = 1, Parts = [new Part { A = null, B = "a" }] },
+            new Order { Id = 3, Label = "aba", CustomerId = 2, Parts = [new Part { A = "aba", B = "a" }] },
+            new Order { Id = 4, Label = "aba" });
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        return db;
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void A_null_or_unmatched_reference_does_not_match(string method)
+    {
+        using var db = CreateOrderContext();
+        var orders = db.Set<Order>();
+
+        var (matches, others) = method switch
+        {
+            "StartsWith" => (orders.Where(o => o.Label!.StartsWith(o.Customer!.Name!)), orders.Where(o => !o.Label!.StartsWith(o.Customer!.Name!))),
+            "Contains" => (orders.Where(o => o.Label!.Contains(o.Customer!.Name!)), orders.Where(o => !o.Label!.Contains(o.Customer!.Name!))),
+            _ => (orders.Where(o => o.Label!.EndsWith(o.Customer!.Name!)), orders.Where(o => !o.Label!.EndsWith(o.Customer!.Name!)))
+        };
+
+        Assert.Equal([1], matches.Select(o => o.Id).ToList());
+        Assert.Equal([2, 3, 4], others.Select(o => o.Id).ToList().Order());
+    }
+
+    [Theory]
+    [MemberData(nameof(StringMethods))]
+    public void An_owned_element_with_a_null_column_does_not_match(string method)
+    {
+        using var db = CreateOrderContext();
+        var orders = db.Set<Order>();
+
+        var (any, all, anyNot) = method switch
+        {
+            "StartsWith" => (orders.Where(o => o.Parts.Any(p => p.A!.StartsWith(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.StartsWith(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.StartsWith(p.B!)))),
+            "Contains" => (orders.Where(o => o.Parts.Any(p => p.A!.Contains(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.Contains(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.Contains(p.B!)))),
+            _ => (orders.Where(o => o.Parts.Any(p => p.A!.EndsWith(p.B!))), orders.Where(o => o.Parts.All(p => p.A!.EndsWith(p.B!))),
+                orders.Where(o => o.Parts.Any(p => !p.A!.EndsWith(p.B!))))
+        };
+
+        Assert.Equal([1, 3], any.Select(o => o.Id).ToList().Order());
+        Assert.Equal([3, 4], all.Select(o => o.Id).ToList().Order());
+        Assert.Equal([1, 2], anyNot.Select(o => o.Id).ToList().Order());
+    }
+
+    private SingleEntityDbContext<NullableRow> CreateNullableContext(string name)
+    {
+        var collection = database.OpenCollection<NullableRow>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(name + Guid.NewGuid().ToString("N")[..8]));
+        collection.Insert(NullAndMissingRows.Select(d => (BsonDocument)d.DeepClone()).ToArray());
+
+        return SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            });
     }
 
     // All(pred): the consumer of MongoExpressionNegator.TryNegate's field-to-field-regex exemption. Lowers to a
@@ -110,30 +298,22 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
 
         var oracle = rows.AsQueryable().All(predicate);
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().All(predicate);
         Assert.Equal(oracle, nativeOnlyResult);
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().All(predicate);
-        Assert.Equal(oracle, driverLinqResult);
     }
 
     // `predicate` must be an Expression, not a Func, or it binds to Enumerable.Where and never runs natively.
-    private void AssertMatchesOracleAndDriverLinq(Row[] rows, Expression<Func<Row, bool>> predicate)
+    private void AssertMatchesOracle(Row[] rows, Expression<Func<Row, bool>> predicate)
     {
         var collection = Seed(rows);
 
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.Native);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().AsQueryable().Where(predicate).Select(r => r.Id).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
         Assert.Equal(oracle.OrderBy(x => x), nativeOnlyResult.OrderBy(x => x));
-
-        using var driverLinq = CreateContext(collection, MongoQueryProvider.DriverLinq);
-        var driverLinqResult = driverLinq.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
-        Assert.Equal(oracle.OrderBy(x => x), driverLinqResult.OrderBy(x => x));
     }
 
     private TestCollection<Row> Seed(Row[] rows)
@@ -144,13 +324,12 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }
 
@@ -191,9 +370,8 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void StartsWith_over_coalesce_receiver()
         => AssertWhere(x => (x.S ?? "z").StartsWith("a"));
 
-    // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), but
-    // driver-LINQ's bare $concat yields null and its EndsWith then fails server-side ("$strLenCP requires a string
-    // argument, found: null"). Driver-LINQ is no oracle here, so these compare NativeOnly with the CLR oracle.
+    // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), so these
+    // compare NativeOnly with the CLR oracle.
     [Fact]
     public void Negated_EndsWith_over_concat_receiver()
         => AssertWhereAgainstClrOracle(x => !(x.S + "q").EndsWith("q1"));
@@ -227,9 +405,9 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void FirstOrDefault_Contains_over_projected_conditional_concat()
     {
         var collection = Seed(Rows());
-        var result = NativeModeAssert.NativeAndParity<string?>(mode =>
+        var result = NativeModeAssert.NativeRows<string?>(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return
             [
                 db.Entities.AsNoTracking().OrderBy(x => x.Id)
@@ -240,44 +418,42 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     }
 
     // Null receiver: `x.S + x.S2` with both null is "" in C# and in native ($concat coalesces each operand to ""),
-    // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below). Driver-
-    // LINQ is no oracle: its bare $concat is null when either operand is null, so it also drops "abc" + null and
-    // null + "ab", which C# matches. NativeOnly is compared with the CLR oracle instead.
+    // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below).
+    // NativeOnly is compared with the CLR oracle.
     [Fact]
     public void StartsWith_over_concat_of_null_fields()
     {
         var rows = Rows();
         var collection = Seed(rows);
 
-        var computed = Query(collection, MongoQueryProvider.NativeOnly, x => (x.S + x.S2).StartsWith("a"));
+        var computed = Query(collection, x => (x.S + x.S2).StartsWith("a"));
         Assert.Equal(Oracle(rows, x => (x.S + x.S2).StartsWith("a")), computed);
         Assert.Equal([rows[0].Id, rows[1].Id], computed); // "abc" and null + "ab"; both-null rows are excluded
 
         // The existing field-receiver behavior for a null field: no match, same as the computed receiver.
-        var field = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id], field);
     }
 
     // A receiver that really is null (`x.S ?? x.S2`, both null; C# would throw). $regexMatch over a null input is
     // false, as the query-dialect regex is over a null field, and the negated form is true, as
-    // { S: { $not: /^a/ } } is for a null S. Pinned against the field receiver and driver-LINQ.
+    // { S: { $not: /^a/ } } is for a null S. Pinned against the field receiver.
     [Fact]
     public void Null_valued_computed_receiver_matches_field_receiver_over_a_null_field()
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var bothNull = rows[3].Id;
 
-        var computed = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => (x.S ?? x.S2)!.StartsWith("a")));
-        var field = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
-        Assert.DoesNotContain(bothNull, computed);
-        Assert.DoesNotContain(bothNull, field);
+        var computed = NativeModeAssert.NativeRows(() => Query(collection, x => (x.S ?? x.S2)!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
+        Assert.Equal([rows[0].Id, rows[1].Id], computed);
+        Assert.Equal([rows[0].Id], field);
 
-        var negatedComputed = NativeModeAssert.NativeAndParity(
-            mode => Query(collection, mode, x => !(x.S ?? x.S2)!.StartsWith("a")));
-        var negatedField = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, x => !x.S!.StartsWith("a")));
-        Assert.Contains(bothNull, negatedComputed);
-        Assert.Contains(bothNull, negatedField);
+        var negatedComputed = NativeModeAssert.NativeRows(
+            () => Query(collection, x => !(x.S ?? x.S2)!.StartsWith("a")));
+        var negatedField = NativeModeAssert.NativeRows(() => Query(collection, x => !x.S!.StartsWith("a")));
+        Assert.Equal([rows[2].Id, rows[3].Id], negatedComputed);
+        Assert.Equal([rows[1].Id, rows[2].Id, rows[3].Id], negatedField);
     }
 
     // ulong above long.MaxValue: EF's default UInt64Serializer (Int64 representation, no overflow allowed) refuses
@@ -287,7 +463,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         db.Entities.Add(new Row { UL = (ulong)long.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -301,7 +477,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         db.Entities.Add(new Row { U = (uint)int.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -314,9 +490,9 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void Unsigned_ToString_at_the_storable_maximum()
     {
         var collection = Seed([new Row { U = int.MaxValue, UL = long.MaxValue }, new Row { U = 5, UL = 5 }]);
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Where(x => x.U.ToString().EndsWith("647") && x.UL.ToString().EndsWith("807"))
                 .Select(x => x.U).ToList();
@@ -328,7 +504,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var result = NativeModeAssert.NativeAndParity(mode => Query(collection, mode, predicate));
+        var result = NativeModeAssert.NativeRows(() => Query(collection, predicate));
         Assert.Equal(Oracle(rows, predicate), result);
     }
 
@@ -336,15 +512,15 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        Assert.Equal(Oracle(rows, predicate), Query(collection, MongoQueryProvider.NativeOnly, predicate));
+        Assert.Equal(Oracle(rows, predicate), Query(collection, predicate));
     }
 
     private static List<ObjectId> Oracle(Row[] rows, Expression<Func<Row, bool>> predicate)
         => rows.AsQueryable().Where(predicate).Select(r => r.Id).OrderBy(x => x).ToList();
 
-    private static List<ObjectId> Query(TestCollection<Row> collection, MongoQueryProvider mode, Expression<Func<Row, bool>> predicate)
+    private static List<ObjectId> Query(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
         return db.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList().OrderBy(x => x).ToList();
     }
 
@@ -353,18 +529,17 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+        using var db = CreateContext(collection);
         db.Entities.AddRange(rows);
         db.SaveChanges();
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -42,13 +41,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
     // value, null, and missing (no Text element at all)
     private const int RowCount = 3;
 
-    public static TheoryData<MongoQueryProvider> Modes => new() { MongoQueryProvider.Native, MongoQueryProvider.NativeOnly };
-
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Null_parameter_term_matches_no_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Null_parameter_term_matches_no_rows()
     {
-        using var context = CreateSeededContext(nameof(Null_parameter_term_matches_no_rows), mode);
+        using var context = CreateSeededContext(nameof(Null_parameter_term_matches_no_rows));
 
         string? term = null;
         Assert.Empty(context.Entities.AsNoTracking().Where(x => x.Text!.StartsWith(term!)).ToList());
@@ -56,11 +52,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
         Assert.Empty(context.Entities.AsNoTracking().Where(x => x.Text!.Contains(term!)).ToList());
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Negated_null_parameter_term_matches_every_row_including_null_and_missing(MongoQueryProvider mode)
+    [Fact]
+    public void Negated_null_parameter_term_matches_every_row_including_null_and_missing()
     {
-        using var context = CreateSeededContext(nameof(Negated_null_parameter_term_matches_every_row_including_null_and_missing), mode);
+        using var context = CreateSeededContext(nameof(Negated_null_parameter_term_matches_every_row_including_null_and_missing));
 
         string? term = null;
         Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !x.Text!.StartsWith(term!)));
@@ -68,11 +63,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !x.Text!.Contains(term!)));
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Literal_null_term_matches_no_rows_and_its_negation_every_row(MongoQueryProvider mode)
+    [Fact]
+    public void Literal_null_term_matches_no_rows_and_its_negation_every_row()
     {
-        using var context = CreateSeededContext(nameof(Literal_null_term_matches_no_rows_and_its_negation_every_row), mode);
+        using var context = CreateSeededContext(nameof(Literal_null_term_matches_no_rows_and_its_negation_every_row));
 
         Assert.Empty(context.Entities.AsNoTracking().Where(x => x.Text!.StartsWith((string)null!)).ToList());
         Assert.Empty(context.Entities.AsNoTracking().Where(x => x.Text!.EndsWith((string)null!)).ToList());
@@ -81,11 +75,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !x.Text!.Contains((string)null!)));
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Same_query_re_executed_null_then_value_then_null_resolves_the_term_per_execution(MongoQueryProvider mode)
+    [Fact]
+    public void Same_query_re_executed_null_then_value_then_null_resolves_the_term_per_execution()
     {
-        using var context = CreateSeededContext(nameof(Same_query_re_executed_null_then_value_then_null_resolves_the_term_per_execution), mode);
+        using var context = CreateSeededContext(nameof(Same_query_re_executed_null_then_value_then_null_resolves_the_term_per_execution));
 
         List<string?> Run(string? term)
             => context.Entities.AsNoTracking().Where(x => x.Text!.StartsWith(term!)).Select(x => x.Text).ToList();
@@ -95,11 +88,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
         Assert.Empty(Run(null));
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Case_insensitive_null_term_matches_no_rows(MongoQueryProvider mode)
+    [Fact]
+    public void Case_insensitive_null_term_matches_no_rows()
     {
-        using var context = CreateSeededContext(nameof(Case_insensitive_null_term_matches_no_rows), mode);
+        using var context = CreateSeededContext(nameof(Case_insensitive_null_term_matches_no_rows));
 
         string? term = null;
         Assert.Empty(context.Entities.AsNoTracking()
@@ -108,11 +100,10 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
             .Count(x => !x.Text!.StartsWith(term!, StringComparison.OrdinalIgnoreCase)));
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Projection_of_a_null_term_is_false_and_its_negation_true(MongoQueryProvider mode)
+    [Fact]
+    public void Projection_of_a_null_term_is_false_and_its_negation_true()
     {
-        using var context = CreateSeededContext(nameof(Projection_of_a_null_term_is_false_and_its_negation_true), mode);
+        using var context = CreateSeededContext(nameof(Projection_of_a_null_term_is_false_and_its_negation_true));
 
         string? term = null;
         var plain = context.Entities.AsNoTracking().Where(x => x.Text == "abc")
@@ -125,22 +116,21 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
     }
 
     [Fact]
-    public void Like_with_a_null_pattern_is_not_translated_natively()
+    public void Like_with_a_null_pattern_matches_no_rows_and_its_negation_every_row()
     {
-        // Like only translates a constant string pattern. A null pattern declines, so NativeOnly reports it
-        // rather than answering; pinned so a future change has to choose the null semantics deliberately.
-        using var context = CreateSeededContext(nameof(Like_with_a_null_pattern_is_not_translated_natively), MongoQueryProvider.NativeOnly);
+        using var context = CreateSeededContext(
+            nameof(Like_with_a_null_pattern_matches_no_rows_and_its_negation_every_row));
 
         string? pattern = null;
-        Assert.ThrowsAny<Exception>(() => context.Entities.AsNoTracking()
-            .Where(x => EF.Functions.Like(x.Text!, pattern!)).ToList());
+        Assert.Empty(context.Entities.AsNoTracking().Where(x => EF.Functions.Like(x.Text!, pattern!)).ToList());
+        Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !EF.Functions.Like(x.Text!, pattern!)));
     }
 
     [Fact]
     public void Null_parameter_renders_never_match_regex_and_its_complement()
     {
         using var context = CreateSeededContext(
-            nameof(Null_parameter_renders_never_match_regex_and_its_complement), MongoQueryProvider.NativeOnly, out var spy);
+            nameof(Null_parameter_renders_never_match_regex_and_its_complement), out var spy);
 
         string? term = null;
         _ = context.Entities.AsNoTracking().Where(x => x.Text!.StartsWith(term!)).ToList();
@@ -150,18 +140,17 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
 
         // The spy returns a single message per event id, so the negated form runs on its own context.
         using var negatedContext = CreateSeededContext(
-            nameof(Null_parameter_renders_never_match_regex_and_its_complement) + "Not", MongoQueryProvider.NativeOnly, out var negatedSpy);
+            nameof(Null_parameter_renders_never_match_regex_and_its_complement) + "Not", out var negatedSpy);
         _ = negatedContext.Entities.AsNoTracking().Where(x => !x.Text!.StartsWith(term!)).ToList();
         var negated = negatedSpy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
         Assert.Contains("$not", negated);
         Assert.Contains("(?!)", negated);
     }
 
-    [Theory]
-    [MemberData(nameof(Modes))]
-    public void Non_null_parameter_term_still_matches(MongoQueryProvider mode)
+    [Fact]
+    public void Non_null_parameter_term_still_matches()
     {
-        using var context = CreateSeededContext(nameof(Non_null_parameter_term_still_matches), mode);
+        using var context = CreateSeededContext(nameof(Non_null_parameter_term_still_matches));
 
         var term = "ab";
         Assert.Equal(["abc"], context.Entities.AsNoTracking().Where(x => x.Text!.StartsWith(term)).Select(x => x.Text).ToList());
@@ -174,17 +163,17 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
     public void Null_Regex_IsMatch_pattern_negation_matches_every_row_unlike_relational()
     {
         using var context = CreateSeededContext(
-            nameof(Null_Regex_IsMatch_pattern_negation_matches_every_row_unlike_relational), MongoQueryProvider.NativeOnly);
+            nameof(Null_Regex_IsMatch_pattern_negation_matches_every_row_unlike_relational));
 
         string? pattern = null;
         Assert.Empty(context.Entities.AsNoTracking().Where(x => Regex.IsMatch(x.Text!, pattern!)).ToList());
         Assert.Equal(RowCount, context.Entities.AsNoTracking().Count(x => !Regex.IsMatch(x.Text!, pattern!)));
     }
 
-    private SingleEntityDbContext<Row> CreateSeededContext(string testName, MongoQueryProvider mode)
-        => CreateSeededContext(testName, mode, out _);
+    private SingleEntityDbContext<Row> CreateSeededContext(string testName)
+        => CreateSeededContext(testName, out _);
 
-    private SingleEntityDbContext<Row> CreateSeededContext(string testName, MongoQueryProvider mode, out SpyLoggerProvider spy)
+    private SingleEntityDbContext<Row> CreateSeededContext(string testName, out SpyLoggerProvider spy)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(testName) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<Row>(name);
@@ -202,7 +191,6 @@ public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 }

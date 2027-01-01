@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -103,10 +102,10 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
         }
     }
 
-    private ChainContext Db(MongoQueryProvider mode, string suffix)
+    private ChainContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<ChainContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options,
@@ -115,7 +114,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     private string Seed()
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
-        using var seed = Db(MongoQueryProvider.Native, suffix);
+        using var seed = Db(suffix);
         seed.Customers.AddRange(
             new Customer { Id = 1, Name = "ann" },
             new Customer { Id = 2, Name = "bob" },
@@ -155,7 +154,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     public void Collection_then_collection_include_streams()
     {
         var suffix = Seed();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
 
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items)));
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Customers.Include(c => c.Orders).ThenInclude(o => o.Items)));
@@ -168,20 +167,20 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     public void Sibling_collection_includes_stream()
     {
         var suffix = Seed();
-        using var db = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Db(suffix);
 
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Customers.AsNoTracking().Include(c => c.Orders).Include(c => c.Tags)));
         Assert.NotEqual(typeof(BsonDocument), CursorRowType(db.Customers.Include(c => c.Orders).Include(c => c.Tags)));
     }
 
     [Fact]
-    public void Collection_then_collection_include_matches_driver_linq()
+    public void Collection_then_collection_include_returns_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).AsEnumerable()
                 .Select(Describe).ToList();
             var tracked = db.Customers.Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).AsEnumerable()
@@ -198,13 +197,13 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void Three_levels_of_collections_match_driver_linq()
+    public void Three_levels_of_collections_return_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking()
                 .Include(c => c.Orders).ThenInclude(o => o.Items).ThenInclude(i => i.Notes)
                 .OrderBy(c => c.Id).AsEnumerable().Select(Describe).ToList();
@@ -223,13 +222,13 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void Sibling_collection_includes_match_driver_linq()
+    public void Sibling_collection_includes_return_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).Include(c => c.Tags)
                 .OrderBy(c => c.Id).AsEnumerable().Select(Describe).ToList();
             var tracked = db.Customers.Include(c => c.Orders).Include(c => c.Tags)
@@ -253,9 +252,9 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var customers = db.Customers.Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).ToList();
             var item = customers[0].Orders.OrderBy(o => o.Id).First().Items.OrderBy(i => i.Id).First();
             return new List<string>
@@ -273,13 +272,13 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     }
 
     [Fact]
-    public void A_filtered_nested_include_matches_driver_linq()
+    public void A_filtered_nested_include_returns_the_right_rows()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items.OrderByDescending(i => i.Id).Take(1))
                 .OrderBy(c => c.Id).AsEnumerable()
                 .Select(c => $"{c.Name}:[{string.Join(",", c.Orders.OrderBy(o => o.Id).Select(o => $"{o.Code}:[{string.Join("/", o.Items.Select(i => i.Sku))}]"))}]")

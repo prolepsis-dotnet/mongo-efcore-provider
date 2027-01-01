@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -29,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Bare projections of a stored field at a DOTTED path (owned-reference hops, a composite-key component under
 /// <c>_id</c>), which go native under the synthetic <c>_v</c> alias (<c>NativeProjectionBinder.TryDeriveSyntheticAlias</c>
-/// gate 1f; formerly the EF-362 decline). Every row is NativeOnly + Native + DriverLinq against a hand-written answer.
+/// gate 1f; formerly the EF-362 decline). Every row is NativeOnly + Native against a hand-written answer.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -87,12 +86,11 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
             };
     }
 
-    private static List<T> RunBlogs<T>(TestCollection<Blog> collection, MongoQueryProvider mode, Func<IQueryable<Blog>, IEnumerable<T>> query)
+    private static List<T> RunBlogs<T>(TestCollection<Blog> collection, Func<IQueryable<Blog>, IEnumerable<T>> query)
     {
         using var db = SingleEntityDbContext.Create(collection, BlogModel, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         return query(db.Entities.AsNoTracking()).ToList();
     }
@@ -101,9 +99,9 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_owned_hop_scalar()
     {
         var collection = SeedBlogs(nameof(Bare_owned_hop_scalar));
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title).Select(b => b.Home.City)),
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.City)),
             ["Bristol", "Cardiff", "Bristol"]);
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title).Select(b => b.Home.Floor)),
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Floor)),
             [3, 1, 2]);
     }
 
@@ -111,7 +109,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_multi_hop_owned_scalar()
     {
         var collection = SeedBlogs(nameof(Bare_multi_hop_owned_scalar));
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title).Select(b => b.Home.Geo.Country)),
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Geo.Country)),
             ["UK", "Wales", "UK"]);
     }
 
@@ -120,10 +118,10 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedBlogs(nameof(Bare_owned_hop_scalar_distinct));
         NativeModeAssert.NativeAndExpected(
-            m => RunBlogs(collection, m, q => q.Select(b => b.Home.City).Distinct().ToList().Order(StringComparer.Ordinal)),
+            () => RunBlogs(collection, q => q.Select(b => b.Home.City).Distinct().ToList().Order(StringComparer.Ordinal)),
             ["Bristol", "Cardiff"]);
         NativeModeAssert.NativeAndExpected(
-            m => RunBlogs(collection, m, q => q.Select(b => b.Home.Geo.Country).Distinct().ToList().Order(StringComparer.Ordinal)),
+            () => RunBlogs(collection, q => q.Select(b => b.Home.Geo.Country).Distinct().ToList().Order(StringComparer.Ordinal)),
             ["UK", "Wales"]);
     }
 
@@ -132,21 +130,19 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedBlogs(nameof(OrderBy_over_owned_hop_leaf_projected_bare));
         NativeModeAssert.NativeAndExpected(
-            m => RunBlogs(collection, m, q => q.OrderBy(b => b.Home.Floor).Select(b => b.Home.City)),
+            () => RunBlogs(collection, q => q.OrderBy(b => b.Home.Floor).Select(b => b.Home.City)),
             ["Cardiff", "Bristol", "Bristol"]);
         NativeModeAssert.NativeAndExpected(
-            m => RunBlogs(collection, m, q => q.OrderByDescending(b => b.Home.Geo.Country).ThenBy(b => b.Home.Floor).Select(b => b.Home.Floor)),
+            () => RunBlogs(collection, q => q.OrderByDescending(b => b.Home.Geo.Country).ThenBy(b => b.Home.Floor).Select(b => b.Home.Floor)),
             [1, 2, 3]);
     }
 
     [Fact]
-    public void Bare_value_converted_owned_hop_leaf_still_declines()
+    public void Bare_value_converted_owned_hop_leaf_is_read_through_the_converter()
     {
-        // Gate 1f admits only default-serialized fields; a converted dotted leaf keeps declining natively and the
-        // fallback reads it through the converter ("30" -> 30).
-        var collection = SeedBlogs(nameof(Bare_value_converted_owned_hop_leaf_still_declines));
-        Assert.Equal([30, 4, 100],
-            NativeModeAssert.DeclinesCleanly(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title).Select(b => b.Home.Code))));
+        // Stored as strings ("30" -> 30).
+        var collection = SeedBlogs(nameof(Bare_value_converted_owned_hop_leaf_is_read_through_the_converter));
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title).Select(b => b.Home.Code)), [30, 4, 100]);
     }
 
     [Fact]
@@ -161,19 +157,18 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
         ]);
         var collection = database.OpenCollection<Line>(raw.CollectionNamespace.CollectionName);
 
-        List<T> Run<T>(MongoQueryProvider mode, Func<IQueryable<Line>, IEnumerable<T>> query)
+        List<T> Run<T>(Func<IQueryable<Line>, IEnumerable<T>> query)
         {
             using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Line>().HasKey(x => new { x.OrderId, x.CustomerId }),
                 optionsBuilderAction: b =>
                 {
                     b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
                 });
             return query(db.Entities.AsNoTracking()).ToList();
         }
 
-        NativeModeAssert.NativeAndExpected(m => Run(m, q => q.OrderBy(l => l.Label).Select(l => l.CustomerId)), [10, 20, 10]);
-        NativeModeAssert.NativeAndExpected(m => Run(m, q => q.Select(l => l.CustomerId).Distinct().ToList().Order()), [10, 20]);
+        NativeModeAssert.NativeAndExpected(() => Run(q => q.OrderBy(l => l.Label).Select(l => l.CustomerId)), [10, 20, 10]);
+        NativeModeAssert.NativeAndExpected(() => Run(q => q.Select(l => l.CustomerId).Distinct().ToList().Order()), [10, 20]);
     }
 
 
@@ -207,7 +202,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedBlogs(nameof(EF_Property_hop_spelling_reads_the_leaf) + shape);
         var (run, expected) = HopSpellings[shape];
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, run), [.. expected]);
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, run), [.. expected]);
     }
 
     // ── Missing owned parent (deferred minor) ──────────────────────────────────────────────────
@@ -229,7 +224,7 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     }
 
     // A leaf under a missing owned parent is MISSING: a reference-typed leaf reads null and a value-typed one reads default
-    // (D-F10, as driver-LINQ's $project push-down did), in every spelling. Hand-written answers, all three modes.
+    // (D-F10), in every spelling. Hand-written answers.
     public static readonly Dictionary<string, (Func<IQueryable<Blog>, IEnumerable<string>> Run, string[] Expected)> MissingParentSpellings = new()
     {
         ["member_bare_city"] = (q => q.OrderBy(b => b.Title).Select(b => b.Home.City).ToList().Select(x => x ?? "<null>"), ["Bristol", "<null>"]),
@@ -247,20 +242,17 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     };
 
     [Fact]
-    public void Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws_in_every_mode()
+    public void Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws()
     {
-        // `(long)…Floor` is a $toLong cast, read strictly (Query AGENTS.md: a `$toX` cast over a missing field throws, as
-        // driver-LINQ's deserializer does), so the missing parent throws rather than reading 0. Exception type is not contract.
-        var collection = SeedWithMissingHome(nameof(Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws_in_every_mode));
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            var ex = Assert.ThrowsAny<Exception>(() => RunBlogs(collection, mode, q => q.OrderBy(b => b.Title)
-                .Select(b => new { F = (long)EF.Property<int>(EF.Property<Home>(b, "Home"), "Floor") }).ToList().Select(x => x.F.ToString())));
-            Assert.True(ex is InvalidOperationException or FormatException, $"{mode}: {ex}");
-        }
+        // `(long)…Floor` is a $toLong cast, read strictly (Query AGENTS.md: a `$toX` cast over a missing field throws),
+        // so the missing parent throws rather than reading 0. Exception type is not contract.
+        var collection = SeedWithMissingHome(nameof(Widening_cast_of_a_hop_leaf_under_a_missing_owned_parent_throws));
+        var ex = Assert.ThrowsAny<Exception>(() => RunBlogs(collection, q => q.OrderBy(b => b.Title)
+            .Select(b => new { F = (long)EF.Property<int>(EF.Property<Home>(b, "Home"), "Floor") }).ToList().Select(x => x.F.ToString())));
+        Assert.True(ex is InvalidOperationException or FormatException, $"{ex}");
 
         // Present parent: the cast reads the value.
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.Where(b => b.Title == "a")
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.Where(b => b.Title == "a")
             .Select(b => new { F = (long)EF.Property<int>(EF.Property<Home>(b, "Home"), "Floor") }).ToList().Select(x => x.F.ToString())), ["3"]);
     }
 
@@ -272,16 +264,15 @@ public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedWithMissingHome(nameof(Hop_leaf_under_a_missing_owned_parent) + shape);
         var (run, expected) = MissingParentSpellings[shape];
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, run), [.. expected]);
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, run), [.. expected]);
     }
 
     [Fact]
     public void Entity_beside_an_EF_Property_owned_hop_leaf()
     {
-        // Mixed shaper (whole entity + hop leaf). Before the fix: native null rows, driver-LINQ FormatException (the
-        // shared shaper misbound the leaf).
+        // Mixed shaper (whole entity + hop leaf): the shared shaper must bind the leaf.
         var collection = SeedBlogs(nameof(Entity_beside_an_EF_Property_owned_hop_leaf));
-        NativeModeAssert.NativeAndExpected(m => RunBlogs(collection, m, q => q.OrderBy(b => b.Title)
+        NativeModeAssert.NativeAndExpected(() => RunBlogs(collection, q => q.OrderBy(b => b.Title)
                 .Select(b => new { b, C = EF.Property<string>(EF.Property<Home>(b, "Home"), "City") }).ToList().Select(x => x.b.Title + ":" + x.C)),
             ["a:Bristol", "b:Cardiff", "c:Bristol"]);
     }

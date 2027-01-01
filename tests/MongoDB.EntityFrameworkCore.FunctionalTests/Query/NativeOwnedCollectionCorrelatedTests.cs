@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -34,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -42,7 +41,6 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -85,7 +83,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
     private List<string> AssertNativeOnlyMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
         return query(db.Entities.AsNoTracking()).ToList().Select(b => b.Title).OrderBy(t => t).ToList();
     }
 
@@ -154,18 +152,19 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_declines()
+    public void Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_goes_native()
     {
-        // A parameterized Equals(…, OrdinalIgnoreCase) term may be null per execution, which has no regex form.
         var term = "éCOLE";
         var collection = Seed(
-            nameof(Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_declines),
+            nameof(Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_goes_native),
             ("match", [("École", 1)]));
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => AssertNativeOnlyMatches(
+        var titles = AssertNativeOnlyMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
-                p => p.Title.Equals(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0))));
+                p => p.Title.Equals(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0)));
+
+        Assert.Equal(new[] { "match" }, titles);
     }
 
     [Fact]
@@ -219,14 +218,14 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         foreach (var predicate in predicates)
         {
             List<string> expected;
-            using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+            using (var db = CreateContext(collection, BlogModel))
             {
                 expected = db.Entities.AsNoTracking().ToList()
                     .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
             }
 
             List<string> actual;
-            using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+            using (var db = CreateContext(collection, BlogModel))
             {
                 actual = db.Entities.AsNoTracking().Where(predicate).ToList()
                     .Select(b => b.Title).OrderBy(t => t).ToList();
@@ -292,7 +291,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("nomatch", [("p1", ["x", "y"]), ("p2", ["z"])]),
             ("empty", []));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, DeepBlogModel);
+        using var db = CreateContext(collection, DeepBlogModel);
 
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => p.Comments.Any(c => c.Title == b.Title)))
@@ -315,14 +314,14 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             b => b.Posts.Any(p => p.Comments.Any(c => c.Title == b.Title));
 
         List<string> expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, DeepBlogModel))
+        using (var db = CreateContext(collection, DeepBlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList()
                 .Where(predicate.Compile()).Select(b => b.Title).OrderBy(t => t).ToList();
         }
 
         List<string> actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, DeepBlogModel))
+        using (var db = CreateContext(collection, DeepBlogModel))
         {
             actual = db.Entities.AsNoTracking().Where(predicate).ToList()
                 .Select(b => b.Title).OrderBy(t => t).ToList();
@@ -362,7 +361,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             UniqueCollectionName(nameof(Correlated_Any_through_an_outer_owned_single_reference_hop_goes_native)));
         var collection = database.OpenCollection<RefBlog>(raw.CollectionNamespace.CollectionName);
 
-        using (var seedDb = CreateContext(collection, MongoQueryProvider.DriverLinq, RefBlogModel))
+        using (var seedDb = CreateContext(collection, RefBlogModel))
         {
             seedDb.Entities.Add(new RefBlog
             {
@@ -377,7 +376,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             seedDb.SaveChanges();
         }
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, RefBlogModel);
+        using var db = CreateContext(collection, RefBlogModel);
 
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => p.City == b.Owner.City))
@@ -394,7 +393,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("b", [("x", 1), ("y", 2)]),       // 0 matching posts
             ("c", [("c", 1), ("c", 2)]));      // 2 matching posts
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var titles = db.Entities.AsNoTracking()
             .OrderBy(b => b.Posts.Count(p => p.Title == b.Title))
@@ -412,7 +411,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("match", 1)]),
             ("nomatch", [("x", 1)]));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var results = db.Entities.AsNoTracking()
             .Select(b => new { b.Title, MatchingPostCount = b.Posts.Count(p => p.Title == b.Title) })
@@ -434,7 +433,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("mixed", [("mixed", 1), ("other", 2)]),
             ("neither", [("x", 1), ("y", 2)]));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         // Root-level All(pred) is a scalar-aggregate terminal whose own lambda parameter becomes SelfParam, so a
         // correlated Any/All/Count(pred) nested inside it can match against that root b.
@@ -459,13 +458,13 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         System.Linq.Expressions.Expression<Func<Blog, bool>> predicate = b => !b.Posts.Any(p => p.Title == b.Title);
 
         bool expected;
-        using (var db = CreateContext(collection, MongoQueryProvider.Native, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             expected = db.Entities.AsNoTracking().ToList().All(predicate.Compile());
         }
 
         bool actual;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel))
+        using (var db = CreateContext(collection, BlogModel))
         {
             actual = db.Entities.AsNoTracking().All(predicate);
         }
@@ -503,67 +502,29 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         {
             { "_id", ObjectId.GenerateNewId() },
             { "Title", "blog" },
-            { "Flag", flag.ToString() },
+            // What BoolToStringConverter, the converter of HasConversion<string>(), stores.
+            { "Flag", flag ? "1" : "0" },
             { "Posts", new BsonArray(posts.Select(p => new BsonDocument { { "Title", p.Title }, { "Rank", p.Rank } })) }
         });
         return database.OpenCollection<ConvertedBoolBlog>(coll.CollectionNamespace.CollectionName);
     }
 
-    [Fact]
-    public void Correlated_Any_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
+    // The stored "0" is truthy, and $anyElementTrue, $allElementsTrue, $filter and $and test their values by truthiness, so the property is
+    // compared with what is stored for true.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Correlated_condition_on_a_value_converted_outer_bool(bool flag)
     {
-        // b.Flag is false but stored as the truthy string "False"; $anyElementTrue over $map would silently answer
-        // true, so this must decline (NativeOnly throws).
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_Any_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
+        var collection = SeedConvertedBoolBlog(nameof(Correlated_condition_on_a_value_converted_outer_bool) + flag, flag, ("x", 2));
+        using var db = CreateContext(collection, ConvertedBoolBlogModel);
+        var blogs = db.Entities.AsNoTracking();
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_All_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_All_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.All(p => b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_Any_over_an_AndAlso_wrapped_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        // The operand-of-&&/|| shape (MongoAggregationExpressionRenderer.CanRenderLogicalOperand).
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_Any_over_an_AndAlso_wrapped_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 2));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Any(p => p.Rank > 1 && b.Flag)).ToList());
-    }
-
-    [Fact]
-    public void Correlated_filtered_Count_predicate_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong()
-    {
-        // The $filter-"cond" sibling of the quantifier hazard above: Count(pred) renders the same bare
-        // outer-scoped bool inside $filter's "cond", which MongoDB also evaluates by truthiness.
-        var collection = SeedConvertedBoolBlog(
-            nameof(Correlated_filtered_Count_predicate_over_a_bare_value_converted_outer_bool_declines_instead_of_answering_wrong),
-            flag: false, ("x", 1));
-
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, ConvertedBoolBlogModel);
-
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.AsNoTracking().Where(b => b.Posts.Count(p => b.Flag) > 0).ToList());
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Any(p => b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.All(p => b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Any(p => p.Rank > 1 && b.Flag)).ToList().Count == 1);
+        Assert.Equal(flag, blogs.Where(b => b.Posts.Count(p => b.Flag) > 0).ToList().Count == 1);
+        Assert.Equal(!flag, blogs.Where(b => b.Posts.Any(p => !b.Flag)).ToList().Count == 1);
     }
 
     [Fact]
@@ -580,7 +541,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         ]);
         var collection = database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly, BlogModel);
+        using var db = CreateContext(collection, BlogModel);
 
         var anyResults = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Any(p => p.Title == b.Title))

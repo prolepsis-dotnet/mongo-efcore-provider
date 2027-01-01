@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using System.Diagnostics.CodeAnalysis;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -34,7 +35,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <b>Relational operators are <c>$not</c>-wrapped; <c>$eq</c>/<c>$ne</c> are inverted.</b> Relational operators
 /// don't match a missing or null field, so <c>{f: {$gt: 5}}</c> and <c>{f: {$lte: 5}}</c> don't partition;
 /// inverting would make <c>All(p =&gt; p.Rank &gt; 5)</c> true for an element with no <c>Rank</c>. An array-count
-/// comparison is inverted too: it renders as <c>$exists</c>, which partitions.
+/// comparison is inverted too: it renders as <c>$exists</c>, which partitions. So are the string and modulo comparisons of
+/// <see cref="MongoQueryLanguageRenderer.HasPartitioningOperatorForm"/>, whose operator forms cover null and missing.
 /// </para>
 /// <para>
 /// <b>Output is query-dialect renderable</b> (<c>$expr</c> inside <c>$elemMatch</c> is a server error), including each
@@ -66,10 +68,13 @@ internal static class MongoExpressionNegator
             MongoCompositeKeyInExpression e => new MongoCompositeKeyInExpression(e.KeyProperties, e.Values, !e.Negated),
             MongoComputedInExpression e => new MongoComputedInExpression(e.Needle, e.Values, !e.Negated),
             MongoArrayContainsExpression e => new MongoArrayContainsExpression(e.Field, e.Value, !e.Negated),
-            MongoRegexExpression e => new MongoRegexExpression(e.Field, e.Kind, e.Term, !e.Negated, e.CaseInsensitive, e.PatternOptions),
+            MongoRegexExpression e => e.With(e.Field, e.Term, !e.Negated),
             MongoElemMatchExpression e => new MongoElemMatchExpression(e.ArrayPath, e.ElementPredicate, !e.Negated),
+            MongoArrayAnyExpression e => e.Negate(),
             // Null-or-missing vs present partition every document, in both dialects.
             MongoElementNullCheckExpression e => e.Negate(),
+            // As above, for the document a join puts at an alias.
+            MongoLookupNullCheckExpression e => new MongoLookupNullCheckExpression(e.LookupAlias, !e.IsNotNull, e.HasKey),
             // Null vs present partition every element (aggregation element scopes only).
             MongoCurrentElementNullCheckExpression e => e.Negate(),
             _ => null
@@ -98,11 +103,79 @@ internal static class MongoExpressionNegator
             return TryNegateCore(node, out negated, inAggregationContext: false);
 
         // No query-dialect rendering means no query-dialect complement.
-        if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(node))
+        if (!IsNegatable(node))
             return false;
 
         return TryNegateCore(node, out negated, inAggregationContext: false);
     }
+
+    /// <summary>
+    /// <see cref="TryNegate"/> for a predicate that stands in a <c>$match</c>, where <c>$expr</c> is legal. A side with no
+    /// query-dialect form (two fields, a computed value) selects its documents in <c>$expr</c>, so <c>$not</c> over it selects
+    /// exactly the others. Never for the inside of an <c>$elemMatch</c>.
+    /// </summary>
+    public static bool TryNegateInMatch(MongoExpression node, [NotNullWhen(true)] out MongoExpression? negated)
+    {
+        if (TryNegate(node, out negated))
+            return true;
+
+        if (node is MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } junction)
+        {
+            if (!TryNegateInMatch(junction.Left, out var left) || !TryNegateInMatch(junction.Right, out var right))
+                return false;
+
+            var dual = junction.Operator is MongoBinaryOperator.AndAlso ? MongoBinaryOperator.OrElse : MongoBinaryOperator.AndAlso;
+            negated = new MongoBinaryExpression(dual, left, right);
+            return true;
+        }
+
+        if (MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
+            || !MongoAggregationExpressionRenderer.CanRender(node)
+            || MongoExpressionTranslator.IsUnsafeTruthinessRoot(node, out _))
+            return false;
+
+        negated = new MongoUnaryExpression(MongoUnaryOperator.Not, node);
+        return true;
+    }
+
+    // A comparison that reads a count renders in one dialect or the other whatever it compares with, so its negation (and that of its
+    // $not, which a root All meets) is decided here rather than by IsQueryDialectRenderable. For a $lookup that answer can change after
+    // the comparison is translated.
+    private static bool IsNegatable(MongoExpression node)
+        => node switch
+        {
+            MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } junction
+                => IsNegatable(junction.Left) && IsNegatable(junction.Right),
+            MongoBinaryExpression { IsComparison: true } or MongoUnaryExpression when ReadsCount(node)
+                => MongoAggregationExpressionRenderer.CanRender(node),
+            // Only the aggregation dialect reads the clock. Its comparisons answer true or false, so a $not is their complement.
+            MongoBinaryExpression { IsComparison: true } or MongoQuantifierExpression when MongoClockExpression.IsReadBy(node)
+                => MongoAggregationExpressionRenderer.CanRender(node),
+            MongoArrayAnyExpression any => MongoAggregationExpressionRenderer.CanRender(any),
+            _ when IsRuntimeCondition(node) => true,
+            _ when MongoExpressionTranslator.ComparesStoredInstant(node) => MongoAggregationExpressionRenderer.CanRender(node),
+            _ => MongoQueryLanguageRenderer.IsQueryDialectRenderable(node)
+        };
+
+    // A condition on the parameters alone, such as whether a captured complex value is null: true or false, never null.
+    private static bool IsRuntimeCondition(MongoExpression node)
+        => node is MongoParameterExpression { RuntimeEvaluator: not null, ForSerialization: null, ValueType: { } type } && type == typeof(bool);
+
+    /// <summary>Whether <paramref name="node"/>, or a value in it, is the number of elements of an array.</summary>
+    internal static bool ReadsCount(MongoExpression node)
+        => node.AnyNode(n => n is MongoSizeExpression or MongoFilteredSizeExpression);
+
+    // Inverting a relational operator is the exact complement only when neither side can be null: a count never is, so this asks the threshold.
+    // With a null one C# says Count > null is false, so its negation keeps the row, and the inverted Count <= null is false in MQL too. $eq/$ne
+    // partition every value, so they invert exactly whatever the right side is. A comparison that can't be inverted is $not-wrapped.
+    private static bool IsInvertibleSizeComparison(MongoBinaryExpression comparison)
+        => comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+           || comparison.Right switch
+           {
+               MongoConstantExpression { Value: not null } => true,
+               MongoParameterExpression { ValueType: { } valueType } => valueType.IsValueType && Nullable.GetUnderlyingType(valueType) is null,
+               _ => false
+           };
 
     /// <summary>
     /// <c>$eq</c>/<c>$ne</c> are inverted, relational operators <c>$not</c>-wrapped, anything else declines. Applies no
@@ -116,11 +189,13 @@ internal static class MongoExpressionNegator
         {
             // $eq and $ne partition every BSON value (including missing/null), so inversion is exact.
             case MongoBinaryOperator.Equal:
-                negated = new MongoBinaryExpression(MongoBinaryOperator.NotEqual, comparison.Left, comparison.Right);
+                negated = new MongoBinaryExpression(MongoBinaryOperator.NotEqual, comparison.Left, comparison.Right)
+                    { ComparesEntityKey = comparison.ComparesEntityKey };
                 return true;
 
             case MongoBinaryOperator.NotEqual:
-                negated = new MongoBinaryExpression(MongoBinaryOperator.Equal, comparison.Left, comparison.Right);
+                negated = new MongoBinaryExpression(MongoBinaryOperator.Equal, comparison.Left, comparison.Right)
+                    { ComparesEntityKey = comparison.ComparesEntityKey };
                 return true;
 
             // Relational operators do NOT partition: wrap, never invert.
@@ -135,6 +210,27 @@ internal static class MongoExpressionNegator
                 negated = null;
                 return false;
         }
+    }
+
+    /// <summary>
+    /// <paramref name="comparison"/> with the opposite operator, or <see langword="null"/> if it is not a comparison. The exact
+    /// complement only for a comparison that partitions every document; otherwise see <see cref="TryNegateComparison"/>.
+    /// </summary>
+    internal static MongoBinaryExpression? Invert(MongoBinaryExpression comparison)
+    {
+        MongoBinaryOperator? inverted = comparison.Operator switch
+        {
+            MongoBinaryOperator.GreaterThan => MongoBinaryOperator.LessThanOrEqual,
+            MongoBinaryOperator.GreaterThanOrEqual => MongoBinaryOperator.LessThan,
+            MongoBinaryOperator.LessThan => MongoBinaryOperator.GreaterThanOrEqual,
+            MongoBinaryOperator.LessThanOrEqual => MongoBinaryOperator.GreaterThan,
+            MongoBinaryOperator.Equal => MongoBinaryOperator.NotEqual,
+            MongoBinaryOperator.NotEqual => MongoBinaryOperator.Equal,
+            _ => null
+        };
+
+        return inverted is null ? null : new MongoBinaryExpression(inverted.Value, comparison.Left, comparison.Right)
+            { ComparesEntityKey = comparison.ComparesEntityKey };
     }
 
     // inAggregationContext is true only inside a MongoQuantifierExpression.ElementPredicate (rendered in the
@@ -170,31 +266,33 @@ internal static class MongoExpressionNegator
             // The IsQueryNativeComparison guard is redundant given TryNegate's gate, but kept because getting this
             // case wrong is silent wrong data.
             case MongoBinaryExpression comparison
-                when MongoQueryLanguageRenderer.IsQueryNativeComparison(comparison):
+                when MongoQueryLanguageRenderer.IsQueryNativeComparison(comparison)
+                     || MongoQueryLanguageRenderer.IsArrayFieldComparison(comparison):
                 return TryNegateComparison(comparison, out negated);
 
-            // Array-count comparison: inverted, not wrapped, because it renders as $exists
-            // (MongoQueryLanguageRenderer.TryRenderSizeComparison), which partitions.
+            case MongoBinaryExpression { IsComparison: true } clockComparison when MongoClockExpression.IsReadBy(clockComparison):
+                return TryNegateComparison(clockComparison, out negated);
+
+            case MongoBinaryExpression instantComparison when MongoExpressionTranslator.ComparesStoredInstant(instantComparison):
+                return TryNegateComparison(instantComparison, out negated);
+
+            // Array-count comparison: inverted where that is exact, so that a constant threshold keeps its $exists form
+            // (MongoQueryLanguageRenderer.TryRenderSizeComparison); otherwise wrapped.
             case MongoBinaryExpression { Left: MongoSizeExpression } sizeComparison:
-            {
-                var inverted = sizeComparison.Operator switch
-                {
-                    MongoBinaryOperator.GreaterThan => MongoBinaryOperator.LessThanOrEqual,
-                    MongoBinaryOperator.GreaterThanOrEqual => MongoBinaryOperator.LessThan,
-                    MongoBinaryOperator.LessThan => MongoBinaryOperator.GreaterThanOrEqual,
-                    MongoBinaryOperator.LessThanOrEqual => MongoBinaryOperator.GreaterThan,
-                    MongoBinaryOperator.Equal => MongoBinaryOperator.NotEqual,
-                    MongoBinaryOperator.NotEqual => MongoBinaryOperator.Equal,
-                    _ => (MongoBinaryOperator?)null
-                };
+                if (!IsInvertibleSizeComparison(sizeComparison))
+                    return TryNegateComparison(sizeComparison, out negated);
+                negated = Invert(sizeComparison);
+                return negated is not null;
 
-                if (inverted is null)
-                    return false;
+            // A count further inside the comparison (`Count + 1 > x`): no query-dialect form, so it is wrapped.
+            case MongoBinaryExpression { IsComparison: true } countComparison when ReadsCount(countComparison):
+                return TryNegateComparison(countComparison, out negated);
 
-                negated = new MongoBinaryExpression(
-                    inverted.Value, sizeComparison.Left, sizeComparison.Right);
-                return true;
-            }
+            // A string or modulo comparison: its operator form partitions too.
+            case MongoBinaryExpression partitioning
+                when !inAggregationContext && MongoQueryLanguageRenderer.HasPartitioningOperatorForm(partitioning):
+                negated = Invert(partitioning);
+                return negated is not null;
 
             // A non-query-native comparison (e.g. against a MongoOuterFieldExpression in a correlated quantifier's
             // ElementPredicate); same rules as above, rendered by MongoAggregationExpressionRenderer.RenderUnary.
@@ -235,6 +333,10 @@ internal static class MongoExpressionNegator
 
             case MongoConstantExpression { Value: bool literalBool }:
                 negated = new MongoConstantExpression(!literalBool, forSerialization: null);
+                return true;
+
+            case var condition when IsRuntimeCondition(condition):
+                negated = new MongoUnaryExpression(MongoUnaryOperator.Not, condition);
                 return true;
 
             default:

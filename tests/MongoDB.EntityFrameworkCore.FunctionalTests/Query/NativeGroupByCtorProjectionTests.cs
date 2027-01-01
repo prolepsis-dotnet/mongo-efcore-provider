@@ -21,7 +21,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -68,10 +67,8 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
         public int EmployeeId { get; set; }
     }
 
-    // MemberInit key with a member whose element name is renamed via [BsonElement]; must decline rather than
-    // crash g.Key's readback. Two field-ref members so the guard is shown to check every member. (A literal
-    // constant in the key, like `EmployeeId = 0` above, would hit a separate driver-LINQ bridge gap:
-    // "$group does not support inclusion-style expressions".)
+    // MemberInit key with a member whose element name is renamed via [BsonElement]. Two field-ref members, so both are
+    // read back.
     private class RenamedElementCustomerKey
     {
         [BsonElement("cid")]
@@ -99,7 +96,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         // Success under NativeOnly proves native. OrderBy is client-side because a server-side OrderBy over
@@ -135,7 +131,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var results = db.Entities
@@ -153,13 +148,12 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void GroupBy_select_with_member_init_dto_key_with_renamed_element_declines_to_driver_linq()
+    public void GroupBy_select_with_member_init_dto_key_with_renamed_element()
     {
-        // Native would write $group._id under the CLR name ("CustomerId") while g.Key's class-map readback
-        // expects "cid", crashing with FormatException. NativeOnly must throw; Native must fall back and match
-        // DriverLinq.
+        // $group._id holds the CLR name ("CustomerId") while the class map of the key expects "cid", so g.Key is read
+        // member by member.
         var coll = database.MongoDatabase.GetCollection<BsonDocument>(
-            UniqueCollectionName(nameof(GroupBy_select_with_member_init_dto_key_with_renamed_element_declines_to_driver_linq)));
+            UniqueCollectionName(nameof(GroupBy_select_with_member_init_dto_key_with_renamed_element)));
         coll.InsertMany([
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "CustomerId", "A" }, { "EmployeeId", 1 }, { "Total", 10m } },
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "CustomerId", "A" }, { "EmployeeId", 1 }, { "Total", 20m } },
@@ -176,32 +170,19 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
                 .Select(r => (r.Key.CustomerId, r.Sum))
                 .ToList();
 
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            using var db = SingleEntityDbContext.Create(
-                collection,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
-
-            var results = Run(db);
-            Assert.Equal(2, results.Count);
-            Assert.Equal("A", results[0].CustomerId);
-            Assert.Equal(30m, results[0].Sum);
-            Assert.Equal("B", results[1].CustomerId);
-            Assert.Equal(5m, results[1].Sum);
-        }
-
-        using var nativeOnlyDb = SingleEntityDbContext.Create(
+        using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnlyDb));
+
+        var results = Run(db);
+        Assert.Equal(2, results.Count);
+        Assert.Equal("A", results[0].CustomerId);
+        Assert.Equal(30m, results[0].Sum);
+        Assert.Equal("B", results[1].CustomerId);
+        Assert.Equal(5m, results[1].Sum);
     }
 
     [Fact]
@@ -221,7 +202,6 @@ public class NativeGroupByCtorProjectionTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var results = db.Entities

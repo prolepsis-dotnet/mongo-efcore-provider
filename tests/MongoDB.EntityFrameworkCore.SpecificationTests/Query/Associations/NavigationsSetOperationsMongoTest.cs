@@ -29,7 +29,7 @@ public class NavigationsSetOperationsMongoTest(NavigationsMongoFixture fixture)
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Over_associate_collections()
-        => SpecFails.ThrowsAsync(() => base.Over_associate_collections());
+        => SpecFails.TranslationFailedAsync(() => base.Over_associate_collections());
 
     // Fails: Query over associate documents in a separate collection cannot be translated (subquery/SelectMany/aggregate) EF-X852
     public override Task Over_associate_collection_projected(QueryTrackingBehavior queryTrackingBehavior)
@@ -41,9 +41,9 @@ public class NavigationsSetOperationsMongoTest(NavigationsMongoFixture fixture)
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Over_nested_associate_collection()
-        => SpecFails.ThrowsAsync(() => base.Over_nested_associate_collection());
+        => SpecFails.TranslationFailedAsync(() => base.Over_nested_associate_collection());
 
     // Fails: Unsupported cross-DbSet query: the associate is a separate collection and the query needs a join EF-X851
     public override Task Over_different_collection_properties()
-        => SpecFails.ThrowsAsync(() => base.Over_different_collection_properties());
+        => SpecFails.TranslationFailedAsync(() => base.Over_different_collection_properties());
 }

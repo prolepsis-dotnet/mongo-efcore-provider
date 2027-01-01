@@ -32,33 +32,34 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
 #if EF11
-    // Fails: new in the EF11 upstream package; asserts any failure until triaged. EF-X605
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Join_on_anonymous_type_with_multiple_properties(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_on_anonymous_type_with_multiple_properties(async));
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_on_anonymous_type_with_multiple_properties(async), "NativeTranslationNotSupportedException");
 
+    // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
     public override Task Join_on_anonymous_type_with_single_property(bool async)
-        => SpecFails.ThrowsAsync(() => base.Join_on_anonymous_type_with_single_property(async));
+        => SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_on_anonymous_type_with_single_property(async), "NativeTranslationNotSupportedException");
 #endif
 
     public override async Task Join_navigation_self_ref(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_self_ref(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_navigation_self_ref(async), "NativeTranslationNotSupportedException");
     }
 
 #if !EF11
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_multiple_properties(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
 #if !EF11
     public override async Task Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "Unsupported cross-DbSet query");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Join_condition_optimizations_applied_correctly_when_anonymous_type_with_single_property(async), "NativeTranslationNotSupportedException");
     }
 #endif
 
@@ -134,32 +135,32 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
 
     public override async Task Project_shadow_properties1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties1(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties1(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties2(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties2(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties2(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties3(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties3(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties3(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties4(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties4(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties4(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Project_shadow_properties9(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Project_shadow_properties9(async), "Failure");
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.Project_shadow_properties9(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task Null_check_removal_applied_recursively_complex(bool async)
@@ -171,8 +172,12 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
 
     public override async Task Entity_equality_empty(bool async)
     {
-        // Fails: Entity equality issue EF-202
-        await SpecFails.ThrowsAsync(() => base.Entity_equality_empty(async), "Entity to entity comparison is not supported");
+        await base.Entity_equality_empty(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1._id" : { "$eq" : 0 } } }
+""");
     }
 
     public override async Task Key_equality_when_sentinel_ef_property(bool async)
@@ -181,7 +186,7 @@ public class ComplexNavigationsSharedTypeQueryMongoTest : ComplexNavigationsShar
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level2._id" : { "$eq" : 0 } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1._id" : { "$eq" : 0 } } }
 """);
     }
 
@@ -235,8 +240,12 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Key_equality_two_conditions_on_same_navigation(bool async)
     {
-        // Fails: Entity equality issue EF-202
-        await SpecFails.ThrowsAsync(() => base.Key_equality_two_conditions_on_same_navigation(async), "Entity to entity comparison is not supported");
+        await base.Key_equality_two_conditions_on_same_navigation(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Required_FK1._id" : { "$eq" : 1 } }, { "_lookup_OneToOne_Required_FK1._id" : { "$eq" : 2 } }] } }
+""");
     }
 
     public override async Task Key_equality_two_conditions_on_same_navigation2(bool async)
@@ -247,20 +256,24 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Multi_level_include_with_short_circuiting(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Multi_level_include_with_short_circuiting(async), "could not be translated");
+        await base.Multi_level_include_with_short_circuiting(async);
+
+        AssertMql(
+            """
+Fields.{ "$lookup" : { "from" : "MultilingualStrings", "localField" : "PlaceholderDefaultText", "foreignField" : "_id", "as" : "_lookup_Placeholder" } }, { "$set" : { "_lookup_Placeholder" : { "$arrayElemAt" : ["$_lookup_Placeholder", 0] } } }, { "$lookup" : { "from" : "MultilingualStrings", "localField" : "LabelDefaultText", "foreignField" : "_id", "as" : "_lookup_Label" } }, { "$set" : { "_lookup_Label" : { "$arrayElemAt" : ["$_lookup_Label", 0] } } }, { "$lookup" : { "from" : "Globalizations", "let" : { "localField" : "$_lookup_Label._id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$ComplexNavigationStringDefaultText", "$$localField"] } } }, { "$match" : { "ComplexNavigationStringDefaultText" : { "$ne" : null } } }, { "$lookup" : { "from" : "Languages", "localField" : "LanguageName", "foreignField" : "_id", "as" : "_lookup_Language" } }, { "$unwind" : { "path" : "$_lookup_Language", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Label._lookup_Globalizations" } }, { "$lookup" : { "from" : "Globalizations", "let" : { "localField" : "$_lookup_Placeholder._id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$ComplexNavigationStringDefaultText", "$$localField"] } } }, { "$match" : { "ComplexNavigationStringDefaultText" : { "$ne" : null } } }, { "$lookup" : { "from" : "Languages", "localField" : "LanguageName", "foreignField" : "_id", "as" : "_lookup_Language" } }, { "$unwind" : { "path" : "$_lookup_Language", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Placeholder._lookup_Globalizations" } }
+""");
     }
 
     public override async Task Join_navigation_key_access_optional(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_key_access_optional(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_key_access_optional(async));
     }
 
     public override async Task Join_navigation_key_access_required(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_key_access_required(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_key_access_required(async));
     }
 
     public override async Task Navigation_key_access_optional_comparison(bool async)
@@ -269,7 +282,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToOne_Optional_PK_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_PK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_PK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_PK_Inverse2", 0] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null }, "_lookup_OneToOne_Optional_PK_Inverse2._id" : { "$gt" : 5 } } }, { "$project" : { "_v" : "$_lookup_Level2._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToOne_Optional_PK_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_PK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_PK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_PK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Optional_PK_Inverse2._id" : { "$gt" : 5 } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK1._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -297,7 +310,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$set" : { "_lookup_Level3" : { "$arrayElemAt" : ["$_lookup_Level3", 0] } } }, { "$group" : { "_id" : "$_lookup_Level3.Name", "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$group" : { "_id" : "$_lookup_OneToOne_Required_PK2.Name", "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
 """);
     }
 
@@ -319,7 +332,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_PK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK_Inverse2", 0] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null }, "_lookup_OneToOne_Required_PK_Inverse2._id" : { "$gt" : 5 } } }, { "$project" : { "_v" : "$_lookup_Level2._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_PK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK_Inverse2._id" : { "$gt" : 5 } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK1._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -335,7 +348,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse3", null] } } }, { "$match" : { "_lookup_Level2.Name" : { "$regularExpression" : { "pattern" : "^L", "options" : "s" } } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "_lookup_OneToOne_Required_FK_Inverse3.Name" : { "$regularExpression" : { "pattern" : "^L", "options" : "s" } } }] } }, { "$project" : { "_lookup_OneToOne_Required_PK2" : "$_lookup_OneToOne_Required_PK2", "_id" : 0 } }
 """);
     }
 
@@ -383,8 +396,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Join_navigation_in_outer_selector_translated_to_extra_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_outer_selector_translated_to_extra_join(async));
     }
 
     public override async Task Join_navigation_in_outer_selector_translated_to_extra_join_nested(bool async)
@@ -399,32 +412,32 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$set" : { "_lookup_Level3" : { "$arrayElemAt" : ["$_lookup_Level3", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse2._id", "foreignField" : "_id", "as" : "_lookup_Level1" } }, { "$match" : { "_lookup_Level1.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Level1" : { "$arrayElemAt" : ["$_lookup_Level1", 0] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null }, "_lookup_Level3" : { "$ne" : null } } }, { "$project" : { "Id3" : "$_lookup_Level3._id", "Id1" : "$_lookup_Level1._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse2._id", "foreignField" : "_id", "as" : "_lookup_Level1" } }, { "$match" : { "_lookup_Level1.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Level1" : { "$arrayElemAt" : ["$_lookup_Level1", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } } }, { "$project" : { "Id3" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK2._id", "else" : { "$literal" : null } } }, "Id1" : "$_lookup_Level1._id", "_id" : 0 } }
 """);
     }
 
     public override async Task Join_navigation_in_inner_selector(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_in_inner_selector(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_in_inner_selector(async));
     }
 
     public override async Task Join_navigations_in_inner_selector_translated_without_collision(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigations_in_inner_selector_translated_without_collision(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigations_in_inner_selector_translated_without_collision(async));
     }
 
     public override async Task Join_navigation_non_key_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_non_key_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_non_key_join(async));
     }
 
     public override async Task Join_with_orderby_on_inner_sequence_navigation_non_key_join(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_orderby_on_inner_sequence_navigation_non_key_join(async));
     }
 
     public override async Task Join_navigation_nested(bool async)
@@ -448,7 +461,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task Join_navigation_deeply_nested_required(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Join_navigation_deeply_nested_required(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Join_navigation_deeply_nested_required(async));
     }
 
     public override async Task Include_reference_and_project_into_anonymous_type(bool async)
@@ -463,14 +476,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK1.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Select_nav_prop_reference_optional1_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Select_nav_prop_reference_optional1_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_nav_prop_reference_optional1_via_DefaultIfEmpty(async));
     }
 
     public override async Task Select_nav_prop_reference_optional2(bool async)
@@ -479,14 +492,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Level2._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK1._id", "_id" : 0 } }
 """);
     }
 
     public override async Task Select_nav_prop_reference_optional2_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Select_nav_prop_reference_optional2_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_nav_prop_reference_optional2_via_DefaultIfEmpty(async));
     }
 
     public override async Task Select_nav_prop_reference_optional3(bool async)
@@ -495,7 +508,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK_Inverse2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK_Inverse2.Name", "_id" : 0 } }
 """);
     }
 
@@ -505,14 +518,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_Level2.Name" : { "$eq" : "L2 05" } }, { "_lookup_Level2.Name" : { "$eq" : "L2 07" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Optional_FK1.Name" : { "$eq" : "L2 05" } }, { "_lookup_OneToOne_Optional_FK1.Name" : { "$eq" : "L2 07" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
     public override async Task Where_nav_prop_reference_optional1_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Where_nav_prop_reference_optional1_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_nav_prop_reference_optional1_via_DefaultIfEmpty(async));
     }
 
     public override async Task Where_nav_prop_reference_optional2(bool async)
@@ -521,38 +534,42 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_Level2.Name" : { "$eq" : "L2 05" } }, { "_lookup_Level2.Name" : { "$ne" : "L2 42" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Optional_FK1.Name" : { "$eq" : "L2 05" } }, { "_lookup_OneToOne_Optional_FK1.Name" : { "$ne" : "L2 42" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
     public override async Task Where_nav_prop_reference_optional2_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Where_nav_prop_reference_optional2_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Where_nav_prop_reference_optional2_via_DefaultIfEmpty(async));
     }
 
     public override async Task Select_multiple_nav_prop_reference_optional(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Select_multiple_nav_prop_reference_optional(async), "Failure");
+        await base.Select_multiple_nav_prop_reference_optional(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK2._id", "_id" : 0 } }
+""");
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_member_compared_to_value(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Where_multiple_nav_prop_reference_optional_member_compared_to_value(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Where_multiple_nav_prop_reference_optional_member_compared_to_value(async), "Failure");
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_member_compared_to_null(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Where_multiple_nav_prop_reference_optional_member_compared_to_null(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Where_multiple_nav_prop_reference_optional_member_compared_to_null(async), "Failure");
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_compared_to_null1(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Where_multiple_nav_prop_reference_optional_compared_to_null1(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Where_multiple_nav_prop_reference_optional_compared_to_null1(async), "Failure");
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_compared_to_null2(bool async)
@@ -561,14 +578,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse3", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] } } }, { "$match" : { "_lookup_OneToOne_Optional_FK_Inverse2" : null } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$eq" : null } }] } }, { "$project" : { "_lookup_OneToOne_Required_PK2" : "$_lookup_OneToOne_Required_PK2", "_id" : 0 } }
 """);
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_compared_to_null3(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Where_multiple_nav_prop_reference_optional_compared_to_null3(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Where_multiple_nav_prop_reference_optional_compared_to_null3(async), "Failure");
     }
 
     public override async Task Where_multiple_nav_prop_reference_optional_compared_to_null4(bool async)
@@ -577,7 +594,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse3", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] } } }, { "$match" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ne" : null } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Optional_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_lookup_OneToOne_Required_PK2" : "$_lookup_OneToOne_Required_PK2", "_id" : 0 } }
 """);
     }
 
@@ -593,7 +610,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Level3._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_FK1._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_OneToOne_Required_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK2._id", "_id" : 0 } }
 """);
     }
 
@@ -603,7 +620,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$set" : { "_lookup_Level3" : { "$arrayElemAt" : ["$_lookup_Level3", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null }, "_lookup_Level3" : { "$ne" : null } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK_Inverse2._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_FK_Inverse2._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -613,7 +630,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Level3._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_OneToOne_Required_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK2._id", "_id" : 0 } }
 """);
     }
 
@@ -653,26 +670,38 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "$or" : [{ "_lookup_Level3.Name" : "L3 05" }, { "_lookup_Level2.Name" : { "$ne" : "L2 05" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_OneToOne_Required_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Required_FK2.Name" : { "$eq" : "L3 05" } }, { "_lookup_OneToOne_Optional_FK1.Name" : { "$ne" : "L2 05" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
     public override async Task Where_complex_predicate_with_with_nav_prop_and_OrElse3(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Where_complex_predicate_with_with_nav_prop_and_OrElse3(async), "Failure");
+        await base.Where_complex_predicate_with_with_nav_prop_and_OrElse3(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Optional_FK1.Name" : { "$ne" : "L2 05" } }, { "_lookup_OneToOne_Optional_FK2.Name" : { "$eq" : "L3 05" } }] } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task Where_complex_predicate_with_with_nav_prop_and_OrElse4(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.TranslationFailedAsync(() => base.Where_complex_predicate_with_with_nav_prop_and_OrElse4(async));
+        await base.Where_complex_predicate_with_with_nav_prop_and_OrElse4(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "$or" : [{ "_lookup_OneToOne_Optional_FK_Inverse3.Name" : { "$ne" : "L2 05" } }, { "_lookup_OneToOne_Optional_FK_Inverse2.Name" : { "$eq" : "L1 05" } }] }] } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK2._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task Complex_navigations_with_predicate_projected_into_anonymous_type(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.Complex_navigations_with_predicate_projected_into_anonymous_type(async), "could not be translated");
+        await base.Complex_navigations_with_predicate_projected_into_anonymous_type(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_FK1._id", "foreignField" : "Level2_Required_Id", "as" : "_lookup_OneToOne_Required_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$and" : [{ "$expr" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_FK2._id", null] }, { "$ifNull" : ["$_lookup_OneToOne_Optional_FK2._id", null] }] } }, { "_lookup_OneToOne_Optional_FK2._id" : { "$ne" : 7 } }] } }, { "$project" : { "Name" : "$Name", "Id" : "$_lookup_OneToOne_Optional_FK2._id", "_id" : 0 } }
+""");
     }
 
     public override async Task Complex_navigations_with_predicate_projected_into_anonymous_type2(bool async)
@@ -681,7 +710,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse3", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] } } }, { "$match" : { "$and" : [{ "$expr" : { "$ne" : ["$_lookup_OneToOne_Required_FK_Inverse2", "$_lookup_OneToOne_Optional_FK_Inverse2"] } }, { "_lookup_OneToOne_Optional_FK_Inverse2._id" : { "$ne" : 7 } }] } }, { "$project" : { "Name" : "$_lookup_Level3.Name", "_id" : "$_lookup_OneToOne_Optional_FK_Inverse2._id" } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "$expr" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2._id", null] }, { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2._id", null] }] } }, { "_lookup_OneToOne_Optional_FK_Inverse2._id" : { "$ne" : 7 } }] } }, { "$project" : { "Name" : "$_lookup_OneToOne_Required_PK2.Name", "Id" : "$_lookup_OneToOne_Optional_FK_Inverse2._id", "_id" : 0 } }
 """);
     }
 
@@ -691,7 +720,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$project" : { "_id" : "$_v._outer._id", "Name" : "$_v._outer.Name", "Inner" : { "$cond" : { "if" : { "$ne" : ["$_v._inner", null] }, "then" : { "_id" : "$_v._inner._id", "Name" : "$_v._inner.Name" }, "else" : null } } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "Id" : "$_id", "Name" : "$Name", "_cr0" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "_cr1" : "$_lookup_OneToOne_Optional_FK1._id", "_cr2" : "$_lookup_OneToOne_Optional_FK1.Name", "_id" : 0 } }
 """);
     }
 
@@ -701,14 +730,14 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "__sort0" : "$_id" } }, { "$sort" : { "_lookup_Level2.Name" : 1, "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Optional_FK1.Name" : 1, "_id" : 1 } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
     public override async Task OrderBy_nav_prop_reference_optional_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.OrderBy_nav_prop_reference_optional_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.OrderBy_nav_prop_reference_optional_via_DefaultIfEmpty(async));
     }
 
     public override async Task Result_operator_nav_prop_reference_optional_Sum(bool async)
@@ -717,14 +746,18 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$group" : { "_id" : null, "_v" : { "$sum" : "$_v._inner.Level1_Required_Id" } } }, { "$project" : { "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$group" : { "_id" : null, "v" : { "$sum" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id" } } }
 """);
     }
 
     public override async Task Result_operator_nav_prop_reference_optional_Min(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Result_operator_nav_prop_reference_optional_Min(async), "Failure");
+        await base.Result_operator_nav_prop_reference_optional_Min(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$group" : { "_id" : null, "v" : { "$min" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id" } } }
+""");
     }
 
     public override async Task Result_operator_nav_prop_reference_optional_Max(bool async)
@@ -733,7 +766,7 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$group" : { "_id" : null, "_max" : { "$max" : { "_v" : "$_v._inner.Level1_Required_Id" } } } }, { "$replaceRoot" : { "newRoot" : "$_max" } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$group" : { "_id" : null, "v" : { "$max" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id" } } }
 """);
     }
 
@@ -743,7 +776,7 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$group" : { "_id" : null, "_v" : { "$avg" : "$_v._inner.Level1_Required_Id" } } }, { "$project" : { "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$group" : { "_id" : null, "v" : { "$avg" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id" } } }
 """);
     }
 
@@ -753,7 +786,7 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$group" : { "_id" : null, "_v" : { "$avg" : "$_v._inner.Level1_Required_Id" } } }, { "$project" : { "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$group" : { "_id" : null, "v" : { "$avg" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id" } } }
 """);
     }
 
@@ -763,14 +796,14 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_Level2.Level1_Required_Id", "_id" : 0 } }, { "$group" : { "_id" : null, "v" : { "$avg" : "$_v" } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK1.Level1_Required_Id", "_id" : 0 } }, { "$group" : { "_id" : null, "v" : { "$avg" : "$_v" } } }
 """);
     }
 
     public override async Task Result_operator_nav_prop_reference_optional_via_DefaultIfEmpty(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Result_operator_nav_prop_reference_optional_via_DefaultIfEmpty(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Result_operator_nav_prop_reference_optional_via_DefaultIfEmpty(async));
     }
 
     public override async Task Include_with_optional_navigation(bool async)
@@ -799,8 +832,12 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task SelectMany_navigation_property_and_projection(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.SelectMany_navigation_property_and_projection(async));
+        await base.SelectMany_navigation_property_and_projection(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToMany_Optional_Inverse2Id", "as" : "_lookup_OneToMany_Optional1" } }, { "$unwind" : { "path" : "$_lookup_OneToMany_Optional1", "preserveNullAndEmptyArrays" : false } }, { "$project" : { "_v" : "$_lookup_OneToMany_Optional1.Name", "_id" : 0 } }
+""");
     }
 
     public override async Task SelectMany_navigation_property_and_filter_before(bool async)
@@ -811,8 +848,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task SelectMany_navigation_property_and_filter_after(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.SelectMany_navigation_property_and_filter_after(async), "could not be translated");
+        // Fails: Query translates natively but returns different data than the expected result EF-X600 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.SelectMany_navigation_property_and_filter_after(async));
     }
 
     public override async Task SelectMany_nested_navigation_property_required(bool async)
@@ -840,49 +877,49 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
     public override async Task SelectMany_navigation_property_with_another_navigation_in_subquery(bool async)
     {
         // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.SelectMany_navigation_property_with_another_navigation_in_subquery(async), "could not be translated");
+        await SpecFails.ThrowsAsync(() => base.SelectMany_navigation_property_with_another_navigation_in_subquery(async), "Projecting a whole entity other than");
     }
 
     public override async Task Where_navigation_property_to_collection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection(async));
     }
 
     public override async Task Where_navigation_property_to_collection2(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection2(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection2(async));
     }
 
     public override async Task Where_navigation_property_to_collection_of_original_entity_type(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.Where_navigation_property_to_collection_of_original_entity_type(async));
     }
 
     public override async Task Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
     public override async Task Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_subquery_doesnt_project_unnecessary_columns_in_top_level_join(async));
     }
 
     public override async Task Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_nested_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
     public override async Task Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Correlated_nested_two_levels_up_subquery_doesnt_project_unnecessary_columns_in_top_level(async));
     }
 
     public override async Task SelectMany_where_with_subquery(bool async)
@@ -911,8 +948,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Order_by_key_of_navigation_similar_to_projected_gets_optimized_into_FK_access(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Order_by_key_of_navigation_similar_to_projected_gets_optimized_into_FK_access(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Order_by_key_of_navigation_similar_to_projected_gets_optimized_into_FK_access(async), "Failure");
     }
 
     public override async Task Order_by_key_of_projected_navigation_doesnt_get_optimized_into_FK_access_subquery(bool async)
@@ -921,7 +958,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse3", null] } } }, { "$sort" : { "_lookup_Level2._id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2", null] } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK_Inverse2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } } }, { "$sort" : { "_lookup_OneToOne_Required_FK_Inverse3._id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_FK_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK_Inverse2.Name", "_id" : 0 } }
 """);
     }
 
@@ -931,14 +968,18 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse3", null] } } }, { "$sort" : { "_lookup_Level2._id" : 1 } }, { "$limit" : 10 }, { "$project" : { "_v" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.Level2_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse3" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse3", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } } }, { "$sort" : { "_lookup_OneToOne_Required_FK_Inverse3._id" : 1 } }, { "$limit" : 10 }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_FK_Inverse3.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Optional_navigation_take_optional_navigation(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Optional_navigation_take_optional_navigation(async));
+        await base.Optional_navigation_take_optional_navigation(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Optional_FK1._id" : 1 } }, { "$limit" : 10 }, { "$project" : { "_v" : "$_lookup_OneToOne_Optional_FK2.Name", "_id" : 0 } }
+""");
     }
 
     public override async Task Projection_select_correct_table_from_subquery_when_materialization_is_not_required(bool async)
@@ -947,19 +988,19 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2", null] } } }, { "$match" : { "_lookup_OneToOne_Required_FK_Inverse2.Name" : "L1 03" } }, { "$sort" : { "_lookup_Level2._id" : 1 } }, { "$limit" : 3 }, { "$project" : { "_v" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_FK_Inverse2.Name" : { "$eq" : "L1 03" } } }, { "$sort" : { "_lookup_OneToOne_Required_PK1._id" : 1 } }, { "$limit" : 3 }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_PK1.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Projection_select_correct_table_with_anonymous_projection_in_subquery(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Projection_select_correct_table_with_anonymous_projection_in_subquery(async));
     }
 
     public override async Task Projection_select_correct_table_in_subquery_when_materialization_is_not_required_in_multiple_joins(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Projection_select_correct_table_in_subquery_when_materialization_is_not_required_in_multiple_joins(async));
     }
 
@@ -969,7 +1010,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level2.Name" : { "$eq" : "L2 03" } } }, { "$set" : { "__sort0" : "$_id" } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 3 }, { "$project" : { "_v" : "$Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Required_FK1.Name" : { "$eq" : "L2 03" } } }, { "$sort" : { "_id" : 1 } }, { "$limit" : 3 }, { "$project" : { "_v" : "$Name", "_id" : 0 } }
 """);
     }
 
@@ -1120,32 +1161,32 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Select_join_subquery_containing_filter_and_distinct(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_subquery_containing_filter_and_distinct(async));
     }
 
     public override async Task Select_join_with_key_selector_being_a_subquery(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.Select_join_with_key_selector_being_a_subquery(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Select_join_with_key_selector_being_a_subquery(async));
     }
 
     public override async Task Contains_with_subquery_optional_navigation_and_constant_item(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Contains_with_subquery_optional_navigation_and_constant_item(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Contains_with_subquery_optional_navigation_and_constant_item(async));
     }
 
     public override async Task Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Contains_with_subquery_optional_navigation_scalar_distinct_and_constant_item(async));
     }
 
     public override async Task Complex_query_with_optional_navigations_and_client_side_evaluation(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Complex_query_with_optional_navigations_and_client_side_evaluation(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Complex_query_with_optional_navigations_and_client_side_evaluation(async));
     }
 
     public override async Task Required_navigation_on_a_subquery_with_First_in_projection(bool async)
@@ -1162,20 +1203,20 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Required_navigation_on_a_subquery_with_First_in_predicate(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async), "ArgumentException");
+        // Fails: Manual left join / transparent identifier shape not translated EF-X533
+        await SpecFails.TranslationFailedAsync(() => base.Required_navigation_on_a_subquery_with_First_in_predicate(async));
     }
 
     public override async Task Manually_created_left_join_propagates_nullability_to_navigations(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Manually_created_left_join_propagates_nullability_to_navigations(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Manually_created_left_join_propagates_nullability_to_navigations(async));
     }
 
     public override async Task Optional_navigation_propagates_nullability_to_manually_created_left_join1(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Optional_navigation_propagates_nullability_to_manually_created_left_join1(async), "ArgumentException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Optional_navigation_propagates_nullability_to_manually_created_left_join1(async));
     }
 
     public override async Task Optional_navigation_propagates_nullability_to_manually_created_left_join2(bool async)
@@ -1192,8 +1233,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Null_reference_protection_complex_materialization(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.Null_reference_protection_complex_materialization(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Null_reference_protection_complex_materialization(async));
     }
 
     public override async Task Null_reference_protection_complex_client_eval(bool async)
@@ -1204,44 +1245,44 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened(async));
     }
 
     public override async Task GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened2(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened2(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened2(async));
     }
 
     public override async Task GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened3(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened3(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_with_complex_subquery_with_joins_does_not_get_flattened3(async));
     }
 
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer(async));
     }
 
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async));
+        // Fails: refused as the upstream test expects, but it asks for exactly InvalidOperationException and the provider throws a type derived from it; the exception type of an unsupported query is not contract EF-X705
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.ThrowsException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_outer_with_client_method(async), "NativeTranslationNotSupportedException");
     }
 
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_inner(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_inner(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_projecting_inner(async));
     }
 
     public override async Task GroupJoin_on_a_subquery_containing_another_GroupJoin_with_orderby_on_inner_sequence_projecting_inner(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_with_orderby_on_inner_sequence_projecting_inner(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_a_subquery_containing_another_GroupJoin_with_orderby_on_inner_sequence_projecting_inner(async));
     }
 
     public override async Task GroupJoin_on_left_side_being_a_subquery(bool async)
@@ -1250,56 +1291,56 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "__sort0" : "$_id" } }, { "$sort" : { "_lookup_Level2.Name" : 1, "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 2 }, { "$project" : { "Id" : "$_id", "Brand" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Optional_FK1.Name" : 1, "_id" : 1 } }, { "$limit" : 2 }, { "$project" : { "Id" : "$_id", "Brand" : "$_lookup_OneToOne_Optional_FK1.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task GroupJoin_on_right_side_being_a_subquery(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_on_right_side_being_a_subquery(async), "ArgumentException");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_on_right_side_being_a_subquery(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_result_operator(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_result_operator(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_result_operator(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection_nested1(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested1(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested1(async));
     }
 
     public override async Task GroupJoin_in_subquery_with_client_projection_nested2(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested2(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_in_subquery_with_client_projection_nested2(async));
     }
 
     public override async Task GroupJoin_client_method_on_outer(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_client_method_on_outer(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_client_method_on_outer(async));
     }
 
     public override async Task GroupJoin_client_method_in_OrderBy(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_client_method_in_OrderBy(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_client_method_in_OrderBy(async));
     }
 
     public override async Task GroupJoin_without_DefaultIfEmpty(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_without_DefaultIfEmpty(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_without_DefaultIfEmpty(async));
     }
 
     public override async Task GroupJoin_with_subquery_on_inner(bool async)
@@ -1320,44 +1361,44 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level2.Name" : { "$ne" : "Foo" } } }, { "$set" : { "__sort0" : "$_id" } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }, { "$limit" : 15 }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1.Name" : { "$ne" : "Foo" } } }, { "$sort" : { "_id" : 1 } }, { "$limit" : 15 }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_unrelated_projection(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_unrelated_projection2(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection2(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection2(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_unrelated_projection3(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection3(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection3(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_unrelated_projection4(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection4(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_unrelated_projection4(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_scalar_result_operator(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_scalar_result_operator(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_scalar_result_operator(async));
     }
 
     public override async Task Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Explicit_GroupJoin_in_subquery_with_multiple_result_operator_distinct_count_materializes_main_clause(async));
     }
 
     public override async Task Where_on_multilevel_reference_in_subquery_with_outer_projection(bool async)
@@ -1366,14 +1407,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$match" : { "_lookup_Level3" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.OneToMany_Required_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse3" } }, { "$unwind" : { "path" : "$_lookup_OneToMany_Required_Inverse3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToMany_Required_Inverse3" : { "$ifNull" : ["$_lookup_OneToMany_Required_Inverse3", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Required_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Required_FK_Inverse2", null] } } }, { "$match" : { "$or" : [{ "_lookup_OneToOne_Required_FK_Inverse2.Name" : "L1 10" }, { "_lookup_OneToOne_Required_FK_Inverse2.Name" : "L1 01" }] } }, { "$sort" : { "_lookup_Level3.Level2_Required_Id" : 1 } }, { "$skip" : 0 }, { "$limit" : 10 }, { "$project" : { "_v" : "$_lookup_Level3.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.OneToMany_Required_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse3" } }, { "$set" : { "_lookup_OneToMany_Required_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToMany_Required_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Required_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "$or" : [{ "_lookup_OneToOne_Required_FK_Inverse2.Name" : { "$eq" : "L1 10" } }, { "_lookup_OneToOne_Required_FK_Inverse2.Name" : { "$eq" : "L1 01" } }] }] } }, { "$sort" : { "_lookup_OneToOne_Required_PK2.Level2_Required_Id" : 1 } }, { "$skip" : 0 }, { "$limit" : 10 }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_PK2.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Nested_group_join_with_take(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Nested_group_join_with_take(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Nested_group_join_with_take(async));
     }
 
     public override async Task Navigation_with_same_navigation_compared_to_null(bool async)
@@ -1382,7 +1423,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToMany_Required_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_Level2" : { "$ne" : null }, "_lookup_OneToMany_Required_Inverse2.Name" : { "$ne" : "L1 07" } }, { "_lookup_OneToMany_Required_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : "$_lookup_Level2._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToMany_Required_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToMany_Required_Inverse2.Name" : { "$ne" : "L1 07" } }, { "_lookup_OneToMany_Required_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK1._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1392,7 +1433,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$set" : { "_lookup_Level3" : { "$arrayElemAt" : ["$_lookup_Level3", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.OneToMany_Optional_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse3" } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToMany_Optional_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Optional_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_Level2" : { "$ne" : null }, "_lookup_Level3" : { "$ne" : null } }, { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : "$_lookup_Level3._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.OneToMany_Optional_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse3" } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToMany_Optional_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Optional_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK2._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1402,7 +1443,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$set" : { "_lookup_Level2" : { "$arrayElemAt" : ["$_lookup_Level2", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "_id", "as" : "_lookup_Level3" } }, { "$set" : { "_lookup_Level3" : { "$arrayElemAt" : ["$_lookup_Level3", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_Level3.OneToMany_Optional_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse3" } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToMany_Optional_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Optional_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_Level2" : { "$ne" : null }, "_lookup_Level3" : { "$ne" : null } }, { "_lookup_OneToOne_Required_FK_Inverse2.Name" : { "$ne" : "L1 07" } }, { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : "$_lookup_Level3._id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK2" } }, { "$set" : { "_lookup_OneToOne_Required_PK2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK2", 0] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_lookup_OneToOne_Required_PK2.OneToMany_Optional_Inverse3Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse3" } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse3" : { "$arrayElemAt" : ["$_lookup_OneToMany_Optional_Inverse3", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToMany_Optional_Inverse3.Level1_Required_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Required_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null }, "_lookup_OneToOne_Required_PK2" : { "$ne" : null } }, { "_lookup_OneToOne_Required_FK_Inverse2.Name" : { "$ne" : "L1 07" } }, { "_lookup_OneToOne_Required_FK_Inverse2" : { "$ne" : null } }] } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK2._id", "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1412,7 +1453,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToMany_Required_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$ifNull" : ["$_lookup_OneToMany_Required_Inverse2", null] } } }, { "$match" : { "$expr" : { "$eq" : ["$_lookup_OneToMany_Required_Inverse2", "$_lookup_OneToMany_Required_Inverse2"] } } }, { "$project" : { "_v" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToMany_Required_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null } } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_PK1.Name", "_id" : 0 } }
 """);
     }
 
@@ -1422,20 +1463,20 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToMany_Required_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$ifNull" : ["$_lookup_OneToMany_Required_Inverse2", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToOne_Optional_PK_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_PK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_PK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_PK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_PK_Inverse2", null] } } }, { "$match" : { "$expr" : { "$eq" : ["$_lookup_OneToMany_Required_Inverse2", "$_lookup_OneToOne_Optional_PK_Inverse2"] } } }, { "$project" : { "_v" : "$_lookup_Level2.Name", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToMany_Required_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Required_Inverse2" } }, { "$set" : { "_lookup_OneToMany_Required_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToMany_Required_Inverse2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToOne_Optional_PK_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_PK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_PK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_PK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null } }, { "$expr" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToMany_Required_Inverse2._id", null] }, { "$ifNull" : ["$_lookup_OneToOne_Optional_PK_Inverse2._id", null] }] } }] } }, { "$project" : { "_v" : "$_lookup_OneToOne_Required_PK1.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Navigations_compared_to_each_other3(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Navigations_compared_to_each_other3(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Navigations_compared_to_each_other3(async));
     }
 
     public override async Task Navigations_compared_to_each_other4(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Navigations_compared_to_each_other4(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.Navigations_compared_to_each_other4(async));
     }
 
     public override async Task Navigations_compared_to_each_other5(bool async)
@@ -1457,7 +1498,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level2" : { "$eq" : null } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1" : { "$eq" : null } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
 """);
     }
 
@@ -1493,7 +1534,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Project_collection_navigation_count(bool async)
     {
-        // Fails: Server error executing the generated pipeline EF-X528
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
         await SpecFails.TranslationFailedAsync(() => base.Project_collection_navigation_count(async));
     }
 
@@ -1509,7 +1550,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$sort" : { "_lookup_Level2._id" : 1 } }, { "$limit" : 1 }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null } } }, { "$sort" : { "_lookup_OneToOne_Required_PK1._id" : 1 } }, { "$limit" : 1 }
 """);
     }
 
@@ -1531,7 +1572,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceLeaf1_1" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf1_1", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf1_1" : { "$ifNull" : ["$_lookup_InheritanceLeaf1_1", null] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceLeaf1" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf1", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf1" : { "$ifNull" : ["$_lookup_InheritanceLeaf1", null] } } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 
@@ -1541,7 +1582,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceLeaf2" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf2" : { "$ifNull" : ["$_lookup_InheritanceLeaf2", null] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceLeaf1" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf1", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf1" : { "$ifNull" : ["$_lookup_InheritanceLeaf1", null] } } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 
@@ -1551,32 +1592,48 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
         AssertMql(
             """
-InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceLeaf2" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf2" : { "$ifNull" : ["$_lookup_InheritanceLeaf2", null] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceLeaf1" } }, { "$unwind" : { "path" : "$_lookup_InheritanceLeaf1", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_InheritanceLeaf1" : { "$ifNull" : ["$_lookup_InheritanceLeaf1", null] } } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_InheritanceLeaf2._id", "foreignField" : "InheritanceLeaf2Id", "as" : "_lookup_InheritanceLeaf2._lookup_BaseCollection" } }
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceDifferentType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceDifferentType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_lookup_InheritanceDerived2_ReferenceDifferentType._id", "foreignField" : "InheritanceLeaf2Id", "pipeline" : [{ "$match" : { "InheritanceLeaf2Id" : { "$ne" : null } } }], "as" : "_lookup_InheritanceDerived2_ReferenceDifferentType._lookup_BaseCollection" } }
 """);
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_same_type(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_CollectionSameType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeCollection_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_CollectionSameType" } }
+""");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_id", "foreignField" : "InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeCollection_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 
     public override async Task String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async), "Failure");
+        await base.String_include_multiple_derived_collection_navigation_with_same_name_and_different_type_nested_also_includes_partially_matching_navigation_chains(async);
+
+        AssertMql(
+            """
+InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$InheritanceDerived2Id", "$$localField"] } } }, { "$lookup" : { "from" : "InheritanceTwo", "localField" : "_id", "foreignField" : "InheritanceLeaf2Id", "as" : "_lookup_BaseCollection" } }], "as" : "_lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "DifferentTypeCollection_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 
     public override async Task String_include_multiple_derived_navigations_complex(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.String_include_multiple_derived_navigations_complex(async), "Failure");
+        await base.String_include_multiple_derived_navigations_complex(async);
+
+        AssertMql(
+            """
+InheritanceTwo.{ "$lookup" : { "from" : "InheritanceOne", "localField" : "_id", "foreignField" : "InheritanceBase2Id", "as" : "_lookup_Reference" } }, { "$unwind" : { "path" : "$_lookup_Reference", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceOne", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$InheritanceBase2Id1", "$$localField"] } } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived2Id", "as" : "_lookup_InheritanceDerived2_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived2_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_id", "foreignField" : "SameTypeReference_InheritanceDerived1Id", "as" : "_lookup_InheritanceDerived1_ReferenceSameType" } }, { "$unwind" : { "path" : "$_lookup_InheritanceDerived1_ReferenceSameType", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Collection" } }, { "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_lookup_Reference._id", "foreignField" : "InheritanceDerived2Id", "pipeline" : [{ "$match" : { "InheritanceDerived2Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived2_CollectionDifferentType" } }, { "$lookup" : { "from" : "InheritanceLeafOne", "localField" : "_lookup_Reference._id", "foreignField" : "DifferentTypeCollection_InheritanceDerived1Id", "pipeline" : [{ "$match" : { "DifferentTypeCollection_InheritanceDerived1Id" : { "$ne" : null } } }], "as" : "_lookup_Reference._lookup_InheritanceDerived1_CollectionDifferentType" } }
+""");
     }
 
     public override async Task Nav_rewrite_doesnt_apply_null_protection_for_function_arguments(bool async)
@@ -1585,7 +1642,7 @@ InheritanceOne.{ "$lookup" : { "from" : "InheritanceLeafTwo", "localField" : "_i
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToOne_Optional_PK_Inverse2Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$project" : { "_v" : { "$max" : ["$_lookup_Level2.Level1_Required_Id", 7] }, "_id" : 0 } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToOne_Optional_PK_Inverse2Id", "as" : "_lookup_OneToOne_Optional_PK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_PK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_PK1" : { "$ne" : null } } }, { "$project" : { "_v" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_PK1._id", null] }, null] }, "then" : { "$max" : ["$_lookup_OneToOne_Optional_PK1.Level1_Required_Id", 7] }, "else" : { "$literal" : null } } }, "_id" : 0 } }
 """);
     }
 
@@ -1597,8 +1654,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task SelectMany_subquery_with_custom_projection(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.ThrowsAsync(() => base.SelectMany_subquery_with_custom_projection(async), "could not be translated");
+        await base.SelectMany_subquery_with_custom_projection(async);
     }
 
     public override async Task Include1(bool async)
@@ -1621,20 +1677,20 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Include4(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include4(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include4(async), "Failure");
     }
 
     public override async Task Include5(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include5(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include5(async), "Failure");
     }
 
     public override async Task Include6(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include6(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include6(async), "Failure");
     }
 
     public override async Task Include7(bool async)
@@ -1645,20 +1701,20 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Include10(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include10(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include10(async), "Failure");
     }
 
     public override async Task Include11(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include11(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include11(async), "Failure");
     }
 
     public override async Task Include12(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include12(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include12(async), "Failure");
     }
 
     public override async Task Include13(bool async)
@@ -1669,8 +1725,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Include14(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Include14(async), "Failure");
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include14(async), "Failure");
     }
 
     public override async Task Include17(bool async)
@@ -1688,44 +1744,56 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Include18_1_1(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.TranslationFailedAsync(() => base.Include18_1_1(async));
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include18_1_1(async), "Failure");
     }
 
     public override async Task Include18_2(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.TranslationFailedAsync(() => base.Include18_2(async));
+        // Fails: Wrong results compared with the reference (client) evaluation EF-X530 (depends on the time zone: passes in UTC) EF-X720
+        await SpecFails.EitherAsync(() => base.Include18_2(async), "Failure");
     }
 
     public override async Task Include18_3(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.TranslationFailedAsync(() => base.Include18_3(async));
+        await base.Include18_3(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Required_FK1.Name" : 1 } }, { "$limit" : 10 }, { "$project" : { "foo" : "$$ROOT", "_lookup_OneToOne_Optional_FK1" : "$_lookup_OneToOne_Optional_FK1", "bar" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include18_3_1(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.TranslationFailedAsync(() => base.Include18_3_1(async));
+        await base.Include18_3_1(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Required_FK1.Name" : 1 } }, { "$limit" : 10 }, { "$project" : { "foo" : "$$ROOT", "_lookup_OneToOne_Optional_FK1" : "$_lookup_OneToOne_Optional_FK1", "bar" : "$$ROOT", "_id" : 0 } }
+""");
     }
 
     public override async Task Include18_3_2(bool async)
     {
-        // Fails: Skip/Take/Distinct between two cross-collection joins (Include/ThenInclude) not supported EF-X535
-        await SpecFails.TranslationFailedAsync(() => base.Include18_3_2(async));
+        await base.Include18_3_2(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Required_Id", "as" : "_lookup_OneToOne_Required_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Required_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Required_FK1.Name" : 1 } }, { "$limit" : 10 }
+""");
     }
 
     public override async Task Include18_3_3(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.Include18_3_3(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_3_3(async));
     }
 
     public override async Task Include18_4(bool async)
     {
-        // Fails: Missing property values issue EF-164
-        await SpecFails.ThrowsAsync(() => base.Include18_4(async), "Document element is missing for required");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Include18_4(async));
     }
 
     public override async Task Include18(bool async)
@@ -1734,7 +1802,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2_1" } }, { "$unwind" : { "path" : "$_lookup_Level2_1", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2_1" : { "$ifNull" : ["$_lookup_Level2_1", null] } } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToOne_Optional_PK_Inverse2Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }
+LevelOne.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToOne_Optional_PK_Inverse2Id", "as" : "_lookup_OneToOne_Optional_PK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_PK1", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "foo" : "$$ROOT", "_lookup_OneToOne_Optional_FK1" : "$_lookup_OneToOne_Optional_FK1", "_lookup_OneToOne_Optional_PK1" : "$_lookup_OneToOne_Optional_PK1", "_id" : 0 } }
 """);
     }
 
@@ -1750,14 +1818,14 @@ LevelOne.{ "$sort" : { "_id" : 1 } }, { "$limit" : 10 }, { "$lookup" : { "from" 
 
         AssertMql(
             """
-LevelOne.{ "$match" : { "Name" : { "$eq" : "Foo" } } }, { "$limit" : 1 }
+LevelOne.{ "$match" : { "Name" : { "$eq" : "Foo" } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 
     public override async Task Join_with_navigations_in_the_result_selector1(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.Join_with_navigations_in_the_result_selector1(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Join_with_navigations_in_the_result_selector1(async));
     }
 
     public override async Task Member_pushdown_with_multiple_collections(bool async)
@@ -1778,7 +1846,7 @@ LevelOne.{ "$match" : { "Name" : { "$eq" : "Foo" } } }, { "$limit" : 1 }
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Optional_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level4", "localField" : "_lookup_Level3._id", "foreignField" : "OneToOne_Optional_PK_Inverse4Id", "as" : "_lookup_Level4" } }, { "$unwind" : { "path" : "$_lookup_Level4", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_Level4.Name" : { "$eq" : "L4 01" } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level4", "localField" : "_lookup_OneToOne_Optional_FK2._id", "foreignField" : "OneToOne_Optional_PK_Inverse4Id", "pipeline" : [{ "$match" : { "OneToOne_Optional_PK_Inverse4Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_PK3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_PK3", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_PK3.Name" : { "$eq" : "L4 01" } } }
 """);
     }
 
@@ -1788,14 +1856,14 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Optional_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$lookup" : { "from" : "Level4", "localField" : "_lookup_Level3._id", "foreignField" : "OneToOne_Optional_PK_Inverse4Id", "as" : "_lookup_Level4" } }, { "$unwind" : { "path" : "$_lookup_Level4", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level4" : { "$ifNull" : ["$_lookup_Level4", null] } } }, { "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : ["$_lookup_Level2", null] }, "then" : null, "else" : { "$cond" : { "if" : { "$eq" : ["$_lookup_Level3", null] }, "then" : null, "else" : "$_lookup_Level4.Name" } } } }, "L4 01"] } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level4", "localField" : "_lookup_OneToOne_Optional_FK2._id", "foreignField" : "OneToOne_Optional_PK_Inverse4Id", "pipeline" : [{ "$match" : { "OneToOne_Optional_PK_Inverse4Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_PK3" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_PK3", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$expr" : { "$eq" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "then" : { "$literal" : null }, "else" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK2._id", null] }, null] }, "then" : { "$literal" : null }, "else" : { "$ifNull" : ["$_lookup_OneToOne_Optional_PK3.Name", null] } } } } }, { "$literal" : "L4 01" }] } } }
 """);
     }
 
     public override async Task Union_over_entities_with_different_nullability(bool async)
     {
-        // Fails: ArgumentNullException (null string/source argument) during translation or materialization EF-X531
-        await SpecFails.ThrowsAsync(() => base.Union_over_entities_with_different_nullability(async), "ArgumentNullException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Union_over_entities_with_different_nullability(async));
     }
 
     public override async Task Including_reference_navigation_and_projecting_collection_navigation_2(bool async)
@@ -1806,8 +1874,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task OrderBy_collection_count_ThenBy_reference_navigation(bool async)
     {
-        // Fails: Join key selector that is a sub-query: serializer cannot be created for MongoQuery EF-X534
-        await SpecFails.ThrowsAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async), "BsonSerializationException");
+        // Fails: Join key selector that is a sub-query not translated EF-X534
+        await SpecFails.TranslationFailedAsync(() => base.OrderBy_collection_count_ThenBy_reference_navigation(async));
     }
 
     public override async Task Null_conditional_is_not_applied_explicitly_for_optional_navigation(bool async)
@@ -1822,14 +1890,18 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$group" : { "_id" : null, "_v" : { "$sum" : "$_v" } } }, { "$project" : { "_id" : 0 } }
+LevelOne.{ "$project" : { "_id" : "$_id" } }, { "$group" : { "_id" : null, "v" : { "$sum" : "$_id" } } }
 """);
     }
 
     public override async Task Sum_with_filter_with_include_selector_cast_using_as(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.Sum_with_filter_with_include_selector_cast_using_as(async), "Unsupported cross-DbSet query");
+        await base.Sum_with_filter_with_include_selector_cast_using_as(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "OneToMany_Optional_Inverse2Id", "as" : "_lookup_OneToMany_Optional1" } }, { "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$sum" : "$_lookup_OneToMany_Optional1._id" }, null] }, { "$gt" : ["$_id", { "$sum" : "$_lookup_OneToMany_Optional1._id" }] }] } } }
+""");
     }
 
     public override async Task Select_with_joined_where_clause_cast_using_as(bool async)
@@ -1838,7 +1910,7 @@ LevelOne.{ "$project" : { "_v" : "$_id", "_id" : 0 } }, { "$group" : { "_id" : n
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$unwind" : { "path" : "$_inner", "preserveNullAndEmptyArrays" : true } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$match" : { "$expr" : { "$eq" : [{ "$add" : ["$_outer._id", 7] }, "$_inner._id"] } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$expr" : { "$eq" : [{ "$add" : ["$_id", 7] }, { "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }] } } }
 """);
     }
 
@@ -1860,7 +1932,7 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : null } }, { "$limit" : 1 }, { "$project" : { "_id" : 0, "_v" : null } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1._id" : { "$eq" : null } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 
@@ -1870,7 +1942,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : null } }, { "$limit" : 1 }, { "$project" : { "_id" : 0, "_v" : null } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1._id" : { "$eq" : null } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
 """);
     }
 
@@ -1916,14 +1988,18 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
         AssertMql(
             """
-LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Level2", "localField" : "_outer._id", "foreignField" : "Level1_Optional_Id", "as" : "_inner" } }, { "$project" : { "_outer" : "$_outer", "_inner" : "$_inner", "_id" : 0 } }, { "$project" : { "_v" : { "$map" : { "input" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$_inner" }, 0] }, "then" : [null], "else" : "$_inner" } }, "as" : "i", "in" : { "_outer" : "$_outer", "_inner" : "$$i" } } }, "_id" : 0 } }, { "$unwind" : "$_v" }, { "$sort" : { "_v._inner.Name" : 1, "_v._outer._id" : 1 } }, { "$project" : { "_id" : "$_v._outer._id", "Name" : "$_v._outer.Name", "Level2" : { "$cond" : { "if" : { "$eq" : ["$_v._inner", null] }, "then" : null, "else" : { "_id" : "$_v._inner._id", "Name" : "$_v._inner.Name" } } } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$sort" : { "_lookup_OneToOne_Optional_FK1.Name" : 1, "_id" : 1 } }, { "$project" : { "Id" : "$_id", "Name" : "$Name", "_cr0" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "_cr1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Optional_FK1._id", "else" : { "$literal" : null } } }, "_cr2" : "$_lookup_OneToOne_Optional_FK1.Name", "_id" : 0 } }
 """);
     }
 
     public override async Task Member_over_null_check_ternary_and_nested_anonymous_type(bool async)
     {
-        // Fails: Wrong results compared with the reference (client) evaluation EF-X530
-        await SpecFails.ThrowsAsync(() => base.Member_over_null_check_ternary_and_nested_anonymous_type(async), "Failure");
+        await base.Member_over_null_check_ternary_and_nested_anonymous_type(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Optional_FK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "$expr" : { "$ne" : [{ "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "then" : { "$literal" : null }, "else" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK2.Name", null] } } }, { "$literal" : "L" }] } } }, { "$project" : { "Id" : "$_id", "Name" : "$Name", "_cr0" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "_cr1" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Optional_FK1._id", "else" : { "$literal" : null } } }, "_cr2" : "$_lookup_OneToOne_Optional_FK1.Name", "_cr3" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK2._id", null] }, null] }, "_cr4" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK2._id", null] }, null] }, "then" : "$_lookup_OneToOne_Optional_FK2._id", "else" : { "$literal" : null } } }, "_cr5" : "$_lookup_OneToOne_Optional_FK2.Name", "_id" : 0 } }
+""");
     }
 
     public override async Task Let_let_contains_from_outer_let(bool async)
@@ -1938,7 +2014,7 @@ LevelOne.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "f
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_Level2._id", "foreignField" : "Level2_Optional_Id", "as" : "_lookup_Level3" } }, { "$unwind" : { "path" : "$_lookup_Level3", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level3" : { "$ifNull" : ["$_lookup_Level3", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] } } }, { "$project" : { "_id" : "$_lookup_Level2._id", "Name" : "$_lookup_Level3.Name", "Level2" : { "$cond" : { "if" : { "$eq" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] }, "then" : null, "else" : { "_id" : 0, "Name" : null } } } } }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "Level3", "localField" : "_lookup_OneToOne_Required_PK1._id", "foreignField" : "Level2_Optional_Id", "pipeline" : [{ "$match" : { "Level2_Optional_Id" : { "$ne" : null } } }], "as" : "_lookup_OneToOne_Optional_FK2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK2", "preserveNullAndEmptyArrays" : true } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "_lookup_OneToOne_Required_PK1" : { "$ne" : null } } }, { "$project" : { "Id" : { "$cond" : { "if" : { "$ne" : [{ "$ifNull" : ["$_lookup_OneToOne_Required_PK1._id", null] }, null] }, "then" : "$_lookup_OneToOne_Required_PK1._id", "else" : { "$literal" : null } } }, "Name" : "$_lookup_OneToOne_Optional_FK2.Name", "_cr0" : { "$eq" : [{ "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2._id", null] }, null] }, "_id" : 0 } }
 """);
     }
 
@@ -1956,8 +2032,8 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
     public override async Task Multiple_joins_groupby_predicate(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentNullException>(() => base.Multiple_joins_groupby_predicate(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Multiple_joins_groupby_predicate(async));
     }
 
     public override async Task Collection_FirstOrDefault_property_accesses_in_projection(bool async)
@@ -2092,38 +2168,38 @@ InheritanceLeafTwo.{ "$project" : { "Id" : "$_id", "DifferentTypeReference_Inher
 
     public override async Task GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure(async));
     }
 
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure(async));
     }
 
     public override async Task GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested(async));
     }
 
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure_nested(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested(async));
     }
 
     public override async Task GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested_same_param(bool async)
     {
-        // Fails: Manual left join / transparent identifier shape throws ArgumentException (LeftJoinResult / _inner / _outer) EF-X533
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested_same_param(async), "ArgumentException");
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_DefaultIfEmpty_with_predicate_using_closure_nested_same_param(async));
     }
 
     public override async Task GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(bool async)
     {
         // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.ThrowsAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(async), "Unsupported cross-DbSet query");
+        await SpecFails.TranslationFailedAsync(() => base.GroupJoin_SelectMany_with_predicate_using_closure_nested_same_param(async));
     }
 
     public override async Task Multiple_optional_navs_should_not_deadlock(bool async)
@@ -2132,7 +2208,7 @@ InheritanceLeafTwo.{ "$project" : { "Id" : "$_id", "DifferentTypeReference_Inher
 
         AssertMql(
             """
-LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_Level2" } }, { "$unwind" : { "path" : "$_lookup_Level2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_Level2" : { "$ifNull" : ["$_lookup_Level2", null] } } }, { "$match" : { "_lookup_Level2" : { "$ne" : null } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.OneToMany_Optional_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToMany_Optional_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse2" : { "$ifNull" : ["$_lookup_OneToMany_Optional_Inverse2", null] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_Level2.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK_Inverse2", "preserveNullAndEmptyArrays" : true } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ifNull" : ["$_lookup_OneToOne_Optional_FK_Inverse2", null] } } }, { "$match" : { "$or" : [{ "_lookup_OneToMany_Optional_Inverse2" : { "$ne" : null }, "_lookup_OneToMany_Optional_Inverse2.Name" : { "$regularExpression" : { "pattern" : "L1\\ 01", "options" : "s" } } }, { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ne" : null }, "_lookup_OneToOne_Optional_FK_Inverse2.Name" : { "$regularExpression" : { "pattern" : "L1\\ 01", "options" : "s" } } }] } }, { "$count" : "_v" }
+LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Required_PK1" } }, { "$set" : { "_lookup_OneToOne_Required_PK1" : { "$arrayElemAt" : ["$_lookup_OneToOne_Required_PK1", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.OneToMany_Optional_Inverse2Id", "foreignField" : "_id", "as" : "_lookup_OneToMany_Optional_Inverse2" } }, { "$set" : { "_lookup_OneToMany_Optional_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToMany_Optional_Inverse2", 0] } } }, { "$lookup" : { "from" : "LevelOne", "localField" : "_lookup_OneToOne_Required_PK1.Level1_Optional_Id", "foreignField" : "_id", "as" : "_lookup_OneToOne_Optional_FK_Inverse2" } }, { "$set" : { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$arrayElemAt" : ["$_lookup_OneToOne_Optional_FK_Inverse2", 0] } } }, { "$match" : { "$and" : [{ "_lookup_OneToOne_Required_PK1" : { "$ne" : null } }, { "$or" : [{ "_lookup_OneToMany_Optional_Inverse2" : { "$ne" : null }, "_lookup_OneToMany_Optional_Inverse2.Name" : { "$regularExpression" : { "pattern" : "L1\\ 01", "options" : "s" } } }, { "_lookup_OneToOne_Optional_FK_Inverse2" : { "$ne" : null }, "_lookup_OneToOne_Optional_FK_Inverse2.Name" : { "$regularExpression" : { "pattern" : "L1\\ 01", "options" : "s" } } }] }] } }, { "$count" : "v" }
 """);
     }
 
@@ -2332,7 +2408,6 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
 
 
 
-
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);
 
@@ -2358,7 +2433,7 @@ LevelOne.{ "$lookup" : { "from" : "Level2", "localField" : "_id", "foreignField"
         public override async LifetimeTask InitializeAsync()
         {
             var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            _testStoreFactory = new MongoTestStoreFactory(server);
 
             await base.InitializeAsync();
         }

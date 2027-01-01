@@ -66,9 +66,15 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Take_Select_Navigation(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Take_Select_Navigation(async)) : base.Take_Select_Navigation(async);
+    public override async Task Take_Select_Navigation(bool async)
+    {
+        await base.Take_Select_Navigation(async);
+
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 2 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_lookup_Order_CustomerID__id_f1" : "$_lookup_Order_CustomerID__id_f1", "_id" : 0 } }
+""");
+    }
 
     public override async Task Select_collection_FirstOrDefault_project_single_column1(bool async)
     {
@@ -110,13 +116,25 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 """);
     }
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Select_collection_FirstOrDefault_project_entity(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Select_collection_FirstOrDefault_project_entity(async)) : base.Select_collection_FirstOrDefault_project_entity(async);
+    public override async Task Select_collection_FirstOrDefault_project_entity(bool async)
+    {
+        await base.Select_collection_FirstOrDefault_project_entity(async);
 
-    // Fails under DriverLinq: System.InvalidOperationException : Unsupported cross-DbSet query between 'X' and 'X'. The MongoDB EF EF-X902
-    public override Task Skip_Select_Navigation(bool async)
-        => MongoSpecTestHelpers.IsDriverLinq ? SpecFails.ThrowsAsync(() => base.Skip_Select_Navigation(async)) : base.Skip_Select_Navigation(async);
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$limit" : 2 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_lookup_Order_CustomerID__id_f1" : "$_lookup_Order_CustomerID__id_f1", "_id" : 0 } }
+""");
+    }
+
+    public override async Task Skip_Select_Navigation(bool async)
+    {
+        await base.Skip_Select_Navigation(async);
+
+        AssertMql(
+            """
+Customers.{ "$sort" : { "_id" : 1 } }, { "$skip" : 20 }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$sort" : { "_id" : 1 } }, { "$limit" : 1 }], "as" : "_lookup_Order_CustomerID__id_f1" } }, { "$project" : { "_lookup_Order_CustomerID__id_f1" : "$_lookup_Order_CustomerID__id_f1", "_id" : 0 } }
+""");
+    }
 
     public override async Task Select_Where_Navigation_Included(bool async)
     {
@@ -184,11 +202,12 @@ Orders.{ "$lookup" : { "from" : "Customers", "localField" : "CustomerID", "forei
 
     public override async Task Select_count_plus_sum(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() => base.Select_count_plus_sum(async));
+        await base.Select_count_plus_sum(async);
 
         AssertMql(
-        );
+            """
+Orders.{ "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$project" : { "Total" : { "$add" : [{ "$sum" : { "$map" : { "input" : { "$ifNull" : ["$_lookup_OrderDetails", []] }, "as" : "e", "in" : { "$ifNull" : ["$$e.Quantity", null] } } } }, { "$size" : { "$ifNull" : ["$_lookup_OrderDetails", []] } }] }, "_id" : 0 } }
+""");
     }
 
     public override async Task Singleton_Navigation_With_Member_Access(bool async)
@@ -260,7 +279,7 @@ Employees.{ "$lookup" : { "from" : "Employees", "localField" : "ReportsTo", "for
 
         AssertMql(
             """
-Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "CustomerID" : "$_id", "Count" : { "$size" : "$_lookup_Orders" }, "_id" : 0 } }
+Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$project" : { "CustomerID" : "$_id", "Count" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, "_id" : 0 } }
 """);
     }
 
@@ -298,7 +317,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "Any" : { "$gte" : [{ "$size" : { "$ifNull" : ["$_lookup_Orders", []] } }, 1] }, "_id" : 0 } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$limit" : 1 }, { "$project" : { "_id" : 1 } }], "as" : "_lookup_Orders" } }, { "$project" : { "Any" : { "$gte" : [{ "$size" : { "$ifNull" : ["$_lookup_Orders", []] } }, 1] }, "_id" : 0 } }
 """);
     }
 
@@ -308,7 +327,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$gte" : [{ "$size" : { "$ifNull" : ["$_lookup_Orders", []] } }, 1] }, "_id" : 0 } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$limit" : 1 }, { "$project" : { "_id" : 1 } }], "as" : "_lookup_Orders" } }, { "$project" : { "_v" : { "$gte" : [{ "$size" : { "$ifNull" : ["$_lookup_Orders", []] } }, 1] }, "_id" : 0 } }
 """);
     }
 
@@ -319,7 +338,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$match" : { "_lookup_Orders.0" : { "$exists" : true } } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$limit" : 1 }, { "$project" : { "_id" : 1 } }], "as" : "_lookup_Orders" } }, { "$match" : { "_lookup_Orders.0" : { "$exists" : true } } }
 """);
     }
 
@@ -362,7 +381,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "Count" : { "$size" : "$_lookup_Orders" }, "_id" : 0 } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$project" : { "Count" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, "_id" : 0 } }
 """);
     }
 
@@ -372,7 +391,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$match" : { "_lookup_Orders.5" : { "$exists" : true } } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$match" : { "$expr" : { "$gt" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, 5] } } }
 """);
     }
 
@@ -382,7 +401,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$match" : { "$expr" : { "$lt" : [5, { "$size" : "$_lookup_Orders" }] } } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$match" : { "$expr" : { "$lt" : [5, { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }] } } }
 """);
     }
 
@@ -393,7 +412,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$set" : { "__sort0" : { "$size" : { "$ifNull" : ["$_lookup_Orders", []] } } } }, { "$sort" : { "__sort0" : 1, "_id" : 1 } }, { "$unset" : ["__sort0"] }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$set" : { "__sort0" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] } } }, { "$sort" : { "__sort0" : 1, "_id" : 1 } }, { "$unset" : ["__sort0"] }
 """);
     }
 
@@ -403,7 +422,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
         AssertMql(
             """
-Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$project" : { "C" : { "$size" : "$_lookup_Orders" }, "_id" : 0 } }
+Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$project" : { "C" : { "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, "_id" : 0 } }
 """);
     }
 
@@ -571,7 +590,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     public override async Task Navigation_in_subquery_referencing_outer_query(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Navigation_in_subquery_referencing_outer_query(async), typeof(ArgumentException));
+            () => base.Navigation_in_subquery_referencing_outer_query(async));
 
         AssertMql(
         );
@@ -628,17 +647,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
         await AssertTranslationFailed(() =>
             base.Navigation_with_collection_with_nullable_type_key(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Orders.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Multiple_include_with_multiple_optional_navigations(bool async)
@@ -653,7 +662,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     public override async Task Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(bool async)
     {
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(async), typeof(ArgumentException));
+            () => base.Navigation_in_subquery_referencing_outer_query_with_client_side_result_operator_and_count(async));
 
         AssertMql(
         );
@@ -701,17 +710,7 @@ OrderDetails.{ "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "f
     {
         var exception = await SpecFails.CaptureAsync<Exception>(() => base.Select_Where_Navigation_Client(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Orders.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Collection_select_nav_prop_all_client(bool async)

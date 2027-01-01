@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -75,8 +74,7 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
                 b.HasOne(p => p.Referrer).WithMany(p => p.Referrals).HasForeignKey(p => p.ReferrerId);
                 b.ComplexProperty(p => p.Badge);
                 b.ComplexProperty(p => p.Desk);
-                // EF8/EF9 send complex projections of an entity with an owned navigation to the fallback, so the
-                // owned Card is mapped only for the tests that read it.
+                // The owned Card is mapped only for the tests that read it.
                 if (withOwned)
                 {
                     b.OwnsOne(p => p.Card);
@@ -94,15 +92,15 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
 
     // Boss (E; Badge B-boss, Desk 9, Card c-boss, Spare S-boss); Dev (E; referrer Boss; B-dev, 2, c-dev, Spare null);
     // Guest (P; referrer Boss; B-guest, 1, c-guest, Spare missing).
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query,
+    private Func<QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
         => Seed(query, withOwned: false, name);
 
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> SeedOwned(Func<PeopleContext, IEnumerable<string>> query,
+    private Func<QueryTrackingBehavior, List<string>> SeedOwned(Func<PeopleContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
         => Seed(query, withOwned: true, name);
 
-    private Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query, bool withOwned, string name)
+    private Func<QueryTrackingBehavior, List<string>> Seed(Func<PeopleContext, IEnumerable<string>> query, bool withOwned, string name)
     {
         var collection = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         static BsonDocument Desk(double lat) => new() { { "Lat", lat }, { "Lon", lat + 0.5 } };
@@ -126,24 +124,23 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
                 { "Badge", new BsonDocument("Code", "B-guest") }, { "Desk", Desk(1) }, { "Card", new BsonDocument("Tag", "c-guest") }
             }
         ]);
-        return (mode, tracking) =>
+        return tracking =>
         {
             var builder = new DbContextOptionsBuilder<PeopleContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .UseQueryTrackingBehavior(tracking)
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
             using var db = new PeopleContext(builder.Options, collection, withOwned);
             return query(db).ToList();
         };
     }
 
-    private static Func<MongoQueryProvider, List<string>> NoTracking(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
-        => mode => run(mode, QueryTrackingBehavior.NoTracking);
+    private static Func<List<string>> NoTracking(Func<QueryTrackingBehavior, List<string>> run)
+        => () => run(QueryTrackingBehavior.NoTracking);
 
-    private static Func<MongoQueryProvider, List<string>> Tracking(Func<MongoQueryProvider, QueryTrackingBehavior, List<string>> run)
-        => mode => run(mode, QueryTrackingBehavior.TrackAll);
+    private static Func<List<string>> Tracking(Func<QueryTrackingBehavior, List<string>> run)
+        => () => run(QueryTrackingBehavior.TrackAll);
 
     private static IQueryable<Person> Referred(PeopleContext db) => db.People.Where(p => p.ReferrerId != null).OrderBy(p => p.Name);
 
@@ -152,35 +149,35 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
     [Fact]
     public void Whole_complex_value_through_a_same_type_reference_navigation()
     {
-        // RED (5547cfa2): `B-dev ; B-guest` (the outer row's Badge) in Native and DriverLinq.
+        // RED (5547cfa2): `B-dev ; B-guest` (the outer row's Badge).
         var run = Seed(db => [.. Referred(db).Select(p => p.Referrer!.Badge).ToList().Select(b => b.Code)]);
-        Declines(NoTracking(run), "B-boss", "B-boss");
-        Declines(Tracking(run), "B-boss", "B-boss");
+        Native(NoTracking(run), "B-boss", "B-boss");
+        Native(Tracking(run), "B-boss", "B-boss");
     }
 
     [Fact]
     public void Whole_complex_value_through_a_same_type_reference_beside_root_members()
     {
         var run = Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Badge }).ToList().Select(x => $"{x.Name}|{x.Badge.Code}")]);
-        Declines(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
-        Declines(Tracking(run), "Dev|B-boss", "Guest|B-boss");
+        Native(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
+        Native(Tracking(run), "Dev|B-boss", "Guest|B-boss");
         // The EF.Property spelling.
-        Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, B = EF.Property<Badge>(p.Referrer!, nameof(Person.Badge)) })
+        Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, B = EF.Property<Badge>(p.Referrer!, nameof(Person.Badge)) })
             .ToList().Select(x => $"{x.Name}|{x.B.Code}")])), "Dev|B-boss", "Guest|B-boss");
         // The root's own value beside the referrer's (both from the right document).
-        Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { Mine = p.Badge, Theirs = p.Referrer!.Badge })
+        Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { Mine = p.Badge, Theirs = p.Referrer!.Badge })
             .ToList().Select(x => $"{x.Mine.Code}|{x.Theirs.Code}")])), "B-dev|B-boss", "B-guest|B-boss");
     }
 
     [Fact]
     public void Struct_complex_value_through_a_same_type_reference_navigation()
-        => Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Desk }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}")])),
+        => Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Desk }).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}")])),
             "Dev|9", "Guest|9");
 
     [Fact]
     public void Optional_complex_value_through_a_same_type_reference_navigation()
         // Boss's Spare is S-boss; the outer rows' Spare is null / missing, which a wrong read shows as <null>.
-        => Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Spare }).ToList()
+        => Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Spare }).ToList()
                 .Select(x => $"{x.Name}|{x.Spare?.Code ?? "<null>"}")])),
             "Dev|S-boss", "Guest|S-boss");
 
@@ -188,16 +185,16 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
     public void Leaf_through_a_same_type_reference_navigation_was_already_correct()
         // Controls (correct before the fix): a complex leaf and an owned leaf through the same navigation.
     {
-        Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.Code}")])),
+        Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Badge.Code }).ToList().Select(x => $"{x.Name}|{x.Code}")])),
             "Dev|B-boss", "Guest|B-boss");
-        Declines(NoTracking(SeedOwned(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Card.Tag }).ToList().Select(x => $"{x.Name}|{x.Tag}")])),
+        Native(NoTracking(SeedOwned(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Card.Tag }).ToList().Select(x => $"{x.Name}|{x.Tag}")])),
             "Dev|c-boss", "Guest|c-boss");
     }
 
     [Fact]
     public void Owned_whole_value_through_a_same_type_reference_navigation()
         // The owned analogue of the whole-value read (an owned reference navigation's target, not a complex value).
-        => Declines(NoTracking(SeedOwned(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Card }).ToList().Select(x => $"{x.Name}|{x.Card.Tag}")])),
+        => Native(NoTracking(SeedOwned(db => [.. Referred(db).Select(p => new { p.Name, p.Referrer!.Card }).ToList().Select(x => $"{x.Name}|{x.Card.Tag}")])),
             "Dev|c-boss", "Guest|c-boss");
 
     // ── The inner side of a same-type self-join ──────────────────────────────────────────────────────────────────
@@ -208,14 +205,14 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
         // RED (5547cfa2): `Dev|B-dev ; Guest|B-guest`.
         var run = Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p.Name, e.Badge })
             .OrderBy(x => x.Name).ToList().Select(x => $"{x.Name}|{x.Badge.Code}")]);
-        Declines(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
-        Declines(Tracking(run), "Dev|B-boss", "Guest|B-boss");
-        Declines(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => e.Badge)
+        Native(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
+        Native(Tracking(run), "Dev|B-boss", "Guest|B-boss");
+        Native(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => e.Badge)
             .ToList().Select(b => b.Code).Order()])), "B-boss", "B-boss");
-        Declines(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p.Name, e.Desk })
+        Native(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p.Name, e.Desk })
             .OrderBy(x => x.Name).ToList().Select(x => $"{x.Name}|{x.Desk.Lat}")])), "Dev|9", "Guest|9");
         // The outer side's own value in the same join (control: read off the root document).
-        Declines(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p.Name, p.Badge })
+        Native(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p.Name, p.Badge })
             .OrderBy(x => x.Name).ToList().Select(x => $"{x.Name}|{x.Badge.Code}")])), "Dev|B-dev", "Guest|B-guest");
     }
 
@@ -226,16 +223,16 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
         // with an OWNED inner leaf and a root-scalar inner leaf too. RED (5547cfa2): `Dev|B-dev ; Guest|B-guest`.
         var run = Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, x.e.Badge.Code }).ToList().Select(x => x.p.Name + "|" + x.Code)]);
-        Declines(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
-        Declines(NoTracking(SeedOwned(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
+        Native(NoTracking(run), "Dev|B-boss", "Guest|B-boss");
+        Native(NoTracking(SeedOwned(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, x.e.Card.Tag }).ToList().Select(x => x.p.Name + "|" + x.Tag)])),
             "Dev|c-boss", "Guest|c-boss");
-        // Served natively (no owned navigation in this model), and on the fallback through the fixed arm.
+        // No owned navigation in this model.
         Native(NoTracking(Seed(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, x.e.Name }).ToList().Select(x => x.p.Name + "|" + x.Name)])),
             "Dev|Boss", "Guest|Boss");
         // NON-complex: at 5547cfa2 this answered `Dev|Dev|c-dev ; Guest|Guest|c-guest`.
-        Declines(NoTracking(SeedOwned(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
+        Native(NoTracking(SeedOwned(db => [.. db.People.Join(db.People, p => p.ReferrerId, e => (ObjectId?)e.Id, (p, e) => new { p, e })
             .OrderBy(x => x.p.Name).Select(x => new { x.p, E = x.e.Name, x.e.Card.Tag }).ToList().Select(x => x.p.Name + "|" + x.E + "|" + x.Tag)])),
             "Dev|Boss|c-boss", "Guest|Boss|c-boss");
     }
@@ -248,24 +245,23 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
         // The mixed reader's `_inner` arm (`shaper.StructuralType == _rootEntityType` declines it) and the field-access arm
         // agree: the referrer's Name and Badge leaf are read off the joined document. NON-complex `R`: at
         // 5547cfa2 `new { p, R = p.Referrer!.Name }` answered the outer Name (`Dev|Dev ; Guest|Guest`).
-        Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p, R = p.Referrer!.Name, C = p.Referrer.Badge.Code }).ToList()
+        Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p, R = p.Referrer!.Name, C = p.Referrer.Badge.Code }).ToList()
             .Select(x => $"{x.p.Name}|{x.p.Badge.Code}|{x.R}|{x.C}")])), "Dev|B-dev|Boss|B-boss", "Guest|B-guest|Boss|B-boss");
-        Declines(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p, p.Referrer!.Badge }).ToList()
+        Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p, p.Referrer!.Badge }).ToList()
             .Select(x => $"{x.p.Name}|{x.p.Badge.Code}|{x.Badge.Code}")])), "Dev|B-dev|B-boss", "Guest|B-guest|B-boss");
     }
 
     [Fact]
     public void Include_of_same_type_navigations_reads_each_document()
     {
-        // A collection Include of the same type over this model (it has an OWNED reference) fails loudly in every mode:
-        // PRE-EXISTING and not complex-specific (reproduced with no complex property: "variable 'bsonArray3Object' ...
-        // referenced from scope '', but it is not defined"); listed for the owner, pinned so a fix is noticed.
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            var ex = Assert.Throws<InvalidOperationException>(() => Tracking(SeedOwned(db => [.. db.People.Include(p => p.Referrals).ToList()
-                .Select(p => p.Name)], "IncludeReferrals" + mode))(mode));
-            Assert.Contains("referenced from scope", ex.Message);
-        }
+        // With an OWNED reference on the type, the root and the included elements each read their own Card (#212). The elements are root
+        // documents of the root's own type, so a shaper that did not tell the two apart read one from the other's variable.
+        var owned = SeedOwned(db => [.. db.People.Include(p => p.Referrals).OrderBy(p => p.Name).ToList()
+            .Select(p => $"{p.Name}|{p.Card.Tag}|{p.Badge.Code}|"
+                         + string.Join(",", p.Referrals.Select(r => $"{r.Name}:{r.Card.Tag}:{r.Badge.Code}").Order()))]);
+        string[] ownedRows = ["Boss|c-boss|B-boss|Dev:c-dev:B-dev,Guest:c-guest:B-guest", "Dev|c-dev|B-dev|", "Guest|c-guest|B-guest|"];
+        Native(Tracking(owned), ownedRows);
+        Native(NoTracking(owned), ownedRows);
 
         // Without the owned reference the same Include reads each document.
         Native(Tracking(Seed(db => [.. db.People.Include(p => p.Referrals).OrderBy(p => p.Name).ToList()

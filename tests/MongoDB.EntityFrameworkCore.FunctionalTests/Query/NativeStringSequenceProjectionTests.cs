@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -32,12 +31,12 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>MongoProjectionBindingExpressionVisitor.Visit</c> and <c>MongoProjectionBindingRemovingExpressionVisitor</c>.
 /// </summary>
 /// <remarks>
-/// Every shape runs in all three <see cref="MongoQueryProvider"/>s. The native leaf erases the
+/// The native leaf erases the
 /// <see cref="System.Linq.Enumerable"/> call from the shaper, which is what
 /// <c>ProjectionAnalyzer.UntranslatableProjectionFinder</c> looks for to keep this shape away from the driver's
 /// LINQ push-down. If the leaf forgets to announce itself
-/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>), only the <see cref="MongoQueryProvider.DriverLinq"/>
-/// and mixed-shaper legs regress.
+/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>), only the mixed-shaper
+/// legs regress.
 /// </remarks>
 public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -54,24 +53,18 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         ("b", "Berlin")
     ];
 
-    private static readonly MongoQueryProvider[] AllModes =
-        [MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq];
-
     [Fact]
     public void Wrapped_AsEnumerable_over_string_projection_goes_native()
     {
         var collection = Seed(nameof(Wrapped_AsEnumerable_over_string_projection_goes_native));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => new { x.Label, Property = x.City.AsEnumerable() }).ToList();
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => new { x.Label, Property = x.City.AsEnumerable() }).ToList();
 
-            Assert.Equal(
-                new[] { ("a", "London"), ("b", "Berlin") },
-                result.Select(r => (r.Label, new string(r.Property.ToArray()))));
-        }
+        Assert.Equal(
+            new[] { ("a", "London"), ("b", "Berlin") },
+            result.Select(r => (r.Label, new string(r.Property.ToArray()))));
     }
 
     [Fact]
@@ -79,16 +72,13 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Wrapped_ToList_over_string_projection_goes_native));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => new { x.Label, Property = x.City.ToList() }).ToList();
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => new { x.Label, Property = x.City.ToList() }).ToList();
 
-            Assert.Equal(
-                new[] { ("a", "London"), ("b", "Berlin") },
-                result.Select(r => (r.Label, new string(r.Property.ToArray()))));
-        }
+        Assert.Equal(
+            new[] { ("a", "London"), ("b", "Berlin") },
+            result.Select(r => (r.Label, new string(r.Property.ToArray()))));
     }
 
     [Fact]
@@ -96,16 +86,13 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Wrapped_ToArray_over_string_projection_goes_native));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => new { x.Label, Property = x.City.ToArray() }).ToList();
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => new { x.Label, Property = x.City.ToArray() }).ToList();
 
-            Assert.Equal(
-                new[] { ("a", "London"), ("b", "Berlin") },
-                result.Select(r => (r.Label, new string(r.Property))));
-        }
+        Assert.Equal(
+            new[] { ("a", "London"), ("b", "Berlin") },
+            result.Select(r => (r.Label, new string(r.Property))));
     }
 
     [Fact]
@@ -113,14 +100,11 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = Seed(nameof(Bare_AsEnumerable_over_string_projection_goes_native));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => x.City.AsEnumerable()).ToList();
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => x.City.AsEnumerable()).ToList();
 
-            Assert.Equal(new[] { "London", "Berlin" }, result.Select(r => new string(r.ToArray())));
-        }
+        Assert.Equal(new[] { "London", "Berlin" }, result.Select(r => new string(r.ToArray())));
     }
 
     // An owned-array or owned-reference leaf alongside makes ProjectionAnalyzer.CanPushDown refuse the driver's
@@ -160,16 +144,13 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(String_sequence_leaf_beside_an_owned_array_leaf_reads_correctly));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateBlogContext(collection, mode);
-            var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => new { Property = b.City.AsEnumerable(), b.Posts }).ToList();
+        using var db = CreateBlogContext(collection);
+        var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
+            .Select(b => new { Property = b.City.AsEnumerable(), b.Posts }).ToList();
 
-            Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
-            Assert.Equal(["p1", "p2"], rows[0].Posts.Select(p => p.Text));
-            Assert.Equal(["q1"], rows[1].Posts.Select(p => p.Text));
-        }
+        Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
+        Assert.Equal(["p1", "p2"], rows[0].Posts.Select(p => p.Text));
+        Assert.Equal(["q1"], rows[1].Posts.Select(p => p.Text));
     }
 
     [Fact]
@@ -177,15 +158,12 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(String_sequence_leaf_beside_an_owned_reference_nav_leaf_reads_correctly));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateBlogContext(collection, mode);
-            var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => new { Property = b.City.ToList(), b.Address }).ToList();
+        using var db = CreateBlogContext(collection);
+        var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
+            .Select(b => new { Property = b.City.ToList(), b.Address }).ToList();
 
-            Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
-            Assert.Equal(["Ealing", "Mitte"], rows.Select(r => r.Address.City));
-        }
+        Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
+        Assert.Equal(["Ealing", "Mitte"], rows.Select(r => r.Address.City));
     }
 
     // An owned-nested string (`b.Address.City`) translates to a dotted MongoFieldExpression, which TryTranslateLeaf
@@ -196,15 +174,12 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     {
         var collection = SeedBlogs(nameof(Owned_nested_string_field_sequence_reads_correctly));
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateBlogContext(collection, mode);
-            var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
-                .Select(b => new { b.Title, Property = b.Address.City.AsEnumerable() }).ToList();
+        using var db = CreateBlogContext(collection);
+        var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
+            .Select(b => new { b.Title, Property = b.Address.City.AsEnumerable() }).ToList();
 
-            Assert.Equal(["a", "b"], rows.Select(r => r.Title));
-            Assert.Equal(["Ealing", "Mitte"], rows.Select(r => new string(r.Property.ToArray())));
-        }
+        Assert.Equal(["a", "b"], rows.Select(r => r.Title));
+        Assert.Equal(["Ealing", "Mitte"], rows.Select(r => new string(r.Property.ToArray())));
     }
 
     //
@@ -237,23 +212,19 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
 
         var collection = database.OpenCollection<ConvRow>(name);
 
-        foreach (var mode in AllModes)
-        {
-            using var db = SingleEntityDbContext.Create(
-                collection,
-                modelBuilderAction: ConvRowModel,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
+        using var db = SingleEntityDbContext.Create(
+            collection,
+            modelBuilderAction: ConvRowModel,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            });
 
-            var rows = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => new { x.Label, Property = x.City.ToList() }).ToList();
+        var rows = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => new { x.Label, Property = x.City.ToList() }).ToList();
 
-            Assert.Equal(["a", "b"], rows.Select(r => r.Label));
-            Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
-        }
+        Assert.Equal(["a", "b"], rows.Select(r => r.Label));
+        Assert.Equal(["London", "Berlin"], rows.Select(r => new string(r.Property.ToArray())));
     }
 
     private TestCollection<Row> Seed(string name)
@@ -286,64 +257,47 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    private static SingleEntityDbContext<Blog> CreateBlogContext(TestCollection<Blog> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Blog> CreateBlogContext(TestCollection<Blog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: BlogModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
-    public void FirstOrDefault_over_string_projection_goes_native_in_every_mode()
+    public void FirstOrDefault_over_string_projection_goes_native()
     {
-        var collection = Seed(nameof(FirstOrDefault_over_string_projection_goes_native_in_every_mode));
+        var collection = Seed(nameof(FirstOrDefault_over_string_projection_goes_native));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "" });
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            var bare = db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.City.FirstOrDefault()).ToList();
-            Assert.Equal(['L', 'B', '\0'], bare);
+        using var db = CreateContext(collection);
+        var bare = db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.City.FirstOrDefault()).ToList();
+        Assert.Equal(['L', 'B', '\0'], bare);
 
-            var wrapped = db.Entities.AsNoTracking().OrderBy(x => x.Label)
-                .Select(x => new { x.Label, Initial = x.City.FirstOrDefault() }).ToList();
-            Assert.Equal([('a', 'L'), ('b', 'B'), ('c', '\0')], wrapped.Select(r => (r.Label[0], r.Initial)));
-        }
+        var wrapped = db.Entities.AsNoTracking().OrderBy(x => x.Label)
+            .Select(x => new { x.Label, Initial = x.City.FirstOrDefault() }).ToList();
+        Assert.Equal([('a', 'L'), ('b', 'B'), ('c', '\0')], wrapped.Select(r => (r.Label[0], r.Initial)));
     }
 
-    // Distinct after the scalar FirstOrDefault leaf must dedupe the CHARS, not the underlying strings: the native
-    // path declines rather than $group-ing the raw strings (which returned 'L' twice for "London"/"Lisbon").
+    // Distinct after the scalar FirstOrDefault leaf must dedupe the CHARS, not the underlying strings
+    // (which returned 'L' twice for "London"/"Lisbon").
     [Fact]
     public void Distinct_over_FirstOrDefault_projection_dedupes_the_characters()
     {
         var collection = Seed(nameof(Distinct_over_FirstOrDefault_projection_dedupes_the_characters));
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Label = "c", City = "Lisbon" });
 
-        foreach (var mode in AllModes)
-        {
-            using var db = CreateContext(collection, mode);
-            char[]? result = null;
-            var ex = Record.Exception(() => result = db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray());
-            if (ex is null)
-                Assert.Equal(['B', 'L'], result!.Order());
-            else if (mode == MongoQueryProvider.NativeOnly)
-                Assert.IsType<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(ex);
-            else
-                // The driver-LINQ fallback cannot translate this shape at all ("StringSerializer must implement
-                // IBsonArraySerializer") — a loud failure, never duplicated rows, which is all this test guards.
-                Assert.IsType<InvalidOperationException>(ex);
-        }
+        using var db = CreateContext(collection);
+        Assert.Equal(['B', 'L'], db.Entities.Select(x => x.City.FirstOrDefault()).Distinct().ToArray().Order());
     }
 }

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -29,8 +28,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// <c>Math.Sign/Max/Min</c> over a nullable operand in a predicate. Sign's <c>$switch</c> orders null below 0 and
 /// <c>$max/$min</c> skip null, so native matched null rows where driver-LINQ (the released path) threw
-/// <c>ExpressionNotSupportedException</c>. Native now declines such shapes (NativeOnly throws
-/// <see cref="NativeTranslationNotSupportedException"/>; Native falls back and so matches main). Null-propagating
+/// <c>ExpressionNotSupportedException</c>. Native declines such shapes (NativeOnly throws
+/// <see cref="NativeTranslationNotSupportedException"/>). Null-propagating
 /// functions, non-nullable operands, and null-guarded (<c>??</c>) operands stay native.
 /// </summary>
 public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture database)
@@ -60,39 +59,35 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void CheckDeclines(string name, Func<IQueryable<Row>, IQueryable<Row>> where)
     {
         var collection = Seed(name);
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
         }
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
-
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.Native)).GetType().Name);
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.DriverLinq)).GetType().Name);
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run());
     }
 
-    // driverThrows: driver-LINQ has no Math.Sign/Max/Min translation, so the native result is a new capability (no
-    // oracle); the expected rows are hand-computed.
+    // The expected rows are hand-computed. driverThrows: driver-LINQ has no translation for the shape, so
+    // NativeAndExpected can't be used.
     private void CheckNative(
         string name, Func<IQueryable<Row>, IQueryable<Row>> where, bool driverThrows, params string[] expected)
     {
         var collection = Seed(name);
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
         }
 
@@ -102,9 +97,7 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
             return;
         }
 
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal(expected, Run(MongoQueryProvider.Native));
-        Assert.Equal("ExpressionNotSupportedException", Assert.ThrowsAny<Exception>(() => Run(MongoQueryProvider.DriverLinq)).GetType().Name);
+        Assert.Equal(expected, Run());
     }
 
     [Fact]

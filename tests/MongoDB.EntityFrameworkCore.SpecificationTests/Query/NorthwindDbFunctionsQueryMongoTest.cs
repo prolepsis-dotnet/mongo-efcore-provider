@@ -40,13 +40,6 @@ public class NorthwindDbFunctionsQueryMongoTest
 
     public override async Task Like_literal(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: translation of Like issue EF-222
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Like_literal(async));
-            return;
-        }
-
         await base.Like_literal(async);
 
         AssertMql(
@@ -61,17 +54,7 @@ Customers.{ "$match" : { "ContactName" : { "$regularExpression" : { "pattern" : 
         await AssertTranslationFailed(() =>
             base.Like_identity(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Like_literal_with_escape(bool async)
@@ -80,28 +63,11 @@ Customers.
         await AssertTranslationFailed(() =>
             base.Like_literal_with_escape(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
     public override async Task Like_all_literals(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: translation of Like issue EF-222
-            await MongoSpecTestHelpers.AssertDriverLinqFailsAsync(() => base.Like_all_literals(async), typeof(System.Reflection.TargetInvocationException));
-            return;
-        }
-
         await base.Like_all_literals(async);
 
         AssertMql(
@@ -114,19 +80,9 @@ Customers.{ "$match" : { } }, { "$count" : "v" }
     {
         // Fails: translation of Like issue EF-222
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Like_all_literals_with_escape(async), typeof(TargetInvocationException));
+            () => base.Like_all_literals_with_escape(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-Customers.
-""");
-        }
+        AssertMql();
     }
 
 

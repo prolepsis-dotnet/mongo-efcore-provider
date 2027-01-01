@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -64,7 +63,6 @@ public class NativeRootCapturedParameterOperandMqlTests(TemporaryDatabaseFixture
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
         var rows = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Name).ToList().Order(StringComparer.Ordinal).ToList();
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
@@ -72,15 +70,15 @@ public class NativeRootCapturedParameterOperandMqlTests(TemporaryDatabaseFixture
     }
 
     [Fact]
-    public void Date_add_with_a_captured_amount_renders_no_null_guard()
+    public void Date_add_with_a_captured_amount_guards_the_stored_date()
     {
         var days = 3;
         var cutoff = May.AddDays(5);
-        var (rows, mql) = Run(x => x.Date.AddDays(days) < cutoff, nameof(Date_add_with_a_captured_amount_renders_no_null_guard));
+        var (rows, mql) = Run(x => x.Date.AddDays(days) < cutoff, nameof(Date_add_with_a_captured_amount_guards_the_stored_date));
 
         Assert.Equal(["a", "c"], rows);
         Assert.Equal(
-            """.aggregate([{ "$match" : { "$expr" : { "$lt" : [{ "$dateAdd" : { "startDate" : "$Date", "unit" : "day", "amount" : 3.0 } }, { "$literal" : { "$date" : "2024-05-06T00:00:00Z" } }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }])""",
+            """.aggregate([{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$dateAdd" : { "startDate" : "$Date", "unit" : "day", "amount" : 3.0 } }, null] }, { "$lt" : [{ "$dateAdd" : { "startDate" : "$Date", "unit" : "day", "amount" : 3.0 } }, { "$literal" : { "$date" : "2024-05-06T00:00:00Z" } }] }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }])""",
             mql);
     }
 
@@ -100,14 +98,14 @@ public class NativeRootCapturedParameterOperandMqlTests(TemporaryDatabaseFixture
     }
 
     [Fact]
-    public void Conditional_with_a_captured_branch_renders_no_null_guard()
+    public void Conditional_with_a_captured_branch_guards_the_stored_branch()
     {
         var other = 4;
-        var (rows, mql) = Run(x => (x.Flag ? x.Rank : other) < 3, nameof(Conditional_with_a_captured_branch_renders_no_null_guard));
+        var (rows, mql) = Run(x => (x.Flag ? x.Rank : other) < 3, nameof(Conditional_with_a_captured_branch_guards_the_stored_branch));
 
         Assert.Equal(["a"], rows);
         Assert.Equal(
-            """.aggregate([{ "$match" : { "$expr" : { "$lt" : [{ "$cond" : { "if" : "$Flag", "then" : "$Rank", "else" : { "$literal" : 4 } } }, 3] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }])""",
+            """.aggregate([{ "$match" : { "$expr" : { "$and" : [{ "$gt" : [{ "$cond" : { "if" : "$Flag", "then" : "$Rank", "else" : { "$literal" : 4 } } }, null] }, { "$lt" : [{ "$cond" : { "if" : "$Flag", "then" : "$Rank", "else" : { "$literal" : 4 } } }, 3] }] } } }, { "$project" : { "Name" : "$Name", "_id" : 0 } }])""",
             mql);
     }
 }

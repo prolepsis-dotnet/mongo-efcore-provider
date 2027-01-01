@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -56,9 +55,9 @@ public class NativeCollectionCountComparisonTests(TemporaryDatabaseFixture datab
     {
         var (customers, orders) = Seed();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(customers, orders, mode);
+                using var db = Create(customers, orders);
                 var q = db.Set<Customer>().OrderBy(c => c.Name);
                 return (shape switch
                     {
@@ -75,12 +74,11 @@ public class NativeCollectionCountComparisonTests(TemporaryDatabaseFixture datab
             [.. expected]);
     }
 
-    private SingleContext Create(string customers, string orders, MongoQueryProvider mode)
+    private SingleContext Create(string customers, string orders)
     {
         var builder = new DbContextOptionsBuilder<SingleContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new SingleContext(builder.Options, customers, orders);

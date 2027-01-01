@@ -21,9 +21,9 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 using Microsoft.EntityFrameworkCore.Query.Translations.Temporal;
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query.Translations;
 
-public class TimeOnlyTranslationsMongoTest : TimeOnlyTranslationsTestBase<MongoPinnedBasicTypesQueryFixture>
+public class TimeOnlyTranslationsMongoTest : TimeOnlyTranslationsTestBase<MongoBasicTypesQueryFixture>
 {
-    public TimeOnlyTranslationsMongoTest(MongoPinnedBasicTypesQueryFixture fixture)
+    public TimeOnlyTranslationsMongoTest(MongoBasicTypesQueryFixture fixture)
         : base(fixture)
         => Fixture.TestMqlLoggerFactory.Clear();
 
@@ -32,73 +32,73 @@ public class TimeOnlyTranslationsMongoTest : TimeOnlyTranslationsTestBase<MongoP
         => TestHelpers.AssertAllMethodsOverridden(GetType());
 
     // <generated>
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task AddHours()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.AddHours(), "Expression not supported: b.TimeOnly.AddHours(3).");
+        => SpecFails.TranslationFailedAsync(() => base.AddHours());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task AddMinutes()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.AddMinutes(), "Expression not supported: b.TimeOnly.AddMinutes(3).");
+        => SpecFails.TranslationFailedAsync(() => base.AddMinutes());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Add_TimeSpan()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Add_TimeSpan(), "Expression not supported: b.TimeOnly.Add(03:00:00).");
+        => SpecFails.TranslationFailedAsync(() => base.Add_TimeSpan());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task FromDateTime_compared_to_constant()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.FromDateTime_compared_to_constant(), "Expression not supported: FromDateTime(b.DateTime).");
+        => SpecFails.TranslationFailedAsync(() => base.FromDateTime_compared_to_constant());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task FromDateTime_compared_to_parameter()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.FromDateTime_compared_to_parameter(), "Expression not supported: FromDateTime(b.DateTime).");
+        => SpecFails.TranslationFailedAsync(() => base.FromDateTime_compared_to_parameter());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task FromDateTime_compared_to_property()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.FromDateTime_compared_to_property(), "Expression not supported: FromDateTime(b.DateTime).");
+        => SpecFails.TranslationFailedAsync(() => base.FromDateTime_compared_to_property());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task FromTimeSpan_compared_to_parameter()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.FromTimeSpan_compared_to_parameter(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
+        => SpecFails.TranslationFailedAsync(() => base.FromTimeSpan_compared_to_parameter());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task FromTimeSpan_compared_to_property()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.FromTimeSpan_compared_to_property(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
+        => SpecFails.TranslationFailedAsync(() => base.FromTimeSpan_compared_to_property());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Hour()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Hour(), "Expression not supported: b.TimeOnly.Hour because serializer for Syste");
+        => SpecFails.TranslationFailedAsync(() => base.Hour());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task IsBetween()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.IsBetween(), "Expression not supported: b.TimeOnly.IsBetween(");
+        => SpecFails.TranslationFailedAsync(() => base.IsBetween());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Microsecond()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Microsecond(), "Expression not supported: b.TimeOnly.Microsecond because serializer fo");
+        => SpecFails.TranslationFailedAsync(() => base.Microsecond());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Millisecond()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Millisecond(), "Expression not supported: b.TimeOnly.Millisecond because serializer fo");
+        => SpecFails.TranslationFailedAsync(() => base.Millisecond());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Minute()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Minute(), "Expression not supported: b.TimeOnly.Minute because serializer for Sys");
+        => SpecFails.TranslationFailedAsync(() => base.Minute());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Nanosecond()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Nanosecond(), "Expression not supported: b.TimeOnly.Nanosecond because serializer for");
+        => SpecFails.TranslationFailedAsync(() => base.Nanosecond());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: a TimeSpan is stored as text, which does not order as the values do, so this is refused EF-X321
     public override Task Order_by_FromTimeSpan()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Order_by_FromTimeSpan(), "Expression not supported: FromTimeSpan(b.TimeSpan).");
+        => SpecFails.TranslationFailedAsync(() => base.Order_by_FromTimeSpan());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Second()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Second(), "Expression not supported: b.TimeOnly.Second because serializer for Sys");
+        => SpecFails.TranslationFailedAsync(() => base.Second());
 
-    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated by the driver EF-X321
+    // Fails: DateOnly/TimeOnly/TimeSpan/DateTimeOffset members and methods are not translated EF-X321
     public override Task Subtract()
-        => SpecFails.Async<global::MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => base.Subtract(), "Expression not supported: (b.TimeOnly -");
+        => SpecFails.TranslationFailedAsync(() => base.Subtract());
     // </generated>
 
     private void AssertMql(params string[] expected)

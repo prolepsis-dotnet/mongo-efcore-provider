@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -30,16 +29,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// Boundary and over-decline coverage for a Join/GroupJoin/LeftJoin whose inner sequence is not a bare
 /// collection scan.
 /// <para>
-/// Driver 3.10 mis-folded an uncorrelated inner's $sort/$skip/$limit into the correlated $lookup sub-pipeline
-/// (CSHARP-6017), returning silently wrong rows. The pinned driver (3.11+) rejects such shapes with
-/// <c>ExpressionNotSupportedException</c>, so no provider-side guard is needed. A bare or projection-only inner
-/// still translates; any inner with $match/$sort/$skip/$limit/$group is rejected (EF-X022 in
-/// docs/failing-spec-tests.md).
-/// </para>
-/// <para>
-/// Also pins the provider's own driver-independent GroupBy+Join wrong-data decline
-/// (<c>MongoSelectDefinition.PropagateFallbackWrongDataFrom</c> and its message), and the join-then-group
-/// counterpart, which the driver rejection already closes.
+/// The native translator joins a bare, projected, filtered or sorted inner; one with paging, a <c>Distinct</c> or a grouping is
+/// refused (EF-X022 in docs/failing-spec-tests.md). Paging folded into the <c>$lookup</c> would page the matches of each outer row,
+/// not the inner sequence: silently wrong rows.
 /// </para>
 /// </summary>
 public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
@@ -48,9 +40,8 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Join_with_paged_outer_still_runs_and_is_correct()
     {
-        // Control for an over-broad guard: outer paging is emitted at top level, before the $lookup, and is
-        // correct.
-        using var db = CreateContext(MongoQueryProvider.Native, nameof(Join_with_paged_outer_still_runs_and_is_correct));
+        // Control for an over-broad guard: outer paging is emitted at top level, before the $lookup.
+        using var db = CreateContext(nameof(Join_with_paged_outer_still_runs_and_is_correct));
 
         var rows = db.Orders.OrderBy(o => o.Amount).Take(2)
             .Join(db.Regions, o => o.Country, r => r.Country, (o, r) => new { o.Country, r.Continent })
@@ -65,10 +56,8 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Join_with_reshaped_unpaged_inner_still_runs_and_is_correct()
     {
-        // Over-decline net: a projection-only inner still translates on driver 3.11, so no provider guard may
-        // decline it. The ordered sibling below is the rejected case.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(Join_with_reshaped_unpaged_inner_still_runs_and_is_correct));
+        // Over-decline net: a projection-only inner must not be declined.
+        using var db = CreateContext(nameof(Join_with_reshaped_unpaged_inner_still_runs_and_is_correct));
 
         var rows = db.Orders
             .Join(db.Regions.Select(r => new { r.Country, r.Continent }),
@@ -81,45 +70,120 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
         Assert.Equal(["FR:EU", "UK:EU", "UK:EU", "US:NA", "US:NA"], rows);
     }
 
-    [Fact]
-    public void Join_with_ordered_inner_is_rejected_by_the_driver()
+    // The order of an inner without paging doesn't change which rows are joined. As in the relational providers, it isn't the order of the result.
+    [Theory]
+    [InlineData("Projected")]
+    [InlineData("Several matches")]
+    [InlineData("Several matches, whole entity")]
+    [InlineData("Then by")]
+    [InlineData("Reversed")]
+    [InlineData("Filtered, then sorted")]
+    [InlineData("Sorted, then filtered")]
+    [InlineData("Composite key")]
+    [InlineData("Paged outer")]
+    [InlineData("Sorted and paged after the join")]
+    [InlineData("Second join")]
+    [InlineData("Count")]
+    [InlineData("Group join")]
+    [InlineData("Group join, filtered")]
+    public void Join_with_a_sorted_inner_joins_the_same_rows(string shape)
     {
-        // Boundary pin: adding OrderBy to the inner makes 3.11 reject the expression rather than mis-fold it
-        // into the correlated $lookup (EF-X022 in the spec suite).
-        using var db = CreateContext(MongoQueryProvider.Native, nameof(Join_with_ordered_inner_is_rejected_by_the_driver));
+        using var db = CreateContext(nameof(Join_with_a_sorted_inner_joins_the_same_rows));
 
-        Assert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => db.Orders
-            .Join(db.Regions.OrderBy(r => r.Country).Select(r => new { r.Country, r.Continent }),
-                o => o.Country, r => r.Country, (o, r) => new { o.Country, r.Continent })
-            .ToArray());
+        var expected = SortedInner(db.Orders.AsNoTracking().ToList().AsQueryable(), db.Regions.AsNoTracking().ToList().AsQueryable(), shape);
+
+        Assert.NotEmpty(expected);
+        Assert.Equal(expected, SortedInner(db.Orders, db.Regions, shape));
+    }
+
+    private static List<string> SortedInner(IQueryable<Order> orders, IQueryable<Region> regions, string shape)
+    {
+        var rows = shape switch
+        {
+            "Projected" => orders
+                .Join(regions.OrderBy(r => r.Continent).Select(r => new { r.Country, r.Continent }), o => o.Country, r => r.Country,
+                    (o, r) => new { o.Amount, r.Continent }).AsEnumerable().Select(x => x.Amount + ":" + x.Continent),
+            "Several matches" => regions
+                .Join(orders.OrderByDescending(o => o.Amount), r => r.Country, o => o.Country, (r, o) => new { r.Continent, o.Amount })
+                .AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Several matches, whole entity" => regions
+                .Join(orders.OrderByDescending(o => o.Amount), r => r.Country, o => o.Country, (r, o) => o)
+                .AsEnumerable().Select(o => o.Country + ":" + o.Amount),
+            "Then by" => regions
+                .Join(orders.OrderBy(o => o.Year).ThenByDescending(o => o.Amount), r => r.Country, o => o.Country,
+                    (r, o) => new { r.Continent, o.Amount }).AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Reversed" => regions
+                .Join(orders.OrderBy(o => o.Amount).Reverse(), r => r.Country, o => o.Country, (r, o) => new { r.Continent, o.Amount })
+                .AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Filtered, then sorted" => regions
+                .Join(orders.Where(o => o.Amount > 50).OrderBy(o => o.Amount), r => r.Country, o => o.Country,
+                    (r, o) => new { r.Continent, o.Amount }).AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Sorted, then filtered" => regions
+                .Join(orders.Where(o => o.Year == 2020).OrderBy(o => o.Amount).Where(o => o.Amount > 25), r => r.Country, o => o.Country,
+                    (r, o) => new { r.Continent, o.Amount }).AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Composite key" => orders
+                .Join(orders.OrderBy(o => o.Amount), a => new { a.Country, a.Year }, b => new { b.Country, b.Year },
+                    (a, b) => new { A = a.Amount, B = b.Amount }).AsEnumerable().Select(x => x.A + ":" + x.B),
+            "Paged outer" => regions.OrderByDescending(r => r.Country).Take(2)
+                .Join(orders.OrderBy(o => o.Amount), r => r.Country, o => o.Country, (r, o) => new { r.Continent, o.Amount })
+                .AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Sorted and paged after the join" => regions
+                .Join(orders.OrderBy(o => o.Amount), r => r.Country, o => o.Country, (r, o) => new { r.Continent, o.Amount })
+                .OrderByDescending(x => x.Amount).Take(2).AsEnumerable().Select(x => x.Continent + ":" + x.Amount),
+            "Second join" => orders
+                .Join(regions.OrderBy(r => r.Continent), o => o.Country, r => r.Country, (o, r) => new { o, r })
+                .Join(orders.OrderBy(o => o.Amount), x => x.r.Country, b => b.Country, (x, b) => new { A = x.o.Amount, B = b.Amount })
+                .AsEnumerable().Select(x => x.A + ":" + x.B),
+            "Count" => [regions.Join(orders.OrderBy(o => o.Amount), r => r.Country, o => o.Country, (r, o) => new { r, o }).Count() + ""],
+            "Group join" => (from r in regions
+                             join o in orders.OrderBy(o => o.Amount) on r.Continent equals o.Country into matches
+                             from o in matches.DefaultIfEmpty()
+                             select new { r.Country, Missing = o == null }).AsEnumerable().Select(x => x.Country + ":" + x.Missing),
+            "Group join, filtered" => (from r in regions
+                                       join o in orders.Where(o => o.Amount > 60).OrderBy(o => o.Amount) on r.Country equals o.Country into matches
+                                       from o in matches.DefaultIfEmpty()
+                                       select new { r.Country, Missing = o == null }).AsEnumerable().Select(x => x.Country + ":" + x.Missing),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        return rows.Order().ToList();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Join_with_a_paged_inner_is_still_refused(bool filterAfterwards)
+    {
+        using var db = CreateContext(nameof(Join_with_a_paged_inner_is_still_refused));
+
+        var inner = db.Orders.OrderBy(o => o.Amount).Take(2);
+        if (filterAfterwards)
+        {
+            inner = inner.Where(o => o.Year == 2020).OrderBy(o => o.Year);
+        }
+
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Regions
+            .Join(inner, r => r.Country, o => o.Country, (r, o) => new { r.Continent, o.Amount }).ToList());
     }
 
     [Fact]
-    public void Join_with_grouped_outer_and_paged_inner_reports_the_GroupBy_cause()
+    public void Join_with_grouped_outer_and_paged_inner_is_refused()
     {
-        // The native path can't represent GroupBy+Join, and its driver-LINQ fallback returns an empty joined
-        // entity per grouped row, so the gate must throw (IsGroupByFallbackUnsafe) and name the GroupBy cause.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(Join_with_grouped_outer_and_paged_inner_reports_the_GroupBy_cause));
+        using var db = CreateContext(nameof(Join_with_grouped_outer_and_paged_inner_is_refused));
 
-        var ex = Assert.Throws<NativeTranslationNotSupportedException>(() =>
+        Assert.Throws<NativeTranslationNotSupportedException>(() =>
             db.Orders.GroupBy(o => o.Country).Select(g => new { g.Key, Max = g.Max(o => o.Amount) })
                 .Join(db.Regions.OrderBy(r => r.Country).Take(2), a => a.Key, r => r.Country, (a, r) => new { r.Continent })
                 .ToArray());
-
-        Assert.Contains("Query combines GroupBy with a Join", ex.Message);
     }
 
     [Fact]
-    public void Join_whose_inner_subquery_is_grouped_and_joined_declines_under_native()
+    public void Join_whose_inner_subquery_is_grouped_and_joined_is_refused()
     {
         // Mirrors the spec's Join_GroupBy_Aggregate_in_subquery, projecting i.r rather than the aggregate
         // (re-projecting the aggregate through two join levels hits an unrelated "ProjectionBindingExpression: 1
-        // could not be translated" crash in every mode). The grouped join is in a subquery, so
-        // MarkGroupByFallbackUnsafe lands on the intermediate MongoQueryExpression; only
-        // PropagateFallbackWrongDataFrom makes this decline instead of returning wrong rows.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(Join_whose_inner_subquery_is_grouped_and_joined_declines_under_native));
+        // could not be translated" crash). The grouped join is in a subquery, and the outer query must be refused for it too.
+        using var db = CreateContext(nameof(Join_whose_inner_subquery_is_grouped_and_joined_is_refused));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() =>
             (from o in db.Orders
@@ -133,24 +197,20 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_never_returns_wrong_data()
+    public void GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_is_refused()
     {
-        // GroupBy over a Join whose inner has an uncorrelated OrderBy/Skip/Take (join-then-group). On driver 3.10
-        // this returned silently wrong data via the fallback (CSHARP-6017); the pinned driver (a minimum
-        // version, so 3.10 can't resolve) rejects it, so it fails cleanly under Native. If a future driver
-        // accepts it again, it must return correct data or this fails.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_never_returns_wrong_data));
+        // GroupBy over a Join whose inner has an uncorrelated OrderBy/Skip/Take (join-then-group).
+        using var db = CreateContext(nameof(GroupBy_over_Join_with_uncorrelated_ordered_paged_inner_is_refused));
 
-        Assert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => db.Orders
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Orders
             .Join(db.Regions.OrderBy(r => r.Country).Skip(0).Take(2), o => o.Country, r => r.Country,
                 (o, r) => new { o.Country, r.Continent, o.Amount })
             .GroupBy(x => x.Continent)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToArray());
 
-        // Same hazard with a Where between the join and the GroupBy.
-        Assert.Throws<MongoDB.Whippet.Linq.ExpressionNotSupportedException>(() => db.Orders
+        // The same with a Where between the join and the GroupBy.
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Orders
             .Join(db.Regions.OrderBy(r => r.Country).Take(2), o => o.Country, r => r.Country,
                 (o, r) => new { o.Country, r.Continent, o.Amount })
             .Where(x => x.Amount > 0)
@@ -162,10 +222,8 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
     [Fact]
     public void GroupBy_over_Join_with_bare_inner_still_returns_correct_data()
     {
-        // Over-decline net: a bare inner has no CSHARP-6017 hazard and must keep returning correct results; a
-        // guard keyed merely on "GroupBy over a Join" would fail this.
-        using var db = CreateContext(MongoQueryProvider.Native,
-            nameof(GroupBy_over_Join_with_bare_inner_still_returns_correct_data));
+        // Over-decline net: a bare inner must not be declined; a guard keyed merely on "GroupBy over a Join" would fail this.
+        using var db = CreateContext(nameof(GroupBy_over_Join_with_bare_inner_still_returns_correct_data));
 
         var rows = db.Orders
             .Join(db.Regions, o => o.Country, r => r.Country, (o, r) => new { o.Country, r.Continent, o.Amount })
@@ -179,7 +237,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
         Assert.Equal(["EU:3", "NA:2"], rows);
     }
 
-    private JoinDeclineDbContext CreateContext(MongoQueryProvider mode, string name)
+    private JoinDeclineDbContext CreateContext(string name)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "O" + suffix;
@@ -200,7 +258,7 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
             new() { Id = ObjectId.GenerateNewId(), Country = "FR", Continent = "EU" },
         ]);
 
-        return new JoinDeclineDbContext(database, ordersName, regionsName, mode);
+        return new JoinDeclineDbContext(database, ordersName, regionsName);
     }
 
     private class Order
@@ -224,10 +282,9 @@ public class NativeJoinInnerDeclineTests(TemporaryDatabaseFixture database)
         private readonly string _regionsCollection;
 
         public JoinDeclineDbContext(
-            TemporaryDatabaseFixture database, string ordersCollection, string regionsCollection, MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string ordersCollection, string regionsCollection)
             : base(new DbContextOptionsBuilder<JoinDeclineDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

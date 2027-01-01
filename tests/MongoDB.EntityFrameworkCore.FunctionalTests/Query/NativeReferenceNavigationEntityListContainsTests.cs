@@ -26,7 +26,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -67,7 +66,7 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
         return new Seed([alice, bob], children);
     }
 
-    private ReferenceNavContainsDbContext CreateContext(Seed seed, MongoQueryProvider mode, string name, out SpyLoggerProvider spyLogger)
+    private ReferenceNavContainsDbContext CreateContext(Seed seed, string name, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -79,7 +78,7 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
         database.OpenCollection<Parent>(parentsName).Seed(seed.Parents);
         database.OpenCollection<Child>(childrenName).Seed(seed.Children);
 
-        return new ReferenceNavContainsDbContext(database, parentsName, childrenName, mode, loggerFactory);
+        return new ReferenceNavContainsDbContext(database, parentsName, childrenName, loggerFactory);
     }
 
     [Fact]
@@ -87,7 +86,7 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
     {
         var seed = SeedParentsAndChildren();
         using var db = CreateContext(
-            seed, MongoQueryProvider.NativeOnly, nameof(Reference_navigation_entity_list_contains_goes_native_under_NativeOnly),
+            seed, nameof(Reference_navigation_entity_list_contains_goes_native_under_NativeOnly),
             out var spyLogger);
 
         List<Parent?> parents = seed.Parents.Where(p => p.Name == "Alice").ToList<Parent?>();
@@ -105,7 +104,7 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
     {
         var seed = SeedParentsAndChildren();
         using var db = CreateContext(
-            seed, MongoQueryProvider.NativeOnly, nameof(Reference_navigation_entity_list_contains_with_no_match_returns_empty),
+            seed, nameof(Reference_navigation_entity_list_contains_with_no_match_returns_empty),
             out _);
 
         var parents = new List<Parent?> { new() { Id = ObjectId.GenerateNewId(), Name = "Nobody" } };
@@ -124,22 +123,20 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
         public DbSet<Child> Children { get; set; } = null!;
 
         public ReferenceNavContainsDbContext(
-            TemporaryDatabaseFixture database, string parentsCollection, string childrenCollection,
-            MongoQueryProvider mode, ILoggerFactory? loggerFactory)
-            : base(BuildOptions(database, mode, loggerFactory))
+            TemporaryDatabaseFixture database, string parentsCollection, string childrenCollection, ILoggerFactory? loggerFactory)
+            : base(BuildOptions(database, loggerFactory))
         {
             _parentsCollection = parentsCollection;
             _childrenCollection = childrenCollection;
         }
 
         private static DbContextOptions BuildOptions(
-            TemporaryDatabaseFixture database, MongoQueryProvider mode, ILoggerFactory? loggerFactory)
+            TemporaryDatabaseFixture database, ILoggerFactory? loggerFactory)
         {
             var optionsBuilder = new DbContextOptionsBuilder<ReferenceNavContainsDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(optionsBuilder).UseQueryProvider(mode);
             if (loggerFactory != null)
             {
                 optionsBuilder = optionsBuilder.UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging();

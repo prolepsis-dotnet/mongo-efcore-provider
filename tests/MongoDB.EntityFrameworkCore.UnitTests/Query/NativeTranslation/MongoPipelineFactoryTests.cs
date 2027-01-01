@@ -72,6 +72,37 @@ public class MongoPipelineFactoryTests
     // `args[i]` array-parameter element: Build extracts the element from the raw array value per execution
     // before serializing it.
 
+    private class Tagged
+    {
+        public int Id { get; set; }
+        public List<string?>? Tags { get; set; }
+    }
+
+    // `new[] { a, b }.Contains(x.Tags)` with a parameter for each value: which of them is null is only known per execution, and a null in $in would
+    // also match an array that has a null item.
+    [Fact]
+    public void Build_compares_an_array_with_each_parameter_of_a_value_list()
+    {
+        var tags = GetProperty<Tagged>("Tags");
+        AssertFilter(false, "{ $or: [{ Tags: { $eq: ['a'] } }, { Tags: { $eq: null, $not: { $type: 'array' } } }, { Tags: { $eq: ['c'] } }] }");
+        AssertFilter(true, "{ $nor: [{ Tags: { $eq: ['a'] } }, { Tags: { $eq: null, $not: { $type: 'array' } } }, { Tags: { $eq: ['c'] } }] }");
+
+        void AssertFilter(bool negated, string expected)
+        {
+            var values = new MongoValueListExpression(
+            [
+                new MongoParameterExpression("p0", tags),
+                new MongoParameterExpression("p1", tags),
+                new MongoConstantExpression(new List<string?> { "c" }, tags)
+            ]);
+            var factory = MongoPipelineFactory.Create(
+                [new MongoMatchStage(new MongoInExpression(new MongoFieldExpression(tags, "Tags"), values, negated))], new MongoQueryLanguageRenderer());
+
+            var match = factory.Build(new Dictionary<string, object?> { ["p0"] = new List<string?> { "a" }, ["p1"] = null })[0];
+            Assert.Equal(BsonDocument.Parse(expected), match["$match"]);
+        }
+    }
+
     [Fact]
     public void Build_extracts_array_element_from_the_raw_parameter_value()
     {

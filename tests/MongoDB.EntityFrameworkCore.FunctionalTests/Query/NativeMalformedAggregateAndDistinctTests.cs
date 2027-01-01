@@ -22,14 +22,14 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Malformed documents (a non-nullable element MISSING, or an explicit BSON null) reaching a value that isn't a
 /// projection read: a terminal <c>Min</c>/<c>Max</c>/<c>Average</c>, and a projected <c>Distinct</c> over a bare stored
-/// field. Each row set is checked against what canonical main (driver LINQ, upstream/main dec7e26f, EF10 probe) answered.
+/// field. Each row set has its own expected answer.
 /// </summary>
 public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -65,13 +65,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
     private const string Unordered = "unordered";
 
     /// <summary>
-    /// Main's answers per row set. Main's <c>Min</c>/<c>Max</c> reduce <c>{_v: value}</c> documents, which order a MISSING
-    /// value (<c>{}</c>, read as <c>default</c>) below a null (read: throws) below any number; its <c>Average</c> answers null
-    /// (throws) when no row has a number; its projected <c>Distinct</c> groups the projected document, so MISSING
-    /// (<c>default</c>) and null (throws) are two values. A type-changing cast (<c>(long)x.Rank</c>) renders as
-    /// <c>$toLong</c>, null for both.
+    /// The answer per row set. A <c>Min</c>/<c>Max</c> orders a MISSING value (read as <c>default</c>) below a null (read:
+    /// throws) below any number; <c>Average</c> throws when no row has a number; a projected <c>Distinct</c> keeps MISSING
+    /// (<c>default</c>) and null (throws) as two values. A type-changing cast (<c>(long)x.Rank</c>) reads null for both.
     /// </summary>
-    public static readonly Dictionary<string, (Func<IQueryable<Item>, string> Run, string[] Main)> MainParityShapes = new()
+    public static readonly Dictionary<string, (Func<IQueryable<Item>, string> Run, string[] Expected)> Shapes = new()
     {
         ["max_bare"] = (q => One(q.Max(x => x.Rank)), ["0", Throws, "2", "2", Throws]),
         ["min_bare"] = (q => One(q.Min(x => x.Rank)), ["0", Throws, "0", Throws, "0"]),
@@ -94,7 +92,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ["distinct_bare"] = (q => Sorted(q.Select(x => x.Rank).Distinct()), ["0", Throws, "0,1,2", Throws, Throws]),
         ["distinct_castint"] = (q => Sorted(q.Select(x => (int)x.Rank).Distinct()), ["0", Throws, "0,1,2", Throws, Throws]),
         ["distinct_castlong"] = (q => Sorted(q.Select(x => (long)x.Rank).Distinct()), [Throws, Throws, Throws, Throws, Throws]),
-        // The driver's $toLong answers null for MISSING too, so a MISSING and a null row are one group.
+        // $toLong answers null for MISSING too, so a MISSING and a null row are one group.
         ["distinct_castlong_count"] = (q => One(q.Select(x => (long)x.Rank).Distinct().Count()), ["1", "1", "3", "3", "1"]),
         ["distinct_long"] = (q => Sorted(q.Select(x => x.Big).Distinct()), ["0", Throws, "0,10,20", Throws, Throws]),
         ["distinct_castint_nullable"] = (q => Sorted(q.Select(x => (int)x.Score!).Distinct()), ["0", Throws, "0,5", Throws, Throws]),
@@ -105,7 +103,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ["distinct_max"] = (q => One(q.Select(x => x.Rank).Distinct().Max()), ["0", Throws, "2", "2", Throws]),
         ["distinct_min"] = (q => One(q.Select(x => x.Rank).Distinct().Min()), ["0", Throws, "0", Throws, "0"]),
         ["distinct_first"] = (q => One(q.Select(x => x.Rank).Distinct().OrderBy(v => v).First()), ["0", Throws, "0", Throws, Unordered]),
-        // An enum's cast to its underlying type: the driver drops it, so MISSING reads default and null throws.
+        // An enum's cast to its underlying type: MISSING reads default and null throws.
         ["castint_enum"] = (q => Sorted(q.Select(x => (int)x.E)), ["0", Throws, "0,1,2", Throws, Throws]),
         ["anon_castint_enum"] = (q => Sorted(q.Select(x => new { V = (int)x.E }).AsEnumerable().Select(a => a.V)), ["0", Throws, "0,1,2", Throws, Throws]),
         ["distinct_castint_enum"] = (q => Sorted(q.Select(x => (int)x.E).Distinct()), ["0", Throws, "0,1,2", Throws, Throws]),
@@ -116,7 +114,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ["distinct_castlong_enum_long"] = (q => Sorted(q.Select(x => (long)x.EL).Distinct()), ["0", Throws, "0,1,2", Throws, Throws]),
         ["distinct_castlong_enum_long_count"] = (q => One(q.Select(x => (long)x.EL).Distinct().Count()), ["1", "1", "3", "3", "2"]),
         ["castlong_nullable"] = (q => Sorted(q.Select(x => (long)x.Score!)), [Throws, Throws, Throws, Throws, Throws]),
-        // The driver's BooleanSerializer reads an explicit null as false, so a malformed bool never throws on main.
+        // An explicit null bool reads as false, so a malformed bool never throws.
         ["flag_bare"] = (q => Sorted(q.Select(x => x.Flag)), ["False", "False", "False,False,True", "False,False,True", "False,False"]),
         ["flag_anon"] = (q => Sorted(q.Select(x => new { x.Flag }).AsEnumerable().Select(a => a.Flag)), ["False", "False", "False,False,True", "False,False,True", "False,False"]),
         ["flag_cond"] = (q => Sorted(q.Select(x => x.Title == "zz" ? true : x.Flag)), ["False", "False", "False,False,True", "False,False,True", "False,False"]),
@@ -124,7 +122,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ["flag_max"] = (q => One(q.Max(x => x.Flag)), ["False", "False", "True", "True", "False"]),
         ["flag_min"] = (q => One(q.Min(x => x.Flag)), ["False", "False", "False", "False", "False"]),
         // A value-converted key (Conv: HasConversion<string>()) is marked too and read through its property: MISSING
-        // reads default, null throws (main's converter throws ArgumentNullException), and the two are separate groups.
+        // reads default, null throws, and the two are separate groups.
         ["distinct_conv"] = (q => Sorted(q.Select(x => x.Conv).Distinct()), ["0", Throws, "0,1,2", Throws, Throws]),
         ["distinct_conv_count"] = (q => One(q.Select(x => x.Conv).Distinct().Count()), ["1", "1", "3", "3", "2"]),
         ["distinct_conv_union"] = (q => Sorted(q.Select(x => x.Conv).Distinct().Union(q.Where(x => x.Title == "a").Select(x => x.Conv))),
@@ -142,67 +140,42 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ["first_bare"] = (q => One(q.OrderBy(x => x.Title).Select(x => x.Rank).First()), ["0", Throws, "1", "1", "0"]),
     };
 
-    // Conv is an int stored as a string, which the driver-LINQ bridge now reads through $convert (EF-337): a MISSING element converts to
-    // null, so an explicit DriverLinq query throws on it instead of reading default, and a missing and a null row share one group.
-    private static readonly Dictionary<string, string[]> DriverLinqConvertedOverrides = new()
-    {
-        ["distinct_conv"] = [Throws, Throws, Throws, Throws, Throws],
-        ["distinct_conv_count"] = ["1", "1", "3", "3", "1"],
-        ["distinct_conv_union"] = [Throws, Throws, Throws, Throws, Throws],
-        ["distinct_conv_concat"] = [Throws, Throws, Throws, Throws, Throws],
-        ["distinct_conv_union_distinct"] = [Throws, Throws, Throws, Throws, Throws]
-    };
-
-    public static TheoryData<string> MainParityShapeNames => [.. MainParityShapes.Keys];
+    public static TheoryData<string> ShapeNames => [.. Shapes.Keys];
 
     [Theory]
-    [MemberData(nameof(MainParityShapeNames))]
-    public void Aggregate_or_distinct_over_a_missing_or_null_required_element_matches_main(string shape)
+    [MemberData(nameof(ShapeNames))]
+    public void Aggregate_or_distinct_over_a_missing_or_null_required_element(string shape)
     {
-        var collection = Seed(nameof(Aggregate_or_distinct_over_a_missing_or_null_required_element_matches_main) + shape);
-        var (run, main) = MainParityShapes[shape];
+        var collection = Seed(nameof(Aggregate_or_distinct_over_a_missing_or_null_required_element) + shape);
+        var (run, expected) = Shapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            var expected = mode == MongoQueryProvider.DriverLinq && DriverLinqConvertedOverrides.TryGetValue(shape, out var overridden)
-                ? overridden
-                : main;
-            Assert.True(expected.SequenceEqual(RunPerRowSet(collection, mode, run, expected)),
-                $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", RunPerRowSet(collection, mode, run, expected))}]");
-        }
+        var actual = RunPerRowSet(collection, run, expected);
+        Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
     /// <summary>
-    /// Where main is wrong and native is right, pinned with main's answer alongside. A nullable <c>Min</c> reduces main's
-    /// <c>{_v: value}</c> documents, so a MISSING or null row wins over every number (LINQ skips nulls); a nullable
-    /// projected <c>Distinct</c> keeps a MISSING and a null value apart on main, so it returns null twice.
+    /// A nullable <c>Min</c> skips MISSING and null rows, as LINQ does; a nullable projected <c>Distinct</c> returns null
+    /// once for both.
     /// </summary>
-    public static readonly Dictionary<string, (Func<IQueryable<Item>, string> Run, string[] Native, string[] Main)> MainWrongShapes = new()
+    public static readonly Dictionary<string, (Func<IQueryable<Item>, string> Run, string[] Expected)> NullableShapes = new()
     {
-        ["min_nullable"] = (q => One(q.Min(x => x.Score)), ["null", "null", "5", "5", "null"], ["null", "null", "null", "null", "null"]),
-        ["distinct_nullable"] = (q => Sorted(q.Select(x => x.Score).Distinct()), ["null", "null", "5,null", "5,null", "null"],
-            ["null", "null", "5,null", "5,null,null", "null,null"]),
-        // A bool's MISSING and null both read false, yet group apart from a stored false (both paths), and on main also
-        // from each other.
-        ["distinct_flag"] = (q => Sorted(q.Select(x => x.Flag).Distinct()), ["False", "False", "False,False,True", "False,False,True", "False"],
-            ["False", "False", "False,False,True", "False,False,True", "False,False"]),
+        ["min_nullable"] = (q => One(q.Min(x => x.Score)), ["null", "null", "5", "5", "null"]),
+        ["distinct_nullable"] = (q => Sorted(q.Select(x => x.Score).Distinct()), ["null", "null", "5,null", "5,null", "null"]),
+        // A bool's MISSING and null both read false, yet group apart from a stored false.
+        ["distinct_flag"] = (q => Sorted(q.Select(x => x.Flag).Distinct()), ["False", "False", "False,False,True", "False,False,True", "False"]),
     };
 
-    public static TheoryData<string> MainWrongShapeNames => [.. MainWrongShapes.Keys];
+    public static TheoryData<string> NullableShapeNames => [.. NullableShapes.Keys];
 
     [Theory]
-    [MemberData(nameof(MainWrongShapeNames))]
-    public void Nullable_aggregate_or_distinct_where_main_is_wrong_stays_correct(string shape)
+    [MemberData(nameof(NullableShapeNames))]
+    public void Nullable_aggregate_or_distinct_skips_or_merges_missing_and_null(string shape)
     {
-        var collection = Seed(nameof(Nullable_aggregate_or_distinct_where_main_is_wrong_stays_correct) + shape);
-        var (run, native, main) = MainWrongShapes[shape];
+        var collection = Seed(nameof(Nullable_aggregate_or_distinct_skips_or_merges_missing_and_null) + shape);
+        var (run, expected) = NullableShapes[shape];
 
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            var expected = mode == MongoQueryProvider.DriverLinq ? main : native;
-            var actual = RunPerRowSet(collection, mode, run, expected);
-            Assert.True(expected.SequenceEqual(actual), $"{mode}: expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
-        }
+        var actual = RunPerRowSet(collection, run, expected);
+        Assert.True(expected.SequenceEqual(actual), $"expected [{string.Join("; ", expected)}], got [{string.Join("; ", actual)}]");
     }
 
     /// <summary>
@@ -216,82 +189,76 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         Assert.Equal(
             ["Local", "Local"],
-            NativeModeAssert.NativeAndParity(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title == "a" || x.Title == "b")
                     .Select(x => x.When).Distinct().AsEnumerable().Select(v => v.Kind.ToString()).ToList();
             }));
     }
 
     /// <summary>
-    /// A converted bare Distinct key reads a MISSING row as <c>default</c>, as on main (an explicit-null row throws, as
-    /// main's converter does: see <c>distinct_conv</c> in <see cref="MainParityShapes"/>).
+    /// A converted bare Distinct key reads a MISSING row as <c>default</c> (an explicit-null row throws: see
+    /// <c>distinct_conv</c> in <see cref="Shapes"/>).
     /// </summary>
     [Fact]
     public void Distinct_over_a_converted_key_reads_a_missing_row_as_default()
     {
         var collection = Seed(nameof(Distinct_over_a_converted_key_reads_a_missing_row_as_default));
 
-        List<int> Run(MongoQueryProvider mode)
+        List<int> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.Title != "d")
                 .Select(x => x.Conv).Distinct().AsEnumerable().Order().ToList();
         }
 
-        Assert.Equal([0, 1, 2], Run(MongoQueryProvider.NativeOnly));
-        Assert.Equal([0, 1, 2], Run(MongoQueryProvider.Native));
-
-        // An explicit DriverLinq reads Conv through $convert (EF-337), which turns the missing element into null.
-        Assert.Throws<FormatException>(() => Run(MongoQueryProvider.DriverLinq));
+        Assert.Equal([0, 1, 2], Run());
     }
 
     /// <summary>
-    /// A byte-backed enum's cast to its underlying type (<c>(byte)x.EB</c>) isn't relabeled natively: it declines under
-    /// NativeOnly, and Native falls back to main's answers (probe on upstream/main dec7e26f, EF10). A coverage gap, not
-    /// wrong data.
+    /// A byte-backed enum's cast to its underlying type (<c>(byte)x.EB</c>) isn't relabeled natively. In a final Select the client casts the
+    /// value it reads from the whole document, so a missing or null element answers as it does when the entity is loaded. Under
+    /// <c>Distinct</c> it is refused.
     /// </summary>
     [Fact]
-    public void Underlying_cast_of_a_byte_backed_enum_declines_and_falls_back_to_main()
+    public void Underlying_cast_of_a_byte_backed_enum_is_evaluated_on_the_client_and_is_refused_under_Distinct()
     {
-        var collection = Seed(nameof(Underlying_cast_of_a_byte_backed_enum_declines_and_falls_back_to_main));
+        var collection = Seed(nameof(Underlying_cast_of_a_byte_backed_enum_is_evaluated_on_the_client_and_is_refused_under_Distinct));
         Func<IQueryable<Item>, string>[] shapes =
         [
             q => Sorted(q.Select(x => (byte)x.EB)),
             q => Sorted(q.Select(x => new { V = (byte)x.EB }).AsEnumerable().Select(a => a.V)),
-            q => Sorted(q.Select(x => (byte)x.EB).Distinct()),
         ];
-        string[] main = ["0", Throws, "0,1,2", Throws, Throws];
+        string[] entities = [Throws, "0", Throws, "0,1,2", Throws];
 
+        Assert.Equal(entities, RunPerRowSet(collection, q => Sorted(q.AsEnumerable().Select(x => (byte)x.EB)), entities));
         foreach (var run in shapes)
         {
-            using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
-            {
-                Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                    () => run(db.Entities.AsNoTracking()));
-            }
+            Assert.Equal(entities, RunPerRowSet(collection, run, entities));
+        }
 
-            Assert.Equal(main, RunPerRowSet(collection, MongoQueryProvider.Native, run, main));
-            Assert.Equal(main, RunPerRowSet(collection, MongoQueryProvider.DriverLinq, run, main));
+        using (var db = CreateContext(collection))
+        {
+            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
+                () => db.Entities.AsNoTracking().Select(x => (byte)x.EB).Distinct().ToList());
         }
     }
 
     /// <summary>
-    /// An enum stored as a string isn't relabeled bare (its stored value isn't the integer): the cast still declines natively.
+    /// An enum stored as a string isn't relabeled bare (its stored value isn't the integer): the client casts it, and where the server would need the number the query is refused.
     /// </summary>
     [Fact]
-    public void Underlying_cast_of_a_string_stored_enum_still_declines()
+    public void Underlying_cast_of_a_string_stored_enum_is_evaluated_on_the_client_and_is_refused_under_Distinct()
     {
-        var collection = Seed(nameof(Underlying_cast_of_a_string_stored_enum_still_declines));
+        var collection = Seed(nameof(Underlying_cast_of_a_string_stored_enum_is_evaluated_on_the_client_and_is_refused_under_Distinct));
 
-        foreach (var distinct in new[] { false, true })
-        {
-            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-            var q = db.Entities.AsNoTracking().Where(x => x.Title == "a").Select(x => (int)x.EStr);
-            Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-                () => (distinct ? q.Distinct() : q).ToList());
-        }
+        using var db = CreateContext(collection);
+        var rows = db.Entities.AsNoTracking().Where(x => x.Title == "a");
+        var value = Assert.Single(rows.Select(x => (int)x.EStr).ToList());
+        Assert.Equal((int)rows.Single().EStr, value);
+        Assert.NotEqual(0, value);
+        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(() => rows.Select(x => (int)x.EStr).Distinct().ToList());
     }
 
     public class Labelled
@@ -303,15 +270,15 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
     /// <summary>
     /// A projected <c>Distinct</c> over a required <c>string</c> stored field whose element is
-    /// MISSING reads <see langword="null"/>, as a bare projection of it does (D-F10) and as main did. Its key part is
+    /// MISSING reads <see langword="null"/>, as a bare projection of it does (D-F10). Its key part is
     /// marked (<c>NativeGroupByBinder.IsRequiredReferenceTypedFieldKey</c>); unmarked, the lone <c>$group</c> sub-key turned
     /// MISSING into an explicit null, which the property read rejects. An explicit null still throws natively.
     /// </summary>
     [Fact]
-    public void Distinct_over_a_missing_required_string_reads_null_as_main_did()
+    public void Distinct_over_a_missing_required_string_reads_null()
     {
         var raw = database.MongoDatabase.GetCollection<BsonDocument>(
-            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Distinct_over_a_missing_required_string_reads_null_as_main_did))
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Distinct_over_a_missing_required_string_reads_null))
             + Guid.NewGuid().ToString("N")[..8]);
         raw.InsertMany(
         [
@@ -322,12 +289,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<Labelled>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, bool includeNull, bool wrapped)
+        List<string> Run(bool includeNull, bool wrapped)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking().Where(x => includeNull || x.Rank < 4);
             var values = wrapped
@@ -338,15 +304,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var wrapped in new[] { false, true })
         {
-            Assert.Equal(["<null>", "x"], NativeModeAssert.NativeAndParity(m => Run(m, includeNull: false, wrapped)));
+            Assert.Equal(["<null>", "x"], NativeModeAssert.NativeRows(() => Run(includeNull: false, wrapped)));
 
-            // An explicit null throws natively (D-F10's explicit-null rule, as for the bare projection). Driver-LINQ reads
-            // a reference-typed null as null instead; that pre-existing difference is outside this fix.
-            foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-            {
-                var ex = Assert.Throws<InvalidOperationException>(() => Run(mode, includeNull: true, wrapped));
-                Assert.Contains("is null for required non-nullable property 'Label'", ex.Message);
-            }
+            // An explicit null throws natively (D-F10's explicit-null rule, as for the bare projection).
+            var ex = Assert.Throws<InvalidOperationException>(() => Run(includeNull: true, wrapped));
+            Assert.Contains("is null for required non-nullable property 'Label'", ex.Message);
         }
     }
 
@@ -360,14 +322,14 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
     /// <summary>
     /// A projected <c>Distinct</c> over a required <c>byte[]</c> or primitive-collection (<c>List&lt;string&gt;</c>) field
-    /// whose element is MISSING reads <see langword="null"/>, as main did (marked key part,
+    /// whose element is MISSING reads <see langword="null"/> (marked key part,
     /// <c>NativeGroupByBinder.IsRequiredReferenceTypedFieldKey</c>); unmarked it threw. Present values dedup as usual.
     /// </summary>
     [Fact]
-    public void Distinct_over_a_required_byte_array_or_string_list_matches_main()
+    public void Distinct_over_a_required_byte_array_or_string_list()
     {
         var raw = database.MongoDatabase.GetCollection<BsonDocument>(
-            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Distinct_over_a_required_byte_array_or_string_list_matches_main))
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Distinct_over_a_required_byte_array_or_string_list))
             + Guid.NewGuid().ToString("N")[..8]);
         raw.InsertMany(
         [
@@ -378,12 +340,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<Blobbed>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, bool includeMissing, bool tags)
+        List<string> Run(bool includeMissing, bool tags)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking().Where(x => includeMissing || x.Rank < 4);
             var values = tags
@@ -394,9 +355,9 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var tags in new[] { false, true })
         {
-            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeModeAssert.NativeAndParity(m => Run(m, includeMissing: false, tags)));
+            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeModeAssert.NativeRows(() => Run(includeMissing: false, tags)));
             Assert.Equal(tags ? ["<null>", "a|b", "c"] : ["0102", "03", "<null>"],
-                NativeModeAssert.NativeAndParity(m => Run(m, includeMissing: true, tags)));
+                NativeModeAssert.NativeRows(() => Run(includeMissing: true, tags)));
         }
     }
 
@@ -427,12 +388,11 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         ]);
         var collection = database.OpenCollection<ManyCollections>(raw.CollectionNamespace.CollectionName);
 
-        List<string> Run(MongoQueryProvider mode, string which)
+        List<string> Run(string which)
         {
             using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
             var rows = db.Entities.AsNoTracking();
             IEnumerable<string> values = which switch
@@ -445,18 +405,15 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
             return values.Order(StringComparer.Ordinal).ToList();
         }
 
-        // Native: explicit null and missing both read null and group together (one <null> row, the C# answer). Driver-LINQ
-        // groups the stored forms, so null and missing are two groups that both read <null> (a duplicate row): pinned as
-        // a known driver-path divergence (Jira candidate, not filed); the pin breaks loudly when it changes.
-        Assert.Equal(["01", "<null>"], NativeModeAssert.NativeAndExpected(m => Run(m, "blob"), ["01", "<null>"], driverKnownWrong: true));
-        Assert.Equal(["<null>", "a"], NativeModeAssert.NativeAndExpected(m => Run(m, "tags"), ["<null>", "a"], driverKnownWrong: true));
-        Assert.Equal(["<null>", "c"], NativeModeAssert.NativeAndExpected(m => Run(m, "codes"), ["<null>", "c"], driverKnownWrong: true));
-        Assert.Equal(["1|2", "<null>"], NativeModeAssert.NativeAndExpected(m => Run(m, "numbers"), ["1|2", "<null>"], driverKnownWrong: true));
-        Assert.Equal(["<null>", "<null>", "a"], Run(MongoQueryProvider.DriverLinq, "tags"));
+        // Explicit null and missing both read null and group together (one <null> row, the C# answer).
+        Assert.Equal(["01", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("blob"), ["01", "<null>"]));
+        Assert.Equal(["<null>", "a"], NativeModeAssert.NativeAndExpected(() => Run("tags"), ["<null>", "a"]));
+        Assert.Equal(["<null>", "c"], NativeModeAssert.NativeAndExpected(() => Run("codes"), ["<null>", "c"]));
+        Assert.Equal(["1|2", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("numbers"), ["1|2", "<null>"]));
     }
 
     private static List<string> RunPerRowSet(
-        TestCollection<Item> collection, MongoQueryProvider mode, Func<IQueryable<Item>, string> run, string[] expected)
+        TestCollection<Item> collection, Func<IQueryable<Item>, string> run, string[] expected)
     {
         var perRowSet = new List<string>();
         for (var i = 0; i < RowSets.Length; i++)
@@ -467,15 +424,15 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
                 continue;
             }
 
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             try
             {
                 perRowSet.Add(run(Rows(db.Entities.AsNoTracking(), RowSets[i])));
             }
-            // A NativeOnly decline (NativeTranslationNotSupportedException) is not a row outcome: it fails the test.
-            // Main's value converter throws ArgumentNullException for an explicit null (the exception type for malformed
-            // stored data is not contract).
-            catch (Exception ex) when (ex is FormatException or InvalidOperationException or ArgumentException)
+            // A refusal (NativeTranslationNotSupportedException) is not a row outcome: it fails the test. The exception type for
+            // malformed stored data is not contract.
+            catch (Exception ex) when (ex is (FormatException or InvalidOperationException or ArgumentException)
+                                       && ex is not NativeTranslationNotSupportedException)
             {
                 perRowSet.Add(Throws);
             }
@@ -519,7 +476,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         return database.OpenCollection<Item>(raw.CollectionNamespace.CollectionName);
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -531,6 +488,5 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -24,6 +24,24 @@ Query/Storage/Serializers/ValueGeneration; fluent entry points to `Extensions/`.
   Removing one silently lets the attribute through.
 - **Owned-collection ordinal keys**: `PrimaryKeyDiscoveryConvention` synthesizes an ordinal `Id`; a user who
   configures a PK there takes over that responsibility.
+- **The key of an owned type follows its foreign key** (#342): EF Core gives the ownership a placeholder foreign key first and the
+  real one when the owner's key or a foreign key property (`Line.OrderId`) is found, so `OwnedTypeKeyConvention` makes the key again when
+  the model is finalized. A key left on the placeholder is 0 for every owner: the second owned entity loaded is dropped, and the next
+  save erases it. Do not do this earlier: a type can be owned for a part of model building only (`OwnedTypeDemotion`), and changing its
+  key in that time made a required relationship optional. An owned type with a collection of its own (`DbSet`) keeps its `_id` key. The
+  foreign keys it touches are pinned, or EF Core would look for better ones afterwards and could take the user's own `Item.LineOrderId`.
+- **A relationship to a type that is embedded in more than one place is refused** (#427): `HasOne` finds the named embedding
+  (`A.Main#Item`) and leaves it owned without an owner. Don't repair that by registering the type for the user: EF Core then drops the
+  foreign key, delete behavior and required setting of the relationship without a word. `MongoRelationshipDiscoveryConvention` leaves
+  such a navigation alone, so that a later `Entity<Item>()` still works, and `MongoModelValidator` says what to do.
+- **`HasMany`/`HasOne` that leaves the type embedded only warns** (#461, `RelationshipToEmbeddedTypeIgnored`): `HasMany(a => a.Items).WithOne()`
+  keeps the ownership, and such models can have embedded data, so they are not refused. The sign is a navigation with the configuration
+  source `Explicit` whose ownership is still from a convention. The join type of a many-to-many relationship doesn't count.
+- **`Mongo:StoredOwnedTypeKey` marks a foreign key property (`Line.OrderId`, shadow `SeatRow`) that became part of an owned key
+  that way.** Key properties of an owned type have the element name `""` and are not stored; a marked one is stored under its own
+  name, as before #342, because indexes in the database and queries use it (a unique index on a field that is no longer written
+  breaks inserts). Entities get its value from the owner, queries read the stored one. Only a key chosen by convention has marks. A
+  key part is under `_id` only if `IsCompositeKeyPart()`, which a marked one is not.
 - **Complex properties reuse `Mongo:ElementName`** (no new key); read it only through
   `MongoStructuralMemberExtensions.GetElementName(IReadOnlyComplexProperty)`. Naming conventions implement
   `IComplexPropertyAddedConvention` and set the name through the builder (`propertyBuilder.HasAnnotation(...,

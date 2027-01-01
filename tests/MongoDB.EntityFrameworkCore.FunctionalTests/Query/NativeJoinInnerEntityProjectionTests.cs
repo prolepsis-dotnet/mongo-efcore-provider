@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -57,10 +56,10 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
         }
     }
 
-    private JoinContext Db(MongoQueryProvider mode, string suffix)
+    private JoinContext Db(string suffix)
         => new(
             new DbContextOptionsBuilder<JoinContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options,
             suffix);
@@ -101,9 +100,9 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var rows = db.Articles.AsTracking().Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { A = c, B = c })
                 .OrderBy(x => x.A.Id).ToList();
             return new List<string>
@@ -118,7 +117,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal("same=True", results[1]);
         Assert.Equal("entries=2", results[2]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Articles.AsTracking().Join(streaming.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { A = c, B = c }));
     }
 
@@ -129,9 +128,9 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             var rows = articles.Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a, c }).OrderBy(x => x.a.Id).ToList();
             return new List<string>
@@ -146,7 +145,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal(tracked ? "entries=5" : "entries=0", results[1]);
         Assert.Equal("1:c1,2:c2,4:c1", results[2]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Articles.Join(streaming.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a, c }));
     }
 
@@ -155,9 +154,9 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Articles.LeftJoin(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a, c }).OrderBy(x => x.a.Id).ToList()
                 .Select(r => $"{r.a.Id}:{r.c?.Name ?? "-"}").ToList();
         });
@@ -166,13 +165,13 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     }
 
     [Fact]
-    public void Join_scalar_beside_the_inner_entity_and_a_later_where_match_driver_linq()
+    public void Join_scalar_beside_the_inner_entity_and_a_later_where()
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var mixed = db.Articles.AsNoTracking().Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a.Title, c })
                 .OrderBy(x => x.Title).ToList().Select(r => $"{r.Title}:{r.c.Name}");
             var filtered = db.Articles.AsNoTracking().Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => new { a, c })
@@ -190,9 +189,9 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             var articles = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
             var rows = articles.OrderBy(a => a.Id).Join(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => c).ToList();
             return new List<string>
@@ -207,7 +206,7 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal(tracked ? "entries=2" : "entries=0", results[1]);
         Assert.Equal("c1,c2,c1", results[2]);
 
-        using var streaming = Db(MongoQueryProvider.NativeOnly, suffix);
+        using var streaming = Db(suffix);
         AssertStreams(streaming.Articles.Join(streaming.Categories, a => a.CategoryId, c => c.Id, (a, c) => c));
     }
 
@@ -216,9 +215,9 @@ public class NativeJoinInnerEntityProjectionTests(TemporaryDatabaseFixture datab
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeAndParity(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = Db(mode, suffix);
+            using var db = Db(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id).LeftJoin(db.Categories, a => a.CategoryId, c => c.Id, (a, c) => c).ToList()
                 .Select(c => c?.Name ?? "-").ToList();
         });

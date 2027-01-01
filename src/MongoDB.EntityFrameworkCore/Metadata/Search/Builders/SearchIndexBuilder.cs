@@ -183,15 +183,7 @@ public class SearchIndexBuilder(SearchIndexDefinition indexDefinition)
     /// <returns>This builder, so that method calls can be chained.</returns>
     public SearchIndexBuilder StoreSourceFor(string memberName, bool store = true)
     {
-        var property = GetSearchIndexProperty(IndexDefinition.EntityType, memberName);
-        var fieldName = property.GetElementName();
-
-        IndexDefinition.IncludeAll = null;
-        var names = store ? IndexDefinition.IncludedFieldNames : IndexDefinition.ExcludedFieldNames;
-        if (!names.Contains(fieldName))
-        {
-            names.Add(fieldName);
-        }
+        IndexDefinition.StoreSourceFor(GetSearchIndexProperty(IndexDefinition.EntityType, memberName), store);
         return this;
     }
 
@@ -670,7 +662,7 @@ public class SearchIndexBuilder(SearchIndexDefinition indexDefinition)
             }
 
             var nestedEntityType = navigationBase.TargetEntityType;
-            var embeddedDefinition = indexDefinition.GetOrAddFieldDefinition<TDefinition>(nestedEntityType.GetContainingElementName()!);
+            var embeddedDefinition = indexDefinition.GetOrAddFieldDefinition<TDefinition>(member);
             embeddedDefinition.EntityType = (IMutableEntityType)nestedEntityType;
             return embeddedDefinition;
         }

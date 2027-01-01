@@ -4,14 +4,13 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.Whippet.Linq;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
 // Steady-state loop for attaching dotnet-trace / dotnet-counters, and for fixed-cost and scaling runs.
 //   --profile <shape> <config> [--seconds N] [--rows N] [--warmup N] [--minops N] [--nopool] [--connstr] [--print-commands]
 //                              [--threadsafety] [--alloc-types] [--alloc-top N]
-// shape: any QueryShapeBenchmarks.AllShapes name, or one of the extended shapes below. config: driver | driverlinq | native.
+// shape: any QueryShapeBenchmarks.AllShapes name, or one of the extended shapes below. config: driver | native.
 // EF's thread-safety checks are off unless --threadsafety is given. Prints one machine-readable PROFILE line.
 // rows applies to FlatItems and Reviews (products fixed at 100). Extended shapes use the headline-sized data
 // (orders 10,000, wides 5,000, accounts 200) unless --rows is given, in which case orders and wides = rows.
@@ -31,6 +30,8 @@ internal static class ProfileHarness
         var i = Array.IndexOf(args, "--profile");
         var shape = args[i + 1];
         var config = args[i + 2];
+        if (config is not ("driver" or "native"))
+            throw new ArgumentException($"unknown config {config}; use driver or native");
         var seconds = Int(args, "--seconds", 30);
         var rows = Int(args, "--rows", 10_000);
         var warmup = Int(args, "--warmup", 200);
@@ -53,17 +54,16 @@ internal static class ProfileHarness
         }
         var client = new MongoClient(settings);
         var useConnectionString = args.Contains("--connstr");
-        DbContextOptions<BenchmarkDbContext> Options(MongoQueryProvider mode) => (useConnectionString
-                ? new DbContextOptionsBuilder<BenchmarkDbContext>().UseMongoDB(conn, dbName, o => o.UseQueryProvider(mode))
-                : new DbContextOptionsBuilder<BenchmarkDbContext>().UseMongoDB(client, dbName, o => o.UseQueryProvider(mode)))
+        DbContextOptions<BenchmarkDbContext> Options() => (useConnectionString
+                ? new DbContextOptionsBuilder<BenchmarkDbContext>().UseMongoDB(conn, dbName)
+                : new DbContextOptionsBuilder<BenchmarkDbContext>().UseMongoDB(client, dbName))
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .EnableThreadSafetyChecks(args.Contains("--threadsafety")).Options;
-        var dl = Options(MongoQueryProvider.DriverLinq);
-        var nat = Options(MongoQueryProvider.Native);
+        var opts = Options();
 
         try
         {
-            using (var ctx = new BenchmarkDbContext(dl))
+            using (var ctx = new BenchmarkDbContext(opts))
             {
                 if (catalogShape != null)
                 {
@@ -95,7 +95,6 @@ internal static class ProfileHarness
             };
 
             var firstId = flat.Find(FilterDefinition<FlatItem>.Empty).Skip(rows / 2).Limit(1).Project(f => f.Id).FirstOrDefault();
-            var opts = config == "native" ? nat : dl;
             // Pooled like AddDbContextPool unless --nopool; disposing a pooled context returns it to the pool.
             var pool = args.Contains("--nopool") ? null : BenchmarkContexts.Pool(opts);
             BenchmarkDbContext NewContext() => pool?.CreateDbContext() ?? new BenchmarkDbContext(opts);
@@ -193,7 +192,7 @@ internal static class ProfileHarness
         }
         finally
         {
-            using var ctx = new BenchmarkDbContext(dl);
+            using var ctx = new BenchmarkDbContext(opts);
             ctx.Database.EnsureDeleted();
         }
     }

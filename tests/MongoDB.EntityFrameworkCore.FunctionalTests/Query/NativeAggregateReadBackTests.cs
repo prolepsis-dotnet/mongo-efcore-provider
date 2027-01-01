@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -32,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// (an enum, <c>DateOnly</c>, <c>char</c> are not the generic mapped BSON value), and a terminal <c>Sum</c> whose server
 /// result doesn't fit the CLR result type throws <see cref="OverflowException"/> like LINQ's checked <c>Sum</c>
 /// instead of wrapping. A default (string-stored) <c>TimeSpan</c> has no server ordering that matches the CLR one, so
-/// <c>Min</c>/<c>Max</c> over it declines.
+/// <c>Min</c>/<c>Max</c> over it is refused.
 /// </summary>
 public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -54,19 +53,18 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName("agg") + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<AggDoc>(name);
-        using var db = Create(collection, MongoQueryProvider.DriverLinq);
+        using var db = Create(collection);
         db.Entities.AddRange(docs);
         db.SaveChanges();
         return collection;
     }
 
-    private static SingleEntityDbContext<AggDoc> Create(TestCollection<AggDoc> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<AggDoc> Create(TestCollection<AggDoc> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static AggDoc Doc(Level level, TimeSpan span, DateOnly day, char letter)
@@ -103,46 +101,31 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     {
         var collection = SeedValues();
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(collection, mode);
+                using var db = Create(collection);
                 return new List<string> { Run(db, shape) };
             },
             [expected]);
     }
 
-    [Fact]
-    public void Max_over_default_TimeSpan_declines()
+    [Theory]
+    [InlineData("Max")]
+    [InlineData("Min")]
+    [InlineData("Select_Max")]
+    public void MinMax_over_default_TimeSpan_is_refused(string shape)
     {
         var collection = SeedValues();
-        var result = NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Max(e => e.Span).ToString() };
-        });
-        Assert.Equal(["00:01:00"], result);
-    }
+        using var db = Create(collection);
 
-    [Fact]
-    public void Min_over_default_TimeSpan_declines()
-    {
-        var collection = SeedValues();
-        NativeModeAssert.DeclinesCleanly(mode =>
+        var exception = Assert.ThrowsAny<Exception>(() => shape switch
         {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Min(e => e.Span).ToString() };
+            "Max" => db.Entities.Max(e => e.Span),
+            "Min" => db.Entities.Min(e => e.Span),
+            _ => db.Entities.Select(e => e.Span).Max()
         });
-    }
 
-    [Fact]
-    public void Select_Max_over_default_TimeSpan_declines()
-    {
-        var collection = SeedValues();
-        NativeModeAssert.DeclinesCleanly(mode =>
-        {
-            using var db = Create(collection, mode);
-            return new List<string> { db.Entities.Select(e => e.Span).Max().ToString() };
-        });
+        Assert.Contains("a TimeSpan is stored as text", exception.Message);
     }
 
     private TestCollection<AggDoc> SeedOverflow()
@@ -151,47 +134,35 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
             new AggDoc { Id = ObjectId.GenerateNewId(), Count = int.MaxValue, NCount = int.MaxValue, Big = long.MaxValue },
             new AggDoc { Id = ObjectId.GenerateNewId(), Count = 1, NCount = null, Big = 1 });
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Count));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Sum_nullable_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_nullable_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.NCount));
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Select_Sum_int_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Select_Sum_int_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Select(e => e.Count).Sum());
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Sum_long_overflow_throws_OverflowException(MongoQueryProvider mode)
+    [Fact]
+    public void Sum_long_overflow_throws_OverflowException()
     {
         var collection = SeedOverflow();
-        using var db = Create(collection, mode);
+        using var db = Create(collection);
         Assert.Throws<OverflowException>(() => db.Entities.Sum(e => e.Big));
     }
 }

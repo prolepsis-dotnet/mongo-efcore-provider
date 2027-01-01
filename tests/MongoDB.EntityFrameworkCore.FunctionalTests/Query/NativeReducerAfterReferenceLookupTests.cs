@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -49,19 +48,18 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
         public Customer? Customer { get; set; }
     }
 
-    private sealed class Ctx(TemporaryDatabaseFixture database, string customers, string purchases, MongoQueryProvider mode)
-        : DbContext(BuildOptions(database, mode))
+    private sealed class Ctx(TemporaryDatabaseFixture database, string customers, string purchases)
+        : DbContext(BuildOptions(database))
     {
         public DbSet<Customer> Customers { get; set; } = null!;
         public DbSet<Purchase> Purchases { get; set; } = null!;
 
-        private static DbContextOptions BuildOptions(TemporaryDatabaseFixture database, MongoQueryProvider mode)
+        private static DbContextOptions BuildOptions(TemporaryDatabaseFixture database)
         {
             var builder = new DbContextOptionsBuilder<Ctx>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
             return builder.Options;
         }
 
@@ -83,7 +81,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>Seq 1 has a NULL FK, Seq 2 a DANGLING FK, Seq 3 a matched FK ("London").</summary>
-    private Func<MongoQueryProvider, Ctx> Seed(string name)
+    private Func<Ctx> Seed(string name)
     {
         var suffix = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         var london = new Customer { Id = ObjectId.GenerateNewId(), City = "London" };
@@ -94,7 +92,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
             new Purchase { Id = ObjectId.GenerateNewId(), Seq = 2, CustomerId = ObjectId.GenerateNewId() },
             new Purchase { Id = ObjectId.GenerateNewId(), Seq = 3, CustomerId = london.Id },
         ]);
-        return mode => new Ctx(database, "C" + suffix, "P" + suffix, mode);
+        return () => new Ctx(database, "C" + suffix, "P" + suffix);
     }
 
     // The first row has a null FK — First() must return its (null) City, not skip it.
@@ -102,9 +100,9 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void First_over_optional_reference_nav_projection_goes_native_and_keeps_null_fk_row()
     {
         var create = Seed(nameof(First_over_optional_reference_nav_projection_goes_native_and_keeps_null_fk_row));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = create(mode);
+            using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Select(p => p.Customer!.City).First() };
         });
         Assert.Equal([null], result);
@@ -114,9 +112,9 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void FirstOrDefault_after_skip_over_dangling_fk_row_goes_native()
     {
         var create = Seed(nameof(FirstOrDefault_after_skip_over_dangling_fk_row_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = create(mode);
+            using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Skip(1).Select(p => p.Customer!.City).FirstOrDefault() };
         });
         Assert.Equal([null], result);
@@ -126,9 +124,9 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void Single_over_matched_row_goes_native()
     {
         var create = Seed(nameof(Single_over_matched_row_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = create(mode);
+            using var db = create();
             return new List<string?> { db.Purchases.Where(p => p.Seq == 3).Select(p => p.Customer!.City).Single() };
         });
         Assert.Equal(["London"], result);
@@ -138,9 +136,9 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void Last_over_optional_reference_nav_projection_goes_native()
     {
         var create = Seed(nameof(Last_over_optional_reference_nav_projection_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = create(mode);
+            using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Select(p => p.Customer!.City).Last() };
         });
         Assert.Equal(["London"], result);

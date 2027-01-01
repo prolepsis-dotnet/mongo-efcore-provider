@@ -160,33 +160,6 @@ public class VectorSearchStageBuilderTests
         Assert.Equal(expected, stage.ToString());
     }
 
-    [Theory]
-    [MemberData(nameof(Cases))]
-    public void BuildStage_equals_what_the_driver_builder_renders_now(
-        string label, string lambdaName, int limit, VectorQueryOptions options, bool withPreFilter, string vectorName, string expected)
-    {
-        _ = label;
-        _ = expected;
-        using var db = CreateContext();
-        var entityType = db.Model.FindEntityType(typeof(Book))!;
-        var lambda = GetLambda(lambdaName);
-        var queryVector = GetQueryVector(vectorName);
-
-        var path = VectorSearchStageBuilder.ResolvePath(entityType, lambda);
-        var ours = VectorSearchStageBuilder.BuildStage(
-            path, options, withPreFilter ? PreFilter.DeepClone().AsBsonDocument : null, queryVector, limit);
-
-        var resolved = VectorSearchStageBuilder.Resolve(entityType, typeof(Book), lambda, options, null!);
-        object? filterDefinition = withPreFilter
-            ? new BsonDocumentFilterDefinition<Book>(PreFilter.DeepClone().AsBsonDocument)
-            : null;
-        var driverStage = (PipelineStageDefinition<Book, Book>)MongoEFToLinqTranslatingExpressionVisitor.CreateDriverVectorSearchStage(
-            entityType, lambda, resolved.Member, resolved.Options, filterDefinition, queryVector, limit);
-        var serializer = (IBsonSerializer<Book>)new BsonSerializerFactory().GetEntitySerializer(entityType);
-        var driver = driverStage.Render(new RenderArgs<Book>(serializer, BsonSerializer.SerializerRegistry)).Document;
-
-        Assert.Equal(driver.ToString(), ours.ToString());
-    }
 
     [Theory]
     [InlineData(0)]
@@ -200,22 +173,6 @@ public class VectorSearchStageBuilderTests
         Assert.Equal("limit", inner.ParamName);
     }
 
-    [Fact]
-    public void A_limit_the_driver_rejects_throws_the_same_exception_as_the_driver_builder()
-    {
-        using var db = CreateContext();
-        var entityType = db.Model.FindEntityType(typeof(Book))!;
-        var resolved = VectorSearchStageBuilder.Resolve(entityType, typeof(Book), Floats, new VectorQueryOptions("FloatsIndex"), null!);
-
-        var driver = Assert.Throws<TargetInvocationException>(
-            () => MongoEFToLinqTranslatingExpressionVisitor.CreateDriverVectorSearchStage(
-                entityType, Floats, resolved.Member, resolved.Options, null, FloatVector, 0));
-        var ours = Assert.Throws<TargetInvocationException>(
-            () => VectorSearchStageBuilder.BuildStage("renamed", resolved.Options, null, FloatVector, 0));
-
-        Assert.Equal(driver.InnerException!.GetType(), ours.InnerException!.GetType());
-        Assert.Equal(driver.InnerException.Message, ours.InnerException.Message);
-    }
 
     [Fact]
     public void ResolvePath_refuses_a_member_that_is_not_a_stored_scalar()

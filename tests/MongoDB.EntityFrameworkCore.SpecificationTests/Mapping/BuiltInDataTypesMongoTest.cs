@@ -35,10 +35,7 @@ public class BuiltInDataTypesMongoTest(BuiltInDataTypesMongoTest.BuiltInDataType
         => base.Can_read_back_bool_mapped_as_int_through_navigation();
 
     public override Task Can_read_back_mapped_enum_from_collection_first_or_default()
-        => TestQueryProvider.IsDriverLinq
-            // Fails: Cross-document navigation access issue EF-216
-            ? AssertCrossDbSetGuard(() => base.Can_read_back_mapped_enum_from_collection_first_or_default())
-            : base.Can_read_back_mapped_enum_from_collection_first_or_default();
+        => base.Can_read_back_mapped_enum_from_collection_first_or_default();
 
     // Fails: Call ToString on DateTimeOffset EF-217
     [ConditionalFact (Skip = "Failing sometimes on latest server.")]

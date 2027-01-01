@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -30,9 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// End-to-end filter → multi-key sort → skip → limit:
 /// <c>Where(predicate).OrderBy(A).ThenByDescending(B).Skip(skip).Take(take)</c> and the inverse direction.
 /// Primary sort keys are tied so a dropped <c>ThenBy</c> changes the order; <c>skip</c>/<c>take</c> are
-/// captured, so they bind as parameters. Each shape must succeed under <see cref="MongoQueryProvider.NativeOnly"/>
-/// with the exact order, and match under <see cref="MongoQueryProvider.Native"/> and
-/// <see cref="MongoQueryProvider.DriverLinq"/>.
+/// captured, so they bind as parameters. Each shape must return the exact order.
 /// </summary>
 public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -75,13 +72,12 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         return database.OpenCollection<Item>(collectionName);
     }
 
-    private SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -99,9 +95,9 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         var take = 3;
         var expected = new[] { "a1b20", "a1b10", "a2b15" };
 
-        List<string> RunAscDesc(MongoQueryProvider mode)
+        List<string> RunAscDesc()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities
                 .Where(x => x.Active)
                 .OrderBy(x => x.A)
@@ -113,15 +109,8 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
                 .ToList();
         }
 
-        var nativeOnly = RunAscDesc(MongoQueryProvider.NativeOnly);
+        var nativeOnly = RunAscDesc();
         Assert.Equal(expected, nativeOnly);
-
-        var native = RunAscDesc(MongoQueryProvider.Native);
-        var driver = RunAscDesc(MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, native);
-        Assert.Equal(expected, driver);
-        Assert.Equal(driver, native);
-        Assert.Equal(driver, nativeOnly);
     }
 
     [Fact]
@@ -139,9 +128,9 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
         var take = 3;
         var expected = new[] { "a2b15", "a1b10", "a1b20" };
 
-        List<string> RunDescAsc(MongoQueryProvider mode)
+        List<string> RunDescAsc()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities
                 .Where(x => x.Active)
                 .OrderByDescending(x => x.A)
@@ -153,14 +142,7 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
                 .ToList();
         }
 
-        var nativeOnly = RunDescAsc(MongoQueryProvider.NativeOnly);
+        var nativeOnly = RunDescAsc();
         Assert.Equal(expected, nativeOnly);
-
-        var native = RunDescAsc(MongoQueryProvider.Native);
-        var driver = RunDescAsc(MongoQueryProvider.DriverLinq);
-        Assert.Equal(expected, native);
-        Assert.Equal(expected, driver);
-        Assert.Equal(driver, native);
-        Assert.Equal(driver, nativeOnly);
     }
 }

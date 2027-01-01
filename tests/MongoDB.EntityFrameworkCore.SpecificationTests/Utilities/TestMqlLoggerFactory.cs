@@ -24,38 +24,43 @@ public class TestMqlLoggerFactory : ListLoggerFactory
         BuildParseOptions(),
         File.GetLastWriteTimeUtc(typeof(TestMqlLoggerFactory).Assembly.Location));
 
-    private readonly bool _pinnedToNative;
-
     public TestMqlLoggerFactory()
         : this(_ => true)
     {
     }
 
     /// <param name="shouldLogCategory">Which log categories are captured besides the database command.</param>
-    /// <param name="pinnedToNative">
-    /// True when the stores this factory serves are pinned to <c>Native</c> (<c>pinDefaultQueryProvider</c>): they do not
-    /// follow the process-wide provider, so their baselines stay asserted in a diagnostic <c>DriverLinq</c> run.
-    /// </param>
-    public TestMqlLoggerFactory(Func<string, bool> shouldLogCategory, bool pinnedToNative = false)
+    public TestMqlLoggerFactory(Func<string, bool> shouldLogCategory)
         : base(c => shouldLogCategory(c) || c == DbLoggerCategory.Database.Command.Name)
     {
-        _pinnedToNative = pinnedToNative;
         Logger = new TestMqlLogger();
     }
 
+    private const string SkipMqlAssertionsVariable = "MONGODB_EF_SKIP_MQL_ASSERTIONS";
+
+    private static readonly bool SkipMqlAssertions
+        = ParseSkipMqlAssertions(Environment.GetEnvironmentVariable(SkipMqlAssertionsVariable));
+
     /// <summary>
-    /// Whether <see cref="AssertBaseline"/> skips its assertions: see <c>TestQueryProvider.SkipMqlAssertionsFor</c>.
+    /// Whether <see cref="AssertBaseline"/> skips its assertions: only with <c>MONGODB_EF_SKIP_MQL_ASSERTIONS=1</c>.
     /// </summary>
     public bool SkipsMqlAssertions
-        => FunctionalTests.Utilities.TestQueryProvider.SkipMqlAssertionsFor(_pinnedToNative);
+        => SkipMqlAssertions;
+
+    /// <summary>Parses <c>MONGODB_EF_SKIP_MQL_ASSERTIONS</c>: <c>1</c> skips; unset, empty or <c>0</c> asserts; anything else throws.</summary>
+    internal static bool ParseSkipMqlAssertions(string? value)
+        => value switch
+        {
+            null or "" or "0" => false,
+            "1" => true,
+            _ => throw new InvalidOperationException($"{SkipMqlAssertionsVariable}='{value}' is not recognised; use 1 or 0 (or unset it).")
+        };
 
     public IReadOnlyList<string> MqlStatements
         => ((TestMqlLogger)Logger).MqlStatements;
 
     public void AssertBaseline(string[] expected, bool assertOrder = true)
     {
-        // The baselines are native pipelines, which a diagnostic driver-LINQ run legitimately differs from;
-        // see TestQueryProvider.SkipMqlAssertionsFor.
         if (SkipsMqlAssertions)
         {
             return;

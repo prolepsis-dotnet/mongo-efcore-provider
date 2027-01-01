@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -55,11 +54,10 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static readonly (int, int?)[] OneTwoThree = [(1, 10), (2, null), (3, 30)];
@@ -67,9 +65,9 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private List<T> Run<T>(string name, (int, int?)[] rows, Func<IQueryable<Row>, T> query)
     {
         var collection = Seed(name, rows);
-        return NativeModeAssert.NativeAndParity<T>(mode =>
+        return NativeModeAssert.NativeRows<T>(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return [query(db.Entities)];
         });
     }
@@ -111,13 +109,12 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
         => Assert.Equal([0], Run(nameof(Sum_over_empty_nullable_cast_select_returns_zero), [],
             q => q.Select(e => (int?)e.Value).Sum()));
 
-    // NativeOnly-only, no parity leg: the driver-LINQ fallback itself throws "Sequence contains no elements" for this
-    // shape (its SingleFinalizer over an empty $group), so it cannot serve as the oracle. LINQ's contract is null.
+    // LINQ's contract for an empty nullable Max is null.
     [Fact]
     public void Max_over_empty_nullable_select_returns_null()
     {
         var collection = Seed(nameof(Max_over_empty_nullable_select_returns_null));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Null(db.Entities.Select(e => e.NullableValue).Max());
     }
 
@@ -125,7 +122,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     public void Min_over_empty_non_nullable_select_throws_under_NativeOnly()
     {
         var collection = Seed(nameof(Min_over_empty_non_nullable_select_throws_under_NativeOnly));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Throws<InvalidOperationException>(() => db.Entities.Select(e => e.Value).Min());
     }
 
@@ -133,10 +130,10 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private static int TimesTen(Row row) => row.Value * 10;
 
     [Fact]
-    public void Aggregate_over_client_method_projection_declines()
+    public void Aggregate_over_client_method_projection_is_refused()
     {
-        var collection = Seed(nameof(Aggregate_over_client_method_projection_declines), OneTwoThree);
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        var collection = Seed(nameof(Aggregate_over_client_method_projection_is_refused), OneTwoThree);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Select(e => TimesTen(e)).Sum());
     }
 
@@ -158,20 +155,82 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
-        AssertDeclinesOrEquals(19, () => db.Entities.Select(e => e.Value).Sum());
-        AssertDeclinesOrEquals(10, () => db.Entities.Select(e => e.Value).Max());
+        Assert.Equal(19, db.Entities.Select(e => e.Value).Sum());
+        Assert.Equal(10, db.Entities.Select(e => e.Value).Max());
     }
 
-    private static void AssertDeclinesOrEquals(int expected, Func<int> query)
+    public enum Level
     {
-        int? actual = null;
-        var ex = Record.Exception(() => actual = query());
-        if (ex is null)
-            Assert.Equal(expected, actual);
-        else
-            Assert.IsType<NativeTranslationNotSupportedException>(ex);
+        Low,
+        Middle,
+        High
+    }
+
+    public class Kind
+    {
+        public ObjectId Id { get; set; }
+        public Level Level { get; set; }
+        public Level? NullableLevel { get; set; }
+        public char Letter { get; set; }
+        public TimeSpan Span { get; set; }
+    }
+
+    // What Max and Min of a distinct or grouped value read back is the stored value, so it needs the property's serializer (#183).
+    public static TheoryData<string> DistinctAggregates => new()
+    {
+        "Max", "Min", "NullableMax", "NullableMin", "CharMax", "GroupedMax", "GroupedMin"
+    };
+
+    [Theory]
+    [MemberData(nameof(DistinctAggregates))]
+    public void Aggregate_over_distinct_or_grouped_values_reads_the_stored_type(string shape)
+    {
+        Kind[] rows =
+        [
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.Low, NullableLevel = null, Letter = 'a' },
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.High, NullableLevel = Level.Middle, Letter = 'z' },
+            new() { Id = ObjectId.GenerateNewId(), Level = Level.High, NullableLevel = Level.High, Letter = 'm' }
+        ];
+        var collection = database.OpenCollection<Kind>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName("distinct") + Guid.NewGuid().ToString("N")[..8]);
+        collection.Seed(rows);
+
+        object? Run(IQueryable<Kind> source) => shape switch
+        {
+            "Max" => source.Select(x => x.Level).Distinct().Max(),
+            "Min" => source.Select(x => x.Level).Distinct().Min(),
+            "NullableMax" => source.Select(x => x.NullableLevel).Distinct().Max(),
+            "NullableMin" => source.Select(x => x.NullableLevel).Distinct().Min(),
+            "CharMax" => source.Select(x => x.Letter).Distinct().Max(),
+            "GroupedMax" => source.GroupBy(x => x.Letter).Select(g => g.Max(x => x.Level)).Max(),
+            "GroupedMin" => source.GroupBy(x => x.Letter).Select(g => g.Min(x => x.Level)).Min(),
+            _ => throw new ArgumentOutOfRangeException(nameof(shape))
+        };
+
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        });
+
+        Assert.Equal(Run(rows.AsQueryable()), Run(db.Entities));
+    }
+
+    // A TimeSpan is stored as text, which does not order as it does, so a later Max over the groups' maxima is refused like Max itself.
+    [Fact]
+    public void Max_over_grouped_TimeSpan_maxima_is_refused()
+    {
+        var collection = database.OpenCollection<Kind>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName("spans") + Guid.NewGuid().ToString("N")[..8]);
+        collection.Seed([new Kind { Id = ObjectId.GenerateNewId(), Letter = 'a', Span = TimeSpan.FromHours(23) }]);
+
+        using var db = SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
+        {
+            b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+        });
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.GroupBy(x => x.Letter).Select(g => g.Max(x => x.Span)).Max());
     }
 }

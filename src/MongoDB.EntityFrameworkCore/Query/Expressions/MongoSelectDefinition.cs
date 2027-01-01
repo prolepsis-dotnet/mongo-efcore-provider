@@ -20,6 +20,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 
+using Microsoft.EntityFrameworkCore.Metadata;
+
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
@@ -59,6 +61,9 @@ internal sealed class MongoSelectDefinition
     /// <summary>Ops recorded after a set op was attached; emitted after the set-op stage.</summary>
     public IReadOnlyList<MongoSelectOp> TrailingOps => _trailingOps;
 
+    // The ops ahead of every join: over the documents of the collection, or over the entities that a set operation combined.
+    private List<MongoSelectOp> OpsBeforeJoins => CombinesEntities ? _trailingOps : _pipelineOps;
+
     // Ops recorded once JoinInnerAccessConfirmed flips, incl. the confirming Where/OrderBy and any later reducer
     // $limit: the Where decides "first", so it must run before the reducer's $limit. Recording stops once a set op
     // attaches (ActiveOps then targets TrailingOps); a projected join-scope source1 keeps what it recorded before.
@@ -75,7 +80,8 @@ internal sealed class MongoSelectDefinition
     private readonly List<MongoSelectOp> _postLookupPagingOps = [];
 
     /// <summary>
-    /// Ops moved out of <see cref="PipelineOps"/> by <see cref="DeferPipelineOpsPastConfirmedJoin"/>; emitted right
+    /// Ops moved out of <see cref="PipelineOps"/> by <see cref="DeferPipelineOpsPastConfirmedJoin"/>, and the limit of a reducer over the joined
+    /// rows (<see cref="AppendLimitAfterJoins"/>); emitted right
     /// after the confirmed join's <c>$lookup</c>/<c>$unwind</c> block(s), before any <c>$project</c>.
     /// </summary>
     public IReadOnlyList<MongoSelectOp> PostLookupPagingOps => _postLookupPagingOps;
@@ -85,11 +91,22 @@ internal sealed class MongoSelectDefinition
     /// paging op read only the outer document and stay ahead of the <c>$lookup</c>, which keeps their order: they can then use an
     /// index, and the server stops joining once the page is full instead of joining every row.
     /// </summary>
-    internal void DeferPipelineOpsPastConfirmedJoin()
+    /// <param name="keepPagingBeforeJoins">Whether the paging that was recorded before any join stays where it is, with what it follows.</param>
+    internal void DeferPipelineOpsPastConfirmedJoin(bool keepPagingBeforeJoins)
+        => _postLookupPagingOps.AddRange(TakePagingAndWhatFollows(keepPagingBeforeJoins ? _pagingBeforeJoinsEnd : 0));
+
+    private List<MongoSelectOp> TakePagingAndWhatFollows(int start)
     {
-        var kept = _pipelineOps.TakeWhile(op => op is MongoMatchOp or MongoSortOp).Count();
-        _postLookupPagingOps.AddRange(_pipelineOps.Skip(kept));
-        _pipelineOps.RemoveRange(kept, _pipelineOps.Count - kept);
+        var ops = OpsBeforeJoins;
+        var index = ops.FindIndex(start, op => op is not (MongoMatchOp or MongoSortOp));
+        if (index < 0)
+        {
+            return [];
+        }
+
+        var taken = ops.GetRange(index, ops.Count - index);
+        ops.RemoveRange(index, taken.Count);
+        return taken;
     }
 
     // Sort/page ops composed after a projected Distinct (not a genuine GroupBy), whose keys resolved against the
@@ -99,6 +116,15 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>Sort/page ops recorded after a degenerate/keyed <c>$group</c>; emitted after its flattening <c>$project</c>.</summary>
     public IReadOnlyList<MongoSelectOp> PostGroupOps => _postGroupOps;
+
+    // The unwinds of a SelectMany and the operators after them, in the order written.
+    private readonly List<MongoSelectOp> _unwindOps = [];
+
+    /// <summary>
+    /// The unwinds of a <c>SelectMany</c> (<see cref="MongoUnwindOp"/>) and the operators that run over the unwound rows; emitted after
+    /// <see cref="PipelineOps"/> and before the <c>$replaceRoot</c> or <c>$project</c> that shapes the result.
+    /// </summary>
+    public IReadOnlyList<MongoSelectOp> UnwindOps => _unwindOps;
 
     private bool _joinInnerAccessConfirmed;
 
@@ -118,13 +144,20 @@ internal sealed class MongoSelectDefinition
     /// like <see cref="JoinInnerAccessConfirmed"/> but separate so <see cref="Route"/> can decline this shape alone.
     /// </summary>
     /// <remarks>
-    /// The <c>$lookup</c> is registered before it is known whether a set op, projected <c>Distinct</c>/keyed
-    /// <c>GroupBy</c> or <c>Join</c> will attach, and those lowerer branches don't flush <see cref="PostJoinOps"/>
-    /// where this <c>$match</c> needs it, so <see cref="Route"/> declines the whole combination.
+    /// The <c>$lookup</c> is registered before it is known whether a <c>SelectMany</c> will attach, and that lowerer branch doesn't flush
+    /// <see cref="PostJoinOps"/> where this <c>$match</c> needs it, so <see cref="Route"/> declines the combination. A join is no obstacle: its <c>$lookup</c> is
+    /// ahead of <see cref="PostJoinOps"/> too, or has a place among them (<see cref="AppendJoin"/>). A join onto the counted collection itself
+    /// is declined when it is recorded, since both would have one alias.
     /// </remarks>
     internal bool ReferenceCollectionCountPredicateConfirmed => _referenceCollectionCountPredicateConfirmed;
 
     internal void MarkReferenceCollectionCountPredicateConfirmed() => _referenceCollectionCountPredicateConfirmed = true;
+
+    /// <summary>
+    /// Whether an operator has read what a <c>$lookup</c> adds, a joined document or the array behind a <c>Count</c> or <c>Any</c>, so it and
+    /// what follows are in <see cref="PostJoinOps"/>.
+    /// </summary>
+    internal bool RecordsPastLookups => _joinInnerAccessConfirmed || _referenceCollectionCountPredicateConfirmed;
 
     /// <summary>
     /// Moves a trailing <see cref="MongoSortOp"/> (earlier Outer-only keys of the same ordering chain) from
@@ -138,31 +171,31 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal void DeferTrailingSortPastConfirmedJoin()
     {
-        if (_pipelineOps.Count > 0 && _pipelineOps[^1] is MongoSortOp trailingSort)
+        // With ops recorded past the join already, a sort before it is not part of the ordering being extended, and one of them may
+        // page the order it gives (`OrderBy(a).Where(inner).Take(2).OrderBy(inner)`).
+        var ops = OpsBeforeJoins;
+        if (_postJoinOps.Count == 0 && ops.Count > 0 && ops[^1] is MongoSortOp trailingSort)
         {
-            _pipelineOps.RemoveAt(_pipelineOps.Count - 1);
+            ops.RemoveAt(ops.Count - 1);
             _postJoinOps.Add(trailingSort);
         }
     }
 
     /// <summary>
-    /// The op list the merge methods currently target: <see cref="TrailingOps"/> after a set op;
+    /// The op list the merge methods currently target: <see cref="TrailingOps"/> after a set op, until an operator reads what a join onto the
+    /// combined entities adds;
     /// <see cref="PostGroupOps"/> once a projected Distinct's or keyed GroupBy's <c>$group</c> is finalized;
+    /// <see cref="UnwindOps"/> after a <c>SelectMany</c>;
     /// <see cref="PostJoinOps"/> once a join's Inner access (or reference-collection Count predicate) is confirmed;
     /// otherwise <see cref="PipelineOps"/>. A finalized grouping takes precedence over a confirmed join, because the
     /// lowerer emits the join's <c>$lookup</c>s and <see cref="PostJoinOps"/> before <c>$group</c>: a post-group op
     /// routed to <see cref="PostJoinOps"/> would run over ungrouped rows lacking the group's aliases.
     /// </summary>
-    /// <remarks>
-    /// The two <see cref="Grouping"/> branches are exclusive: a GroupBy nested on a projected Distinct (both flags true,
-    /// see <see cref="PriorGrouping"/>) must fall through to <see cref="PipelineOps"/>; <c>MongoSelectLowerer</c>
-    /// places its post-group ops structurally.
-    /// </remarks>
     private List<MongoSelectOp> ActiveOps
-        => SetOperation != null ? _trailingOps
-            : IsProjectedDistinctOutput ? _postGroupOps
-            : IsKeyedGroupOutput ? _postGroupOps
-            : _joinInnerAccessConfirmed || _referenceCollectionCountPredicateConfirmed ? _postJoinOps
+        => SetOperation != null && !GroupsSetOperation && !(CombinesEntities && RecordsPastLookups) ? _trailingOps
+            : Grouping != null ? _postGroupOps
+            : _unwindSources.Count > 0 ? _unwindOps
+            : RecordsPastLookups ? _postJoinOps
             : _pipelineOps;
 
     /// <summary>
@@ -192,16 +225,15 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// ThenBy: extends the tail sort; if the preceding key failed to translate (select already Fallback) the tail isn't
     /// a sort, so start a fresh one rather than throw. A bare-field key already in the sort is dropped, since it would
-    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>). Computed keys
-    /// are never elided.
+    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>), and so is a value of
+    /// a group (<c>OrderBy(g =&gt; g.Key).ThenBy(g =&gt; g.Key)</c>). Computed keys are never elided.
     /// </summary>
     public void AppendThenBy(MongoOrdering next)
     {
         var ops = ActiveOps;
         if (ops.Count > 0 && ops[^1] is MongoSortOp sort)
         {
-            if (next.KeySelector is MongoFieldExpression nextField
-                && sort.Orderings.Any(o => o.KeySelector is MongoFieldExpression f && f.ElementName == nextField.ElementName))
+            if (sort.Orderings.Any(next.IsDecidedBy))
             {
                 return;
             }
@@ -216,21 +248,58 @@ internal sealed class MongoSelectDefinition
 
     public void AppendSkip(MongoExpression count) => ActiveOps.Add(new MongoSkipOp(count));
 
+    /// <summary>
+    /// Makes the skip that was recorded last select nothing for a negative count, as an <c>ElementAtOrDefault</c> index does. Does nothing if the last
+    /// operator isn't a skip: its count was refused.
+    /// </summary>
+    internal void MarkLastSkipNegativeIsEmpty()
+    {
+        if (PendingGroupOps is [.., PendingGroupPaging { Op: MongoSkipOp pending }])
+        {
+            PendingGroupOps[^1] = new PendingGroupPaging(pending with { NegativeIsEmpty = true });
+        }
+        else if (ActiveOps is [.., MongoSkipOp skip] ops)
+        {
+            ops[^1] = skip with { NegativeIsEmpty = true };
+        }
+    }
+
     public void AppendLimit(MongoExpression count) => ActiveOps.Add(new MongoLimitOp(count));
 
+    /// <summary>
+    /// Limits the rows that the joins give, where <see cref="AppendLimit"/> would limit the outer documents: <c>owners.Join(…).First()</c>.
+    /// It goes in <see cref="PostLookupPagingOps"/>, after everything else that follows the joins.
+    /// </summary>
+    internal void AppendLimitAfterJoins(MongoExpression count) => _postLookupPagingOps.Add(new MongoLimitOp(count));
+
+    /// <summary>
+    /// Filters the rows after paging that was deferred past the joins (<see cref="PostLookupPagingOps"/>), or like <see cref="AddPredicateConjunct"/>
+    /// if there is none or if a grouping or a set operation of projections follows it.
+    /// </summary>
+    internal void AddPredicateAfterDeferredPaging(MongoExpression predicate)
+    {
+        if (_postLookupPagingOps.Count > 0 && Grouping is null && (SetOperation is null || CombinesEntities))
+            _postLookupPagingOps.Add(new MongoMatchOp(predicate));
+        else
+            AddPredicateConjunct(predicate);
+    }
+
     /// <summary>Whole-entity <c>Distinct()</c>; a projected Distinct uses <see cref="Grouping"/>.</summary>
-    public void AppendDistinct() => ActiveOps.Add(new MongoDistinctOp());
+    public void AppendDistinct(IReadOnlyList<MongoProjection>? by = null) => ActiveOps.Add(new MongoDistinctOp(By: by));
 
     /// <summary>
     /// Whole-entity <c>Distinct()</c> over a bare join leaf (<see cref="BareJoinEntityLeaf"/>): goes in
     /// <see cref="PostJoinOps"/> so it dedups the joined rows, not the un-joined outer rows.
     /// </summary>
-    internal void AppendPostJoinDistinct(MongoDistinctOp op) => _postJoinOps.Add(op);
+    internal void AppendPostJoinDistinct(MongoDistinctOp op)
+    {
+        _postJoinOps.Add(op);
+        // Whatever follows, such as the $limit of a Single, has to run after it.
+        MarkJoinInnerAccessConfirmed();
+    }
 
-    // HasPaging/HasOrdering scan _pipelineOps only: they gate a pre-terminal GroupBy, which is unreachable
-    // after a set op, so they must not see _trailingOps.
-    /// <summary><see langword="true"/> when any $skip or $limit op is present.</summary>
-    internal bool HasPaging => _pipelineOps.Exists(o => o is MongoSkipOp or MongoLimitOp);
+    /// <summary><see langword="true"/> when any $skip or $limit op is present ahead of the joins.</summary>
+    internal bool HasPaging => OpsBeforeJoins.Exists(o => o is MongoSkipOp or MongoLimitOp);
 
     /// <summary>
     /// <see langword="true"/> when <see cref="PostJoinOps"/> holds an op that does not commute with a later row-changing
@@ -240,14 +309,57 @@ internal sealed class MongoSelectDefinition
     internal bool HasNonCommutingPostJoinOp
         => _postJoinOps.Exists(o => o is MongoSkipOp or MongoLimitOp or MongoDistinctOp);
 
+    /// <summary>
+    /// Emits <paramref name="join"/>'s <c>$lookup</c> after the ops recorded so far, instead of with the others ahead of <see cref="PostJoinOps"/>.
+    /// </summary>
+    internal void AppendJoin(JoinInfo join) => _postJoinOps.Add(new MongoJoinOp(join));
+
+    /// <summary>
+    /// Moves the recorded paging, and whatever follows it, to run after the joins recorded so far, so that a join recorded next can be placed after it
+    /// (<see cref="AppendJoin"/>), or ahead of the operators that already run after them. As in <see cref="DeferPipelineOpsPastConfirmedJoin"/>, the filters
+    /// and sorts ahead of the paging stay ahead of the joins, and so does the paging that was recorded before any join.
+    /// </summary>
+    internal void MovePagingPastRecordedJoins()
+    {
+        _postJoinOps.InsertRange(0, TakePagingAndWhatFollows(_pagingBeforeJoinsEnd));
+        MarkJoinInnerAccessConfirmed();
+    }
+
+    /// <summary>
+    /// Moves paging that was deferred past the joins so far, with what follows it, so that a join recorded next is placed after it
+    /// (<see cref="AppendJoin"/>).
+    /// </summary>
+    internal void MoveDeferredPagingAheadOfNextJoin()
+    {
+        _postJoinOps.AddRange(_postLookupPagingOps);
+        _postLookupPagingOps.Clear();
+        MarkJoinInnerAccessConfirmed();
+    }
+
+    /// <summary>Whether a join was placed by <see cref="AppendJoin"/>; every later one then has to be too.</summary>
+    internal bool HasPlacedJoin => _postJoinOps.Exists(o => o is MongoJoinOp);
+
+    internal bool HasPostJoinDistinct => _postJoinOps.Exists(o => o is MongoDistinctOp);
+
+    /// <summary>
+    /// Whether a <c>Distinct</c> over the outer entity of a join removes the joined document from the rows (<see cref="MongoDistinctOp.ExcludeFields"/>).
+    /// The shaper then can't tell from the row whether the join matched.
+    /// </summary>
+    internal bool IsRemovedByDistinct(LookupExpression lookup)
+        => _postJoinOps.Exists(o => o is MongoDistinctOp { ExcludeFields: { } fields } && fields.Contains(lookup.As));
+
     /// <summary><see langword="true"/> when any <c>$sort</c> op is present (declines the bare-value shape over a chained join in the queryable translator; the select lowerer relies on pre-group ops being safe ahead of a keyed $group).</summary>
-    internal bool HasOrdering => _pipelineOps.Exists(o => o is MongoSortOp);
+    internal bool HasOrdering => OpsBeforeJoins.Exists(o => o is MongoSortOp);
 
     /// <summary>
     /// Flips every ordering in the tail <see cref="MongoSortOp"/> of <see cref="ActiveOps"/> (MQL has no "reverse"
     /// stage). Returns <see langword="false"/> without mutating when the tail isn't a sort; Last then uses
     /// <see cref="MongoCardinality.UnorderedLastRow"/>, Reverse declines.
     /// </summary>
+    /// <remarks>
+    /// Not for a sort that is ahead of a join which gives several rows for a document: flipping it turns the documents round, but not the rows of
+    /// each one. See <see cref="NativeTranslation.NativeCardinalityBinder.IsSortAheadOfRowChangingJoins"/>.
+    /// </remarks>
     internal bool TryFlipTrailingSortDirection()
     {
         var ops = ActiveOps;
@@ -289,7 +401,7 @@ internal sealed class MongoSelectDefinition
         return null;
     }
 
-    /// <summary>Puts back a projection <see cref="TryNarrowArrayProjection"/> replaced.</summary>
+    /// <summary>Puts back a projection that was replaced (<see cref="TryNarrowArrayProjection"/>, <see cref="ReplaceProjectionExpression(int, MongoExpression)"/>).</summary>
     internal void RestoreProjection(MongoProjection original)
     {
         var index = _projections.FindIndex(p => p.Alias == original.Alias);
@@ -299,8 +411,23 @@ internal sealed class MongoSelectDefinition
     /// <summary>Lets <c>NativeGroupByBinder.TryBindDistinctFromProjection</c> replace the projection with the flattening one.</summary>
     internal void ClearProjections() => _projections.Clear();
 
-    /// <summary>Renames the single projection so a bare scalar set-op operand emits the first operand's alias (<c>CanAlignBareScalarAliases</c>).</summary>
-    internal void ReplaceSingleProjectionAlias(string alias)
+    /// <summary>Changes what the projection at <paramref name="index"/> evaluates, and keeps the rest of it.</summary>
+    internal void ReplaceProjectionExpression(int index, MongoExpression expression)
+        => ReplaceProjectionExpression(index, expression, _projections[index].RenderedAs);
+
+    /// <summary>
+    /// Changes what the projection at <paramref name="index"/> evaluates, also on the server where that differs
+    /// (<see cref="MongoProjection.RenderedAs"/>), and keeps the rest of it.
+    /// </summary>
+    internal void ReplaceProjectionExpression(int index, MongoExpression expression, MongoExpression? renderedAs)
+        => _projections[index] = _projections[index] with { Expression = expression, RenderedAs = renderedAs };
+
+    /// <summary>
+    /// Renames the single projection of a bare scalar set-op operand to the first operand's alias (<c>CanAlignBareScalarAliases</c>). An operand
+    /// with operators or a set operation of its own on that value goes on emitting it under <see cref="EmittedAlias"/>, which those read, and
+    /// this returns <see langword="true"/>: the value is then to be renamed after them (<see cref="MongoSetOperation.RenamedFrom"/>).
+    /// </summary>
+    internal bool ReplaceSingleProjectionAlias(string alias)
     {
         if (_projections.Count != 1)
         {
@@ -308,8 +435,27 @@ internal sealed class MongoSelectDefinition
                 $"Expected exactly one projection to re-alias, found {_projections.Count}.");
         }
 
+        var isRead = _setOperations.Count > 0 || _postGroupOps.Count > 0;
+        if (isRead)
+        {
+            EmittedAlias ??= _projections[0].Alias;
+            foreach (var link in _setOperations)
+            {
+                link.OperandSelect.EmittedAlias ??= link.OperandSelect._projections[0].Alias;
+                link.OperandSelect.ReplaceSingleProjectionAlias(alias);
+            }
+        }
+
         _projections[0] = _projections[0] with { Alias = alias };
+        return isRead;
     }
+
+    /// <summary>The alias that the operand's own pipeline gives its single value, when that isn't the alias in <see cref="Projection"/>.</summary>
+    internal string? EmittedAlias { get; private set; }
+
+    /// <summary><see cref="Projection"/> as the operand's own pipeline emits it.</summary>
+    internal IReadOnlyList<MongoProjection> EmittedProjection
+        => EmittedAlias is { } alias ? [_projections[0] with { Alias = alias }] : _projections;
 
     // Projection-alias overrides: the single source for every site that would otherwise derive a $project alias
     // (and the name the shaper reads by) from ProjectionMember.Last?.Name. A map so a member can decouple alias from
@@ -356,7 +502,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Looks up the <see cref="MongoDocumentConstructionExpression"/> the emit side staged into
     /// <see cref="Projection"/> for <paramref name="memberName"/> (its own name, not the alias) whose original type is
-    /// <paramref name="expectedType"/>.
+    /// <paramref name="expectedType"/>. With <paramref name="memberPath"/>, the member's whole path, not that of an object with the same name elsewhere in the row.
     /// </summary>
     /// <remarks>
     /// The single lookup shared by the plain-root, join-scope (<c>BindResultMember</c>) and GroupBy
@@ -366,7 +512,7 @@ internal sealed class MongoSelectDefinition
     /// in <see cref="Projection"/>.
     /// </remarks>
     internal bool TryGetDocumentConstructionProjection(
-        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction)
+        string? memberName, Type expectedType, [NotNullWhen(true)] out MongoDocumentConstructionExpression? construction, string? memberPath = null)
     {
         construction = null;
 
@@ -381,7 +527,8 @@ internal sealed class MongoSelectDefinition
         {
             if (projection.Alias == alias
                 && projection.Expression is MongoDocumentConstructionExpression candidate
-                && candidate.OriginalExpression.Type == expectedType)
+                && candidate.OriginalExpression.Type == expectedType
+                && (memberPath is null || projection.RowPath is null || projection.RowPath == memberPath))
             {
                 construction = candidate;
                 return true;
@@ -432,61 +579,58 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> set, in
+    /// The staged output under <paramref name="alias"/> with <see cref="MongoProjection.ThrowsOnNull"/> or <see cref="MongoProjection.ReadsValueOfNullable"/> set, in
     /// <see cref="Projection"/> or a projected set-op operand: combined rows are all read through this select's shaper,
     /// so an operand's null-propagated leaf must throw on null there too. The read side's only source for the flag.
+    /// <paramref name="owner"/> is the select that stages it.
     /// </summary>
-    internal MongoProjection? FindThrowOnNullProjection(string alias)
+    internal MongoProjection? FindThrowOnNullProjection(string alias, out MongoSelectDefinition owner)
     {
         foreach (var projection in _projections)
         {
-            if (projection.ThrowsOnNull && projection.Alias == alias)
+            if ((projection.ThrowsOnNull || projection.ReadsValueOfNullable) && projection.Alias == alias)
             {
+                owner = this;
                 return projection;
             }
         }
 
         foreach (var link in _setOperations)
         {
-            if (link.OperandsProjected && link.OperandSelect.FindThrowOnNullProjection(alias) is { } operandProjection)
+            if (link.OperandsProjected && link.OperandSelect.FindThrowOnNullProjection(alias, out owner) is { } operandProjection)
             {
                 return operandProjection;
             }
         }
 
+        owner = this;
         return null;
     }
 
-    /// <summary>Whether <paramref name="alias"/> is a native <c>DateTime.TimeOfDay</c> leaf here or in a set-op operand, read through <c>BsonSerializerFactory.TimeOfDayMillisecondsSerializer</c>.</summary>
-    internal bool IsTimeOfDayProjection(string alias)
-        => FindTimeOfDayPart(alias) is not null;
-
-    /// <summary>Whether <paramref name="alias"/> is a <c>DateTimeOffset.TimeOfDay</c> leaf (ticks since midnight), not a <c>DateTime.TimeOfDay</c> one (milliseconds).</summary>
-    internal bool IsTimeOfDayTicksProjection(string alias)
-        => FindTimeOfDayPart(alias) == MongoDatePart.TimeOfDayTicks;
-
-    private MongoDatePart? FindTimeOfDayPart(string alias)
+    /// <summary>
+    /// Whether the member at <paramref name="path"/> of an object that is made under an output is one of its
+    /// <see cref="MongoDocumentConstructionExpression.ValuesOfNullable"/>, here or, as for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ConstructsValueOfNullable(string[] path)
     {
-        foreach (var projection in _projections)
-        {
-            if (projection.Alias == alias)
-            {
-                return MongoDatePartExpression.IsTimeOfDay(projection.Expression)
-                    ? ((MongoDatePartExpression)projection.Expression).Part
-                    : null;
-            }
-        }
+        return _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1))
+               || _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ConstructsValueOfNullable(path));
 
-        foreach (var link in _setOperations)
-        {
-            if (link.OperandsProjected && link.OperandSelect.FindTimeOfDayPart(alias) is { } part)
-            {
-                return part;
-            }
-        }
-
-        return null;
+        bool IsValueOfNullable(MongoExpression value, int index)
+            => value is MongoDocumentConstructionExpression made
+               && index < path.Length
+               && (index == path.Length - 1
+                   ? made.ValuesOfNullable.Contains(path[index])
+                   : IsValueOfNullable(made.Members.FirstOrDefault(m => m.MemberName == path[index]).Value, index + 1));
     }
+
+    /// <summary>
+    /// Whether the output under <paramref name="alias"/> has <see cref="MongoProjection.ThrowsWhenUnmatched"/> set, in <see cref="Projection"/> or, as
+    /// for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// </summary>
+    internal bool ThrowsWhenUnmatched(string alias)
+        => _projections.Any(p => p.Alias == alias && p.ThrowsWhenUnmatched)
+           || !GroupsSetOperation && _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ThrowsWhenUnmatched(alias));
 
     /// <summary><see langword="true"/> when a bare selector body populated <see cref="Projection"/>.</summary>
     internal bool IsBareProjection
@@ -573,89 +717,105 @@ internal sealed class MongoSelectDefinition
     /// exclusion (a scalar aggregate directly on a bare <c>GroupBy(key)</c>); writes the backing fields so the setter
     /// asserts still guard every other path.
     /// </summary>
-    internal void SetGroupedTerminalAggregate(
-        MongoGrouping grouping, MongoCardinality cardinality, MongoExpression? postGroupPredicate)
+    internal void SetGroupedTerminalAggregate(MongoGrouping grouping, MongoCardinality cardinality)
     {
         _grouping = grouping;
         _cardinality = cardinality;
-        PostGroupPredicate = postGroupPredicate;
     }
 
     /// <summary>
-    /// The prior stage's <c>$group</c>, snapshotted by <see cref="SnapshotPriorGroupingForNestedGroupBy"/> when a
-    /// <c>GroupBy(key).Select(aggregate)</c> composes on an already-finalized grouping. Emitted before the outer
-    /// <see cref="Grouping"/>; the outer selectors resolve against its flattened alias schema
-    /// (<see cref="NativeTranslation.MongoExpressionTranslator.DistinctAliasScope"/>).
+    /// The grouping that this one groups again (<c>GroupBy(a).Select(..).GroupBy(b)</c>, <c>Select(..).Distinct().GroupBy(b)</c>), with everything
+    /// that was recorded after its <c>$group</c>. It is emitted as a whole ahead of this select's own <see cref="Grouping"/>. Of a set operation over
+    /// projected operands it is the first operand, which may have no grouping of its own.
     /// </summary>
-    internal MongoGrouping? PriorGrouping { get; private set; }
+    internal MongoSelectDefinition? PriorStage { get; private set; }
 
-    /// <summary>The prior stage's flattening <c>$project</c>; emitted right after its <c>$group</c>, before <see cref="PostGroupOps"/> and the outer grouping.</summary>
-    internal IReadOnlyList<MongoProjection> PriorGroupingProjection { get; private set; } = [];
+    /// <summary>The selects whose rows this <see cref="Grouping"/> groups: <see cref="PriorStage"/>, and the other operands of a set operation over projections.</summary>
+    internal IReadOnlyList<MongoSelectDefinition> PriorRows { get; private set; } = [];
+
+    /// <summary>The <c>$group</c> of <see cref="PriorStage"/>.</summary>
+    internal MongoGrouping? PriorGrouping => PriorStage?.Grouping;
+
+    /// <summary>The flattening <c>$project</c> of <see cref="PriorStage"/>, whose aliases the selectors of this grouping read.</summary>
+    internal IReadOnlyList<MongoProjection> PriorGroupingProjection => PriorStage?.Projection ?? [];
 
     /// <summary>
-    /// The prior stage's HAVING predicate, snapshotted so the outer GroupBy's reset of <see cref="GroupHavingPredicate"/>
-    /// doesn't silently drop it. Emitted after the prior <c>$group</c>, before its flattening <c>$project</c>.
+    /// Moves the finalized grouping and all that follows its <c>$group</c>, or the projection of the first operand of a set operation, to
+    /// <see cref="PriorStage"/>, so that another grouping can be bound.
     /// </summary>
-    internal MongoExpression? PriorGroupHavingPredicate { get; private set; }
-
-    /// <summary>
-    /// Moves the current grouping/projection/HAVING into the <c>Prior*</c> slots so a nested <c>GroupBy(key).Select(aggregate)</c>
-    /// binds independently. Called once by <c>TranslateGroupBy</c>, before <c>TryBindGroupKey</c>, only when a finalized
-    /// <see cref="Grouping"/> exists.
-    /// </summary>
-    internal void SnapshotPriorGroupingForNestedGroupBy()
+    internal void MoveRowsToPriorStage()
     {
-        PriorGrouping = _grouping;
+        var otherOperands = NativeTranslation.MongoProjectedAliasScope.For(parameter: null, this).Operands.Skip(1);
+        var prior = new MongoSelectDefinition
+        {
+            _grouping = _grouping,
+            GroupFirstSort = GroupFirstSort,
+            GroupsToWholeDocument = GroupsToWholeDocument,
+            IsGroupBy = IsGroupBy,
+            IsDistinct = IsDistinct
+        };
+        prior._projections.AddRange(_projections);
+        prior._groupOps.AddRange(_groupOps);
+        prior._postGroupOps.AddRange(_postGroupOps);
+        prior._unwindSources.AddRange(_unwindSources);
+        PriorStage = prior;
+        PriorRows = [prior, .. otherOperands];
 
-        // A stale Grouping matched the post-GroupBy.Select aggregate path, which re-emitted the prior $group and dropped
-        // the nested key.
         _grouping = null;
-        PriorGroupingProjection = [.. _projections];
-        PriorGroupHavingPredicate = GroupHavingPredicate;
-        GroupHavingPredicate = null;
-        ClearProjections();
+        GroupFirstSort = null;
+        GroupsToWholeDocument = false;
+        IsGroupBy = false;
+        IsDistinct = false;
+        PendingGroupKey = null;
+        PendingGroupKeySelector = null;
+        PendingGroupLookups = null;
+        _projections.Clear();
+        _groupOps.Clear();
+        _postGroupOps.Clear();
     }
 
     /// <summary>Transient binder state: key parts from <c>TryBindGroupKey</c>, consumed by <c>TryBindGroupProjection</c>.</summary>
     internal IReadOnlyList<MongoGroupingKeyPart>? PendingGroupKey { get; set; }
 
-    /// <summary>A <c>$match</c> right after <c>$group</c> over accumulator outputs, for a scalar aggregate on a bare <c>GroupBy(key)</c> (<c>.Any(g =&gt; g.Count() &gt; 1)</c>).</summary>
-    internal MongoExpression? PostGroupPredicate { get; set; }
-
-    /// <summary>Transient binder state: the accumulator comparison from a <c>Where</c> on a bare <c>GroupBy(key)</c> (EF normalizes <c>Any(pred)</c>/<c>Count(pred)</c> to <c>Where(pred).Any()</c>); consumed by <c>TryBindGroupTerminalAggregate</c>.</summary>
-    internal (MongoGroupAccumulator? Accumulator, MongoExpression Comparison)? PendingGroupPredicate { get; set; }
+    /// <summary>The selector that <see cref="PendingGroupKey"/> was parsed from: what <c>g.Key</c> stands for inside an aggregate, and how it is constructed.</summary>
+    internal LambdaExpression? PendingGroupKeySelector { get; set; }
 
     /// <summary>
-    /// Transient binder state: <c>OrderBy</c>/<c>ThenBy</c> selectors on a not-yet-finalized <c>GroupBy(key)</c>. They can't
-    /// resolve when recorded because an aggregate key (<c>g.Count()</c>) needs an accumulator that exists only after the
-    /// terminal Select; <c>TryBindGroupProjection</c> resolves them into <see cref="GroupOrderOp"/>.
+    /// Transient binder state: the related collections that the key and the aggregates read (<c>GroupBy(c =&gt; c.Orders.Count())</c>), registered on the query
+    /// once the grouping is bound. <see langword="null"/> if the grouped rows aren't the documents of the root, which alone can be joined to them.
     /// </summary>
-    internal List<(bool Ascending, LambdaExpression KeySelector)>? PendingGroupOrderings { get; set; }
+    internal NativeTranslation.PendingProjectionStaging? PendingGroupLookups { get; set; }
 
     /// <summary>
-    /// The sort after <c>$group</c>, before its flattening <c>$project</c>. Separate from <see cref="PostGroupOps"/>
-    /// because it may reference an accumulator the final projection never flattens (sort by <c>Count()</c>, project only <c>Sum(...)</c>).
+    /// Transient binder state: the operators on a <c>GroupBy(key)</c> that has no <c>Select</c> yet, in the order written. Their lambdas can't be
+    /// translated when they are recorded, because an aggregate in them (<c>g.Count()</c>) needs an accumulator; <c>NativeGroupByBinder</c>
+    /// resolves them into <see cref="GroupOps"/>.
     /// </summary>
-    internal MongoSortOp? GroupOrderOp { get; set; }
+    internal List<PendingGroupOp> PendingGroupOps { get; } = [];
 
-    /// <summary>Transient binder state: translated Skip/Take ops on a not-yet-finalized <c>GroupBy(key)</c>; moved into <see cref="GroupPagingOps"/> by <c>TryBindGroupProjection</c>.</summary>
-    internal List<MongoSelectOp>? PendingGroupPaging { get; set; }
+    private readonly List<MongoSelectOp> _groupOps = [];
 
-    private List<MongoSelectOp> _groupPagingOps = [];
+    /// <summary>
+    /// The operators on the groups themselves: filters, sorts and paging between the <c>GroupBy</c> and its <c>Select</c>. Emitted after the
+    /// <c>$group</c> and before the flattening <c>$project</c>, which may drop an aggregate that only they read.
+    /// </summary>
+    public IReadOnlyList<MongoSelectOp> GroupOps => _groupOps;
 
-    /// <summary><c>$skip</c>/<c>$limit</c> ops run after <see cref="GroupOrderOp"/>, before the flattening <c>$project</c>.</summary>
-    public IReadOnlyList<MongoSelectOp> GroupPagingOps
+    internal void SetGroupOps(IEnumerable<MongoSelectOp> ops)
     {
-        get => _groupPagingOps;
-        internal set => _groupPagingOps = [.. value];
+        _groupOps.Clear();
+        _groupOps.AddRange(ops);
+        PendingGroupOps.Clear();
     }
 
     /// <summary>
-    /// The HAVING <c>$match</c>: a <c>Where</c> between <c>GroupBy(key)</c> and the terminal <c>Select</c>, emitted after
-    /// <c>$group</c>, before its flattening <c>$project</c>. Unlike <see cref="PostGroupPredicate"/> (no Select) and
-    /// <see cref="PostGroupOps"/> (filters the flattened output).
+    /// Whether the <see cref="Grouping"/> groups the combined rows of <see cref="SetOperations"/> (<c>a.Union(b).GroupBy(..)</c>), and isn't that of
+    /// their first operand.
     /// </summary>
-    internal MongoExpression? GroupHavingPredicate { get; set; }
+    internal bool GroupsSetOperation { get; set; }
+
+    /// <summary>Whether a <c>GroupBy</c> is anywhere in this query, also one that was grouped again.</summary>
+    internal bool HasGroupBy => IsGroupBy || PriorStage?.HasGroupBy == true;
 
     /// <summary>
     /// <see langword="true"/> once a <c>GroupBy</c> has been seen, whether or not it bound natively; used to hard-decline
@@ -678,26 +838,32 @@ internal sealed class MongoSelectDefinition
         => IsGroupBy || IsDistinct || IsSetOp || Grouping != null || UnwindSources.Count > 0;
 
     /// <summary>
+    /// <see cref="HasTerminalOperator"/>, unless the only one is a set operation of whole entities, whose rows can be joined, filtered and projected like
+    /// those of a collection (<see cref="FirstOperand"/>).
+    /// </summary>
+    internal bool HasTerminalOperatorOverEntities
+        => HasTerminalOperator && !(CombinesEntities && IsSetOpTerminalOnly);
+
+    /// <summary>
     /// <see langword="true"/> for a finalized keyed <c>GroupBy(key).Select(...)</c> with no terminal yet, where a predicate
     /// recorded now lowers right after this grouping's flattening <c>$project</c> and so can filter the Select's aliases.
     /// </summary>
     /// <remarks>
-    /// Excludes a GroupBy nested on a prior grouping (its <see cref="PostGroupOps"/> lower after the <i>prior</i> flatten,
-    /// ahead of this <c>$group</c>) and any set op (<see cref="TrailingOps"/> lower ahead of a later <c>$group</c>). In
-    /// both the predicate would run before the aliases it reads exist and silently answer over the wrong rows.
+    /// Excludes a grouping that is the first operand of a set operation: <see cref="TrailingOps"/> run over the combined rows.
     /// </remarks>
     internal bool IsFinalizedKeyedGroupOutput
         => IsKeyedGroupOutput && Cardinality == null
-           && PriorGrouping == null && SetOperation == null;
+           && (SetOperation == null || GroupsSetOperation);
 
     /// <summary>
     /// <see langword="true"/> once a projected <c>Distinct()</c>'s <c>$group</c> is finalized with no <c>GroupBy</c> nested
     /// on it: later operators resolve against its key-part aliases
-    /// (<see cref="NativeTranslation.MongoExpressionTranslator.DistinctAliasScope"/>), not the entity.
+    /// (<see cref="NativeTranslation.MongoExpressionTranslator.DistinctAliasScope"/>), not the entity. A set operation of projected operands on top of it
+    /// combines rows of other operands too: <see cref="IsProjectedSetOpOutput"/>.
     /// </summary>
     [MemberNotNullWhen(true, nameof(Grouping))]
     internal bool IsProjectedDistinctOutput
-        => IsDistinct && !IsGroupBy && Grouping != null;
+        => IsDistinct && !IsGroupBy && Grouping != null && (SetOperation == null || GroupsSetOperation);
 
     /// <summary>
     /// <see langword="true"/> once a keyed <c>GroupBy(key).Select(...)</c>'s grouping is finalized and not nested on a
@@ -715,17 +881,55 @@ internal sealed class MongoSelectDefinition
         => IsSetOp && !IsGroupBy && !IsDistinct && Grouping == null && UnwindSources.Count == 0 && Projection.Count == 0;
 
     /// <summary>
+    /// <see langword="true"/> when nothing but a <c>Select</c> follows a set operation of whole entities. The combined rows are documents until the final
+    /// <c>$project</c>, so a <c>$limit</c> in <see cref="TrailingOps"/> limits the rows of that <c>Select</c>.
+    /// </summary>
+    internal bool IsProjectionOfSetOpOutput
+        => SetOperation is { OperandsProjected: false } && !IsGroupBy && !IsDistinct && Grouping == null && Cardinality == null
+           && UnwindSources.Count == 0;
+
+    /// <summary>
+    /// <see langword="true"/> when a set operation over projected operands is the last thing done. Later operators run over the combined rows
+    /// (<see cref="TrailingOps"/>), whose fields are the aliases of <see cref="Projection"/>
+    /// (<see cref="NativeTranslation.MongoProjectedAliasScope"/>), not the entity's.
+    /// </summary>
+    internal bool IsProjectedSetOpOutput
+        => SetOperation is { OperandsProjected: true } && !GroupsSetOperation && PriorGrouping == null && Cardinality == null
+           && (PendingGroupKey == null || Grouping != null);
+
+    /// <summary>
     /// The Atlas <c>$vectorSearch</c> anchoring this query, if any. A dedicated slot rather than a
     /// <see cref="PipelineOps"/> entry so being the first stage (a server requirement) is structural. Not a terminal.
     /// </summary>
     internal MongoVectorSearch? VectorSearch { get; set; }
 
-    // In LINQ source order. More than one entry for a left-nested whole-entity Concat/Union chain
-    // (A.Concat(B).Concat(C)); the lowerer emits one $unionWith per entry.
+    // In LINQ source order. More than one entry for a left-nested chain of projected operands (A.Concat(B).Concat(C)); the lowerer emits one
+    // $unionWith per entry. Over whole entities each link has a query of its own (FirstOperand).
     private readonly List<MongoSetOperation> _setOperations = [];
 
-    /// <summary>The terminal set operations, in LINQ source order; see <c>IsChainableSetOpSelect</c> for what may chain.</summary>
+    /// <summary>The terminal set operations, in LINQ source order; see <c>IsProjectedOperandSelect</c> and <c>IsEntityOperand</c> for what may chain.</summary>
     internal IReadOnlyList<MongoSetOperation> SetOperations => _setOperations;
+
+    /// <summary>
+    /// The first operand of <see cref="SetOperations"/>, when they combine whole entities. The combined entities are then the rows that this select
+    /// starts from, as those of a collection would be: <see cref="PipelineOps"/> is empty, and the joins of this query follow the combine. Null for
+    /// projected operands, where the first one is this select itself, unless its rows are entities that an earlier set operation combined: then this is the
+    /// query of that one (<see cref="MakeCombinedEntitiesTheSource"/>).
+    /// </summary>
+    internal MongoQueryExpression? FirstOperand { get; private set; }
+
+    /// <summary>Creates a select, over the entities that the set operations added to it combine with <paramref name="firstOperand"/>, if there is one.</summary>
+    internal MongoSelectDefinition(MongoQueryExpression? firstOperand = null)
+        => FirstOperand = firstOperand;
+
+    /// <summary>
+    /// Whether the rows are the entities that <see cref="SetOperations"/> combine. Not under <c>DriverLinq</c>, where a set operation of whole entities
+    /// is only noted on the first operand: the driver makes the pipeline from the query as it was written, and needs the joins as written too.
+    /// </summary>
+    internal bool CombinesEntities => FirstOperand is not null && SetOperation is { OperandsProjected: false };
+
+    // A set operation of whole entities under DriverLinq (see CombinesEntities): this select is its first operand, with no place for later lookups.
+    private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
 
     /// <summary>The first set operation; the canonical "is this a set-op query?" test. Anything walking operands must iterate <see cref="SetOperations"/>.</summary>
     internal MongoSetOperation? SetOperation => _setOperations.Count > 0 ? _setOperations[0] : null;
@@ -746,6 +950,23 @@ internal sealed class MongoSelectDefinition
         _setOperations.Add(setOperation);
     }
 
+    /// <summary>
+    /// Moves the set operation of whole entities that gives the rows, and the operators on them, to a query of its own, which <see cref="FirstOperand"/>
+    /// becomes. What is left is a projection, <c>Distinct</c> or grouping of those rows, as it would be over a collection, so it can be an operand:
+    /// <c>a.Concat(b).Select(o =&gt; o.Title).Union(..)</c>.
+    /// </summary>
+    internal void MakeCombinedEntitiesTheSource(IEntityType entityType)
+    {
+        var entities = new MongoSelectDefinition(FirstOperand) { IsSetOp = true };
+        entities._setOperations.AddRange(_setOperations);
+        entities._trailingOps.AddRange(_trailingOps);
+        _setOperations.Clear();
+        _trailingOps.Clear();
+        FirstOperand = new MongoQueryExpression(entityType, entities);
+        IsSetOp = false;
+        GroupsSetOperation = false;
+    }
+
     /// <summary>A terminal set operation is attached; part of <see cref="HasTerminalOperator"/>.</summary>
     internal bool IsSetOp { get; set; }
 
@@ -755,6 +976,13 @@ internal sealed class MongoSelectDefinition
     /// either leaf forces the owner key into the document, so value-based dedup would silently become identity-based.
     /// </summary>
     internal bool HasArrayProjectionLeaf { get; set; }
+
+    /// <summary>
+    /// <see langword="true"/> when <see cref="Projection"/> has a value that the server computes beside an entity, an owned object or an array. The shaper
+    /// reads it by its alias, which only the native pipeline returns, so a query that can't run natively after all is refused: the driver-LINQ
+    /// fallback would read null.
+    /// </summary>
+    internal bool HasComputedLeafBesideDocument { get; set; }
 
     /// <summary>
     /// <see langword="true"/> when <see cref="Projection"/> has a string-to-char-sequence leaf
@@ -839,7 +1067,44 @@ internal sealed class MongoSelectDefinition
     /// between rows, so <c>Distinct</c> (which would dedup by the projected test and branch reads) declines too.
     /// </summary>
     internal bool HasClientConditionalProjectionLeaf
-        => _clientConditionalMembers is { Count: > 0 } || _clientOperandMembers is { Count: > 0 };
+        => _clientConditionalMembers is { Count: > 0 } || _clientOperandMembers is { Count: > 0 }
+           || _joinedClientMembers?.Values.Any(reads => reads.Count > 0) == true;
+
+    private Dictionary<string, IReadOnlyDictionary<Expression, string>>? _joinedClientMembers;
+
+    /// <summary>
+    /// Records that <paramref name="memberName"/>'s leaf over a join scope or a group is constructed by the shaper
+    /// (<c>o.Customer == null ? null : new Dto { Id = o.Customer.Id }</c>) from <paramref name="reads"/>: the nodes of that leaf that read the
+    /// row, by reference, each with the alias it is projected under. There are none if the leaf is the same for every row.
+    /// </summary>
+    internal void AddJoinedClientMember(string memberName, IReadOnlyDictionary<Expression, string> reads)
+    {
+        (_joinedClientMembers ??= new Dictionary<string, IReadOnlyDictionary<Expression, string>>(StringComparer.Ordinal)).Add(memberName, reads);
+        HasClientEvaluatedProjectionLeaf = true;
+    }
+
+    /// <summary>
+    /// Projects a member over a join scope that <see cref="AddJoinedClientMember"/> left to the shaper, because it is the same for every row, after all.
+    /// </summary>
+    internal void ProjectJoinedConstant(string memberName, MongoExpression value)
+    {
+        _joinedClientMembers!.Remove(memberName);
+        HasClientEvaluatedProjectionLeaf = _joinedClientMembers.Count > 0;
+        // Only there while the rows held nothing else.
+        _projections.RemoveAll(p => p.Alias == NativeTranslation.NativeProjectionBinder.ClientEvaluatedSentinelAlias);
+        AddProjection(new MongoProjection(memberName, value));
+    }
+
+    /// <summary>The reads recorded by <see cref="AddJoinedClientMember"/>.</summary>
+    internal bool TryGetJoinedClientMember(string memberName, [NotNullWhen(true)] out IReadOnlyDictionary<Expression, string>? reads)
+    {
+        reads = null;
+        return _joinedClientMembers?.TryGetValue(memberName, out reads) == true;
+    }
+
+    /// <summary>Whether <paramref name="alias"/> holds a read of a member the shaper constructs (<see cref="AddJoinedClientMember"/>).</summary>
+    internal bool IsJoinedClientRead(string alias)
+        => _joinedClientMembers?.Values.Any(reads => reads.Values.Contains(alias)) == true;
 
     private HashSet<string>? _clientOperandMembers;
 
@@ -922,6 +1187,13 @@ internal sealed class MongoSelectDefinition
     internal bool HasClientWrappedWholeEntityShaper { get; set; }
 
     /// <summary>
+    /// <see langword="true"/> when the last <c>Select</c> has no <c>$project</c> of its own: the pipeline returns whole documents, or the rows of a
+    /// projected <c>Distinct</c>, and the shaper evaluates the selector over them on the client. Like <see cref="HasClientWrappedWholeEntityShaper"/>, the rows are not entities, so an operator that
+    /// reads them can't run natively.
+    /// </summary>
+    internal bool EvaluatesProjectionOnClient { get; set; }
+
+    /// <summary>
     /// <see langword="true"/> for a multi-argument positional-ctor DTO projection (<c>new Item(x.A, x.B)</c>;
     /// <c>NewExpression.Members</c> is null). <c>TranslateSelect</c> then builds an index-based shaper, because
     /// <c>VisitNew</c> only enters a projection member per argument when <c>Members</c> is non-null, so every argument
@@ -952,7 +1224,8 @@ internal sealed class MongoSelectDefinition
     /// outer rows); (2) a stale root entity type (a trailing <c>Where</c> after <c>Select(x =&gt; x.Inner)</c> would filter
     /// outer rows by an inner key). Only the reducer case is reachable today (nav-expansion hoists slot operators ahead of
     /// the pending selector); the slot check is defence-in-depth. Not part of <see cref="HasTerminalOperator"/>, which is
-    /// evaluated at join-recording time and would break reference-<c>Include</c> confirmation.
+    /// evaluated at join-recording time and would break reference-<c>Include</c> confirmation. Neither risk applies to an
+    /// operator over the rows of a projected <c>Distinct</c> or a finalized grouping (<see cref="PostGroupOps"/>).
     /// </remarks>
     internal bool HasConfirmedJoinLookup => _hasConfirmedJoinLookup;
 
@@ -965,11 +1238,19 @@ internal sealed class MongoSelectDefinition
     /// <see langword="true"/> once a <c>Skip</c>/<c>Take</c> was recorded while no join existed, i.e. it genuinely pages
     /// the outer sequence (<c>Customers.Take(1).GroupJoin(...)</c>) rather than being hoisted forward by EF Core.
     /// Deferring it past the join would change which rows it keeps, so <c>TryAdmitSingleEligibleNativeJoinScope</c> keeps it
-    /// ahead of the <c>$lookup</c> when a join may multiply rows (or declines if <see cref="HasPagingRecordedAfterAJoin"/> is also set).
+    /// ahead of the <c>$lookup</c> when a join may multiply rows.
     /// </summary>
     internal bool HasPagingRecordedBeforeAnyJoin => _hasPagingRecordedBeforeAnyJoin;
 
-    internal void MarkPagingRecordedBeforeAnyJoin() => _hasPagingRecordedBeforeAnyJoin = true;
+    // Where the paging that was recorded before any join ends in _pipelineOps. Paging after it pages joined rows.
+    private int _pagingBeforeJoinsEnd;
+
+    /// <summary>Called once the <c>Skip</c>/<c>Take</c> has been recorded.</summary>
+    internal void MarkPagingRecordedBeforeAnyJoin()
+    {
+        _hasPagingRecordedBeforeAnyJoin = true;
+        _pagingBeforeJoinsEnd = OpsBeforeJoins.FindLastIndex(op => op is MongoSkipOp or MongoLimitOp) + 1;
+    }
 
     private bool _hasBareJoinInnerEntityLeaf;
 
@@ -987,7 +1268,14 @@ internal sealed class MongoSelectDefinition
     internal void MarkBareJoinInnerEntityLeaf() => _hasBareJoinInnerEntityLeaf = true;
 
     /// <summary>
-    /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>).
+    /// A bare <c>Select(ti =&gt; ti.Inner)</c> that no arm could bind. Nothing in the native query says that the rows are the joined entity, so
+    /// what follows would read the root.
+    /// </summary>
+    internal bool HasUnboundJoinInnerEntityLeaf { get; set; }
+
+    /// <summary>
+    /// The join <c>$lookup</c> and side selected by a bare whole-entity leaf (<c>Select(ti =&gt; ti.Outer)</c>/<c>.Inner</c>), the last join's for the
+    /// root of a chain.
     /// The row is still the flattened join document, so a following <c>Distinct()</c> must compare only the selected
     /// entity, not the (outer, inner) pair (see <see cref="MongoDistinctOp"/>).
     /// </summary>
@@ -999,14 +1287,16 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a <c>Skip</c>/<c>Take</c> was recorded while a join already existed (EF-hoisted
-    /// <c>Join(...).Take(n)</c>, which pages the JOINED rows). With <see cref="HasPagingRecordedBeforeAnyJoin"/> also set,
-    /// paging belongs on BOTH sides of the <c>$lookup</c>, which neither keeping nor deferring it can represent, so
-    /// <c>TryAdmitSingleEligibleNativeJoinScope</c> declines.
+    /// <c>Join(...).Take(n)</c>, which pages the JOINED rows).
     /// </summary>
     internal bool HasPagingRecordedAfterAJoin => _hasPagingRecordedAfterAJoin;
 
-    /// <summary>Paging exists and was recorded after a join, so it would have to be deferred past the <c>$lookup</c> chain; chain-scope arms decline on this.</summary>
-    internal bool HasPagingDeferredPastAChainJoin => HasPaging && HasPagingRecordedAfterAJoin;
+    /// <summary>
+    /// Paging was recorded after a join and is still ahead of it, so it would have to be deferred past the <c>$lookup</c> chain;
+    /// chain-scope arms decline on this. Paging from before any join doesn't count.
+    /// </summary>
+    internal bool HasPagingDeferredPastAChainJoin
+        => HasPagingRecordedAfterAJoin && OpsBeforeJoins.FindIndex(_pagingBeforeJoinsEnd, op => op is MongoSkipOp or MongoLimitOp) >= 0;
 
     /// <summary>Records a <c>Skip</c>/<c>Take</c> seen while <paramref name="joinCount"/> (at least one) joins existed.</summary>
     internal void MarkPagingRecordedAfterAJoin(int joinCount)
@@ -1032,20 +1322,56 @@ internal sealed class MongoSelectDefinition
     private readonly List<MongoUnwindSource> _unwindSources = [];
 
     /// <summary>
-    /// The terminal SelectMany unwind sources: one for single-level, two for a nested reference SelectMany correlated off
-    /// the first's element (<see cref="NativeTranslation.NativeSelectManyBinder.TryBindNestedReferenceNavUnwind"/>).
+    /// What a SelectMany unwinds: one source for single-level, two for a nested reference SelectMany correlated off
+    /// the first's element (<see cref="NativeTranslation.NativeSelectManyBinder.TryBindNestedReferenceNavUnwind"/>), and one for each join from the rows.
     /// </summary>
     public IReadOnlyList<MongoUnwindSource> UnwindSources => _unwindSources;
 
-    internal void AddUnwindSource(MongoUnwindSource source) => _unwindSources.Add(source);
+    internal void AddUnwindSource(MongoUnwindSource source)
+    {
+        _unwindSources.Add(source);
+        _unwindOps.Add(new MongoUnwindOp(source));
+    }
 
-    /// <summary>The last (terminal) unwind source; what every single-source consumer needs.</summary>
+    /// <summary>Adds the unwound rows of <paramref name="operand"/> to those of this select (<see cref="MongoConcatOp"/>).</summary>
+    internal void AppendUnwoundConcat(MongoQueryExpression operand) => _unwindOps.Add(new MongoConcatOp(operand));
+
+    /// <summary>The type of the rows that a <c>SelectMany</c> started from, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
+    internal IEntityType? UnwoundRootType { get; set; }
+
+    /// <summary>The type of the documents that a <c>GroupBy</c> groups, if <c>OfType</c> narrowed them; otherwise that of the collection.</summary>
+    internal IEntityType? GroupedRootType { get; set; }
+
+    /// <summary>
+    /// <see langword="true"/> while a <c>SelectMany</c> (and joins that start from it) is the only terminal. The rows are then the unwound ones, and
+    /// <see cref="UnwindOps"/> takes the operators that follow.
+    /// </summary>
+    internal bool IsUnwindTerminalOnly
+        => UnwindSources.Count > 0 && !IsGroupBy && !IsDistinct && !IsSetOp && Grouping == null;
+
+    /// <summary>The last unwind source; what every single-source consumer needs.</summary>
     internal MongoUnwindSource? UnwindSource => _unwindSources.Count > 0 ? _unwindSources[^1] : null;
+
+    /// <summary>The source whose element is the result (<see cref="MongoUnwindSource.WholeElement"/>): the last one, or an earlier one if joins follow it.</summary>
+    internal MongoUnwindSource? WholeElementSource => _unwindSources.Find(source => source.WholeElement);
+
+    /// <summary>
+    /// The paths of the documents that a <c>SelectMany</c> puts in every row: an element of an array, or a referenced or joined document that a row
+    /// can't be without. A required property is only missing from a malformed one, as from the root.
+    /// </summary>
+    internal IEnumerable<string> PresentUnwoundDocuments
+        => UnwindSources.Where(source => !source.MayBeMissing).Select(source => source.InnerScopePath);
+
+    /// <summary>Whether <paramref name="path"/> is <paramref name="property"/> of one of <see cref="PresentUnwoundDocuments"/>, and not of a derived type.</summary>
+    internal bool IsPropertyOfUnwoundDocument(IProperty property, string path)
+        => property.DeclaringType is IEntityType { BaseType: null }
+           && PresentUnwoundDocuments.Any(
+               document => path == document + "." + NativeTranslation.MongoExpressionTranslator.GetPropertyFieldPath(property));
 
     /// <summary>Exactly one reference unwind is the only terminal: the carve-out <c>TranslateSelectMany</c> checks before its <see cref="HasTerminalOperator"/> guard, letting a second SelectMany try nested-reference recognition.</summary>
     internal bool IsSingleReferenceUnwindTerminalOnly
-        => UnwindSources.Count == 1 && UnwindSources[0].Kind == MongoUnwindSourceKind.Reference
-           && !IsGroupBy && !IsDistinct && !IsSetOp && Grouping == null;
+        => IsUnwindTerminalOnly && Projection.Count == 0 && Cardinality == null
+           && UnwindSources is [{ Kind: MongoUnwindSourceKind.Reference, IsJoin: false, WholeElement: false }];
 
     private bool _isGroupByFallbackUnsafe;
 
@@ -1060,11 +1386,33 @@ internal sealed class MongoSelectDefinition
     internal void MarkGroupByFallbackUnsafe()
     {
         _isGroupByFallbackUnsafe = true;
-        _hasUnsupportedOperator = true;
+        MarkNotNativelyRepresentable("A GroupBy is combined with a Join.");
     }
 
-    /// <summary>The driver-LINQ fallback is known to return wrong rows (currently only <see cref="IsGroupByFallbackUnsafe"/>); the gate hard-declines.</summary>
-    internal bool IsFallbackWrongData => _isGroupByFallbackUnsafe;
+    /// <summary>
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an owned list, or a whole object is a group key. The
+    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
+    /// </summary>
+    internal bool HasDistinctOfOwnedValues { get; set; }
+
+    /// <summary>
+    /// An operand of a set operation of whole entities has joins of its own. The driver-LINQ bridge and the shaper know only those of the outermost
+    /// query, so there is no fallback.
+    /// </summary>
+    internal bool HasUnreadableSetOperands { get; set; }
+
+    /// <summary>
+    /// A join starts from an entity that a <c>Select</c> took out of an earlier join (<c>Join(..).OfType&lt;Dog&gt;().Select(d =&gt; d.Kennel.Name)</c>).
+    /// Its rows show that entity and the later joins only.
+    /// </summary>
+    internal bool HasJoinAfterSelectedEntity { get; set; }
+
+    /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
+    internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
+
+    /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
+    internal bool IsFallbackWrongData
+        => _isGroupByFallbackUnsafe || HasNoFallback && Route == NativeRoute.Fallback;
 
     /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
     internal void PropagateFallbackWrongDataFrom(MongoSelectDefinition inner)
@@ -1073,13 +1421,38 @@ internal sealed class MongoSelectDefinition
         {
             MarkGroupByFallbackUnsafe();
         }
+
+        HasDistinctOfOwnedValues |= inner.HasDistinctOfOwnedValues;
     }
 
     private bool _hasUnsupportedOperator;
 
     /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.Fallback"/>. Never unset.</summary>
-    internal void MarkNotNativelyRepresentable()
-        => _hasUnsupportedOperator = true;
+    /// <param name="reason">
+    /// What can't be translated, as a sentence for the refusal's message. The first one is kept. It may name members and operators,
+    /// never a constant or a parameter's value (print an expression with <see cref="ExpressionShapePrinter"/>).
+    /// </param>
+    internal void MarkNotNativelyRepresentable(string reason)
+    {
+        _hasUnsupportedOperator = true;
+        _declineReason ??= reason;
+    }
+
+    private string? _declineReason;
+
+    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.Fallback"/>, as far as it is known.</summary>
+    internal string? DeclineReason
+        => _declineReason
+           ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
+               : _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || Grouping != null || _unwindSources.Count > 0)
+                   ? "A filter on a collection navigation can't be combined with a GroupBy or SelectMany."
+                   : PendingGroupKey != null && Grouping == null
+                       ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
+                       : null);
+
+    /// <summary>Keeps why a query that is combined with this one was declined, in case this one is refused because of it.</summary>
+    internal void InheritDeclineReasonFrom(MongoSelectDefinition inner)
+        => _declineReason ??= inner._declineReason;
 
     /// <summary>
     /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == Fallback</c>, which is
@@ -1126,8 +1499,6 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal void MarkSawNonBareJoinInner() => _sawNonBareJoinInner = true;
 
-    internal bool SawNonBareJoinInner => _sawNonBareJoinInner;
-
     /// <summary>
     /// Whether nothing at all is recorded on this select (including a declined operator, which records no op yet
     /// disqualifies). Required of a reference-<c>Include</c> join's inner side, because the flat <c>$lookup</c> carries no sub-pipeline.
@@ -1140,14 +1511,23 @@ internal sealed class MongoSelectDefinition
         => _pipelineOps.Count == 0 && HasNothingBeyondPipelineOps;
 
     /// <summary>
-    /// Whether the only thing recorded is <see cref="MongoMatchOp"/>s. A join inner of this shape can carry its filter in
-    /// the <c>$lookup</c> sub-pipeline (<see cref="LookupExpression.InnerPredicate"/>); any other op (ordering, paging,
-    /// dedup, projection) changes which rows the inner contributes and can't. Shares
+    /// Whether the only things recorded are <see cref="MongoMatchOp"/>s, at least one, and orderings. A join inner of this shape can carry
+    /// its filter in the <c>$lookup</c> sub-pipeline (<see cref="LookupExpression.InnerPredicate"/>); any other op (paging,
+    /// dedup, projection) changes which rows the inner contributes and can't. The orderings don't (<see cref="IsOrderOnlyCollectionScan"/>). Shares
     /// <see cref="HasNothingBeyondPipelineOps"/> with <see cref="IsBareCollectionScan"/> so the two can't drift; the gate must call this, never restate it.
     /// </summary>
     internal bool IsFilterOnlyCollectionScan
+        => _pipelineOps.Any(op => op is MongoMatchOp)
+           && _pipelineOps.All(op => op is MongoMatchOp or MongoSortOp)
+           && HasNothingBeyondPipelineOps;
+
+    /// <summary>
+    /// Whether the only thing recorded is an ordering. Without paging it doesn't change which documents a join matches, and as in the relational
+    /// providers it isn't the order of the joined rows, so a join ignores it.
+    /// </summary>
+    internal bool IsOrderOnlyCollectionScan
         => _pipelineOps.Count > 0
-           && _pipelineOps.All(op => op is MongoMatchOp)
+           && _pipelineOps.All(op => op is MongoSortOp)
            && HasNothingBeyondPipelineOps;
 
     private bool HasNothingBeyondPipelineOps
@@ -1171,13 +1551,12 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
     /// vector search and <see cref="IsGroupByFallbackUnsafe"/> on top. Fallback is forced by an unsupported operator, an
-    /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with a set
-    /// op, grouping, join scope or unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
+    /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with an
+    /// unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
-            || (_referenceCollectionCountPredicateConfirmed
-                && (SetOperation != null || Grouping != null || JoinScope != null || _unwindSources.Count > 0))
+            || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
             ? NativeRoute.Fallback
             // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback
@@ -1222,3 +1601,15 @@ internal enum NativeRoute
 
 /// <summary>A client-finished <c>Contains</c>: the item sought, and the shaper of the rows it is sought among.</summary>
 internal sealed record ClientContainsTerminal(System.Linq.Expressions.Expression Item, System.Linq.Expressions.Expression RowShaper);
+
+/// <summary>An operator on a <c>GroupBy(key)</c> that has no <c>Select</c> yet (<see cref="MongoSelectDefinition.PendingGroupOps"/>).</summary>
+internal abstract record PendingGroupOp;
+
+/// <summary><c>GroupBy(key).Where(g => ..)</c></summary>
+internal sealed record PendingGroupFilter(LambdaExpression Predicate) : PendingGroupOp;
+
+/// <summary><c>GroupBy(key).OrderBy(g => ..).ThenBy(g => ..)</c></summary>
+internal sealed record PendingGroupSort(List<(bool Ascending, LambdaExpression KeySelector)> Keys) : PendingGroupOp;
+
+/// <summary><c>GroupBy(key).Skip(n)</c> or <c>Take(n)</c></summary>
+internal sealed record PendingGroupPaging(MongoSelectOp Op) : PendingGroupOp;

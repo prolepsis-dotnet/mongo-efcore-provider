@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -39,8 +38,7 @@ public class NativeCompositeKeyTests(TemporaryDatabaseFixture database)
         var collection = database.NewCollection<Order>();
         using var db = SingleEntityDbContext.Create(
             collection,
-            modelBuilderAction: b => b.Entity<Order>().HasKey(o => new { o.CustomerId, o.OrderNumber }),
-            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            modelBuilderAction: b => b.Entity<Order>().HasKey(o => new { o.CustomerId, o.OrderNumber }));
 
         db.Entities.Add(new Order { CustomerId = 1, OrderNumber = 100, Status = "Open" });
         db.Entities.Add(new Order { CustomerId = 2, OrderNumber = 200, Status = "Closed" });
@@ -56,8 +54,7 @@ public class NativeCompositeKeyTests(TemporaryDatabaseFixture database)
         var collection = database.NewCollection<Order>();
         using var db = SingleEntityDbContext.Create(
             collection,
-            modelBuilderAction: b => b.Entity<Order>().HasKey(o => new { o.CustomerId, o.OrderNumber }),
-            optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            modelBuilderAction: b => b.Entity<Order>().HasKey(o => new { o.CustomerId, o.OrderNumber }));
 
         db.Entities.Add(new Order { CustomerId = 2, OrderNumber = 200, Status = "Closed" });
         db.Entities.Add(new Order { CustomerId = 1, OrderNumber = 100, Status = "Open" });

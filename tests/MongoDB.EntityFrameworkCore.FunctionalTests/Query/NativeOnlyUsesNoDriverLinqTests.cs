@@ -20,7 +20,6 @@ using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -74,8 +73,7 @@ public class NativeOnlyUsesNoDriverLinqTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: o =>
             {
                 o.UseMongoDB(
-                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    m => m.UseQueryProvider(MongoQueryProvider.NativeOnly));
+                    database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName);
                 o.ReplaceService<IMongoClientWrapper, SpyClientWrapper>();
             });
     }

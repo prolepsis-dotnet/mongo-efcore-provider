@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -61,20 +60,19 @@ public class NativeUpcastProjectionTests(TemporaryDatabaseFixture database) : IC
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     [Fact]
     public void First_over_covariant_dto_query_goes_native()
     {
         var collection = Seed(nameof(First_over_covariant_dto_query_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             IQueryable<IdDto> query = db.Entities.Where(r => r.Name == "b")
                 .Select(r => new IdAndCityDto { Name = r.Name, City = r.City });
             var first = query.First();
@@ -87,9 +85,9 @@ public class NativeUpcastProjectionTests(TemporaryDatabaseFixture database) : IC
     public void Last_over_covariant_dto_query_goes_native()
     {
         var collection = Seed(nameof(Last_over_covariant_dto_query_goes_native));
-        var result = NativeModeAssert.NativeAndParity(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             IQueryable<IdDto> query = db.Entities.OrderBy(r => r.Name)
                 .Select(r => new IdAndCityDto { Name = r.Name, City = r.City });
             return new List<string> { query.Last().Name };

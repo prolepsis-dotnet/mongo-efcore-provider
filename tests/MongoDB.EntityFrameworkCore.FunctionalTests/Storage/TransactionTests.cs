@@ -26,7 +26,6 @@ using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -2193,8 +2192,7 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         Assert.Equal(["a", "b", "c"], check.Entities.Select(e => e.name).ToList().Order().ToList());
     }
 
-    // A Join the native translator would turn into a $lookup runs through the driver's LINQ provider under MongoQueryProvider.DriverLinq,
-    // with the inner collection as a second source that must also be bound to the shared transaction's session.
+    // A Join is a $lookup, and its read of the inner collection must also be in the shared transaction's session.
 
     private class JoinLeft
     {
@@ -2214,8 +2212,7 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         : DbContext(new DbContextOptionsBuilder<JoinContext>()
             .UseMongoDB(
                 fixture.Client,
-                fixture.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(MongoQueryProvider.DriverLinq))
+                fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -2855,5 +2852,96 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         Assert.Null(manager.CurrentTransaction);
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => transaction.CommitAsync());
         Assert.Contains("because it is Disposed", ex.Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disposing_a_transaction_that_failed_to_commit_frees_the_context(bool async)
+    {
+        var collection = database.NewCollection<SimpleEntity>(values: [async]);
+        await using var db = SingleEntityDbContext.Create(collection);
+
+        var transaction = db.Database.BeginTransaction();
+        db.Entities.Add(new SimpleEntity { name = "lost" });
+        db.SaveChanges();
+
+        // Abort behind the wrapper's back so the driver refuses the commit
+        EndTransactionBehindTheContextsBack(db);
+
+        await AssertDisposingAFailedTransactionFreesTheContext<InvalidOperationException>(db, async, async () =>
+        {
+            if (async) await transaction.CommitAsync();
+            else transaction.Commit();
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Disposing_a_transaction_that_failed_to_roll_back_frees_the_context(bool async)
+    {
+        var collection = database.NewCollection<SimpleEntity>(values: [async]);
+        await using var db = SingleEntityDbContext.Create(collection);
+
+        var transaction = db.Database.BeginTransaction();
+        db.Entities.Add(new SimpleEntity { name = "lost" });
+        db.SaveChanges();
+
+        // Abort behind the wrapper's back so the driver refuses a second abort
+        EndTransactionBehindTheContextsBack(db);
+
+        await AssertDisposingAFailedTransactionFreesTheContext<InvalidOperationException>(db, async, async () =>
+        {
+            if (async) await transaction.RollbackAsync();
+            else transaction.Rollback();
+        });
+    }
+
+    [Fact]
+    public async Task Disposing_a_transaction_whose_commit_was_cancelled_frees_the_context()
+    {
+        var collection = database.NewCollection<SimpleEntity>();
+        await using var db = SingleEntityDbContext.Create(collection);
+
+        var transaction = await db.Database.BeginTransactionAsync();
+        db.Entities.Add(new SimpleEntity { name = "lost" });
+        await db.SaveChangesAsync();
+
+        await AssertDisposingAFailedTransactionFreesTheContext<OperationCanceledException>(db, async: true,
+            () => transaction.CommitAsync(new CancellationToken(canceled: true)));
+    }
+
+    private static async Task AssertDisposingAFailedTransactionFreesTheContext<TException>(
+        SingleEntityDbContext<SimpleEntity> db,
+        bool async,
+        Func<Task> fail)
+        where TException : Exception
+    {
+        var transaction = db.Database.CurrentTransaction!;
+        await Assert.ThrowsAnyAsync<TException>(fail);
+
+        if (async) await transaction.DisposeAsync();
+        else transaction.Dispose();
+
+        AssertContextIsFree(db);
+    }
+
+    private static void AssertContextIsFree(SingleEntityDbContext<SimpleEntity> db)
+    {
+        Assert.Null(db.Database.CurrentTransaction);
+
+        db.Entities.Add(new SimpleEntity { name = "without transaction" });
+        db.SaveChanges();
+
+        using (var next = db.Database.BeginTransaction())
+        {
+            db.Entities.Add(new SimpleEntity { name = "next transaction" });
+            db.SaveChanges();
+            next.Commit();
+        }
+
+        var names = db.Entities.AsNoTracking().Select(e => e.name).OrderBy(n => n).ToList();
+        Assert.Equal(["next transaction", "without transaction"], names);
     }
 }

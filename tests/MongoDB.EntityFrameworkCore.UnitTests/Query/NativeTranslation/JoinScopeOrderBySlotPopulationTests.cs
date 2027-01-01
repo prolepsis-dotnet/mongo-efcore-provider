@@ -114,26 +114,67 @@ public class JoinScopeOrderBySlotPopulationTests
         Assert.IsType<MongoConditionalExpression>(sortOp.Orderings[1].KeySelector);
     }
 
+    // The root of a join scope is the document itself, so the key is a plain path: a computed copy of it would stop an index from
+    // providing the order.
     [Fact]
-    public void Conditional_sort_key_over_a_required_reference_join_declines()
+    public void Root_field_sort_key_over_a_join_is_a_plain_field()
     {
-        // After an inner Join, "Inner != null" is always true, so it isn't a real null check; the arm must
-        // decline (same IsLeftOuter guard as TryBindConditionalProjection, at a different call site).
+        var mongoQ = TranslateJoinQuery((owners, orders) =>
+            orders.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
+                .OrderByDescending(x => x.r.Total));
+
+        AssertPlainSort(mongoQ, ("Total", false));
+    }
+
+    [Fact]
+    public void Root_field_sort_key_over_chained_joins_is_a_plain_field()
+    {
+        var mongoQ = TranslateJoinQuery((owners, orders) =>
+            orders.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
+                .Join(owners, x => x.r.OwnerId, o => o.Id, (x, o2) => new { x.r, x.o, o2 })
+                .OrderBy(x => x.r.Total));
+
+        AssertPlainSort(mongoQ, ("Total", true));
+    }
+
+    [Fact]
+    public void Repeated_root_field_sort_key_over_a_join_is_dropped()
+    {
+        // $sort can't name a field twice, and the two spellings are only recognized as one key once translated.
+        var mongoQ = TranslateJoinQuery((owners, orders) =>
+            orders.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
+                .OrderBy(x => x.r.Total).ThenBy(x => x.r.OwnerId).ThenByDescending(x => EF.Property<decimal>(x.r, "Total")));
+
+        AssertPlainSort(mongoQ, ("Total", true), ("OwnerId", true));
+    }
+
+    private static void AssertPlainSort(MongoQueryExpression mongoQ, params (string Path, bool Ascending)[] expected)
+    {
+        var sortOp = Assert.IsType<MongoSortOp>(Assert.Single(mongoQ.Select.PipelineOps));
+        Assert.Equal(
+            expected,
+            sortOp.Orderings.Select(o => (Assert.IsType<MongoFieldExpression>(o.KeySelector).ElementName, o.Ascending)));
+    }
+
+    [Fact]
+    public void Conditional_sort_key_over_a_required_reference_join_sorts_after_the_join()
+    {
+        // After an inner Join, "Inner != null" is always true.
         var mongoQ = TranslateJoinQuery((owners, orders) =>
             orders.Join(owners, r => r.OwnerId, o => o.Id, (r, o) => new { r, o })
                 .OrderBy(x => x.o != null ? x.o.Name : ""));
 
         Assert.NotNull(mongoQ.Select.JoinScope);
         Assert.False(mongoQ.Select.JoinScope!.Levels[0].IsLeftOuter);
-        Assert.Empty(mongoQ.Select.PostJoinOps);
-        Assert.True(mongoQ.Select.HasUnsupportedOperator);
+        Assert.False(mongoQ.Select.HasUnsupportedOperator);
+        var sortOp = Assert.IsType<MongoSortOp>(Assert.Single(mongoQ.Select.PostJoinOps));
+        Assert.IsType<MongoConditionalExpression>(Assert.Single(sortOp.Orderings).KeySelector);
     }
 
     [Fact]
-    public void Conditional_sort_key_over_a_collection_navigation_join_declines()
+    public void Conditional_sort_key_over_a_collection_navigation_join_sorts_after_the_join()
     {
-        // Owner-outer resolves to the collection Owner.Orders, which has no single "is it null" answer once
-        // flattened; declines via the Navigation.IsCollection guard, not IsLeftOuter.
+        // Owner-outer resolves to the collection Owner.Orders, of which each row has one order, or none.
         var mongoQ = TranslateJoinQuery((owners, orders) =>
             owners.GroupJoin(orders, o => o.Id, r => r.OwnerId, (o, rs) => new { o, rs })
                 .SelectMany(x => x.rs.DefaultIfEmpty(), (x, r) => new { x.o, r })
@@ -141,7 +182,8 @@ public class JoinScopeOrderBySlotPopulationTests
 
         Assert.NotNull(mongoQ.Select.JoinScope);
         Assert.True(mongoQ.Select.JoinScope!.Levels[0].IsLeftOuter);
-        Assert.Empty(mongoQ.Select.PostJoinOps);
-        Assert.True(mongoQ.Select.HasUnsupportedOperator);
+        Assert.False(mongoQ.Select.HasUnsupportedOperator);
+        var sortOp = Assert.IsType<MongoSortOp>(Assert.Single(mongoQ.Select.PostJoinOps));
+        Assert.IsType<MongoConditionalExpression>(Assert.Single(sortOp.Orderings).KeySelector);
     }
 }

@@ -18,6 +18,7 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Whippet.Linq;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 #if !EF11
 using Xunit.Abstractions;
 #endif
@@ -479,17 +480,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await AssertTranslationFailed(() =>
             base.Where_shadow_subquery_FirstOrDefault(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Employees.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client(bool async)
@@ -498,17 +489,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_subquery_correlated(bool async)
@@ -517,17 +498,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await AssertTranslationFailed(() =>
             base.Where_subquery_correlated(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_subquery_correlated_client_eval(bool async)
@@ -535,17 +506,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         // Fails: Not throwing expected translation failed exception from EF. EF-X002
         await SpecFails.ThrowsAsync<ThrowsException>(() => base.Where_subquery_correlated_client_eval(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_and_server_top_level(bool async)
@@ -554,17 +515,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_and_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_or_server_top_level(bool async)
@@ -573,17 +524,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_or_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_and_server_non_top_level(bool async)
@@ -592,17 +533,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_and_server_non_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_client_deep_inside_predicate_and_server_top_level(bool async)
@@ -611,17 +542,7 @@ Employees.{ "$sort" : { "_id" : 1 } }, { "$limit" : 5 }, { "$match" : { "Title" 
         await SpecFails.ThrowsAsync<ThrowsException>(() =>
             base.Where_client_deep_inside_predicate_and_server_top_level(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Customers.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_equals_method_int(bool async)
@@ -820,8 +741,8 @@ Customers.{ "$match" : { } }
 
         AssertMql(
             """
-            Customers.{ "$match" : { "$expr" : { "$eq" : ["$City", "$City"] } } }
-            """);
+Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : ["$City", null] }, { "$ifNull" : ["$City", null] }] } } }
+""");
     }
 
     public override async Task Where_in_optimization_multiple(bool async)
@@ -908,17 +829,7 @@ Products.{ "$match" : { "Discontinued" : { "$eq" : true } } }
         await AssertTranslationFailed(() =>
             base.Where_bool_client_side_negated(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-    """
-            Products.
-            """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_bool_member_negated_twice(bool async)
@@ -927,7 +838,7 @@ Products.{ "$match" : { "Discontinued" : { "$eq" : true } } }
 
         AssertMql(
             """
-Products.{ "$match" : { "$expr" : { "$not" : [{ "$not" : [{ "$eq" : ["$Discontinued", true] }] }] } } }
+Products.{ "$match" : { "Discontinued" : { "$eq" : true } } }
 """);
     }
 
@@ -1242,22 +1153,11 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "x" : "$City", "y" : "$Country" 
 
     public override async Task Where_compare_constructed_multi_value_not_equal(bool async)
     {
-        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412 (driver-LINQ mode,
-        // which executes and returns wrong data). Native-only mode rejects the shape outright.
+        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412. The shape is refused.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Where_compare_constructed_multi_value_not_equal(async), typeof(EqualException));
+            () => base.Where_compare_constructed_multi_value_not_equal(async));
 
-        if (MongoSpecTestHelpers.IsNativeOnly)
-        {
-            AssertMql();
-        }
-        else
-        {
-            AssertMql(
-                """
-                Customers.{ "$match" : { "$expr" : { "$ne" : [{ "x" : "$City", "y" : "$Country" }, { "x" : "London", "y" : "UK" }] } } }
-                """);
-        }
+        AssertMql();
     }
 
     public override async Task Where_compare_tuple_constructed_equal(bool async)
@@ -1460,7 +1360,7 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "$concat" : [{ "$ifNull" : [{ "$
 
         AssertMql(
 """
-Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Order_CustomerID__id" } }, { "$match" : { "_lookup_Orders.0" : { "$exists" : false } } }, { "$project" : { "_lookup_Order_CustomerID__id" : "$_lookup_Order_CustomerID__id", "_id" : 0 } }
+Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Order_CustomerID__id" } }, { "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, 0] } } }, { "$project" : { "_lookup_Order_CustomerID__id" : "$_lookup_Order_CustomerID__id", "_id" : 0 } }
 """);
     }
 
@@ -1510,7 +1410,7 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "local
 
         AssertMql(
 """
-Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Orders" } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Order_CustomerID__id" } }, { "$match" : { "_lookup_Orders.0" : { "$exists" : false } } }, { "$project" : { "_lookup_Order_CustomerID__id" : "$_lookup_Order_CustomerID__id", "_id" : 0 } }
+Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_Orders" } }, { "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField" : "CustomerID", "as" : "_lookup_Order_CustomerID__id" } }, { "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_Orders.n", 0] }, 0] }, 0] } } }, { "$project" : { "_lookup_Order_CustomerID__id" : "$_lookup_Order_CustomerID__id", "_id" : 0 } }
 """);
     }
 
@@ -1528,7 +1428,7 @@ Customers.{ "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "Orders", "local
 
         AssertMql(
 """
-Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }, { "$match" : { "_lookup_OrderDetails.3" : { "$exists" : true }, "_lookup_OrderDetails.4" : { "$exists" : false } } }, { "$project" : { "_lookup_OrderDetail__id_OrderID__id" : "$_lookup_OrderDetail__id_OrderID__id", "_id" : 0 } }
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }, { "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, 4] } } }, { "$project" : { "_lookup_OrderDetail__id_OrderID__id" : "$_lookup_OrderDetail__id_OrderID__id", "_id" : 0 } }
 """);
     }
 
@@ -1578,7 +1478,7 @@ Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$sort" : { "_id" : 1 } }
 
         AssertMql(
 """
-Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetails" } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }, { "$match" : { "_lookup_OrderDetails.2" : { "$exists" : true }, "_lookup_OrderDetails.3" : { "$exists" : false } } }, { "$project" : { "_lookup_OrderDetail__id_OrderID__id" : "$_lookup_OrderDetail__id_OrderID__id", "_id" : 0 } }
+Orders.{ "$match" : { "_id" : { "$lt" : 10300 } } }, { "$sort" : { "_id" : 1 } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "pipeline" : [{ "$count" : "n" }], "as" : "_lookup_OrderDetails" } }, { "$lookup" : { "from" : "OrderDetails", "localField" : "_id", "foreignField" : "_id.OrderID", "as" : "_lookup_OrderDetail__id_OrderID__id" } }, { "$match" : { "$expr" : { "$eq" : [{ "$ifNull" : [{ "$arrayElemAt" : ["$_lookup_OrderDetails.n", 0] }, 0] }, 3] } } }, { "$project" : { "_lookup_OrderDetail__id_OrderID__id" : "$_lookup_OrderDetail__id_OrderID__id", "_id" : 0 } }
 """);
     }
 
@@ -1760,22 +1660,6 @@ Customers.{ "$match" : { "_id" : { "$type" : -1 } } }
 
     public override async Task GetType_on_non_hierarchy3(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Entity equality issue EF-202
-            Assert.Contains(
-                "Values differ", // (Expected 0 got 91)
-                (await Assert.ThrowsAsync<EqualException>(() => base.GetType_on_non_hierarchy3(async))).Message);
-
-            AssertMql(
-                """
-                Customers.{ "$match" : { "_t" : null } }
-                """);
-    
-
-            return;
-        }
-
         await base.GetType_on_non_hierarchy3(async);
 
         AssertMql(
@@ -1786,22 +1670,6 @@ Customers.{ "$match" : { "_id" : { "$type" : -1 } } }
 
     public override async Task GetType_on_non_hierarchy4(bool async)
     {
-        if (MongoSpecTestHelpers.IsDriverLinq)
-        {
-            // Fails: Entity equality issue EF-202
-            Assert.Contains(
-                "Values differ", // (Expected 0 got 91)
-                (await Assert.ThrowsAsync<EqualException>(() => base.GetType_on_non_hierarchy4(async))).Message);
-
-            AssertMql(
-                """
-                Customers.{ "$match" : { "_t" : { "$ne" : null } } }
-                """);
-    
-
-            return;
-        }
-
         await base.GetType_on_non_hierarchy4(async);
 
         AssertMql(
@@ -2252,10 +2120,6 @@ Customers.{ "$sort" : { "ContactTitle" : 1 } }, { "$limit" : 3 }, { "$group" : {
     }
 
 
-
-    // A translation refusal logs MQL only when the driver-LINQ fallback attempts the query first; NativeOnly refuses before that.
-    private void AssertMqlLoggedByFallback(params string[] expected)
-        => AssertMql(MongoSpecTestHelpers.IsNativeOnly ? [] : expected);
 
     private void AssertMql(params string[] expected)
         => Fixture.TestMqlLoggerFactory.AssertBaseline(expected);

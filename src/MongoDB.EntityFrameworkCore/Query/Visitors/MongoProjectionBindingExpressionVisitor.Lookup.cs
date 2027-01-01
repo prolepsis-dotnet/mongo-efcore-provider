@@ -42,8 +42,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// <c>Enumerable.ToList(Queryable.Select(Queryable.Where(DbSet&lt;Target&gt;(), joinPredicate), selector))</c>
     /// where there is no enclosing <see cref="IncludeExpression"/> to register the $lookup. This binds the
     /// projection to a <see cref="CollectionShaperExpression"/> over a dedicated <c>_lookup_&lt;Nav&gt;</c>
-    /// array (added as a $lookup on the query), mirroring the cross-collection Include path including any
-    /// nested ThenInclude $lookups carried by the selector.
+    /// array (added as a $lookup on the query), mirroring the cross-collection Include path including the
+    /// owned types and any nested $lookups carried by the selector.
     /// </summary>
     private bool TryBindProjectedCollectionNavigation(
         MethodCallExpression methodCallExpression,
@@ -51,71 +51,33 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     {
         result = null;
 
-        if (methodCallExpression.Method.DeclaringType != typeof(Enumerable)
-            || methodCallExpression.Arguments.Count != 1)
-        {
-            return false;
-        }
-
-        switch (methodCallExpression.Method.Name)
-        {
-            case nameof(Enumerable.ToList):
-            case nameof(Enumerable.ToArray):
-            case nameof(Enumerable.ToHashSet):
-                break;
-            default:
-                return false;
-        }
-
-        if (methodCallExpression.Arguments[0] is not MethodCallExpression
-            {
-                Method: { Name: nameof(Queryable.Select), DeclaringType: var selectDeclaring }
-            } selectCall
-            || selectDeclaring != typeof(Queryable))
-        {
-            return false;
-        }
-
-        // The selector must materialize the element entity itself (identity, optionally wrapped in ThenInclude
-        // IncludeExpressions). Anything else (o => o.OrderID) is an arbitrary correlated subquery, not a navigation
-        // materialization, and must not be rerouted through a $lookup.
-        // The emit side (NativeProjectionBinder.TryTranslateProjectedCollectionNavigationList) claims a list leaf through the same predicate.
-        if (!IsProjectedNavigationListSelector(selectCall.Arguments[1]))
-        {
-            return false;
-        }
-
-        var selectorBody = UnwrapLambdaBody(selectCall.Arguments[1], out _);
-
-        // The source must be exactly the single navigation-join Where; extra operators indicate an arbitrary subquery.
-        if (selectCall.Arguments[0] is not MethodCallExpression
-            {
-                Method: { Name: nameof(Queryable.Where), DeclaringType: var whereDeclaring },
-                Arguments: [EntityQueryRootExpression rootExpression, _]
-            } whereCall
-            || whereDeclaring != typeof(Queryable))
+        // The emit side (NativeProjectionBinder, NativeJoinScopeProjectionBinder) recognizes the leaf with the same predicate. Without a join, a
+        // list that needs no selector is an element leaf (TryBindReferencedElementLeaf).
+        if (!TryMatchProjectedCollectionList(
+                methodCallExpression, allowNoSelector: QueryExpression.Select is { Route: NativeRoute.Projection, JoinScope: not null },
+                out var source, out var selectorBody)
+            || !NativeTranslation.NativeCorrelationMatcher.TryMatchRootWhere(source, out var rootExpression, out var correlation))
         {
             return false;
         }
 
         var targetEntityType = rootExpression.EntityType;
 
-        var outerShaper = FindOuterShaper(whereCall.Arguments[1]);
+        var outerShaper = FindOuterShaper(correlation);
         if (outerShaper?.StructuralType is not IEntityType outerEntityType)
         {
             return false;
         }
 
-        var navigation = ResolveCollectionNavigation(outerShaper, outerEntityType, targetEntityType, whereCall.Arguments[1].UnwrapLambdaFromQuote());
+        var navigation = ResolveCollectionNavigation(outerShaper, outerEntityType, targetEntityType, correlation);
         if (navigation == null)
         {
             return false;
         }
 
         var lookup = new LookupExpression(navigation);
-        ExtractFilteredIncludePipeline(selectCall.Arguments[0], lookup, targetEntityType);
-        ExtractThenIncludesFromSubquery(selectCall, lookup);
-        QueryExpression.AddLookup(lookup);
+        ExtractFilteredIncludePipeline(source, lookup, targetEntityType);
+        ExtractThenIncludesFromSubquery(methodCallExpression.Arguments[0], lookup);
 
         // On the native route, Visit(outerShaper) would hit VisitExtension's whole-root-entity leaf arm and, inside
         // VisitNew's per-argument loop, replace this member's array-leaf mapping with the whole entity: resolve the
@@ -158,15 +120,39 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             outerEntityProjection = (EntityProjectionExpression)QueryExpression.Projection[outerIndex].Expression;
         }
 
-        var lookupAlias = LookupExpression.GetLookupAlias(navigation);
-        var objectArrayProjection = new ObjectArrayProjectionExpression(
+        // As for an Include, the array goes in the document of the entity it belongs to, which is where the shaper reads it from.
+        string ownerPath;
+        switch (outerEntityProjection.ParentAccessExpression)
+        {
+            case RootReferenceExpression:
+                ownerPath = "";
+                if (QueryExpression.UsesDriverJoinFields)
+                {
+                    ownerPath = "_outer.";
+                    lookup.PrefixLocalField("_outer");
+                }
+
+                break;
+            case ObjectAccessExpression { AccessExpression: RootReferenceExpression } joined:
+                var joinedPath = QueryExpression.UsesDriverJoinFields ? "_inner" : joined.Name;
+                ownerPath = $"{joinedPath}.";
+                lookup.ReadLocalFieldThrough(joinedPath, QueryExpression.IsJoinedDocumentOptional(joinedPath));
+                break;
+            default:
+                throw new InvalidOperationException(CoreStrings.TranslationFailed(methodCallExpression.Print()));
+        }
+
+        QueryExpression.PlaceProjectedCollection(lookup, ownerPath);
+        var lookupAlias = lookup.As[ownerPath.Length..];
+        QueryExpression.AddLookup(lookup);
+
+        var objectArrayProjection = CreateIncludedArrayProjection(
             navigation, outerEntityProjection.ParentAccessExpression, lookupAlias);
 
         Expression innerShaperExpression = CreateNullableEntityShaper(
             navigation.TargetEntityType, objectArrayProjection.InnerProjection);
 
-        innerShaperExpression = WrapSelectorWithNestedCollectionIncludes(
-            selectorBody, innerShaperExpression, objectArrayProjection);
+        innerShaperExpression = WrapWithElementIncludes(selectorBody, innerShaperExpression, objectArrayProjection);
 
         var collectionShaper = new CollectionShaperExpression(
             objectArrayProjection,
@@ -177,9 +163,20 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         QueryExpression.AddToProjection(objectArrayProjection);
         _includedNavigations.Pop();
 
-        result = collectionShaper;
+        result = ConvertCollection(collectionShaper, methodCallExpression.Type);
         return true;
     }
+
+    /// <summary>
+    /// Makes <paramref name="collection"/>, which has the type of its navigation, what the query asked for. A list of an <c>ICollection&lt;T&gt;</c>
+    /// is a copy: EF creates a <see cref="HashSet{T}"/> for such a navigation.
+    /// </summary>
+    internal static Expression ConvertCollection(Expression collection, Type type)
+        => type == collection.Type
+            ? collection
+            : !type.IsAssignableFrom(collection.Type) && type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>)
+                ? Expression.Call(EnumerableMethods.ToList.MakeGenericMethod(type.GetGenericArguments()), collection)
+                : Expression.Convert(collection, type);
 
     /// <summary>
     /// Detects and binds a projected cross-collection collection-navigation Count such as
@@ -236,7 +233,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
         // Flagged so the EF-to-driver translator injects it right after the root source, before downstream stages that
         // read the _lookup_<Nav> array.
-        var lookup = new LookupExpression(navigation) { InjectAfterRoot = true };
+        // A bare Count reads only the count, which the native renderer may bring back instead of the array (the bridge always reads the plain array).
+        var lookup = new LookupExpression(navigation) { InjectAfterRoot = true, IsCountConsumerLookup = true, HasCountConsumer = true };
         QueryExpression.AddLookup(lookup);
 
         // Keeping a plain MethodCallExpression in the mapping leaves the projection push-down-able
@@ -247,7 +245,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
     /// <summary>
     /// Whether <paramref name="call"/> is a quantifier or aggregate (<c>Any</c>/<c>All</c>/<c>Count</c>/<c>LongCount</c>/
-    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c>) over <c>Where(DbSet&lt;Target&gt;(), predicate)</c>. Structural
+    /// <c>Sum</c>/<c>Min</c>/<c>Max</c>/<c>Average</c>) over <c>Where(DbSet&lt;Target&gt;(), predicate)</c>, which can have a further
+    /// <c>Where</c> and a <c>Select</c> after it (<c>c.Orders.Where(..).Select(o =&gt; o.Total).Sum()</c>). Structural
     /// only: whether the correlation is the navigation's foreign key is decided by the native binder
     /// (<c>ResolveReferencedCollection</c>), which must have accepted the projection before this is consulted.
     /// </summary>
@@ -256,12 +255,16 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
            && call.Method.Name is nameof(Queryable.Any) or nameof(Queryable.All) or nameof(Queryable.Count)
                or nameof(Queryable.LongCount) or nameof(Queryable.Sum) or nameof(Queryable.Min) or nameof(Queryable.Max)
                or nameof(Queryable.Average)
-           && call.Arguments is [MethodCallExpression
-           {
-               Method: { Name: nameof(Queryable.Where), DeclaringType: var whereDeclaring },
-               Arguments: [EntityQueryRootExpression, _]
-           }, ..]
-           && whereDeclaring == typeof(Queryable);
+           && IsFilteredRoot(
+               call.Arguments is [MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [var selected, _] } select]
+               && select.Method.DeclaringType == typeof(Queryable)
+                   ? selected
+                   : call.Arguments[0]);
+
+    private static bool IsFilteredRoot(Expression source)
+        => source is MethodCallExpression { Method.Name: nameof(Queryable.Where), Arguments: [var filtered, _] } where
+           && where.Method.DeclaringType == typeof(Queryable)
+           && (filtered is EntityQueryRootExpression || IsFilteredRoot(filtered));
 
     /// <summary>
     /// Unwrap a (possibly quoted) lambda selector, returning its body and single parameter.
@@ -285,6 +288,65 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// </summary>
     private static bool IsEntityMaterializingSelector(Expression body, ParameterExpression parameter)
         => body.UnwrapIncludes() == parameter;
+
+    /// <summary>
+    /// Matches <c>c.Orders.ToList()</c> (or <c>ToArray</c>, <c>ToHashSet</c>) selected as a value, whose elements are the entities themselves:
+    /// <c>ToList(Select(<paramref name="source"/>, selector))</c>. EF adds the <c>Select</c> for what the element includes, its owned types among them, so
+    /// an element that includes nothing has none (<paramref name="allowNoSelector"/>). Any other selector is an arbitrary subquery.
+    /// </summary>
+    internal static bool TryMatchProjectedCollectionList(
+        Expression leaf, bool allowNoSelector,
+        [NotNullWhen(true)] out Expression? source, [NotNullWhen(true)] out Expression? selectorBody)
+    {
+        source = selectorBody = null;
+        if (leaf is not MethodCallExpression { Method: { DeclaringType: var declaringType, Name: var name }, Arguments: [var argument] }
+            || declaringType != typeof(Enumerable)
+            || name is not (nameof(Enumerable.ToList) or nameof(Enumerable.ToArray) or nameof(Enumerable.ToHashSet)))
+        {
+            return false;
+        }
+
+        if (argument is MethodCallExpression { Method: { Name: nameof(Queryable.Select), DeclaringType: var selectDeclaring } } select
+            && selectDeclaring == typeof(Queryable))
+        {
+            if (!IsProjectedNavigationListSelector(select.Arguments[1]))
+            {
+                return false;
+            }
+
+            source = select.Arguments[0];
+            selectorBody = UnwrapLambdaBody(select.Arguments[1], out _);
+            return true;
+        }
+
+        source = selectorBody = argument;
+        return allowNoSelector;
+    }
+
+    /// <summary>
+    /// Binds the collection of an entity of a joined row (<c>Select(o => new { o, Others = o.Customer.Orders.ToList() })</c>), whose entity shapers are
+    /// already in it. As for <see cref="VisitIncludeExpression"/>, the caller's index-based mapping survives.
+    /// </summary>
+    internal bool TryBindJoinedCollection(
+        MongoQueryExpression queryExpression, Expression expression, [NotNullWhen(true)] out Expression? result)
+    {
+        result = null;
+        if (expression is not MethodCallExpression methodCall)
+        {
+            return false;
+        }
+
+        var previousQueryExpression = _currentQueryExpression;
+        _currentQueryExpression = queryExpression;
+        try
+        {
+            return TryBindProjectedCollectionNavigation(methodCall, out result);
+        }
+        finally
+        {
+            _currentQueryExpression = previousQueryExpression;
+        }
+    }
 
     /// <summary>
     /// Whether a projected collection-navigation list's element <c>Select</c> selector (possibly quoted) materializes the element entity itself, the
@@ -364,80 +426,39 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             : null;
 
     /// <summary>
-    /// Wrap an element shaper with nested ThenInclude collection includes extracted from the selector lambda
-    /// body of a projected collection navigation (the <c>o =&gt; Include(o, nav, ...)</c> body of the
-    /// <c>Select(source, …)</c> call). <paramref name="selectorBody"/> is the lambda body the caller has
-    /// already unwrapped and validated as an entity-materializing selector.
+    /// Finds the document that the entity of a collection <c>Include</c> is read from. <paramref name="lookup"/> is the <c>$lookup</c> of the join
+    /// it comes from, matched by alias, or <see langword="null"/> for the root. <see langword="false"/> if the entity doesn't say.
     /// </summary>
-    private Expression WrapSelectorWithNestedCollectionIncludes(
-        Expression selectorBody,
-        Expression innerShaper,
-        ObjectArrayProjectionExpression parentArrayProjection)
+    private bool TryGetDeclaringDocument(IncludeExpression includeExpression, out LookupExpression? lookup)
     {
-        var includes = new List<IncludeExpression>();
-        var body = selectorBody;
-        while (body is IncludeExpression include)
-        {
-            includes.Add(include);
-            body = include.EntityExpression;
-        }
-
-        if (includes.Count == 0)
-        {
-            return innerShaper;
-        }
-
-        var result = innerShaper;
-        for (var i = includes.Count - 1; i >= 0; i--)
-        {
-            var include = includes[i];
-            if (include.Navigation is INavigation nav && !nav.IsEmbedded() && nav.IsCollection)
+        lookup = null;
+        if (includeExpression.EntityExpression.UnwrapIncludes() is not StructuralTypeShaperExpression
             {
-                var nestedLookupAlias = LookupExpression.GetLookupAlias(nav);
-                var nestedArrayProjection = new ObjectArrayProjectionExpression(
-                    nav, parentArrayProjection.InnerProjection.ParentAccessExpression, nestedLookupAlias, null);
-
-                var nestedInnerShaper = CreateNullableEntityShaper(
-                    nav.TargetEntityType, nestedArrayProjection.InnerProjection);
-
-                var nestedCollectionShaper = new CollectionShaperExpression(
-                    nestedArrayProjection,
-                    nestedInnerShaper,
-                    nav,
-                    nav.TargetEntityType.ClrType);
-
-                result = new IncludeExpression(result, nestedCollectionShaper, nav, include.SetLoaded);
+                ValueBufferExpression: ProjectionBindingExpression binding
             }
-        }
-
-        return result;
-    }
-
-    /// <summary>
-    /// For a collection Include whose declaring entity is a joined entity read from a root-level cross-collection
-    /// <see cref="ObjectAccessExpression"/> (the Inner side of <c>Owners.LeftJoin(Orders.Include(r =&gt; r.OrderLines), ...)</c>),
-    /// returns the pending forced-unwind <c>$lookup</c> (matched by alias) so the Include's <c>$lookup</c> can nest in its
-    /// sub-pipeline; <see langword="null"/> leaves the caller's type-based matching in charge.
-    /// </summary>
-    private LookupExpression? TryGetDeclaringJoinLookup(IncludeExpression includeExpression)
-    {
-        var entityExpression = includeExpression.EntityExpression.UnwrapIncludes();
-
-        if (entityExpression is not StructuralTypeShaperExpression
-            {
-                ValueBufferExpression: ProjectionBindingExpression { Index: int index } binding
-            }
-            || binding.QueryExpression != QueryExpression
-            || QueryExpression.Projection[index].Expression is not EntityProjectionExpression
-            {
-                ParentAccessExpression: ObjectAccessExpression { AccessExpression: RootReferenceExpression } access
-            }
-            || access.Navigation is { } accessNavigation && accessNavigation.IsEmbedded())
+            || binding.QueryExpression != QueryExpression)
         {
-            return null;
+            return false;
         }
 
-        return QueryExpression.GetPendingLookups().FirstOrDefault(l => l.As == access.Name && l.ShouldUnwind);
+        var projection = binding switch
+        {
+            { Index: int index } => QueryExpression.Projection[index].Expression,
+            { ProjectionMember: { } member } => QueryExpression.GetMappedProjection(member),
+            _ => null
+        };
+
+        switch ((projection as EntityProjectionExpression)?.ParentAccessExpression)
+        {
+            case RootReferenceExpression:
+                return true;
+            case ObjectAccessExpression { AccessExpression: RootReferenceExpression } access
+                when access.Navigation is not { } navigation || !navigation.IsEmbedded():
+                lookup = QueryExpression.GetPendingLookups().FirstOrDefault(l => l.As == access.Name && l.ShouldUnwind);
+                return lookup is not null;
+            default:
+                return false;
+        }
     }
 
     /// <summary>
@@ -458,11 +479,19 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         var shaperCandidate = visitedEntity.UnwrapIncludes();
 
         EntityProjectionExpression outerEntityProjection;
-        if (shaperCandidate is StructuralTypeShaperExpression shaper
-            && shaper.ValueBufferExpression is ProjectionBindingExpression binding
-            && binding.Index is int idx)
+        if (shaperCandidate is StructuralTypeShaperExpression { ValueBufferExpression: ProjectionBindingExpression { Index: int idx } })
         {
             outerEntityProjection = (EntityProjectionExpression)QueryExpression.Projection[idx].Expression;
+        }
+        else if (shaperCandidate is StructuralTypeShaperExpression
+                 {
+                     ValueBufferExpression: ProjectionBindingExpression { ProjectionMember: { } member }
+                 }
+                 && _projectionMapping.TryGetValue(member, out var rootLeaf)
+                 && rootLeaf is EntityProjectionExpression rootEntityProjection)
+        {
+            // The whole root beside other members of a native projection is bound by its member (VisitExtension's first arm).
+            outerEntityProjection = rootEntityProjection;
         }
         else
         {
@@ -470,14 +499,14 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return base.VisitExtension(includeExpression);
         }
 
-        var objectArrayProjection = new ObjectArrayProjectionExpression(
+        var objectArrayProjection = CreateIncludedArrayProjection(
             navigation, outerEntityProjection.ParentAccessExpression, lookupAlias);
 
         Expression innerShaperExpression = CreateNullableEntityShaper(
             navigation.TargetEntityType, objectArrayProjection.InnerProjection);
 
-        // Wrap with IncludeExpressions for nested collections (ThenInclude) so the binding remover processes them per
-        // parent document.
+        // Wrap with IncludeExpressions for the element's owned navigations and nested collections (ThenInclude) so the binding
+        // remover processes them per parent document.
         innerShaperExpression = WrapWithNestedCollectionIncludes(
             includeExpression.NavigationExpression, innerShaperExpression, objectArrayProjection);
 
@@ -492,6 +521,21 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
         return includeExpression.Update(visitedEntity, collectionShaper);
     }
+
+    /// <summary>
+    /// The array of an included collection. Its elements get an identity of their own: a plain <see cref="RootReferenceExpression"/> of the
+    /// element type equals the query root's when the root has that type (a self-reference, or <c>Kids.Include(k => k.Owner.Kids)</c>), and the
+    /// shaper would then read the root from the element's variable.
+    /// </summary>
+    private static ObjectArrayProjectionExpression CreateIncludedArrayProjection(
+        INavigation navigation, Expression parentAccessExpression, string lookupAlias)
+        => new(
+            navigation,
+            parentAccessExpression,
+            lookupAlias,
+            new EntityProjectionExpression(
+                navigation.TargetEntityType,
+                new RootReferenceExpression(navigation.TargetEntityType, (navigation, lookupAlias, parentAccessExpression))));
 
     /// <summary>
     /// Process the NavigationExpression of an Include, extracting:
@@ -543,37 +587,57 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         if (selectorArg is not LambdaExpression { Body: IncludeExpression includeExpr })
             return;
 
+        // The includes of one element are siblings on the entity axis, in any order.
         var current = (Expression)includeExpr;
-        while (current is IncludeExpression nested
-               && nested.Navigation is INavigation nav
-               && !nav.IsEmbedded() && nav.IsCollection)
+        while (current is IncludeExpression nested)
         {
-            var nestedLookup = new LookupExpression(nav);
-
-            if (nested.NavigationExpression is MaterializeCollectionNavigationExpression innerMaterialize)
+            if (nested.Navigation is not INavigation nav)
             {
-                ExtractThenIncludesFromSubquery(innerMaterialize.Subquery, nestedLookup);
-                ExtractFilteredIncludePipeline(innerMaterialize.Subquery, nestedLookup, nav.TargetEntityType);
+                // A many-to-many navigation is not translated. Ending the walk here would also lose the includes below it.
+                throw new InvalidOperationException(CoreStrings.TranslationFailed(subquery.Print()));
             }
 
-            parentLookup.PipelineStages.Add(BuildLookupDocument(nestedLookup));
-            // Write-once, as in ExtractNestedIncludePipeline.
-            if (parentLookup.PipelineKind == LookupPipelineKind.None)
+            if (nav.IsEmbedded())
             {
-                parentLookup.PipelineKind = LookupPipelineKind.NestedInclude;
+                // The element's owned auto-include needs no stage. An include of another collection past it does, and is not
+                // translated: fail rather than leave that navigation silently unloaded.
+                if (MongoQueryableMethodTranslatingExpressionVisitor.HasNonEmbeddedThenInclude(nested.NavigationExpression))
+                {
+                    throw new InvalidOperationException(CoreStrings.TranslationFailed(subquery.Print()));
+                }
+            }
+            else if (nav.IsCollection)
+            {
+                var nestedLookup = new LookupExpression(nav);
+
+                if (nested.NavigationExpression is MaterializeCollectionNavigationExpression innerMaterialize)
+                {
+                    // In this order, as at the root: a filter's $lookup of a reference also serves a ThenInclude of it.
+                    ExtractFilteredIncludePipeline(innerMaterialize.Subquery, nestedLookup, nav.TargetEntityType);
+                    ExtractThenIncludesFromSubquery(innerMaterialize.Subquery, nestedLookup);
+                }
+
+                parentLookup.PipelineStages.Add(BuildLookupDocument(nestedLookup));
+                // Write-once, as in ExtractNestedIncludePipeline.
+                if (parentLookup.PipelineKind == LookupPipelineKind.None)
+                {
+                    parentLookup.PipelineKind = LookupPipelineKind.NestedInclude;
+                }
+            }
+            else
+            {
+                // Reference ThenInclude on a collection item (`od => od.Order`): EF lowers it to a Join inside the collection
+                // subquery; emit a nested $lookup + $unwind in the parent pipeline so each element carries the document under
+                // "_lookup_<RefNav>". A further include of another collection from the referenced entity is not translated.
+                if (MongoQueryableMethodTranslatingExpressionVisitor.HasNonEmbeddedThenInclude(nested.NavigationExpression))
+                {
+                    throw new InvalidOperationException(CoreStrings.TranslationFailed(subquery.Print()));
+                }
+
+                AddReferenceLookupStages(parentLookup, nav);
             }
 
             current = nested.EntityExpression;
-        }
-
-        // Reference ThenInclude on a collection item (`od => od.Order`): EF lowers it to a Join inside the collection
-        // subquery; emit a nested $lookup + $unwind in the parent pipeline so each element carries the document under
-        // "_lookup_<RefNav>".
-        while (current is IncludeExpression { Navigation: INavigation refNav } nestedRef
-               && !refNav.IsEmbedded() && !refNav.IsCollection)
-        {
-            AddReferenceLookupStages(parentLookup, refNav);
-            current = nestedRef.EntityExpression;
         }
     }
 
@@ -585,6 +649,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     private static void AddReferenceLookupStages(LookupExpression parentLookup, INavigation referenceNavigation)
     {
         var refLookup = new LookupExpression(referenceNavigation);
+
+        // A filter reads the reference, or the referenced type has one, so ExtractFilteredIncludePipeline has added both stages.
+        if (parentLookup.PipelineStages.Exists(s => s.LookupAlias == refLookup.As))
+        {
+            return;
+        }
 
         parentLookup.PipelineStages.Add(BuildLookupDocument(refLookup));
         // Always preserving, unlike the flat-lookup path: this $unwind runs inside the parent's sub-pipeline, so a
@@ -602,23 +672,34 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// go through this, or a lookup carrying <see cref="LookupExpression.PipelineStages"/> gets silently
     /// flattened and loses them (EF-374).
     /// </summary>
-    private static BsonDocument BuildLookupDocument(LookupExpression lookup)
-        => lookup.ToLookupStageDocument();
+    private static LookupPipelineStage BuildLookupDocument(LookupExpression lookup)
+        => lookup.HasNativeOnlyStages ? new LookupNestedStage(lookup) : lookup.ToLookupStageDocument();
 
     /// <summary>
     /// Extract filtered Include operations (OrderBy, Skip, Take) from a subquery expression
     /// and add them as pipeline stages to the LookupExpression.
     /// </summary>
+    /// <remarks>
+    /// Every operator down to the element's query root is either applied or fails the translation. One that is skipped, or that ends the
+    /// walk early, silently loses what is below it, which may be a query filter.
+    /// Also extracts the source of a joined reference, which has no correlation with the including entity
+    /// (<paramref name="isCorrelated"/>).
+    /// </remarks>
     private static void ExtractFilteredIncludePipeline(
         Expression navigationExpression,
         LookupExpression lookup,
-        IEntityType targetEntityType)
+        IEntityType targetEntityType,
+        bool isCorrelated = true)
     {
+        var scopes = new NativeTranslation.NativeIncludeScopes(targetEntityType);
+        var includedReferences = new HashSet<string>();
+
         // Walks outermost-first; consecutive OrderBy/ThenBy keys are buffered and flushed as one $sort, since a later
         // $sort would re-sort from scratch and discard earlier keys.
-        var stages = new List<BsonDocument>();
+        var stages = new List<LookupPipelineStage>();
         var sortKeys = new List<(string Field, int Direction)>();
         var current = navigationExpression;
+        var sawFkCorrelation = !isCorrelated;
 
         while (current is MethodCallExpression methodCall)
         {
@@ -626,30 +707,24 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             switch (methodName)
             {
                 case "OrderBy" or "ThenBy":
-                    sortKeys.Add((GetSortField(methodCall, targetEntityType), 1));
+                    sortKeys.Add((GetSortField(methodCall, scopes), 1));
                     current = methodCall.Arguments[0];
                     break;
 
                 case "OrderByDescending" or "ThenByDescending":
-                    sortKeys.Add((GetSortField(methodCall, targetEntityType), -1));
+                    sortKeys.Add((GetSortField(methodCall, scopes), -1));
                     current = methodCall.Arguments[0];
                     break;
 
                 case "Skip":
                     FlushSortKeys(sortKeys, stages);
-                    if (methodCall.Arguments[1] is ConstantExpression skipConst)
-                    {
-                        stages.Add(new BsonDocument("$skip", (int)skipConst.Value!));
-                    }
+                    stages.Add(GetPagingStage(methodCall, isSkip: true));
                     current = methodCall.Arguments[0];
                     break;
 
                 case "Take":
                     FlushSortKeys(sortKeys, stages);
-                    if (methodCall.Arguments[1] is ConstantExpression takeConst)
-                    {
-                        stages.Add(new BsonDocument("$limit", (int)takeConst.Value!));
-                    }
+                    stages.Add(GetPagingStage(methodCall, isSkip: false));
                     current = methodCall.Arguments[0];
                     break;
 
@@ -657,25 +732,78 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     FlushSortKeys(sortKeys, stages);
 
                     // The synthetic FK-correlation Where is dropped ($lookup localField/foreignField handles it). A user
-                    // filtered-Include predicate or HasQueryFilter also lowers to a Where but is NOT translated into the
-                    // sub-pipeline $match; dropping it would return wrong data (bypassing a soft-delete/tenant filter): fail.
-                    if (IsFkCorrelationPredicate(methodCall.Arguments[1].UnwrapLambdaFromQuote()))
+                    // filtered-Include predicate or HasQueryFilter also lowers to a Where: a $match, in its place among the other
+                    // stages. Dropping it would return wrong data (bypassing a soft-delete filter, say), so fail if it can't be
+                    // translated. There is one correlation: another predicate that reads the parent is a filter too, and isn't.
+                    var predicate = methodCall.Arguments[1].UnwrapLambdaFromQuote();
+                    var readsParent = IsFkCorrelationPredicate(predicate);
+                    if (!sawFkCorrelation && readsParent)
                     {
-                        current = methodCall.Arguments[0];
-                        break;
+                        sawFkCorrelation = true;
+                    }
+                    else if (!readsParent && scopes.TranslateFilter(predicate, methodCall.Arguments[0]) is { } match)
+                    {
+                        stages.Add(new LookupFilterStage(match, predicate));
+                    }
+                    else
+                    {
+                        throw new InvalidOperationException(CoreStrings.TranslationFailed(navigationExpression.Print()));
                     }
 
-                    throw new InvalidOperationException(CoreStrings.TranslationFailed(navigationExpression.Print()));
+                    current = methodCall.Arguments[0];
+                    break;
+
+                // The Select nav-expansion adds for the element's owned auto-includes and ThenIncludes projects nothing: the user's
+                // operators and any query filter are below it.
+                case "Select" when IsElementSelector(methodCall.Arguments[1].UnwrapLambdaFromQuote()):
+                    AddIncludedReferences(methodCall.Arguments[1].UnwrapLambdaFromQuote().Body, includedReferences);
+                    current = methodCall.Arguments[0];
+                    break;
+
+                // The join nav-expansion adds for a reference of the element. One that a filter reads, or whose inner side has the
+                // referenced type's query filter, runs here. Any other is for a ThenInclude, which adds its own $lookup.
+                case "Join" or "LeftJoin":
+                    var reference = scopes.GetReference(methodCall);
+                    var isFiltered = methodCall.Arguments[1] is not EntityQueryRootExpression;
+                    if (reference is { IsRead: true } || isFiltered)
+                    {
+                        if (reference is null)
+                        {
+                            throw new InvalidOperationException(CoreStrings.TranslationFailed(navigationExpression.Print()));
+                        }
+
+                        reference.MarkRead();
+                        ExtractFilteredIncludePipeline(
+                            methodCall.Arguments[1], reference.Lookup, reference.Lookup.TargetEntityType, isCorrelated: false);
+
+                        FlushSortKeys(sortKeys, stages);
+                        stages.Add(reference.ToUnwindStageDocument());
+                        stages.Add(BuildLookupDocument(reference.Lookup));
+                    }
+
+                    current = methodCall.Arguments[0];
+                    break;
 
                 default:
-                    current = null;
-                    break;
+                    throw new InvalidOperationException(CoreStrings.TranslationFailed(navigationExpression.Print()));
             }
         }
 
         FlushSortKeys(sortKeys, stages);
 
         stages.Reverse();
+        if (!TryRemoveRepeatedReferences(stages, out var aliases))
+        {
+            throw new InvalidOperationException(CoreStrings.TranslationFailed(navigationExpression.Print()));
+        }
+
+        // The shaper reads only what a ThenInclude loads.
+        aliases.ExceptWith(includedReferences);
+        if (aliases.Count > 0)
+        {
+            stages.Add(new BsonDocument("$unset", new BsonArray(aliases)));
+        }
+
         if (stages.Count > 0)
         {
             lookup.PipelineStages.AddRange(stages);
@@ -690,10 +818,80 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     }
 
     /// <summary>
+    /// Removes each <c>$lookup</c> of a reference, with its <c>$unwind</c>, that an earlier one has already run: nav-expansion joins a
+    /// reference once for the included type's query filter and again for the user's operators. Returns <see langword="false"/> if two that
+    /// share an alias are different, and otherwise the aliases that are left.
+    /// </summary>
+    private static bool TryRemoveRepeatedReferences(List<LookupPipelineStage> stages, out HashSet<string> aliases)
+    {
+        aliases = [];
+        for (var i = 0; i < stages.Count; i++)
+        {
+            if (stages[i].LookupAlias is not { } alias || aliases.Add(alias))
+            {
+                continue;
+            }
+
+            // The $unwind is compared too: it is what tells a join that drops elements from one that keeps them.
+            var first = stages.FindIndex(s => s.LookupAlias == alias);
+            if (!stages[i].Equals(stages[first]) || !stages[i + 1].Equals(stages[first + 1]))
+            {
+                return false;
+            }
+
+            stages.RemoveRange(i, 2);
+            i--;
+        }
+
+        return true;
+    }
+
+    // The aliases that the references loaded by a ThenInclude are read from.
+    private static void AddIncludedReferences(Expression selectorBody, HashSet<string> aliases)
+    {
+        for (var current = selectorBody; current is IncludeExpression include; current = include.EntityExpression)
+        {
+            aliases.Add(LookupExpression.GetLookupAlias(include.Navigation));
+        }
+    }
+
+    /// <summary>
+    /// The stage for a <c>Skip</c> or <c>Take</c> in an included collection's subquery. The stages are built once, when the query is
+    /// compiled, so a captured count is a stage that reads its value on each execution.
+    /// </summary>
+    private static LookupPipelineStage GetPagingStage(MethodCallExpression pagingCall, bool isSkip)
+    {
+        var count = pagingCall.Arguments[1];
+        if (count is ConstantExpression { Value: int constant })
+        {
+            return new BsonDocument(isSkip ? "$skip" : "$limit", constant);
+        }
+
+        return NativeTranslation.NativeQueryParameter.TryGetQueryParameterName(count, out var name)
+            ? new LookupPagingStage(name, isSkip)
+            : throw new InvalidOperationException(CoreStrings.TranslationFailed(pagingCall.Print()));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="selector"/> returns the included collection's element itself, with or without includes: the parameter, or
+    /// the outer side of the joins nav-expansion put over the element (<c>ti => Include(ti.Outer, Region, ti.Inner)</c>).
+    /// </summary>
+    private static bool IsElementSelector(LambdaExpression selector)
+    {
+        var body = selector.Body.UnwrapIncludes();
+        while (body is MemberExpression { Member.Name: "Outer", Expression: { } source } && source.Type.IsTransparentIdentifierType())
+        {
+            body = source;
+        }
+
+        return selector.Parameters.Count == 1 && body == selector.Parameters[0];
+    }
+
+    /// <summary>
     /// Emits one $sort stage from the buffered sort keys, if any, and clears the buffer.
     /// </summary>
     /// <remarks>Keys are buffered last-first, so they're walked in reverse to restore key order.</remarks>
-    private static void FlushSortKeys(List<(string Field, int Direction)> sortKeys, List<BsonDocument> stages)
+    private static void FlushSortKeys(List<(string Field, int Direction)> sortKeys, List<LookupPipelineStage> stages)
     {
         if (sortKeys.Count == 0)
         {
@@ -719,7 +917,8 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// The FK-correlation predicate references the OUTER (parent) entity — EF lowers that reference as a
     /// <see cref="StructuralTypeShaperExpression"/> (and/or a <see cref="ParameterExpression"/> that is not
     /// the predicate lambda's own parameter). A self-contained user filter / query filter references only
-    /// the lambda's own element parameter plus constants / captured closure values. Classifying
+    /// the lambda's own element parameter plus constants / captured closure values, which are query parameters (on
+    /// EF8 and EF9 also a <see cref="ParameterExpression"/>, told apart by its name). Classifying
     /// conservatively: only a predicate that references the parent is treated as the (droppable) correlation;
     /// anything self-contained is reported as an (untranslated) filter so it is never silently dropped.
     /// </remarks>
@@ -741,6 +940,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// </summary>
     private sealed class OuterReferenceDetector(IReadOnlyList<ParameterExpression> ownParameters) : ExpressionVisitor
     {
+        // The parameters of lambdas inside the predicate (`k => k.Stickers.Any(s => ..)`), which are its own too.
+        private readonly List<ParameterExpression> _nestedParameters = [];
+
         public bool ReferencesOuter { get; private set; }
 
         [return: NotNullIfNotNull(nameof(node))]
@@ -760,9 +962,15 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return base.Visit(node);
         }
 
+        protected override Expression VisitLambda<T>(Expression<T> node)
+        {
+            _nestedParameters.AddRange(node.Parameters);
+            return base.VisitLambda(node);
+        }
+
         protected override Expression VisitParameter(ParameterExpression node)
         {
-            if (!ownParameters.Contains(node))
+            if (!ownParameters.Contains(node) && !_nestedParameters.Contains(node) && !NativeTranslation.NativeQueryParameter.TryGetQueryParameterName(node, out _))
             {
                 ReferencesOuter = true;
             }
@@ -774,15 +982,20 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     /// <summary>
     /// Extract the sort field name from an OrderBy/OrderByDescending method call.
     /// </summary>
-    private static string GetSortField(MethodCallExpression orderByCall, IEntityType entityType)
+    private static string GetSortField(MethodCallExpression orderByCall, NativeTranslation.NativeIncludeScopes scopes)
     {
         // The key selector is the second argument: e.g., o => o.OrderID, or through owned/complex hops o => o.Ship.City.
         // The whole chain is resolved (StructuralPath): resolving the leaf's simple name would sort by the root's own
         // same-named property (`City` for `o.Ship.City`). Anything else (not a mapped property: `o.Label.Length`, a
         // computed key) has no element to sort on; a raw member name would $sort on an absent field, which MongoDB treats
         // as all-equal (arbitrary order), so fail loudly.
-        if (!NativeTranslation.StructuralPath.TryResolveSelectorLeaf(
-                orderByCall.Arguments[1].UnwrapLambdaFromQuote(), entityType, out _, out var path))
+        // A property of a joined reference (`o.Customer.Name`) is not resolved either. As for any other ordering, the stored form has to sort as
+        // the value does: a number stored as a string would sort as text, and a Take would load the wrong entities.
+        if (scopes.Rewrite(orderByCall.Arguments[1].UnwrapLambdaFromQuote(), orderByCall.Arguments[0], out var references) is not { } key
+            || references.Count > 0
+            || !NativeTranslation.StructuralPath.TryResolveSelectorLeaf(
+                Expression.Lambda(key, scopes.Element), scopes.ElementType, out var property, out var path)
+            || !NativeTranslation.StoredOrdering.PreservesClrOrderingForAggregateAndSort(property))
         {
             throw new InvalidOperationException(CoreStrings.TranslationFailed(orderByCall.Print()));
         }
@@ -791,9 +1004,9 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
     }
 
     /// <summary>
-    /// For ThenInclude on collection-then-collection paths, extract the nested IncludeExpressions
-    /// from the subquery's Select lambda and wrap them around the inner shaper so the shaper
-    /// reads the nested $lookup arrays from each parent document.
+    /// Extract the IncludeExpressions nav-expansion put in the subquery's Select lambda (the element's owned auto-includes and
+    /// its ThenIncludes) and wrap them around the inner shaper, so the shaper reads the owned data and the nested $lookup
+    /// arrays from each parent document.
     /// </summary>
     private Expression WrapWithNestedCollectionIncludes(
         Expression navigationExpression,
@@ -808,11 +1021,22 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
         var selectorArg = selectCall.Arguments[1].UnwrapQuote();
 
-        if (selectorArg is not LambdaExpression lambda)
-            return innerShaper;
+        return selectorArg is LambdaExpression lambda
+            ? WrapWithElementIncludes(lambda.Body, innerShaper, parentArrayProjection)
+            : innerShaper;
+    }
 
+    /// <summary>
+    /// Wrap <paramref name="innerShaper"/> with the IncludeExpressions in <paramref name="selectorBody"/>, the body of the selector
+    /// nav-expansion puts over the elements of an included or projected collection.
+    /// </summary>
+    private Expression WrapWithElementIncludes(
+        Expression selectorBody,
+        Expression innerShaper,
+        ObjectArrayProjectionExpression parentArrayProjection)
+    {
         var includes = new List<IncludeExpression>();
-        var body = lambda.Body;
+        var body = selectorBody;
         while (body is IncludeExpression include)
         {
             includes.Add(include);
@@ -826,11 +1050,16 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
         for (var i = includes.Count - 1; i >= 0; i--)
         {
             var include = includes[i];
-            if (include.Navigation is INavigation nav && !nav.IsEmbedded() && nav.IsCollection)
+            if (include.Navigation is INavigation ownedNav && ownedNav.IsEmbedded())
+            {
+                result = new IncludeExpression(
+                    result, CreateOwnedNavigationShaper(ownedNav, parentArrayProjection.InnerProjection), ownedNav, include.SetLoaded);
+            }
+            else if (include.Navigation is INavigation { IsCollection: true } nav)
             {
                 var nestedLookupAlias = LookupExpression.GetLookupAlias(nav);
-                var nestedArrayProjection = new ObjectArrayProjectionExpression(
-                    nav, parentArrayProjection.InnerProjection.ParentAccessExpression, nestedLookupAlias, null);
+                var nestedArrayProjection = CreateIncludedArrayProjection(
+                    nav, parentArrayProjection.InnerProjection.ParentAccessExpression, nestedLookupAlias);
 
                 var nestedInnerShaper = CreateNullableEntityShaper(
                     nav.TargetEntityType, nestedArrayProjection.InnerProjection);
@@ -849,7 +1078,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
 
                 result = new IncludeExpression(result, nestedCollectionShaper, nav, include.SetLoaded);
             }
-            else if (include.Navigation is INavigation refNav && !refNav.IsEmbedded())
+            else if (include.Navigation is INavigation refNav)
             {
                 // Reference ThenInclude on a collection item (`od.Order`): the document is unwound under "_lookup_<RefNav>" in
                 // each parent element (AddReferenceLookupStages). Visiting the raw EF Join field gives a non-materializable
@@ -860,7 +1089,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     false,
                     LookupExpression.GetLookupAlias(refNav));
                 var refEntityProjection = new EntityProjectionExpression(refNav.TargetEntityType, refAccess);
-                var refShaper = CreateNullableEntityShaper(refNav.TargetEntityType, refEntityProjection);
+                var refShaper = CreateElementShaperWithOwnedIncludes(refNav.TargetEntityType, refEntityProjection);
 
                 result = new IncludeExpression(result, refShaper, refNav, include.SetLoaded);
             }

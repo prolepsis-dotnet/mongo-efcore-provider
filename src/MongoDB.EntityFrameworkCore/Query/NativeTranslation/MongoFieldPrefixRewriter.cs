@@ -54,7 +54,7 @@ internal static class MongoFieldPrefixRewriter
             // unchanged; a NullSafe complex leaf must keep its $ifNull when re-targeted).
             MongoFieldExpression f => new MongoFieldExpression(f.Property, prefix + "." + f.ElementName, f.NullSafe),
             MongoBinaryExpression b => new MongoBinaryExpression(
-                b.Operator, Rewrite(b.Left, prefix), Rewrite(b.Right, prefix)),
+                b.Operator, Rewrite(b.Left, prefix), Rewrite(b.Right, prefix)) { ComparesEntityKey = b.ComparesEntityKey },
             MongoUnaryExpression u => new MongoUnaryExpression(u.Operator, Rewrite(u.Operand, prefix)),
             MongoInExpression i => new MongoInExpression(
                 (MongoFieldExpression)Rewrite(i.Field, prefix), Rewrite(i.Values, prefix), i.Negated),
@@ -66,15 +66,13 @@ internal static class MongoFieldPrefixRewriter
                 (MongoFieldExpression)Rewrite(ac.Field, prefix), Rewrite(ac.Value, prefix), ac.Negated),
             // Field recurses rather than being cast: it may be an element ref or a computed receiver
             // ((c.A + "").Contains("1")), which the $expr rendering reads whole.
-            MongoRegexExpression r => new MongoRegexExpression(
-                Rewrite(r.Field, prefix), r.Kind, Rewrite(r.Term, prefix), r.Negated, r.CaseInsensitive,
-                r.PatternOptions),
+            MongoRegexExpression r => r.With(Rewrite(r.Field, prefix), Rewrite(r.Term, prefix), r.Negated),
             // Prefix the array path only: the element predicate is element-relative, as $elemMatch requires.
             MongoElemMatchExpression e => new MongoElemMatchExpression(
                 prefix + "." + e.ArrayPath, e.ElementPredicate, e.Negated),
             // Required: an owned SelectMany's inner filter can contain a count
             // (SelectMany(b => b.Posts.Where(p => p.Comments.Count > 1), …)).
-            MongoSizeExpression s => new MongoSizeExpression(prefix + "." + s.FieldName, s.Type, s.NullSafe),
+            MongoSizeExpression s => new MongoSizeExpression(prefix + "." + s.FieldName, s.Type, s.NullSafe, s.CountSource),
             MongoDictionaryEntryExpression d => new MongoDictionaryEntryExpression(d.DictionaryProperty, prefix + "." + d.Path, d.Type),
             MongoFieldPresenceExpression p => new MongoFieldPresenceExpression(prefix + "." + p.Path, p.Kind, p.PathMayBeArray),
             MongoDictionaryContainsKeyExpression k => new MongoDictionaryContainsKeyExpression(prefix + "." + k.Path, k.Negated),
@@ -83,7 +81,13 @@ internal static class MongoFieldPrefixRewriter
             // Array path only; the element expression is relative to the $map variable.
             MongoMappedArrayReduceExpression m => new MongoMappedArrayReduceExpression(
                 m.OperatorName, prefix + "." + m.ArrayPath, m.ElementExpression, m.Type, m.ResultExpression),
-            MongoConvertExpression c => new MongoConvertExpression(Rewrite(c.Operand, prefix), c.Type),
+            MongoArrayExpression a => RewriteArray(a, prefix),
+            MongoArrayItemExpression ai => RewriteArrayItem(ai, prefix),
+            MongoArrayAggregateExpression aa => new MongoArrayAggregateExpression(aa.OperatorName, RewriteArray(aa.Array, prefix), aa.Type),
+            // The predicate is relative to the array's element.
+            MongoArrayAnyExpression any => any.With(RewriteArray(any.Array, prefix), any.Item is null ? null : Rewrite(any.Item, prefix)),
+            MongoConvertExpression c => new MongoConvertExpression(Rewrite(c.Operand, prefix), c.Type) { ReadsOperandsAlike = c.ReadsOperandsAlike },
+            MongoValueTextExpression text => new MongoValueTextExpression(Rewrite(text.Operand, prefix), text.ValueType),
             MongoNumericTypeBracketExpression b => new MongoNumericTypeBracketExpression(
                 (MongoFieldExpression)Rewrite(b.Field, prefix)),
             MongoConditionalExpression c2 => new MongoConditionalExpression(
@@ -91,12 +95,14 @@ internal static class MongoFieldPrefixRewriter
             MongoCoalesceExpression co => new MongoCoalesceExpression(
                 Rewrite(co.Left, prefix), Rewrite(co.Right, prefix)),
             MongoDatePartExpression dp => new MongoDatePartExpression(Rewrite(dp.Operand, prefix), dp.Part),
+            MongoConstructedDateExpression constructed => constructed.With(p => Rewrite(p, prefix)),
             MongoDateAddExpression da => new MongoDateAddExpression(
                 Rewrite(da.StartDate, prefix), da.Unit, Rewrite(da.Amount, prefix)),
             MongoStringIndexOfExpression io => new MongoStringIndexOfExpression(
                 Rewrite(io.Haystack, prefix), Rewrite(io.Needle, prefix),
                 io.Start is null ? null : Rewrite(io.Start, prefix)),
-            MongoStringLengthExpression sl => new MongoStringLengthExpression(Rewrite(sl.Operand, prefix)),
+            MongoInstantExpression instant => new MongoInstantExpression(Rewrite(instant.Operand, prefix), instant.IsKey),
+            MongoStringLengthExpression sl => new MongoStringLengthExpression(Rewrite(sl.Operand, prefix), sl.IsBinary),
             MongoMathExpression m => new MongoMathExpression(
                 m.Function, m.Operands.Select(o => Rewrite(o, prefix)).ToList(), m.Type),
             MongoTrimExpression t => new MongoTrimExpression(
@@ -107,19 +113,22 @@ internal static class MongoFieldPrefixRewriter
                 Rewrite(r.Input, prefix), Rewrite(r.Find, prefix), Rewrite(r.Replacement, prefix)),
             MongoStringCompareExpression cmp => new MongoStringCompareExpression(
                 Rewrite(cmp.Left, prefix), Rewrite(cmp.Right, prefix)),
-            MongoStringFirstOrLastExpression fl => new MongoStringFirstOrLastExpression(Rewrite(fl.Source, prefix), fl.Kind),
+            MongoStringFirstOrLastExpression fl => new MongoStringFirstOrLastExpression(Rewrite(fl.Source, prefix), fl.Kind, fl.IsNullable),
             MongoDateTimeOffsetLocalExpression l => new MongoDateTimeOffsetLocalExpression(
                 (MongoFieldExpression)Rewrite(l.Operand, prefix)),
             // Carry NullSafe: dropping it removes the $ifNull, so a missing element stops comparing equal to null
             // and `d.Ship == null` in a prefixed scope loses rows.
             MongoElementRefExpression er => new MongoElementRefExpression(
-                prefix + "." + er.Path, er.Type, er.NullSafe, er.ValueProperty, er.ThrowsOnNull),
+                prefix + "." + er.Path, er.Type, er.NullSafe, er.ValueProperty, er.ThrowsOnNull, computedTime: er.ComputedTime),
             MongoElementNullCheckExpression nc => new MongoElementNullCheckExpression(prefix + "." + nc.Path, nc.IsNotNull),
             // Root-anchored by definition, so prefixing would be wrong.
             MongoOuterFieldExpression => expr,
+            MongoClockOffsetExpression co2 => new MongoClockOffsetExpression(
+                Rewrite(co2.Instant, prefix), co2.OffsetMinutes is null ? null : Rewrite(co2.OffsetMinutes, prefix)),
+            MongoTimeZoneExpression tz => new MongoTimeZoneExpression(Rewrite(tz.Operand, prefix), tz.Operation, tz.TimeZone) { IsLocalTime = tz.IsLocalTime },
             MongoConcatExpression concat => new MongoConcatExpression(
                 concat.Operands.Select(o => Rewrite(o, prefix)).ToList()),
-            MongoConstantExpression or MongoParameterExpression => expr,
+            MongoConstantExpression or MongoParameterExpression or MongoClockExpression => expr,
             // Elements are constants/parameters today; recursion is for consistency.
             MongoValueListExpression list => new MongoValueListExpression(
                 list.Elements.Select(el => Rewrite(el, prefix)).ToList()),
@@ -128,4 +137,29 @@ internal static class MongoFieldPrefixRewriter
             _ => throw new NativeTranslationNotSupportedException(
                 $"Cannot prefix-rewrite MongoExpression node '{expr.GetType().Name}'.")
         };
+
+    private static MongoArrayExpression RewriteArray(MongoArrayExpression array, string prefix)
+        => array.Operation switch
+        {
+            MongoArrayOperation.Path => array.IsOuter ? array : MongoArrayExpression.ForPath(prefix + "." + array.Path, isOuter: false, array.Element),
+            MongoArrayOperation.ItemMember => MongoArrayExpression.ForItemMember(RewriteArrayItem(array.Item!, prefix), array.Element),
+            // The predicate or selector is relative to the array's element.
+            MongoArrayOperation.Filter or MongoArrayOperation.Map or MongoArrayOperation.Distinct or MongoArrayOperation.Sort
+                or MongoArrayOperation.Reverse or MongoArrayOperation.TakeWhile or MongoArrayOperation.SkipWhile
+                => array.With(RewriteArray(array.Source!, prefix), array.Argument),
+            MongoArrayOperation.Skip or MongoArrayOperation.Take
+                => array.With(RewriteArray(array.Source!, prefix), Rewrite(array.Argument!, prefix)),
+            MongoArrayOperation.Concat or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except
+                or MongoArrayOperation.DefaultIfEmpty
+                => array.With(RewriteArray(array.Source!, prefix), second: RewriteArray(array.Second!, prefix)),
+            MongoArrayOperation.Split => MongoArrayExpression.ForSplit(Rewrite(array.Argument!, prefix), array.Separator!, array.Element),
+            MongoArrayOperation.Values
+                => array.Items is null ? array : MongoArrayExpression.ForItems(array.Items.Select(i => Rewrite(i, prefix)).ToList(), array.Element),
+            _ => throw new NativeTranslationNotSupportedException($"Cannot prefix-rewrite the array operation '{array.Operation}'.")
+        };
+
+    private static MongoArrayItemExpression RewriteArrayItem(MongoArrayItemExpression item, string prefix)
+        => new(
+            RewriteArray(item.Array, prefix), item.Index is null ? null : Rewrite(item.Index, prefix), item.Value, item.MemberPath, item.DefaultValue,
+            item.IsOrDefault);
 }

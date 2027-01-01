@@ -32,6 +32,13 @@ internal sealed class MongoGrouping(
     public IReadOnlyList<MongoGroupAccumulator> Accumulators { get; } = accumulators;
 
     public bool IsCompositeKey => Key.Count != 1 || Key[0].Name != null;
+
+    /// <summary>
+    /// Whether the rows of a <c>Distinct</c> are objects that a constructor makes from the key (<c>Select(o => new Row(o.Name)).Distinct()</c>). What the
+    /// constructor does with its argument isn't known, so an operator can't read a member of the row, or the row itself, as the key: a member
+    /// <c>Name</c> may hold something else than the field <c>Name</c> (#400). A tuple holds its arguments, so it doesn't count.
+    /// </summary>
+    public bool HasConstructedRows { get; init; }
 }
 
 /// <summary>One part of a grouping key. <paramref name="Name"/> is null for a scalar (single-part) key.</summary>
@@ -49,9 +56,37 @@ internal sealed class MongoGrouping(
 /// <c>{ Name: null }</c>. With the marker a missing and a null value form two groups, as in driver-LINQ, and the
 /// flatten restores MISSING from it.
 /// </param>
+/// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>
+/// <param name="ReadsNullStrictly">
+/// Of a <c>Distinct</c>: the value has a non-nullable type, but is null where C# throws, because the document that it is in isn't there (<c>o.Customer.Rank</c>) or it is
+/// the value of a nullable one (<c>o.Score.Value</c>). A <c>GroupBy</c> of the rows must not take the null for a value.
+/// </param>
+/// <param name="ConvertedProperty">
+/// Of a <c>Distinct</c>: the property that the value has to be read through, where <paramref name="FieldRef"/> is not the property's field itself.
+/// </param>
+/// <param name="CastByReader">Of a <c>Distinct</c> of groups: <see cref="MongoProjection.CastByReader"/> of the projection that the part comes from.</param>
+/// <param name="IsValueOfNullable">
+/// The key is the <c>Value</c> of a nullable one that can be null, for which .NET throws. Unlike <paramref name="ThrowsOnNull"/>, a read of the key doesn't tell.
+/// </param>
+/// <param name="IsRow">Of a <c>Distinct</c>: <see cref="MongoProjection.IsRow"/> of the projection that the part comes from.</param>
+/// <param name="IsStoredAsUtc">Of a <c>Distinct</c> of groups: the value is a date that the server has as the UTC time that it is read as (<c>MongoProjectedAliasScope.IsStoredAsUtc</c>).</param>
 internal sealed record MongoGroupingKeyPart(
-    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false)
+    string? Name, MongoExpression FieldRef, bool ThrowsOnNull = false, bool MarksMissing = false, string? RowPath = null,
+    bool ReadsNullStrictly = false, Microsoft.EntityFrameworkCore.Metadata.IProperty? ConvertedProperty = null, bool CastByReader = false,
+    bool IsRow = false, bool IsStoredAsUtc = false, bool IsValueOfNullable = false)
 {
+    /// <summary>The property that the value is stored as, if it is the value of one.</summary>
+    public Microsoft.EntityFrameworkCore.Metadata.IProperty? StoredProperty
+        => (FieldRef as MongoFieldExpression)?.Property ?? ConvertedProperty;
+
+    /// <summary>Whether the rows of a <c>Distinct</c> are this value alone, <c>Select(o => o.Rank).Distinct()</c>, and there is one in each.</summary>
+    public bool IsValueOfRow
+        => IsRow && !ReadsNullStrictly && !CastByReader && (FieldRef.Type.IsValueType || FieldRef.Type == typeof(string));
+
+    /// <summary>The path in the row of a <c>Distinct</c> of the member that the part is for.</summary>
+    public string? MemberPath
+        => RowPath ?? Name;
+
     /// <summary>Suffix of the <c>_id</c> sub-key holding a <see cref="MarksMissing"/> part's missing marker.</summary>
     internal const string MissingMarkerSuffix = "__isMissing";
 }

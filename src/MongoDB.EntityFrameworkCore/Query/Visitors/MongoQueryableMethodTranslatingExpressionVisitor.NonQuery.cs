@@ -25,6 +25,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
+using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -215,6 +216,23 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 ExpressionShapePrinter.PrintQuery(mongoQueryExpression.CapturedExpression), TranslationErrorDetails);
         }
 
+        // The current date and time in a value lambda (`o => DateTime.UtcNow`) is the server's, so the server computes the value, as it does one that
+        // reads the document. As above, a value that isn't a lambda is one the client has computed.
+        if (!isSelfReferencing
+            && IsQuotedLambda(valueExpression)
+            && RuntimeClock.ContainsClock(value))
+        {
+            if (property is not IProperty clockTarget || !StoredOrdering.PreservesClrValueForComputation(clockTarget))
+            {
+                AddTranslationErrorDetails(
+                    ComplexTypeRefusals.BulkSetterClockValue($"{property.DeclaringType.DisplayName()}.{property.Name}"));
+                throw MongoBulkPlanBuilder.NonQueryTranslationFailed(
+                    ExpressionShapePrinter.PrintQuery(mongoQueryExpression.CapturedExpression), TranslationErrorDetails);
+            }
+
+            return new MongoNonQueryExpression.Setter(property, value, isSelfReferencing: true, complexElementPath);
+        }
+
         // A self-referencing value over an OfType<TDerived>() source: EF types the setter's lambda parameter as TDerived, but the value is
         // rendered against the root entity type, so the parameter would stay free in the rendered expression and the driver fails with
         // an opaque "Expression not supported: e." Refused with the real limitation instead. A constant setter is unaffected.
@@ -237,7 +255,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         // A self-referencing value for a complex LEAF stored with a BsonRepresentation would be written in the value's own
         // BSON type (an int into a field stored as a string), then miss every equality filter on the stored form. Refused for
-        // complex leaves only: root scalars have the same pre-existing behaviour, which is pinned and left unchanged.
+        // complex leaves only, here: a root scalar is left to the native translator, which refuses it (NativeBulkTranslation).
         if (isSelfReferencing && complexElementPath is not null && property is IProperty representedLeaf
             && representedLeaf.GetBsonRepresentation() is not null)
         {
@@ -325,7 +343,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             while (current.TryGetMemberOrEFProperty(out var receiver, out var name))
             {
                 names.Insert(0, name);
-                current = receiver.RemoveConvert()!;
+                current = receiver.RemoveConvert()!.RemoveNullableValue();
             }
 
             if (names.Count < 2 || current is not ParameterExpression parameter || !parameters.Contains(parameter))

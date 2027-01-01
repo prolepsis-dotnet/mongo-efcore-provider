@@ -18,6 +18,7 @@ using System.Globalization;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
@@ -212,6 +213,57 @@ internal static class MongoLoggerExtensions
 
     private const string EncryptedNullablePropertyEncounteredString =
         "The property '{entityType}.{property}' is configured for Queryable Encryption but is also nullable. Null is not supported by Queryable Encryption and will throw when attempting to save.";
+
+
+    public static void RelationshipToEmbeddedTypeIgnored(
+        this IDiagnosticsLogger<DbLoggerCategory.Model.Validation> diagnostics,
+        IReadOnlyNavigation navigation)
+    {
+        var definition = LogRelationshipToEmbeddedTypeIgnored(diagnostics);
+
+        if (diagnostics.ShouldLog(definition))
+        {
+            definition.Log(diagnostics, navigation.DeclaringEntityType.DisplayName(), navigation.Name,
+                navigation.TargetEntityType.ClrType.ShortDisplayName());
+        }
+
+        if (diagnostics.NeedsEventData(definition, out var diagnosticSourceEnabled, out var simpleLogEnabled))
+        {
+            var eventData = new NavigationEventData(
+                definition,
+                (d, p) => ((EventDefinition<string, string, string>)d).GenerateMessage(
+                    ((NavigationEventData)p).Navigation.DeclaringEntityType.DisplayName(),
+                    ((NavigationEventData)p).Navigation.Name,
+                    ((NavigationEventData)p).Navigation.TargetEntityType.ClrType.ShortDisplayName()),
+                navigation);
+            diagnostics.DispatchEventData(definition, eventData, diagnosticSourceEnabled, simpleLogEnabled);
+        }
+    }
+
+    private static EventDefinition<string, string, string> LogRelationshipToEmbeddedTypeIgnored(IDiagnosticsLogger logger)
+    {
+        var definition = ((MongoLoggingDefinitions)logger.Definitions).LogRelationshipToEmbeddedTypeIgnored;
+        if (definition == null)
+        {
+            definition = NonCapturingLazyInitializer.EnsureInitialized(
+                ref ((MongoLoggingDefinitions)logger.Definitions).LogRelationshipToEmbeddedTypeIgnored,
+                logger,
+                static logger => new EventDefinition<string, string, string>(
+                    logger.Options,
+                    MongoEventId.RelationshipToEmbeddedTypeIgnored,
+                    LogLevel.Warning,
+                    "MongoEventId.RelationshipToEmbeddedTypeIgnored",
+                    level => LoggerMessage.Define<string, string, string>(
+                        level,
+                        MongoEventId.RelationshipToEmbeddedTypeIgnored,
+                        LogRelationshipToEmbeddedTypeIgnoredString)));
+        }
+
+        return (EventDefinition<string, string, string>)definition;
+    }
+
+    private const string LogRelationshipToEmbeddedTypeIgnoredString =
+        "The navigation '{entityType}.{navigation}' was configured as a relationship with 'HasOne' or 'HasMany', but '{targetType}' is embedded, because more than one navigation refers to it or because it is configured as owned. It stays embedded, and a foreign key or delete behavior set on the relationship applies to the embedding. If it should be embedded, use 'OwnsOne' or 'OwnsMany' instead of a relationship. If it should have a collection of its own, add a 'DbSet' for it to the context or call 'modelBuilder.Entity' for it before configuring the relationship, and don't configure it as owned. Data that is already stored embedded is not moved to that collection.";
 
 
     public static void ColumnAttributeWithTypeUsed(

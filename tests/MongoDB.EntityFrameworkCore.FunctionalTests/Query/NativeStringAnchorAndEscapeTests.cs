@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -46,9 +45,9 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("crlf", "report.pdf\r\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        AssertBothModes(collection, x => x.S.EndsWith(".pdf"), "match");
-        AssertBothModes(collection, x => x.S.EndsWith(suffix), "match");
-        AssertBothModes(collection, x => !x.S.EndsWith(suffix), "lf", "crlf", "other");
+        AssertMatches(collection, x => x.S.EndsWith(".pdf"), "match");
+        AssertMatches(collection, x => x.S.EndsWith(suffix), "match");
+        AssertMatches(collection, x => !x.S.EndsWith(suffix), "lf", "crlf", "other");
     }
 
     [Fact]
@@ -58,8 +57,8 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Like_does_not_match_before_a_trailing_newline_and_percent_spans_newlines),
             ("match", "ABC"), ("lf", "ABC\n"), ("crlf", "ABC\r\n"), ("short", "AB"), ("multiline", "A\nB\nC"));
 
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "AB_"), "match");
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "A%C"), "match", "multiline");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "AB_"), "match");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "A%C"), "match", "multiline");
     }
 
     [Theory]
@@ -87,10 +86,10 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("prefix", term + "tail"), ("suffix", "head" + term), ("middle", "head" + term + "tail"), ("exact", term),
             ("decoy", "aab"), ("decoy2", "ab"), ("decoy3", "a"), ("decoy4", "abc"), ("decoy5", "headtail"));
 
-        AssertBothModes(collection, x => x.S.StartsWith(term), "prefix", "exact");
-        AssertBothModes(collection, x => x.S.EndsWith(term), "suffix", "exact");
-        AssertBothModes(collection, x => x.S.Contains(term), "prefix", "suffix", "middle", "exact");
-        AssertBothModes(collection, x => x.S == term, "exact");
+        AssertMatches(collection, x => x.S.StartsWith(term), "prefix", "exact");
+        AssertMatches(collection, x => x.S.EndsWith(term), "suffix", "exact");
+        AssertMatches(collection, x => x.S.Contains(term), "prefix", "suffix", "middle", "exact");
+        AssertMatches(collection, x => x.S == term, "exact");
     }
 
     [Fact]
@@ -100,7 +99,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Like_treats_regex_metacharacters_as_literals),
             ("match", "a.zzz[x]Q(\0"), ("dot", "aXzzz[x]Q(\0"), ("class", "a.zzzxQ(\0"));
 
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "a.%[x]_(\0"), "match");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "a.%[x]_(\0"), "match");
     }
 
     // ExecuteDelete/ExecuteUpdate translate their filter through the driver-LINQ bridge, not the native translator.
@@ -112,7 +111,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("crlf", "report.pdf\r\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection);
         var deleted = context.Entities.Where(x => x.S.EndsWith(suffix)).ExecuteDelete();
 
         Assert.Equal(1, deleted);
@@ -126,7 +125,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(ExecuteUpdate_EndsWith_does_not_match_before_a_trailing_newline),
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("other", "report.txt"));
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection);
         var updated = context.Entities.Where(x => x.S.EndsWith(".pdf")).ExecuteUpdate(s => s.SetProperty(x => x.Label, "hit"));
 
         Assert.Equal(1, updated);
@@ -141,7 +140,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("upper", "REPORT.PDF"), ("lower", "report.pdf"), ("lf", "report.PDF\n"), ("other", "report.txt"));
         var suffix = ".pdf";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection);
         context.Entities.Where(x => x.S.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)).ExecuteDelete();
 
         Assert.Equal(["lf", "other"], Labels(collection));
@@ -155,7 +154,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             ("match", "head.*[x]\0"), ("decoy", "headQQQQQ\0"), ("decoy2", "head.*[x]"));
         var suffix = ".*[x]\0";
 
-        using var context = CreateContext(collection, MongoQueryProvider.Native);
+        using var context = CreateContext(collection);
         context.Entities.Where(x => x.S.EndsWith(suffix)).ExecuteDelete();
 
         Assert.Equal(["decoy", "decoy2"], Labels(collection));
@@ -169,13 +168,13 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
             nameof(Anchors_hold_in_a_projection_and_under_or),
             ("match", "report.pdf"), ("lf", "report.pdf\n"), ("other", "report.txt"));
 
-        AssertBothModes(collection, x => x.S.EndsWith(".pdf") || x.Label == "other", "match", "other");
-        AssertBothModes(collection, x => EF.Functions.Like(x.S, "report.pd_") || x.Label == "other", "match", "other");
-        AssertBothModes(collection, x => !(x.S.EndsWith(".pdf") || x.Label == "other"), "lf");
+        AssertMatches(collection, x => x.S.EndsWith(".pdf") || x.Label == "other", "match", "other");
+        AssertMatches(collection, x => EF.Functions.Like(x.S, "report.pd_") || x.Label == "other", "match", "other");
+        AssertMatches(collection, x => !(x.S.EndsWith(".pdf") || x.Label == "other"), "lf");
 
-        // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
+        // The same match as a projected value.
         {
-            using var context = CreateContext(collection, MongoQueryProvider.Native);
+            using var context = CreateContext(collection);
             var ends = context.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.S.EndsWith(".pdf")).ToList();
             Assert.Equal([false, true, false], ends); // lf, match, other
         }
@@ -196,65 +195,60 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         switch (method)
         {
             case "startsWith":
-                AssertBothModes(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "pre", "lfstart");
-                AssertBothModes(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.StartsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "pre", "lfstart", "decoy");
                 break;
             case "endsWith":
-                AssertBothModes(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "suf");
-                AssertBothModes(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "suf", "decoy");
                 break;
             default:
-                AssertBothModes(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase),
+                AssertMatches(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase),
                     "exact", "upper", "lower", "lf", "lfstart", "pre", "suf", "mid");
-                AssertBothModes(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
+                AssertMatches(collection, x => x.S.Contains(term, StringComparison.OrdinalIgnoreCase) || x.Label == "decoy",
                     "exact", "upper", "lower", "lf", "lfstart", "pre", "suf", "mid", "decoy");
                 break;
         }
 
-        // NativeOnly refuses a non-entity projection, so Native it is (these go through the driver bridge).
+        // The same match as a projected value.
         {
-            using var context = CreateContext(collection, MongoQueryProvider.Native);
+            using var context = CreateContext(collection);
             var projected = context.Entities.AsNoTracking().Where(x => x.Label == "lf" || x.Label == "exact").OrderBy(x => x.Label)
                 .Select(x => x.S.EndsWith(term, StringComparison.OrdinalIgnoreCase)).ToList();
             Assert.Equal([true, false], projected); // "exact" ends with the term; "lf" has a trailing newline
         }
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider provider)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
             });
 
     private static string[] Labels(TestCollection<Row> collection)
         => collection.FindAll().Select(x => x["Label"].AsString).OrderBy(x => x, StringComparer.Ordinal).ToArray();
 
-    private static void AssertBothModes(
+    private static void AssertMatches(
         TestCollection<Row> collection,
         System.Linq.Expressions.Expression<Func<Row, bool>> predicate,
         params string[] expectedLabels)
     {
-        foreach (var mode in new[] { MongoQueryProvider.NativeOnly, MongoQueryProvider.Native })
-        {
-            using var context = SingleEntityDbContext.Create(
-                collection,
-                optionsBuilderAction: b =>
-                {
-                    b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                    new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
-                });
+        using var context = SingleEntityDbContext.Create(
+            collection,
+            optionsBuilderAction: b =>
+            {
+                b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            });
 
-            var actual = context.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
-                .OrderBy(x => x, StringComparer.Ordinal).ToList();
-            Assert.Equal(expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList(), actual);
-        }
+        var actual = context.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
+            .OrderBy(x => x, StringComparer.Ordinal).ToList();
+        Assert.Equal(expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList(), actual);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

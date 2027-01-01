@@ -15,9 +15,12 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -29,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// Pure BSON emission: all parity guards were applied by <see cref="MongoExpressionTranslator"/>. Parameters become
 /// <see cref="PlaceholderTable"/> sentinels substituted per execution by <c>MongoPipelineFactory.Build</c>.
 /// </remarks>
-internal sealed class MongoQueryLanguageRenderer
+internal sealed partial class MongoQueryLanguageRenderer
 {
     /// <summary>
     /// Renders a bool-typed <paramref name="predicate"/> to a <c>$match</c> filter body.
@@ -46,8 +49,16 @@ internal sealed class MongoQueryLanguageRenderer
                 => CombineOr((BsonDocument)RenderNode(o.Left, placeholders), (BsonDocument)RenderNode(o.Right, placeholders)),
             MongoBinaryExpression comparison when IsQueryNativeComparison(comparison)
                 => RenderComparison(comparison, placeholders),
+            MongoBinaryExpression itemComparison when IsArrayFieldComparison(itemComparison)
+                => RenderArrayFieldComparison(itemComparison, placeholders),
             MongoBinaryExpression sizeComparison
                 when TryRenderSizeComparison(sizeComparison) is { } arrayIndexForm => arrayIndexForm,
+            MongoBinaryExpression stringComparison
+                when TryMatchStringComparison(stringComparison, out var comparedField, out var relation, out var comparedValue)
+                => RenderStringComparison(comparedField, relation, comparedValue, placeholders),
+            MongoBinaryExpression moduloComparison
+                when TryRenderModuloComparison(moduloComparison) is { } moduloForm => moduloForm,
+            MongoBinaryExpression bitTest when IsBitTest(bitTest) => TryRenderBitTest(bitTest, placeholders)!,
             MongoUnaryExpression unary => RenderUnary(unary, placeholders),
             MongoFieldExpression field => RenderBareField(field, placeholders),
             MongoLookupNullCheckExpression lookupNullCheck => RenderLookupNullCheck(lookupNullCheck),
@@ -59,6 +70,7 @@ internal sealed class MongoQueryLanguageRenderer
                 => new BsonDocument(containsKey.Path, new BsonDocument("$exists", !containsKey.Negated)),
             MongoCompositeKeyInExpression compositeKeyIn => RenderCompositeKeyIn(compositeKeyIn, placeholders),
             MongoArrayContainsExpression arrayContains => RenderArrayContains(arrayContains, placeholders),
+            MongoArrayAnyExpression any when IsQueryDialectArrayAny(any) => RenderArrayAny(any, placeholders),
             // Shares IsQueryDialectRegex with IsQueryDialectRenderable; anything else falls to $expr/$regexMatch.
             MongoRegexExpression regex when IsQueryDialectRegex(regex)
                 => RenderRegex(regex, placeholders),
@@ -105,6 +117,84 @@ internal sealed class MongoQueryLanguageRenderer
         => b.Left is MongoFieldExpression or MongoDictionaryEntryExpression
            && b.Right is MongoConstantExpression or MongoParameterExpression;
 
+    /// <summary>Whether a value of the type is an array that may have a null item. Neither a string nor a <c>byte[]</c> is one.</summary>
+    internal static bool HasNullableItems(Type type)
+        => type.TryGetEnumerableElementType() is { } itemType && itemType.IsNullableType();
+
+    /// <summary>Whether a value of the type is an array whose items can be arrays too, in the document. Text, bytes and dictionaries are none there.</summary>
+    internal static bool HasArrayItems(Type type)
+        => type.TryGetEnumerableElementType() is { } itemType
+           && itemType != typeof(string)
+           && itemType != typeof(byte[])
+           && itemType.TryGetEnumerableElementType() is { } innerType
+           && !(innerType.IsGenericType && innerType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>));
+
+    // The type that is stored: `HasConversion(v => v.Tags, ..)` stores an array for a property that is none.
+    private static Type StoredTypeOf(MongoExpression value)
+        => value is MongoFieldExpression { Property: { } property } && property.FindTypeMapping()?.Converter is { } converter
+            ? converter.ProviderClrType
+            : value.Type;
+
+    /// <summary>
+    /// The operators for an array that equals, or doesn't equal, <paramref name="value"/>. <c>{ Tags: null }</c> also matches an array that has a
+    /// null item (#302), but <c>$type: "array"</c> only the array itself. If the items can be arrays, any value can be that of an item (#586); an
+    /// array that equals it has no such item, because it would have to hold itself. The two are exact complements, whatever is stored.
+    /// </summary>
+    internal static BsonDocument ArrayEqualityOperators(MongoBinaryOperator comparison, BsonValue value, bool itemsCanBeArrays)
+    {
+        if (!value.IsBsonNull && !itemsCanBeArrays)
+            return new BsonDocument(comparison is MongoBinaryOperator.Equal ? "$eq" : "$ne", value);
+
+        var onlyInAnItem = value.IsBsonNull
+            ? new BsonDocument("$type", "array")
+            : new BsonDocument("$elemMatch", new BsonDocument("$eq", value));
+        var isEqual = new BsonDocument { { "$eq", value }, { "$not", onlyInAnItem } };
+        return comparison is MongoBinaryOperator.Equal ? isEqual : new BsonDocument("$not", isEqual);
+    }
+
+    /// <summary>
+    /// The filters of which one matches if the array at <paramref name="path"/>, whose items can be arrays, is one of <paramref name="values"/> (#586).
+    /// </summary>
+    /// <remarks>
+    /// An array with an item among the values is left out, which is wrong for a value that has such an item itself (<c>[[]]</c> in <c>[[], [[]]]</c>).
+    /// An item is always nested less deeply than its array, so there is no such value among those of one depth, and each depth gets a filter.
+    /// </remarks>
+    internal static BsonArray NestedArrayMembershipFilters(string path, BsonArray values)
+    {
+        var filters = new BsonArray(values.GroupBy(DepthOf).OrderBy(depth => depth.Key).Select(depth => FilterFor(new BsonArray(depth))));
+        return filters.Count > 0 ? filters : [FilterFor([])];
+
+        BsonDocument FilterFor(BsonArray sameDepth)
+            => new(path, new BsonDocument
+            {
+                { "$in", sameDepth },
+                { "$not", new BsonDocument("$elemMatch", new BsonDocument("$in", sameDepth)) }
+            });
+
+        static int DepthOf(BsonValue value)
+            => value is BsonArray items ? 1 + items.Select(DepthOf).DefaultIfEmpty().Max() : 0;
+    }
+
+    /// <summary>
+    /// The operators for an array that is, or isn't, one of <paramref name="values"/>. A null among them also matches an array that has a null
+    /// item (#510), so an array is only taken if it is one of the others. The two are exact complements, whatever is stored.
+    /// </summary>
+    internal static BsonDocument ArrayMembershipOperators(bool negated, BsonArray values)
+    {
+        if (!values.Contains(BsonNull.Value))
+            return new BsonDocument(negated ? "$nin" : "$in", values);
+
+        var otherArray = new BsonDocument { { "$type", "array" }, { "$nin", new BsonArray(values.Where(value => !value.IsBsonNull)) } };
+        var isIn = new BsonDocument { { "$in", values }, { "$not", otherArray } };
+        return negated ? new BsonDocument("$not", isIn) : isIn;
+    }
+
+    /// <summary>
+    /// Whether this renders the filter of a <c>$vectorSearch</c>, which has no <c>$type</c>: a null check of an array there also finds an array that
+    /// has a null item.
+    /// </summary>
+    internal bool IsVectorSearchFilter { get; init; }
+
     private BsonDocument RenderAsExpr(MongoExpression node, PlaceholderTable placeholders)
         => new BsonDocument("$expr", MongoAggregationExpressionRenderer.Render(node, placeholders));
 
@@ -119,6 +209,18 @@ internal sealed class MongoQueryLanguageRenderer
                 $"Expected MongoFieldExpression on the left side of a comparison; got '{binary.Left.GetType().Name}'.")
         };
         var value = MongoValueRenderer.RenderValue(binary.Right, placeholders);
+        if (binary.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual
+            && StoredTypeOf(binary.Left) is var leftType && HasNullableItems(leftType) && !IsVectorSearchFilter)
+        {
+            var itemsCanBeArrays = HasArrayItems(leftType);
+
+            // Whether a parameter is null is only known per execution.
+            return new BsonDocument(
+                elementName,
+                placeholders.TryMakeArrayEquality(value, binary.Operator, itemsCanBeArrays)
+                    ? value
+                    : ArrayEqualityOperators(binary.Operator, value, itemsCanBeArrays));
+        }
 
         var op = binary.Operator switch
         {
@@ -132,8 +234,25 @@ internal sealed class MongoQueryLanguageRenderer
                 $"Unsupported comparison operator '{binary.Operator}'.")
         };
 
+        // A parameter that is null in one execution is dealt with there (MongoPipelineFactory).
+        if (binary.Right is MongoConstantExpression { Value: null })
+            op = StrictOperator(op) ?? op;
+
         return new BsonDocument(elementName, new BsonDocument(op, value));
     }
+
+    /// <summary>
+    /// The operator to compare with null instead of <paramref name="name"/>, or <see langword="null"/> if that is right as it is.
+    /// <c>{ N: { $lte: null } }</c> matches null and missing values, but in C# no value is less than, or equal to, null in an ordering
+    /// comparison (#299). <c>{ N: { $lt: null } }</c> matches nothing, and its negation everything.
+    /// </summary>
+    internal static string? StrictOperator(string name)
+        => name switch
+        {
+            "$lte" => "$lt",
+            "$gte" => "$gt",
+            _ => null
+        };
 
     /// <summary>
     /// <c>{ path: { $eq: value } }</c>. Every query-dialect equality uses this form, never the bare
@@ -198,13 +317,18 @@ internal sealed class MongoQueryLanguageRenderer
 
         // $not is the exact complement including missing/null, which is why the negator $not-wraps relational
         // operators instead of inverting them.
-        if (unary.Operand is MongoBinaryExpression comparison && IsQueryNativeComparison(comparison))
+        if (unary.Operand is MongoBinaryExpression comparison
+            && (IsQueryNativeComparison(comparison) || IsArrayFieldComparison(comparison)))
         {
             // Every comparison renders as { field: { $op: value } } (Equal included, see Eq), so the operator
             // document is the $not body as it stands.
-            var element = RenderComparison(comparison, placeholders).GetElement(0);
+            var element = ((BsonDocument)RenderNode(comparison, placeholders)).GetElement(0);
             return new BsonDocument(element.Name, new BsonDocument("$not", element.Value));
         }
+
+        // These forms partition every document (null and missing included), so their complement is the inverted comparison.
+        if (unary.Operand is MongoBinaryExpression invertible && HasPartitioningOperatorForm(invertible))
+            return (BsonDocument)RenderNode(MongoExpressionNegator.Invert(invertible)!, placeholders);
 
         if (unary.Operand is not MongoFieldExpression field)
         {
@@ -238,9 +362,34 @@ internal sealed class MongoQueryLanguageRenderer
 
     private BsonDocument RenderIn(MongoInExpression inExpr, PlaceholderTable placeholders)
     {
-        var op = inExpr.Negated ? "$nin" : "$in";
-        var array = MongoValueRenderer.RenderInValues(inExpr.Values, placeholders);
-        return new BsonDocument(inExpr.Field.ElementName, new BsonDocument(op, array));
+        var path = inExpr.Field.ElementName;
+        var values = MongoValueRenderer.RenderInValues(inExpr.Values, placeholders);
+        var storedType = StoredTypeOf(inExpr.Field);
+        if (!HasNullableItems(storedType) || IsVectorSearchFilter)
+            return new BsonDocument(path, new BsonDocument(inExpr.Negated ? "$nin" : "$in", values));
+
+        // Whether there is a null among the values of a parameter, and whether one is an item of another, is only known per execution.
+        var itemsCanBeArrays = HasArrayItems(storedType);
+        if (itemsCanBeArrays && placeholders.TryMakeNestedArrayMembership(values, path))
+            return new BsonDocument(inExpr.Negated ? "$nor" : "$or", values);
+
+        if (placeholders.TryMakeArrayMembership(values, inExpr.Negated))
+            return new BsonDocument(path, values);
+
+        var array = values.AsBsonArray;
+        if (!array.Any(value => PlaceholderTable.TryGetPlaceholderIndex(value, out _)))
+            return itemsCanBeArrays
+                ? new BsonDocument(inExpr.Negated ? "$nor" : "$or", NestedArrayMembershipFilters(path, array))
+                : new BsonDocument(path, ArrayMembershipOperators(inExpr.Negated, array));
+
+        // `new[] { a, b }.Contains(x.Tags)`: each value is a parameter of its own.
+        return new BsonDocument(
+            inExpr.Negated ? "$nor" : "$or",
+            new BsonArray(array.Select(value => new BsonDocument(
+                path,
+                placeholders.TryMakeArrayEquality(value, MongoBinaryOperator.Equal, itemsCanBeArrays)
+                    ? value
+                    : ArrayEqualityOperators(MongoBinaryOperator.Equal, value, itemsCanBeArrays)))));
     }
 
     // arrayField.Contains(value) is the implicit element match { field: { $eq: value } } (see Eq); negation uses $ne,
@@ -257,26 +406,35 @@ internal sealed class MongoQueryLanguageRenderer
     // resolved per execution.
     private BsonDocument RenderRegex(MongoRegexExpression regex, PlaceholderTable placeholders)
     {
+        var (kind, negated) = MongoRegexPatternBuilder.Polarity(regex);
         BsonValue body;
         switch (regex.Term)
         {
             case MongoConstantExpression { Value: string literal }:
                 body = new BsonRegularExpression(
-                    MongoRegexPatternBuilder.BuildPattern(literal, regex.Kind), MongoRegexPatternBuilder.GetOptions(regex));
+                    MongoRegexPatternBuilder.BuildPattern(literal, kind), MongoRegexPatternBuilder.GetOptions(regex));
                 break;
 
             case MongoParameterExpression parameter:
+                if (parameter.RuntimeEvaluator is { } evaluator)
+                    placeholders.RegisterRuntimeEvaluator(parameter.Name, evaluator);
+
                 body = placeholders.CreateRegexPlaceholder(
-                    parameter.Name, regex.Kind, MongoRegexPatternBuilder.GetOptions(regex));
+                    parameter.Name, kind, MongoRegexPatternBuilder.GetOptions(regex), regex.NullOperand is not null);
                 break;
 
             default:
                 throw new NativeTranslationNotSupportedException(
-                    "Only constant or parameterized string regex terms are natively representable.");
+                    "Only constant or parameterized string regex terms can be translated.");
         }
 
         var fieldPath = GetRegexFieldPath(regex.Field);
-        return regex.Negated
+
+        // The placeholder's value is a regex or, for a captured null, BsonNull. $not takes only the first; $nor negates either.
+        if (negated && regex.NullOperand is not null)
+            return new BsonDocument("$nor", new BsonArray { new BsonDocument(fieldPath, body) });
+
+        return negated
             ? new BsonDocument(fieldPath, new BsonDocument("$not", body))
             : new BsonDocument(fieldPath, body);
     }
@@ -315,7 +473,8 @@ internal sealed class MongoQueryLanguageRenderer
     /// </remarks>
     private static BsonDocument? TryRenderSizeComparison(MongoBinaryExpression binary)
     {
-        if (binary.Left is not MongoSizeExpression size
+        // A count-shaped lookup holds no array to index into: it renders through $expr.
+        if (binary.Left is not MongoSizeExpression { CountSource: not { RendersAsCount: true } } size
             || binary.Right is not MongoConstantExpression { Value: { } rawThreshold }
             || !TryGetIntegerThreshold(rawThreshold, out var n))
         {
@@ -338,6 +497,250 @@ internal sealed class MongoQueryLanguageRenderer
             _ => null
         };
     }
+
+    /// <summary>
+    /// Whether <paramref name="node"/> is a comparison that has a query-operator form other than a plain
+    /// <c>{ field: { $op: value } }</c> and whose operator and inverted operator are exact complements over every document,
+    /// null and missing included, in both dialects: a string <c>Compare</c>/<c>CompareTo</c>, a modulo equality, or a flag test.
+    /// </summary>
+    internal static bool HasPartitioningOperatorForm(MongoExpression node)
+        => node is MongoBinaryExpression binary
+           && (TryMatchStringComparison(binary, out _, out _, out _) || TryRenderModuloComparison(binary) is not null
+               || IsBitTest(binary));
+
+    /// <summary>
+    /// Matches <c>$cmp(field, value) OP k</c> (either operand order) for a constant or parameter string as the equivalent
+    /// <c>field RELATION value</c>. Two fields, or a computed operand, have no query-operator form.
+    /// </summary>
+    private static bool TryMatchStringComparison(
+        MongoBinaryExpression binary,
+        [NotNullWhen(true)] out MongoFieldExpression? field,
+        out MongoBinaryOperator relation,
+        [NotNullWhen(true)] out MongoExpression? value)
+    {
+        field = null;
+        relation = default;
+        value = null;
+
+        if (binary is not { Left: MongoStringCompareExpression compare, Right: MongoConstantExpression { Value: int k } })
+            return false;
+
+        MongoBinaryOperator? matched = (k, binary.Operator) switch
+        {
+            (0, MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual or MongoBinaryOperator.LessThan
+                or MongoBinaryOperator.LessThanOrEqual or MongoBinaryOperator.GreaterThan
+                or MongoBinaryOperator.GreaterThanOrEqual) => binary.Operator,
+            (1, MongoBinaryOperator.Equal or MongoBinaryOperator.GreaterThanOrEqual) => MongoBinaryOperator.GreaterThan,
+            (1, MongoBinaryOperator.NotEqual or MongoBinaryOperator.LessThan) => MongoBinaryOperator.LessThanOrEqual,
+            (-1, MongoBinaryOperator.Equal or MongoBinaryOperator.LessThanOrEqual) => MongoBinaryOperator.LessThan,
+            (-1, MongoBinaryOperator.NotEqual or MongoBinaryOperator.GreaterThan) => MongoBinaryOperator.GreaterThanOrEqual,
+            _ => null
+        };
+        if (matched is null)
+            return false;
+
+        if (compare.Left is MongoFieldExpression leftField && IsComparableString(compare.Right, leftField.Property))
+        {
+            (field, relation, value) = (leftField, matched.Value, compare.Right);
+            return true;
+        }
+
+        if (compare.Right is MongoFieldExpression rightField && IsComparableString(compare.Left, rightField.Property))
+        {
+            var mirrored = matched.Value switch
+            {
+                MongoBinaryOperator.LessThan => MongoBinaryOperator.GreaterThan,
+                MongoBinaryOperator.LessThanOrEqual => MongoBinaryOperator.GreaterThanOrEqual,
+                MongoBinaryOperator.GreaterThan => MongoBinaryOperator.LessThan,
+                MongoBinaryOperator.GreaterThanOrEqual => MongoBinaryOperator.LessThanOrEqual,
+                var symmetric => symmetric
+            };
+            (field, relation, value) = (rightField, mirrored, compare.Left);
+            return true;
+        }
+
+        return false;
+
+        // Text, or text that is serialized as the property it is compared with.
+        static bool IsComparableString(MongoExpression operand, IProperty property)
+            => operand is MongoConstantExpression { Value: null or string }
+               || operand is MongoParameterExpression { ExplicitSerializer: null, RuntimeEvaluator: null, ExtractFromEntityValue: false } parameter
+               && (parameter.ForSerialization is null || parameter.ForSerialization == property);
+    }
+
+    private static BsonDocument RenderStringComparison(
+        MongoFieldExpression field, MongoBinaryOperator relation, MongoExpression value, PlaceholderTable placeholders)
+        => new(field.ElementName, value is MongoParameterExpression parameter
+            // Null needs different operators, and is only known per execution.
+            ? placeholders.CreateStringComparisonPlaceholder(
+                parameter.Name, relation, parameter.ArrayElementIndex,
+                parameter.ForSerialization is { } property ? BsonSerializerFactory.GetPropertySerializationInfo(property).Serializer : null)
+            : StringComparisonOperators(relation, MongoValueRenderer.RenderValue(value, placeholders)));
+
+    /// <summary>
+    /// The operator document for <c>string.Compare(field, value) RELATION 0</c>. .NET orders null before every string, but
+    /// <c>$lt</c>/<c>$lte</c> never match null or missing, so those are the negated opposite, which does (and still uses an index).
+    /// For a null <paramref name="value"/>, everything is <c>&gt;=</c> it, nothing is <c>&lt;</c> it, and only null and missing equal it.
+    /// </summary>
+    internal static BsonDocument StringComparisonOperators(MongoBinaryOperator relation, BsonValue value)
+        => relation switch
+        {
+            MongoBinaryOperator.Equal => new BsonDocument("$eq", value),
+            MongoBinaryOperator.NotEqual => new BsonDocument("$ne", value),
+            MongoBinaryOperator.GreaterThan when value.IsBsonNull => new BsonDocument("$ne", value),
+            MongoBinaryOperator.GreaterThanOrEqual when value.IsBsonNull => new BsonDocument("$nin", new BsonArray()),
+            MongoBinaryOperator.LessThan when value.IsBsonNull => new BsonDocument("$in", new BsonArray()),
+            MongoBinaryOperator.LessThanOrEqual when value.IsBsonNull => new BsonDocument("$eq", value),
+            MongoBinaryOperator.GreaterThan => new BsonDocument("$gt", value),
+            MongoBinaryOperator.GreaterThanOrEqual => new BsonDocument("$gte", value),
+            MongoBinaryOperator.LessThan => new BsonDocument("$not", new BsonDocument("$gte", value)),
+            MongoBinaryOperator.LessThanOrEqual => new BsonDocument("$not", new BsonDocument("$gt", value)),
+            _ => throw new NativeTranslationNotSupportedException($"Unsupported comparison operator '{relation}'.")
+        };
+
+    /// <summary>
+    /// Renders <c>field % divisor == remainder</c> (or <c>!=</c>) over an integral field and integral constants as the
+    /// <c>$mod</c> query operator, or <see langword="null"/> to fall to <c>$expr</c>. Both forms take the sign of the dividend, as
+    /// C# does, and both treat null and missing as not equal.
+    /// </summary>
+    /// <remarks>
+    /// Integral only: the query operator truncates a fractional value first. A zero divisor is a server error in either form,
+    /// but here also for a collection with no matching rows. A parameter stays <c>$expr</c>, since it may be zero or null.
+    /// </remarks>
+    private static BsonDocument? TryRenderModuloComparison(MongoBinaryExpression binary)
+    {
+        if (binary.Operator is not (MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual))
+            return null;
+
+        var (modulo, remainder) = binary.Left is MongoConstantExpression
+            ? (binary.Right, binary.Left)
+            : (binary.Left, binary.Right);
+
+        if (modulo is not MongoBinaryExpression
+            {
+                Operator: MongoBinaryOperator.Modulo,
+                Left: MongoFieldExpression field,
+                Right: MongoConstantExpression { Value: (int or long) and not (0 or 0L) and var divisorValue }
+            }
+            || remainder is not MongoConstantExpression { Value: (int or long) and var remainderValue }
+            || field.Property.ClrType.UnwrapNullableType() is var type
+            && type != typeof(int) && type != typeof(long) && type != typeof(short) && type != typeof(byte) && type != typeof(sbyte)
+            || !StoredSerialization.HasDefaultKeySerialization(field.Property))
+        {
+            return null;
+        }
+
+        var body = new BsonDocument(
+            "$mod", new BsonArray { BsonValue.Create(divisorValue), BsonValue.Create(remainderValue) });
+        return new BsonDocument(
+            field.ElementName, binary.Operator == MongoBinaryOperator.Equal ? body : new BsonDocument("$not", body));
+    }
+
+    private static bool IsBitTest(MongoBinaryExpression binary)
+        => TryRenderBitTest(binary, placeholders: null) is not null;
+
+    /// <summary>
+    /// Renders <c>(field &amp; mask) == expected</c> (or <c>!=</c>) as <c>$bitsAllSet</c>/<c>$bitsAllClear</c>, or <see langword="null"/>
+    /// to fall to <c>$expr</c>. The query operators work on every supported server, where <c>$bitAnd</c> needs 6.3.
+    /// </summary>
+    /// <remarks>
+    /// The operators match no null or missing value, for which C# answers false, so <c>!=</c> is their <c>$not</c>. A parameter mask is
+    /// compared with itself or zero; any other parameter stays <c>$expr</c>. With no <paramref name="placeholders"/> this only answers
+    /// whether there is a form.
+    /// </remarks>
+    private static BsonDocument? TryRenderBitTest(MongoBinaryExpression binary, PlaceholderTable? placeholders)
+    {
+        if (binary.Operator is not (MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual))
+            return null;
+
+        var (masked, expected) = binary.Left is MongoBinaryExpression { Operator: MongoBinaryOperator.BitAnd } left
+            ? (left, binary.Right)
+            : (binary.Right as MongoBinaryExpression, binary.Left);
+        if (masked is not { Operator: MongoBinaryOperator.BitAnd })
+            return null;
+
+        var (field, mask) = masked.Left is MongoFieldExpression leftField
+            ? (leftField, masked.Right)
+            : (masked.Right as MongoFieldExpression, masked.Left);
+        if (field is null
+            || !MongoExpressionTranslator.IsStoredWithClrBits(field.Property.ClrType)
+            || !StoredSerialization.HasDefaultKeySerialization(field.Property))
+        {
+            return null;
+        }
+
+        BsonValue? body = (mask, expected) switch
+        {
+            (MongoConstantExpression { ForSerialization: null } m, MongoConstantExpression { ForSerialization: null } e)
+                when ToBits(m.Value) is { } maskBits && ToBits(e.Value) is { } expectedBits && (expectedBits & ~maskBits) == 0
+                => BitTestOperators(maskBits, expectedBits),
+            (MongoParameterExpression m, MongoConstantExpression { ForSerialization: null } e)
+                when IsPlainParameter(m) && ToBits(e.Value) is 0
+                => placeholders?.CreateBitTestPlaceholder(m.Name, BitTestExpectation.Zero, m.ArrayElementIndex) ?? BsonNull.Value,
+            (MongoParameterExpression m, MongoParameterExpression e) when IsSamePlainParameter(m, e)
+                => placeholders?.CreateBitTestPlaceholder(m.Name, BitTestExpectation.Mask, m.ArrayElementIndex) ?? BsonNull.Value,
+            // HasFlag of a nullable parameter; see MongoExpressionTranslator.TryTranslateHasFlag.
+            (MongoParameterExpression m, MongoCoalesceExpression
+                {
+                    Left: MongoParameterExpression e, Right: MongoConstantExpression { Value: false }
+                }) when IsSamePlainParameter(m, e)
+                => placeholders?.CreateBitTestPlaceholder(m.Name, BitTestExpectation.NonNullMask, m.ArrayElementIndex) ?? BsonNull.Value,
+            _ => null
+        };
+
+        return body is null
+            ? null
+            : new BsonDocument(
+                field.ElementName, binary.Operator == MongoBinaryOperator.Equal ? body : new BsonDocument("$not", body));
+
+        static bool IsSamePlainParameter(MongoParameterExpression mask, MongoParameterExpression expected)
+            => IsPlainParameter(mask) && IsPlainParameter(expected)
+               && mask.Name == expected.Name && mask.ArrayElementIndex == expected.ArrayElementIndex;
+
+        static bool IsPlainParameter(MongoParameterExpression parameter)
+            => parameter is
+            {
+                ForSerialization: null, ExplicitSerializer: null, RuntimeEvaluator: null, ExtractFromEntityValue: false,
+                ExtractEntityKeyFromArrayElements: false
+            };
+    }
+
+    /// <summary>
+    /// The operator document for a parameterized <c>(field &amp; value) == expected</c>. A null <paramref name="value"/> matches every row
+    /// or none; see <see cref="BitTestExpectation"/>.
+    /// </summary>
+    internal static BsonDocument ParameterBitTestOperators(object? value, BitTestExpectation expected)
+    {
+        if (value is null)
+            return new BsonDocument(expected == BitTestExpectation.Mask ? "$nin" : "$in", new BsonArray());
+
+        var mask = ToBits(value)
+                   ?? throw new NativeTranslationNotSupportedException($"Cannot test the bits of a value of type '{value.GetType().Name}'.");
+        return BitTestOperators(mask, expected == BitTestExpectation.Zero ? 0 : mask);
+    }
+
+    private static BsonDocument BitTestOperators(long mask, long expected)
+    {
+        // Both are needed when some of the tested bits must be set and others clear. An empty mask still rejects null and missing.
+        var operators = new BsonDocument();
+        if (expected != 0)
+            operators.Add("$bitsAllSet", BitMask(expected));
+        if ((mask & ~expected) != 0 || expected == 0)
+            operators.Add("$bitsAllClear", BitMask(mask & ~expected));
+        return operators;
+    }
+
+    // The server refuses a negative mask, but takes the positions of its bits. A stored number is sign-extended to 64 bits.
+    private static BsonValue BitMask(long mask)
+        => mask >= 0
+            ? mask <= int.MaxValue ? new BsonInt32((int)mask) : new BsonInt64(mask)
+            : new BsonArray(Enumerable.Range(0, 64).Where(bit => (mask >> bit & 1) != 0));
+
+    // The sign-extended bits of a signed integer, a byte or ushort, or an enum of one; null for anything else.
+    internal static long? ToBits(object? value)
+        => value is not null && MongoExpressionTranslator.IsStoredWithClrBits(value.GetType())
+            ? Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture)
+            : null;
 
     private static BsonDocument MoreThan(string arrayPath, int index)
         => new($"{arrayPath}.{index}", new BsonDocument("$exists", true));
@@ -377,12 +780,16 @@ internal sealed class MongoQueryLanguageRenderer
                 => IsQueryDialectRenderable(o.Left) && IsQueryDialectRenderable(o.Right),
             MongoBinaryExpression sizeComparison when TryRenderSizeComparison(sizeComparison) is not null
                 => true,
-            MongoBinaryExpression comparison => IsQueryNativeComparison(comparison),
+            MongoBinaryExpression comparison
+                => IsQueryNativeComparison(comparison) || IsArrayFieldComparison(comparison) || HasPartitioningOperatorForm(comparison),
             // RenderUnary also renders other Not operands, but via $expr, so they must not be admitted (pinned by
             // MongoQueryLanguageRendererTests).
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoFieldExpression } => true,
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoBinaryExpression cmp }
-                => IsQueryNativeComparison(cmp),
+                => IsQueryNativeComparison(cmp) || IsArrayFieldComparison(cmp) || HasPartitioningOperatorForm(cmp),
+            MongoArrayAnyExpression any => IsQueryDialectArrayAny(any),
+            // Computed from an array; only the two forms above have operators.
+            MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression => false,
             MongoFieldExpression => true,
             MongoDictionaryContainsKeyExpression => true,
             MongoFieldPresenceExpression presence => IsQueryDialectPresence(presence),
@@ -391,16 +798,21 @@ internal sealed class MongoQueryLanguageRenderer
             MongoNumericTypeBracketExpression => true,
             // { path: null } / { path: { $ne: null } }; legal inside $elemMatch.
             MongoElementNullCheckExpression => true,
+            MongoLookupNullCheckExpression => true,
             // The current element of an aggregation element scope: no query-dialect form ($elemMatch can't see it).
             MongoCurrentElementNullCheckExpression => false,
             // No query-dialect form; listed explicitly so a new node type is a conscious choice.
             MongoConvertExpression => false,
             MongoConditionalExpression => false,
             MongoCoalesceExpression => false,
+            // "$$NOW" is an ordinary string in the query dialect.
+            MongoClockExpression or MongoClockOffsetExpression or MongoTimeZoneExpression => false,
             MongoDatePartExpression => false,
             MongoDateAddExpression => false,
+            MongoConstructedDateExpression => false,
             MongoStringIndexOfExpression => false,
             MongoStringLengthExpression => false,
+            MongoInstantExpression => false,
             MongoMathExpression => false,
             MongoTrimExpression => false,
             MongoSubstringExpression => false,

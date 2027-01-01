@@ -33,8 +33,12 @@ public class Ef6GroupByMongoTest : Ef6GroupByTestBase<Ef6GroupByMongoTest.Ef6Gro
 
     public override async Task GroupBy_is_optimized_when_projecting_group_key(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.GroupBy_is_optimized_when_projecting_group_key(async));
+        await base.GroupBy_is_optimized_when_projecting_group_key(async);
+
+        AssertMql(
+            """
+ArubaOwner.{ "$group" : { "_id" : "$FirstName" } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 
     public override async Task GroupBy_is_optimized_when_projecting_group_count(bool async)
@@ -49,8 +53,8 @@ ArubaOwner.{ "$group" : { "_id" : "$FirstName", "_v" : { "$sum" : 1 } } }, { "$p
 
     public override async Task GroupBy_is_optimized_when_projecting_expression_containing_group_key(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.GroupBy_is_optimized_when_projecting_expression_containing_group_key(async));
+        // Fails: the seeded Id of 0 is replaced by the key generator, so the stored data differs from the expected data EF-X600
+        await SpecFails.ThrowsAsync<global::Xunit.Sdk.EqualException>(() => base.GroupBy_is_optimized_when_projecting_expression_containing_group_key(async));
     }
 
     public override async Task GroupBy_is_optimized_when_projecting_aggregate_on_the_group(bool async)
@@ -101,8 +105,12 @@ ArubaOwner.{ "$group" : { "_id" : "$FirstName" } }, { "$project" : { "keyIsNull"
 
     public override async Task GroupBy_is_optimized_when_grouping_by_row_and_projecting_column_of_the_key_row(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.GroupBy_is_optimized_when_grouping_by_row_and_projecting_column_of_the_key_row(async));
+        await base.GroupBy_is_optimized_when_grouping_by_row_and_projecting_column_of_the_key_row(async);
+
+        AssertMql(
+            """
+ArubaOwner.{ "$match" : { "_id" : { "$lt" : 4 } } }, { "$group" : { "_id" : { "FirstName" : { "$ifNull" : ["$FirstName", null] } } } }, { "$project" : { "_v" : "$_id.FirstName", "_id" : 0 } }
+""");
     }
 
     public override async Task Grouping_by_all_columns_doesnt_produce_a_groupby_statement(bool async)
@@ -113,38 +121,42 @@ ArubaOwner.{ "$group" : { "_id" : "$FirstName" } }, { "$project" : { "keyIsNull"
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_1(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_1(async), "Expression of type");
+        await base.Grouping_by_all_columns_with_aggregate_function_works_1(async);
+
+        AssertMql(
+            """
+ArubaOwner.{ "$group" : { "_id" : { "Id" : "$_id", "FirstName" : { "$ifNull" : ["$FirstName", null] }, "LastName" : { "$ifNull" : ["$LastName", null] }, "Alias" : { "$ifNull" : ["$Alias", null] } }, "_v" : { "$sum" : 1 } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }
+""");
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_2(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_2(async), "Expression of type");
+        // Fails: GroupBy over all columns not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_2(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_3(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_3(async), "Expression of type");
+        // Fails: GroupBy over all columns not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_3(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_4(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_4(async), "Expression of type");
+        // Fails: GroupBy over all columns not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_4(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_5(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_5(async), "Expression of type");
+        // Fails: GroupBy over all columns not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_5(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_6(bool async)
     {
-        // Fails: GroupBy over all columns builds an invalid materialization expression (QueryingEnumerable not assignable) EF-X532
-        await SpecFails.ThrowsAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_6(async), "Expression of type");
+        // Fails: GroupBy over all columns not translated EF-X532
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_6(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_7(bool async)
@@ -155,20 +167,20 @@ ArubaOwner.{ "$group" : { "_id" : "$FirstName" } }, { "$project" : { "keyIsNull"
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_8(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.TrueException>(() => base.Grouping_by_all_columns_with_aggregate_function_works_8(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_8(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_9(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.TrueException>(() => base.Grouping_by_all_columns_with_aggregate_function_works_9(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_9(async));
     }
 
     public override async Task Grouping_by_all_columns_with_aggregate_function_works_10(bool async)
     {
-        // Fails: Query translates natively but returns different data than the expected result EF-X600
-        await SpecFails.ThrowsAsync<global::Xunit.Sdk.TrueException>(() => base.Grouping_by_all_columns_with_aggregate_function_works_10(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Grouping_by_all_columns_with_aggregate_function_works_10(async));
     }
 
     public override async Task GroupBy_Simple_1_from_LINQ_101(bool async)
@@ -295,14 +307,14 @@ ProductForLinq.{ "$group" : { "_id" : "$Category", "AveragePrice" : { "$avg" : "
 
     public override async Task Cross_Join_with_Group_Join_from_LINQ_101(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Cross_Join_with_Group_Join_from_LINQ_101(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Cross_Join_with_Group_Join_from_LINQ_101(async));
     }
 
     public override async Task Left_Outer_Join_with_Group_Join_from_LINQ_101(bool async)
     {
-        // Fails: Expression not supported by the driver LINQ translator EF-X527
-        await SpecFails.ThrowsAsync(() => base.Left_Outer_Join_with_Group_Join_from_LINQ_101(async), "Expression not supported");
+        // Fails: The query contains an expression that is not translated EF-X527
+        await SpecFails.TranslationFailedAsync(() => base.Left_Outer_Join_with_Group_Join_from_LINQ_101(async));
     }
 
     public override async Task Whats_new_2021_sample_1(bool async)
@@ -319,8 +331,13 @@ ProductForLinq.{ "$group" : { "_id" : "$Category", "AveragePrice" : { "$avg" : "
 
     public override async Task Whats_new_2021_sample_3(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_3(async));
+        // The two groups' names are equally long, so the order the test asserts between them is not defined.
+        await SpecFails.AsyncSomeRows<global::Xunit.Sdk.EqualException>(() => base.Whats_new_2021_sample_3(async), "Bob");
+
+        AssertMql(
+            """
+Person.{ "$match" : { "MiddleInitial" : { "$eq" : "Q" }, "Age" : { "$eq" : 20 } } }, { "$group" : { "_id" : "$LastName", "_v" : { "$first" : { "$ifNull" : ["$LastName", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }, { "$set" : { "__sort0" : { "$cond" : { "if" : { "$eq" : [{ "$ifNull" : ["$_v", null] }, null] }, "then" : null, "else" : { "$strLenCP" : "$_v" } } } } }, { "$sort" : { "__sort0" : 1 } }, { "$unset" : ["__sort0"] }
+""");
     }
 
     public override async Task Whats_new_2021_sample_4(bool async)
@@ -329,20 +346,28 @@ ProductForLinq.{ "$group" : { "_id" : "$Category", "AveragePrice" : { "$avg" : "
 
         AssertMql(
             """
-Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Shoes", "localField" : "_outer.Age", "foreignField" : "Age", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$group" : { "_id" : "$Inner.Style", "__agg0" : { "$push" : "$Inner.Style" }, "__agg1" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Style" : { "$let" : { "vars" : { "values" : "$__agg0" }, "in" : { "$cond" : { "if" : { "$eq" : [{ "$size" : "$$values" }, 0] }, "then" : null, "else" : { "$arrayElemAt" : ["$$values", 0] } } } } }, "Count" : "$__agg1", "_id" : 0 } }
+Person.{ "$lookup" : { "from" : "Shoes", "localField" : "Age", "foreignField" : "Age", "as" : "_lookup_Shoes" } }, { "$unwind" : { "path" : "$_lookup_Shoes", "preserveNullAndEmptyArrays" : false } }, { "$group" : { "_id" : "$_lookup_Shoes.Style", "Style" : { "$first" : { "$ifNull" : ["$_lookup_Shoes.Style", null] } }, "Count" : { "$sum" : 1 } } }, { "$project" : { "Key" : "$_id", "Style" : "$Style", "Count" : "$Count", "_id" : 0 } }
 """);
     }
 
     public override async Task Whats_new_2021_sample_5(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_5(async));
+        await base.Whats_new_2021_sample_5(async);
+
+        AssertMql(
+            """
+Person.{ "$group" : { "_id" : "$FirstName", "_v" : { "$first" : { "$ifNull" : ["$LastName", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }
+""");
     }
 
     public override async Task Whats_new_2021_sample_6(bool async)
     {
-        // Fails: GroupBy issue EF-149
-        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_6(async));
+        await base.Whats_new_2021_sample_6(async);
+
+        AssertMql(
+            """
+Person.{ "$match" : { "Age" : { "$eq" : 20 } } }, { "$group" : { "_id" : "$_id", "_v" : { "$first" : { "$ifNull" : ["$MiddleInitial", null] } } } }, { "$project" : { "_v" : "$_v", "_id" : 0 } }, { "$sort" : { "_v" : 1 } }
+""");
     }
 
     public override async Task Whats_new_2021_sample_7(bool async)
@@ -353,8 +378,8 @@ Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "fro
 
     public override async Task Whats_new_2021_sample_8(bool async)
     {
-        // Fails: Argument exception while translating or materializing EF-X603
-        await SpecFails.ThrowsAsync<global::System.ArgumentException>(() => base.Whats_new_2021_sample_8(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_8(async));
     }
 
     public override async Task Whats_new_2021_sample_9(bool async)
@@ -369,26 +394,36 @@ Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "fro
 
         AssertMql(
             """
-Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "from" : "Shoes", "localField" : "_outer.Age", "foreignField" : "Age", "as" : "_inner" } }, { "$unwind" : "$_inner" }, { "$project" : { "Outer" : "$_outer", "Inner" : "$_inner", "_id" : 0 } }, { "$group" : { "_id" : { "_id" : "$Outer._id", "Style" : "$Inner.Style", "Age" : "$Inner.Age" }, "__agg0" : { "$push" : { "_id" : "$Inner._id", "Style" : "$Inner.Style", "Age" : "$Inner.Age" } } } }, { "$sort" : { "_id._id" : 1, "_id.Style" : 1, "_id.Age" : 1 } }, { "$project" : { "_id" : "$_id._id", "Age" : "$_id.Age", "Style" : "$_id.Style", "Values" : "$__agg0" } }
+Person.{ "$lookup" : { "from" : "Shoes", "localField" : "Age", "foreignField" : "Age", "as" : "_lookup_Shoes" } }, { "$unwind" : { "path" : "$_lookup_Shoes", "preserveNullAndEmptyArrays" : false } }, { "$group" : { "_id" : { "Id" : "$_id", "Style" : { "$ifNull" : ["$_lookup_Shoes.Style", null] }, "Age" : "$_lookup_Shoes.Age" }, "_nestedAgg0" : { "$push" : { "Id" : "$_lookup_Shoes._id", "Style" : { "$ifNull" : ["$_lookup_Shoes.Style", null] }, "Age" : "$_lookup_Shoes.Age" } } } }, { "$sort" : { "_id.Id" : 1, "_id.Style" : 1, "_id.Age" : 1 } }, { "$project" : { "Id" : "$_id.Id", "Age" : "$_id.Age", "Style" : "$_id.Style", "Values" : { "$ifNull" : ["$_nestedAgg0", []] }, "_id" : 0 } }
 """);
     }
 
     public override async Task Whats_new_2021_sample_11(bool async)
     {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_11(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_11(async));
     }
 
     public override async Task Whats_new_2021_sample_12(bool async)
     {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_12(async));
+        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
+        await SpecFails.TranslationFailedAsync(() => base.Whats_new_2021_sample_12(async));
     }
 
     public override async Task Whats_new_2021_sample_13(bool async)
     {
-        // Fails: Serialization/format error while translating or materializing EF-X602
-        await SpecFails.ThrowsAsync<global::System.FormatException>(() => base.Whats_new_2021_sample_13(async));
+        // The sort is $sortArray (server 5.2+).
+        if (!Fixture.TestServer.SupportsSortArray)
+        {
+            return;
+        }
+
+        await base.Whats_new_2021_sample_13(async);
+
+        AssertMql(
+            """
+Person.{ "$group" : { "_id" : { "FirstName" : { "$ifNull" : ["$FirstName", null] }, "MiddleInitial" : { "$ifNull" : ["$MiddleInitial", null] } }, "_nestedAgg3" : { "$push" : "$$ROOT" } } }, { "$project" : { "Key" : "$_id", "Items" : { "$sortArray" : { "input" : { "$ifNull" : ["$_nestedAgg3", []] }, "sortBy" : { "_id" : 1 } } }, "_id" : 0 } }
+""");
     }
 
     public override async Task Whats_new_2021_sample_14(bool async)
@@ -419,6 +454,8 @@ Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "fro
 
     public class Ef6GroupByMongoFixture : Ef6GroupByFixtureBase
     {
+        public TestServer TestServer { get; private set; } = null!;
+
         private ITestStoreFactory? _testStoreFactory;
 
         protected override ITestStoreFactory TestStoreFactory
@@ -437,8 +474,8 @@ Person.{ "$project" : { "_outer" : "$$ROOT", "_id" : 0 } }, { "$lookup" : { "fro
 
         public override async LifetimeTask InitializeAsync()
         {
-            var server = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
-            _testStoreFactory = new MongoTestStoreFactory(server, pinDefaultQueryProvider: true);
+            TestServer = await TestServer.GetOrInitializeTestServerAsync(MongoCondition.None);
+            _testStoreFactory = new MongoTestStoreFactory(TestServer);
 
             await base.InitializeAsync();
         }

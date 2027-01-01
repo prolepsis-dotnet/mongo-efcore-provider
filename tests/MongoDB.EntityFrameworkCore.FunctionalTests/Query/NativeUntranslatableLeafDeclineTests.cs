@@ -22,16 +22,14 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Leaf spellings over an owned-then-complex chain (owned <c>Home</c> holding a <c>[ComplexType]</c> struct
-/// <c>Spot</c>). Each runs NativeOnly + Native + DriverLinq against a hand-written answer, or, where the projection
-/// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must DECLINE (NativeOnly
-/// throws, Native falls back with the right rows): a binder failure used to become a <c>default(T)</c> read, i.e. silent
-/// null rows.
+/// <c>Spot</c>). Each runs NativeOnly + Native against a hand-written answer, or, where the projection
+/// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must be refused: a binder
+/// failure must never become a <c>default(T)</c> read, i.e. silent null rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -77,12 +75,11 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
             };
     }
 
-    private static List<T> Run<T>(TestCollection<House> collection, MongoQueryProvider mode, Func<IQueryable<House>, IEnumerable<T>> query)
+    private static List<T> Run<T>(TestCollection<House> collection, Func<IQueryable<House>, IEnumerable<T>> query)
     {
         using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<House>().OwnsOne(h => h.Home), optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
         return query(db.Entities.AsNoTracking()).ToList();
     }
@@ -116,36 +113,29 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
         // whole-leaf arm: these rows then decline under NativeOnly instead of reading default).
         var collection = Seed(nameof(Owned_then_complex_leaf_spelling_reads_the_leaf) + shape);
         var (run, expected) = Shapes[shape];
-        NativeModeAssert.NativeAndExpected(m => Run(collection, m, run), [.. expected]);
+        NativeModeAssert.NativeAndExpected(() => Run(collection, run), [.. expected]);
     }
 
     [Fact]
-    public void Narrowing_cast_over_an_EF_Property_chain_fails_loudly_in_every_mode()
+    public void Narrowing_cast_over_an_EF_Property_chain_is_evaluated_on_the_client()
     {
-        // `(float)EF.Property<double>(...)`: natively a narrowing cast declines; driver-LINQ then refuses the expression.
-        // Before the fix the binder threw ArgumentNullException (a null operand under Convert). Loud, never null rows.
-        var collection = Seed(nameof(Narrowing_cast_over_an_EF_Property_chain_fails_loudly_in_every_mode));
+        // `(float)EF.Property<double>(...)`: the server doesn't do a narrowing cast, so the client does.
+        var collection = Seed(nameof(Narrowing_cast_over_an_EF_Property_chain_is_evaluated_on_the_client));
         Func<IQueryable<House>, IEnumerable<float>> run = q => q.OrderBy(h => h.Title)
             .Select(h => new { V = (float)EF.Property<double>(EF.Property<Spot>(EF.Property<Home>(h, "Home"), "Spot"), "Lat") }).ToList()
             .Select(x => x.V);
-        Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => Run(collection, MongoQueryProvider.NativeOnly, run));
-        foreach (var mode in new[] { MongoQueryProvider.Native, MongoQueryProvider.DriverLinq })
-        {
-            var ex = Assert.ThrowsAny<Exception>(() => Run(collection, mode, run));
-            Assert.Contains("Expression not supported", ex.Message);
-        }
+        Assert.Equal([1.5f, 2.5f], Run(collection, run));
     }
+
     [Fact]
-    public void EF_Property_of_an_unmapped_member_declines_and_falls_back_to_driver_linq()
+    public void EF_Property_of_an_unmapped_member_is_refused()
     {
-        // Unbindable spellings (an unknown member as the leaf or as the hop): the native path declines rather than
-        // reading default; driver-LINQ answers null for the missing element.
-        var collection = Seed(nameof(EF_Property_of_an_unmapped_member_declines_and_falls_back_to_driver_linq));
-        Assert.Equal(["<null>", "<null>"], NativeModeAssert.DeclinesCleanly(m => Run(collection, m,
-            q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>"))));
-        Assert.Equal(["<null>", "<null>"], NativeModeAssert.DeclinesCleanly(m => Run(collection, m,
+        // Unbindable spellings (an unknown member as the leaf or as the hop): refused rather than reading default.
+        var collection = Seed(nameof(EF_Property_of_an_unmapped_member_is_refused));
+        NativeModeAssert.Refused(() => Run(collection,
+            q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>")));
+        NativeModeAssert.Refused(() => Run(collection,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(EF.Property<Home>(h, "Nope"), "City") }).ToList()
-                .Select(x => x.V ?? "<null>"))));
+                .Select(x => x.V ?? "<null>")));
     }
 }

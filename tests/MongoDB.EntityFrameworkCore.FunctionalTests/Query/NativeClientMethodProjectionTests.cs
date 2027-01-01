@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -34,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -42,7 +41,6 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -71,21 +69,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     public void Select_with_context_based_client_method_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_context_based_client_method_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
-
-        var results = db.Entities.Select(c => ClientMethod(c)).ToList();
-
-        Assert.Equal(2, results.Count);
-        Assert.Contains(true, results);
-        Assert.Contains(false, results);
-    }
-
-    [Fact]
-    public void Select_with_context_based_client_method_still_works_under_explicit_driver_linq_mode()
-    {
-        var collection = SeedCustomers(
-            nameof(Select_with_context_based_client_method_still_works_under_explicit_driver_linq_mode));
-        using var db = CreateContext(collection, MongoQueryProvider.DriverLinq);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.Select(c => ClientMethod(c)).ToList();
 
@@ -98,7 +82,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     public void Select_with_context_based_client_method_composed_with_take_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_context_based_client_method_composed_with_take_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.Select(c => ClientMethod(c)).Take(1).ToList();
 
@@ -111,7 +95,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     public void Select_with_ef_property_still_goes_native_as_a_field_projection()
     {
         var collection = SeedCustomers(nameof(Select_with_ef_property_still_goes_native_as_a_field_projection));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.Select(c => EF.Property<string>(c, nameof(Customer.CustomerID))).ToList();
 
@@ -120,27 +104,26 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
         Assert.Contains("AROUT", results);
     }
 
-    // A second operand referencing the entity (e.g. a member read off it) is out of scope: the arm declines,
-    // and so does the bare-body default (falls back / throws under NativeOnly).
-    private static string TwoOperandClientMethod(Customer c, string id) => id;
+    // A second operand referencing the entity (e.g. a member read off it) is out of scope of that arm: the client evaluates the selector.
+    private static string TwoOperandClientMethod(Customer c, string id) => c.CustomerID + ":" + id;
 
     [Fact]
-    public void Select_with_client_method_referencing_entity_twice_still_declines_under_native_only()
+    public void Select_with_client_method_referencing_entity_twice_is_evaluated_on_the_client()
     {
         var collection = SeedCustomers(
-            nameof(Select_with_client_method_referencing_entity_twice_still_declines_under_native_only));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            nameof(Select_with_client_method_referencing_entity_twice_is_evaluated_on_the_client));
+        using var db = CreateContext(collection);
 
-        Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Entities.Select(c => TwoOperandClientMethod(c, c.CustomerID)).ToList());
+        Assert.Equal(["ALFKI:ALFKI", "AROUT:AROUT"],
+            db.Entities.OrderBy(c => c.CustomerID).Select(c => TwoOperandClientMethod(c, c.CustomerID)).ToList());
     }
 
     [Fact]
-    public void Select_with_client_method_referencing_entity_twice_still_works_under_default_native_mode_via_fallback()
+    public void Select_with_client_method_referencing_entity_twice_returns_a_row_for_each_entity()
     {
         var collection = SeedCustomers(
-            nameof(Select_with_client_method_referencing_entity_twice_still_works_under_default_native_mode_via_fallback));
-        using var db = CreateContext(collection, MongoQueryProvider.Native);
+            nameof(Select_with_client_method_referencing_entity_twice_returns_a_row_for_each_entity));
+        using var db = CreateContext(collection);
 
         var results = db.Entities.Select(c => TwoOperandClientMethod(c, c.CustomerID)).ToList();
 
@@ -154,7 +137,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     public void Select_with_client_method_embedded_in_conditional_expression_goes_native()
     {
         var collection = SeedCustomers(nameof(Select_with_client_method_embedded_in_conditional_expression_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities
             .Select(c => c.IsLondon ? "London: " + ClientMethod(c) : "Other")
@@ -172,7 +155,7 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     public void Select_with_client_method_composed_with_union_still_declines_under_native_only()
     {
         var collection = SeedCustomers(nameof(Select_with_client_method_composed_with_union_still_declines_under_native_only));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => db.Entities.Select(c => ClientMethod(c)).Union(db.Entities.Select(c => ClientMethod(c))).ToList());

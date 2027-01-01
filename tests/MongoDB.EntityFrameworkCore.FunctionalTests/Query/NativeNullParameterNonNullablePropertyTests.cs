@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -29,8 +28,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A null parameter / list element compared with a non-nullable value-type property used to reach the property's
 /// serializer as null and throw <see cref="NullReferenceException"/> natively. Native now serializes it as BSON null,
-/// matching driver-LINQ (<c>{field: null}</c> matches a missing/null field). Expected values are driver-LINQ's
-/// results, not C# semantics. The seed's row "c" is deliberately ill-formed for the non-nullable
+/// so <c>{field: null}</c> matches a missing/null field. Expected values follow those MQL semantics,
+/// not C# semantics. The seed's row "c" is deliberately ill-formed for the non-nullable
 /// Rank/Gid/When/Flag properties (they are missing).
 /// </summary>
 public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixture database)
@@ -75,22 +74,21 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void Check(string name, Func<IQueryable<Row>, IQueryable<Row>> where, params string[] expected)
     {
         var collection = Seed(name);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
             },
             [.. expected]);
@@ -217,19 +215,15 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
         => Check(nameof(DateTime_list_with_null_constant),
             q => q.Where(x => new DateTime?[] {null}.Contains(x.When)), "c");
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Rank_equals_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_equals_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_equals_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(
@@ -243,19 +237,15 @@ public class NativeNullParameterNonNullablePropertyTests(TemporaryDatabaseFixtur
             2, ["b"]);
     }
 
-    [Theory]
-    [InlineData(MongoQueryProvider.NativeOnly)]
-    [InlineData(MongoQueryProvider.Native)]
-    [InlineData(MongoQueryProvider.DriverLinq)]
-    public void Rank_in_list_parameter_twice_with_different_values(MongoQueryProvider mode)
+    [Fact]
+    public void Rank_in_list_parameter_twice_with_different_values()
     {
-        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values) + mode);
+        var collection = Seed(nameof(Rank_in_list_parameter_twice_with_different_values));
         using var db = SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
         NativeModeAssert.TwiceWithDifferentValues(
