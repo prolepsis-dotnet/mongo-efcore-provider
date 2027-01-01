@@ -1233,9 +1233,12 @@ Shapers and projections:
   - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
     `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
     (`(Dog)a == dog`) is refused, unless the predicate also reads a reference. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
-  - What the client evaluates in a final `Select` compares as the server does (`ClientObjectComparisonRewriter`, #613): entities by key, also with an `==` of their
-    own, owned objects and complex values by contents. It rewrites the whole shaper in `CompileShapedQuery`, so a new kind of row needs nothing. Refused: an
-    entity whose class has no property for its key, and an owned type with other owned objects in it, which EF Core doesn't load for a comparison.
+  - What the client evaluates in a final `Select` compares entities by key, also with an `==` of their own (`ClientObjectComparisonRewriter`, #613). It rewrites the
+    whole shaper in `CompileShapedQuery`, so a new kind of row needs nothing. It has no second copy of the server's rules: an owned object or a complex value that
+    gets there is refused, except with null (also a captured one, which is known when the query runs) or by an `Equals` or `==` of its own. So is an entity whose
+    class has no property for its key, and a class that is mapped in several ways where the expression doesn't say which.
+  - A value that the server computes keeps its client form too (`NativeComputedLeafExpression`), which only the reader of whole documents evaluates. A refusal in it
+    is thrown there, when a row is read.
   - An entity's key is compared on the server also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values
     (`ComparesUnlikeClient`).
   - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
