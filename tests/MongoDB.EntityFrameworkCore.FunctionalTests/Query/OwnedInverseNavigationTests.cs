@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -52,9 +51,9 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Insert_and_query_with_inverse_navigation_between_owned_types()
     {
-        var collection = database.NewCollection<Shop>(values: MongoQueryProvider.NativeOnly);
+        var collection = database.NewCollection<Shop>();
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             db.Entities.Add(new Shop
             {
@@ -64,7 +63,7 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
             db.SaveChanges();
         }
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             var shop = db.Entities.Single();
             Assert.Equal("s1", shop.Name);
@@ -95,11 +94,10 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Insert_and_query_with_inverse_navigation_from_owned_collection()
     {
-        var collection = database.NewCollection<Depot>(values: MongoQueryProvider.NativeOnly);
+        var collection = database.NewCollection<Depot>();
         Action<DbContextOptionsBuilder> options = b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         };
         Action<ModelBuilder> model = mb => mb.Entity<Depot>().OwnsOne(
             d => d.Section, s => s.OwnsMany(x => x.Bins, bin => bin.WithOwner(x => x.Section)));
@@ -119,7 +117,7 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
         }
     }
 
-    private static SingleEntityDbContext<Shop> CreateContext(TestCollection<Shop> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Shop> CreateContext(TestCollection<Shop> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb => mb.Entity<Shop>().OwnsOne(
@@ -127,6 +125,5 @@ public class OwnedInverseNavigationTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

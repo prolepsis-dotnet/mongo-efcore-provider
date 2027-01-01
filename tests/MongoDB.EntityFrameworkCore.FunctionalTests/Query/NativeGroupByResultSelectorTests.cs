@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -77,13 +76,13 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
             new() { Id = 4, Country = "dk", Total = 4, Open = true, Customer = a, CustomerId = 1 },
             new() { Id = 5, Country = "no", Total = 2, Open = true, Customer = a, CustomerId = 1 }
         ];
-        using (var seed = new Db(database, name, MongoQueryProvider.NativeOnly))
+        using (var seed = new Db(database, name))
         {
             seed.AddRange(orders);
             seed.SaveChanges();
         }
 
-        using var db = new Db(database, name, MongoQueryProvider.NativeOnly);
+        using var db = new Db(database, name);
 
         Assert.Equal(Text(Shapes[shape](orders.AsQueryable())), Text(Shapes[shape](db.Orders)));
     }
@@ -110,7 +109,7 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
         public string Name { get; set; } = "";
     }
 
-    private sealed class Db(TemporaryDatabaseFixture fixture, string name, MongoQueryProvider provider) : DbContext
+    private sealed class Db(TemporaryDatabaseFixture fixture, string name) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -118,7 +117,7 @@ public class NativeGroupByResultSelectorTests(TemporaryDatabaseFixture database)
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
             => optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(provider))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

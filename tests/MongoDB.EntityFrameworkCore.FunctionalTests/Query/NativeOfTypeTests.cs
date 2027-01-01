@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -30,7 +29,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native <c>OfType&lt;TDerived&gt;()</c> as a discriminator predicate: <c>$eq</c> for a leaf type, <c>$in</c>
 /// over the subtree for an intermediate type, across real and shadow discriminator mappings.
-/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal.
 /// </summary>
 public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -49,9 +47,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         var result = db.Entities.OfType<Customer>().ToList();
 
@@ -68,9 +66,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         var result = db.Entities.OfType<SubCustomer>().ToList();
 
@@ -86,9 +84,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         var sequences = db.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
@@ -103,9 +101,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(mode);
         var collection = database.NewCollection<BaseEntity>(values: [mode]);
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         var sequences = db.Entities.OfType<SubCustomer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
@@ -117,9 +115,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(MappingMode.RealProperty);
         var collection = database.NewCollection<BaseEntity>();
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         // The discriminator conjunct must AND with the Where predicate, not replace it: Sequence <= 3 excludes
         // SubCustomer (Sequence 5), which the bare $in would include. Filters on a BaseEntity-declared member
@@ -142,16 +140,16 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
             ? IntDiscriminatorStringRepresentationModel
             : ConvertedDiscriminatorModel;
         var collection = database.NewCollection<BaseEntity>(values: [useBsonRepresentation]);
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, model));
+        SetupTestData(Make(collection, model));
 
-        using (var nativeDb = Make(collection, MongoQueryProvider.NativeOnly, model))
+        using (var nativeDb = Make(collection, model))
         {
             var sequences = nativeDb.Entities.OfType<Customer>().OrderBy(e => e._id).Select(e => e.Sequence).ToList();
 
             Assert.Equal([1, 2, 3, 5], sequences);
         }
 
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly, model);
+        using var nativeOnlyDb = Make(collection, model);
         var result = nativeOnlyDb.Entities.OfType<Customer>().ToList();
         Assert.Equal(4, result.Count);
         Assert.All(result, e => Assert.IsAssignableFrom<Customer>(e));
@@ -162,11 +160,11 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(MappingMode.RealProperty);
         var collection = database.NewCollection<BaseEntity>();
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
         // Sequence 1 and 2 share ("Customer 1", "123 Main St"), so Distinct is observable (3 pairs overall). Name and
         // ShippingAddress are Customer-only: they resolve against the OfType-narrowed parameter type, not the root.
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
         var result = db.Entities.OfType<Customer>()
             .Select(x => new { x.Name, x.ShippingAddress })
             .Distinct()
@@ -185,9 +183,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         // Companion to the test above: a BaseEntity-declared member through the same composition.
         var mapping = GetMapping(MappingMode.RealProperty);
         var collection = database.NewCollection<BaseEntity>();
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var db = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var db = Make(collection, mapping);
 
         var result = db.Entities.OfType<Customer>()
             .Select(x => new { x.Status })
@@ -206,7 +204,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         // correct results.
         var collection = database.NewCollection<Animal>(nameof(Non_TPH_OfType_returns_the_entities_of_the_type));
 
-        using (var db = MakeAnimalContext(collection, MongoQueryProvider.NativeOnly, NoDiscriminatorModel))
+        using (var db = MakeAnimalContext(collection, NoDiscriminatorModel))
         {
             db.Add(new Animal {Name = "Animal 1"});
             db.Add(new Animal {Name = "Animal 2"});
@@ -217,7 +215,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         List<Cat> RunOfTypeQuery(AnimalDbContext db) =>
             db.Animals.AsNoTracking().OfType<Cat>().ToList();
 
-        using (var nativeDb = MakeAnimalContext(collection, MongoQueryProvider.NativeOnly, NoDiscriminatorModel))
+        using (var nativeDb = MakeAnimalContext(collection, NoDiscriminatorModel))
         {
             var cats = RunOfTypeQuery(nativeDb);
             Assert.Single(cats);
@@ -231,9 +229,9 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
     {
         var mapping = GetMapping(MappingMode.RealProperty);
         var collection = database.NewCollection<BaseEntity>();
-        SetupTestData(Make(collection, MongoQueryProvider.NativeOnly, mapping));
+        SetupTestData(Make(collection, mapping));
 
-        using var nativeDb = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var nativeDb = Make(collection, mapping);
 
         // Subtree by Sequence is {1, 2, 3, 5}; Skip(1).Take(2) must return {2, 3}. Result-correctness
         // complement to NativeGateRoutingTests.C_tph_oftype_derived_routing.
@@ -243,7 +241,7 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
 
         Assert.Equal(new[] { 2, 3 }, Run(nativeDb));
 
-        using var nativeOnlyDb = Make(collection, MongoQueryProvider.NativeOnly, mapping);
+        using var nativeOnlyDb = Make(collection, mapping);
         var nativeOnlyResult = nativeOnlyDb.Entities.OfType<Customer>().OrderBy(e => e.Sequence).Skip(1).Take(2).ToList();
         Assert.Equal(new[] { 2, 3 }, nativeOnlyResult.Select(e => e.Sequence).ToArray());
     }
@@ -258,25 +256,23 @@ public class NativeOfTypeTests(TemporaryDatabaseFixture database) : IClassFixtur
         };
 
     private static SingleEntityDbContext<BaseEntity> Make(
-        TestCollection<BaseEntity> collection, MongoQueryProvider mode, Action<ModelBuilder> mapping)
+        TestCollection<BaseEntity> collection, Action<ModelBuilder> mapping)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mapping,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static AnimalDbContext MakeAnimalContext(
-        TestCollection<Animal> collection, MongoQueryProvider mode, Action<ModelBuilder> mapping)
+        TestCollection<Animal> collection, Action<ModelBuilder> mapping)
         => AnimalDbContext.Create(
             collection,
             modelBuilderAction: mapping,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static void RealPropertyConfiguredModel(ModelBuilder mb)

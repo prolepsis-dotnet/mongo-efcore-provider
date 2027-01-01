@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -60,25 +59,24 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private void CheckDeclines(string name, Func<IQueryable<Row>, IQueryable<Row>> where)
     {
         var collection = Seed(name);
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
         }
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => Run(MongoQueryProvider.NativeOnly));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => Run());
     }
 
     // The expected rows are hand-computed. driverThrows: driver-LINQ has no translation for the shape, so
@@ -87,9 +85,9 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         string name, Func<IQueryable<Row>, IQueryable<Row>> where, bool driverThrows, params string[] expected)
     {
         var collection = Seed(name);
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
         }
 
@@ -99,7 +97,7 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
             return;
         }
 
-        Assert.Equal(expected, Run(MongoQueryProvider.NativeOnly));
+        Assert.Equal(expected, Run());
     }
 
     [Fact]

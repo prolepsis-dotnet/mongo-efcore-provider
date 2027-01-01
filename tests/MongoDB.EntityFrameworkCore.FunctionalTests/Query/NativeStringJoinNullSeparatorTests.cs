@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -55,7 +54,7 @@ public class NativeStringJoinNullSeparatorTests(TemporaryDatabaseFixture databas
         var expectedOneJoined = string.Join(separator!, "foo", "bar");
         var expectedTwoJoined = string.Join(separator!, "baz", "qux");
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var oneMatches = nativeOnly.Entities.AsNoTracking()
             .Where(x => string.Join(separator!, new[] { x.A, x.B }) == expectedOneJoined)
             .Select(x => x.Label)
@@ -79,12 +78,11 @@ public class NativeStringJoinNullSeparatorTests(TemporaryDatabaseFixture databas
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

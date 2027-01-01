@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -190,8 +189,7 @@ public class LookupStagingTests(TemporaryDatabaseFixture database)
     {
         var builder = new DbContextOptionsBuilder<StagingContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(MongoQueryProvider.NativeOnly))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -114,7 +113,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
     }
@@ -140,7 +139,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         Assert.StartsWith(t, s, StringComparison.OrdinalIgnoreCase);
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
             () => nativeOnly.Entities.AsNoTracking()
                 .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
@@ -158,7 +157,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             ("match", "École", ""),
             ("no-match", "Portland", ""));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var result = nativeOnly.Entities.AsNoTracking()
             .Where(x => x.S.Equals("éCOLE", StringComparison.OrdinalIgnoreCase))
             .Select(x => x.Label).ToList();
@@ -188,7 +187,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             ("match", "Seattle", ""),
             ("trailing-newline", "seattle\n", ""));
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
             .Where(x => x.S.Equals("seattle", StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
         Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
@@ -214,7 +213,7 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
         string? term = null;
 
         term = null;
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(["missing", "null"], db.Entities.AsNoTracking()
             .Where(x => string.Equals(x.S, term, StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal));
@@ -231,11 +230,11 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     // exercise the translator.
     private static void AssertWhereMatchesOracle(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
         Assert.Equal(oracle, nativeOnlyResult);
@@ -251,13 +250,12 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     private string UniqueCollectionName(string name)
         => TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
 
-    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<T> CreateContext<T>(TestCollection<T> collection)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

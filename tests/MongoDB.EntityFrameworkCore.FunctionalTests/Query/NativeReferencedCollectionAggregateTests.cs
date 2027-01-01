@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -32,9 +31,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// (<c>c.Orders.Sum(o =&gt; o.Total)</c>), design: <c>docs/superpowers/specs/2026-10-08-native-referenced-collection-aggregates-design.md</c>,
 /// slice 1. Hand-computed over raw seeds, including a customer with no orders (the empty group) and orders whose
 /// customer is dangling or null (never counted).
-/// <para>
-/// <see cref="MongoQueryProvider.NativeOnly"/> must answer exactly.
-/// </para>
 /// </summary>
 public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -86,7 +82,7 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     private void Assert3<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
         Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
@@ -181,7 +177,7 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     {
         // LINQ's Min over an empty sequence of a non-nullable type throws; the whole query fails because C0 has no orders.
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Set<Cust>().Select(c => new { c.Id, V = c.Orders.Min(o => o.Total) }).AsEnumerable().ToList());
     }
@@ -190,7 +186,7 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     public void Sum_of_a_computed_selector_with_a_captured_factor_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(
             v => SumTimes(db, (int)v!), 2, ["A1:1260", "A2:1400", "B1:60", "C0:0"], 3, ["A1:1890", "A2:2100", "B1:90", "C0:0"]);
     }
@@ -215,15 +211,15 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
 
         // One context and one lambda shape: the second run hits the compiled-query cache, so a baked value would repeat
         // the first run's rows.
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

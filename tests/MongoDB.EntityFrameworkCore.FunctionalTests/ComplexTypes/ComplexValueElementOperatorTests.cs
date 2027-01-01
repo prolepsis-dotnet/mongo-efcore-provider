@@ -14,7 +14,6 @@
  */
 
 using Microsoft.EntityFrameworkCore;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -27,13 +26,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private Func<MongoQueryProvider, List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
+    private Func<List<string>> Run(Func<Composition.ShopContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collections = Composition.Seed(database, name);
-        return mode =>
+        return () =>
         {
-            using var db = Composition.Create(database, collections, mode);
+            using var db = Composition.Create(database, collections);
             return query(db).ToList();
         };
     }

@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -44,7 +43,7 @@ public class DateTimeOffsetTimeOfDayTests(TemporaryDatabaseFixture database)
         var collection = database.NewCollection<Entity>(prefix: $"{value.Ticks}");
         collection.Seed(new Entity { Id = 1, Value = value });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(value.TimeOfDay, db.Entities.Select(e => e.Value.TimeOfDay).Single());
     }
 
@@ -55,15 +54,14 @@ public class DateTimeOffsetTimeOfDayTests(TemporaryDatabaseFixture database)
         var collection = database.NewCollection<Entity>();
         collection.Seed(new Entity { Id = 1, Value = value, Optional = value });
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(value.TimeOfDay, db.Entities.Select(e => e.Optional!.Value.TimeOfDay).Single());
     }
 
-    private static SingleEntityDbContext<Entity> CreateContext(TestCollection<Entity> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Entity> CreateContext(TestCollection<Entity> collection)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     public class Entity

@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -36,7 +35,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction = null)
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -44,11 +43,10 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<T> CreateContextWithLogging<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? modelBuilderAction,
+        TestCollection<T> collection, Action<ModelBuilder>? modelBuilderAction,
         out SpyLoggerProvider spyLogger)
         where T : class
     {
@@ -63,7 +61,6 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -107,7 +104,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     public void Document_construction_leaf_goes_native_and_reads_correct_values()
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_goes_native_and_reads_correct_values));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.AsNoTracking()
             .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
@@ -127,7 +124,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     public void Document_construction_leaf_emits_expected_nested_project_stage()
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_emits_expected_nested_project_stage));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
 
         _ = db.Entities.AsNoTracking()
             .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
@@ -144,7 +141,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     public void Document_construction_leaf_mixed_with_computed_sibling_goes_native()
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_mixed_with_computed_sibling_goes_native));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var results = db.Entities.AsNoTracking()
             .Select(b => new
@@ -168,7 +165,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         var collection = SeedBooks(nameof(Document_construction_leaf_under_an_OrderBy_reads_the_seeded_values));
 
         List<(string Title, string Author, int Rank)> native;
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             native = db.Entities.AsNoTracking()
                 .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Author }, b.Rank })
@@ -186,7 +183,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         var collection = SeedBooks(nameof(Document_construction_leaf_behind_a_parameterized_where_reads_correct_values));
         var titlePrefix = "A"; // a captured local, not a constant — a genuine query parameter
 
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var nativeOnly = CreateContext(collection))
         {
             var nativeOnlyResults = nativeOnly.Entities.AsNoTracking()
                 .Where(b => b.Title.StartsWith(titlePrefix))
@@ -209,7 +206,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedBooks(nameof(Document_construction_leaf_with_computed_member_is_flattened_and_reads_correct_values));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var results = db.Entities.AsNoTracking()
             .Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title, Author = b.Title.Length.ToString() } })
             .OrderBy(r => r.Copy.Title)
@@ -273,9 +270,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_over_constant_constructions_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -294,7 +291,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     public void Bare_ternary_over_constant_constructions_projects_only_the_test()
     {
         var collection = SeedPlaces(nameof(Bare_ternary_over_constant_constructions_projects_only_the_test));
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var db = CreateContextWithLogging(collection, null, out var spyLogger);
 
         _ = db.Entities.AsNoTracking()
             .Select(p => p.City == "Seattle"
@@ -311,9 +308,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_with_a_branch_reading_a_row_value_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -332,9 +329,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_with_both_branches_reading_row_values_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -354,9 +351,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_reading_one_field_under_two_members_goes_native));
 
-        var acrossBranches = NativeModeAssert.NativeRows(mode =>
+        var acrossBranches = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -368,9 +365,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         });
         Assert.Equal(["PAY|Alpha", "Beta|Rec", "Delta|Rec", "Gamma|Rec"], acrossBranches);
 
-        var withinBranch = NativeModeAssert.NativeRows(mode =>
+        var withinBranch = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -382,7 +379,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         });
         Assert.Equal(["Alpha|Alpha", "REC|Rec", "REC|Rec", "REC|Rec"], withinBranch);
 
-        using var logged = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var logged = CreateContextWithLogging(collection, null, out var spyLogger);
         _ = logged.Entities.AsNoTracking()
             .Select(p => p.City == "Seattle"
                 ? new IdName { Id = p.Name, Name = p.Name }
@@ -400,9 +397,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         var collection = SeedPlaces(nameof(Bare_ternary_with_captured_values_goes_native));
 
         List<string> Run(string city, string label)
-            => NativeModeAssert.NativeRows(mode =>
+            => NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking()
                     .OrderBy(p => p.Name)
                     .Select(p => p.City == city
@@ -424,9 +421,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_ternary_whose_branches_read_different_fields_into_one_member_reads_each_field));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => p.City == "Seattle"
@@ -447,9 +444,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_over_constant_constructions_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => new
@@ -472,9 +469,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_with_a_branch_reading_a_row_value_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => new
@@ -498,9 +495,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_whose_branch_member_is_named_like_a_sibling_reads_its_own_value));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => new
@@ -524,9 +521,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_beside_the_whole_entity_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => new
@@ -557,9 +554,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Wrapped_ternary_over_constructions_the_class_map_reads_by_name_stays_a_server_side_cond));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .OrderBy(p => p.Name)
                 .Select(p => new
@@ -574,7 +571,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
 
         Assert.Equal(["USA:Alpha", "UK:UK", "DE:DE", "FR:FR"], results);
 
-        using var logged = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, null, out var spyLogger);
+        using var logged = CreateContextWithLogging(collection, null, out var spyLogger);
         _ = logged.Entities.AsNoTracking()
             .Select(p => new
             {
@@ -591,9 +588,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_shaper));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return (from a in db.Entities.AsNoTracking()
                     join b in db.Entities.AsNoTracking() on a.Name equals b.Name
                     select new
@@ -619,9 +616,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Bare_boxed_join_scope_ternary_over_constructions_the_class_map_misreads_is_built_by_the_client));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return (from a in db.Entities.AsNoTracking()
                     join b in db.Entities.AsNoTracking() on a.Name equals b.Name
                     select (object)(b.Name == "Alpha"
@@ -642,9 +639,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Join_scope_ternary_over_constructions_the_class_map_reads_by_name_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return (from a in db.Entities.AsNoTracking()
                     join b in db.Entities.AsNoTracking() on a.Name equals b.Name
                     select new
@@ -667,9 +664,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_the_class_map_misreads_is_evaluated_by_the_shaper));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .GroupBy(p => p.Country)
                 .Select(g => new
@@ -694,9 +691,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
         var collection = SeedPlaces(nameof(Grouped_ternary_over_constructions_that_read_the_group_is_evaluated_by_the_shaper));
         var suffix = "!";
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .GroupBy(p => p.Country)
                 .Select(g => g.Count() > 0 && g.Key == "USA"
@@ -716,7 +713,7 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     public void Operators_after_a_grouped_ternary_the_shaper_evaluates_are_refused()
     {
         using var db = CreateContext(
-            SeedPlaces(nameof(Operators_after_a_grouped_ternary_the_shaper_evaluates_are_refused)), MongoQueryProvider.NativeOnly);
+            SeedPlaces(nameof(Operators_after_a_grouped_ternary_the_shaper_evaluates_are_refused)));
         var grouped = db.Entities.AsNoTracking()
             .GroupBy(p => p.Country)
             .Select(g => new
@@ -745,9 +742,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(OrderBy_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.Refused(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Select(p => p.City == "Seattle"
                     ? new IdName { Id = "PAY", Name = p.Name }
@@ -764,9 +761,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Where_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.Refused(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Select(p => p.City == "Seattle"
                     ? new IdName { Id = "PAY", Name = p.Name }
@@ -784,9 +781,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Union_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.Refused(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Where(p => p.Name == "Alpha")
                 .Select(p => p.City == "Seattle"
@@ -811,9 +808,9 @@ public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture 
     {
         var collection = SeedPlaces(nameof(Distinct_over_a_client_evaluated_ternary_declines));
 
-        NativeModeAssert.Refused(mode =>
+        NativeModeAssert.Refused(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Select(p => p.City == "Seattle"
                     ? new IdName { Id = "PAY", Name = "Pay" }

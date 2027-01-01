@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -64,7 +63,6 @@ public class NativeRootCapturedParameterOperandMqlTests(TemporaryDatabaseFixture
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             b.EnableSensitiveDataLogging();
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
         });
         var rows = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Name).ToList().Order(StringComparer.Ordinal).ToList();
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);

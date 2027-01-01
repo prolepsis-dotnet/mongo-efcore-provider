@@ -15,7 +15,6 @@
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -52,7 +51,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData(false)]
     public async Task Reload_reads_an_owned_reference_again(bool async)
     {
-        using var db = Seed(nameof(Reload_reads_an_owned_reference_again) + async, MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Reload_reads_an_owned_reference_again) + async);
         var order = db.Entities.Single(o => o.Id == 1);
         var entry = db.Entry(order).Reference(o => o.Origin).TargetEntry!;
         order.Origin!.City = "changed";
@@ -72,7 +71,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData(false)]
     public async Task Database_values_of_an_owned_reference(bool async)
     {
-        using var db = Seed(nameof(Database_values_of_an_owned_reference) + async, MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Database_values_of_an_owned_reference) + async);
         var order = db.Entities.Single(o => o.Id == 1);
         var entry = db.Entry(order).Reference(o => o.Origin).TargetEntry!;
         order.Origin!.City = "changed";
@@ -87,7 +86,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Database_values_of_a_nested_owned_reference()
     {
-        using var db = Seed(nameof(Database_values_of_a_nested_owned_reference), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Database_values_of_a_nested_owned_reference));
         var order = db.Entities.Single(o => o.Id == 1);
 
         var values = db.Entry(order.Origin!).Reference(p => p.Country).TargetEntry!.GetDatabaseValues();
@@ -100,10 +99,10 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     public void An_owned_reference_that_is_gone_has_no_database_values()
     {
         // Its owner is still there, and has the same key.
-        using var db = Seed(nameof(An_owned_reference_that_is_gone_has_no_database_values), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(An_owned_reference_that_is_gone_has_no_database_values));
         var order = db.Entities.Single(o => o.Id == 1);
         var entry = db.Entry(order).Reference(o => o.Origin).TargetEntry!;
-        using (var other = Create(_collection!, MongoQueryProvider.NativeOnly))
+        using (var other = Create(_collection!))
         {
             other.Entities.Single(o => o.Id == 1).Origin = null;
             other.SaveChanges();
@@ -118,7 +117,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Key_of_an_owned_reference_in_a_query()
     {
         // Order 2 has no origin, so its origin has no key.
-        using var db = Seed(nameof(Key_of_an_owned_reference_in_a_query), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Key_of_an_owned_reference_in_a_query));
 
         Assert.Equal([1], db.Entities.Where(o => EF.Property<int>(o.Origin!, "OrderId") == 1).Select(o => o.Id).ToList());
         Assert.Empty(db.Entities.Where(o => EF.Property<int>(o.Origin!, "OrderId") == 2).Select(o => o.Id).ToList());
@@ -132,7 +131,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData(false)]
     public async Task Reload_reads_an_element_of_an_owned_collection_again(bool async)
     {
-        using var db = Seed(nameof(Reload_reads_an_element_of_an_owned_collection_again) + async, MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Reload_reads_an_element_of_an_owned_collection_again) + async);
         var order = db.Entities.Single(o => o.Id == 1);
         order.Stops[0].City = "first";
         order.Stops[1].City = "second";
@@ -152,7 +151,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [InlineData(false)]
     public async Task Database_values_of_an_element_of_an_owned_collection(bool async)
     {
-        using var db = Seed(nameof(Database_values_of_an_element_of_an_owned_collection) + async, MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Database_values_of_an_element_of_an_owned_collection) + async);
         var entry = db.Entry(db.Entities.Single(o => o.Id == 1).Stops[1]);
 
         var values = async ? await entry.GetDatabaseValuesAsync() : entry.GetDatabaseValues();
@@ -165,7 +164,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Element_is_found_after_an_earlier_one_was_removed()
     {
-        using var db = Seed(nameof(Element_is_found_after_an_earlier_one_was_removed), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Element_is_found_after_an_earlier_one_was_removed));
         var order = db.Entities.Single(o => o.Id == 1);
         order.Stops.RemoveAt(0);
         db.SaveChanges();
@@ -179,7 +178,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Element_that_is_not_stored_has_no_database_values()
     {
-        using var db = Seed(nameof(Element_that_is_not_stored_has_no_database_values), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Element_that_is_not_stored_has_no_database_values));
         var order = db.Entities.Single(o => o.Id == 1);
         var last = db.Entry(order.Stops[1]);
         order.Stops.Add(new Place { City = "new" });
@@ -187,7 +186,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
 
         Assert.Null(db.Entry(order.Stops[2]).GetDatabaseValues());
 
-        using (var other = Create(_collection!, MongoQueryProvider.NativeOnly))
+        using (var other = Create(_collection!))
         {
             other.Entities.Single(o => o.Id == 1).Stops.RemoveAt(1);
             other.SaveChanges();
@@ -222,7 +221,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Key_of_an_owned_reference_beside_an_element()
     {
-        using var db = Seed(nameof(Key_of_an_owned_reference_beside_an_element), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Key_of_an_owned_reference_beside_an_element));
 
         Assert.Equal([1], db.Entities.SelectMany(o => o.Stops, (o, s) => new { o, s })
             .Where(x => EF.Property<int>(x.s, "OrderId") == 1 && EF.Property<int>(x.s, "Id") == 2)
@@ -236,7 +235,7 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Filter_of_one_source_of_a_join_says_nothing_about_the_other()
     {
         // Order 2 has no origin, so its origin has no key that could match.
-        using var db = Seed(nameof(Filter_of_one_source_of_a_join_says_nothing_about_the_other), MongoQueryProvider.NativeOnly);
+        using var db = Seed(nameof(Filter_of_one_source_of_a_join_says_nothing_about_the_other));
         var withOrigin = db.Entities.Where(o => o.Origin != null);
 
         Assert.Equal([1], db.Entities
@@ -245,20 +244,20 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
             .Join(db.Entities, o => o.Next, i => EF.Property<int>(i.Origin!, "OrderId"), (o, i) => i.Id).ToList());
     }
 
-    private SingleEntityDbContext<Order> Seed(string name, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private SingleEntityDbContext<Order> Seed(string name)
     {
         var collection = _collection = database.NewCollection<Order>(TemporaryDatabaseFixtureBase.CreateCollectionName(name));
-        using (var db = Create(collection, mode))
+        using (var db = Create(collection))
         {
             db.Add(new Order { Id = 2 });
             db.Add(new Order { Id = 1, Next = 2, Origin = new Place { City = "Oslo", Country = new Country { Code = "NO" } }, Stops = [new Place { City = "Rome" }, new Place { City = "Bern" }] });
             db.SaveChanges();
         }
 
-        return Create(collection, mode);
+        return Create(collection);
     }
 
-    private static SingleEntityDbContext<Order> Create(TestCollection<Order> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Order> Create(TestCollection<Order> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Order>(b =>
@@ -269,6 +268,5 @@ public class UnstoredOwnedKeyTests(TemporaryDatabaseFixture database) : IClassFi
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

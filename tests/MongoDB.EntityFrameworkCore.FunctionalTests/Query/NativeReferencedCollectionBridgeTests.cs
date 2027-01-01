@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -82,7 +81,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     private void Strict<T>(Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected, bool sorted = true)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         var formatted = query(db).AsEnumerable().Select(format);
         var rows = (sorted ? formatted.OrderBy(s => s) : formatted).ToList();
         Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
@@ -153,7 +152,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Min_over_a_non_nullable_selector_throws_for_the_empty_group()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
 
         // The outcome (a throw) is the contract; the exception type for the malformed read is not (the driver's is a FormatException).
         Assert.ThrowsAny<Exception>(
@@ -215,7 +214,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Parameterized_predicate_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
@@ -226,7 +225,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     private void StrictScalar<T>(Func<Ctx, T> query, T expected)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.True(Equals(expected, query(db)), $"returned {query(db)}, expected {expected}");
     }
 
@@ -258,7 +257,7 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Min_of_a_nullable_Min_over_the_group_skips_the_empty_group()
     {
         // The nullable Min skips the empty group's null.
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
         Assert.Equal((int?)10, db.Set<Cust>().Min(c => c.Orders.Min(o => (int?)o.Total)));
     }
 
@@ -270,15 +269,15 @@ public class NativeReferencedCollectionBridgeTests(TemporaryDatabaseFixture data
     public void Max_of_a_Sum_over_no_customers_throws_as_LINQ_does()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Set<Cust>().Where(c => c.Id == "none").Max(c => c.Orders.Sum(o => o.Total)));
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode)
+    private Ctx Create(string[] names)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

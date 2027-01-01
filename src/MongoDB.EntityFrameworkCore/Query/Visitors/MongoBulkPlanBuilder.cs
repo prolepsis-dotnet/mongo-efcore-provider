@@ -84,7 +84,9 @@ internal static class MongoBulkPlanBuilder
         var native = NativeBulkTranslation.TryCreate(nonQuery, out var declined)
                      ?? throw NonQueryTranslationFailed(
                          ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression),
-                         $"{declined!.TrimEnd('.')}; load the entities and use SaveChanges instead.");
+                         declined!.Contains("use SaveChanges", StringComparison.Ordinal)
+                             ? declined
+                             : $"{declined.TrimEnd('.')}; load the entities and use SaveChanges instead.");
 
         return new MongoBulkPlan
         {

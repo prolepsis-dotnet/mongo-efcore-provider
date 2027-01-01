@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -55,12 +54,12 @@ public class NativeStringLengthTests(TemporaryDatabaseFixture database) : IClass
 
         Assert.Equal(3, "a\U0001F600".Length);
 
-        using var oracle = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracle = CreateContext(collection);
         Assert.Equal(
             ["ascii", "emoji"],
             oracle.Entities.AsNoTracking().ToList().Where(x => x.S.Length == 3).Select(x => x.Label).Order().ToList());
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Filter: the emoji row is length 2 on the server, so it matches == 2 and not == 3.
         Assert.Equal(
@@ -85,12 +84,11 @@ public class NativeStringLengthTests(TemporaryDatabaseFixture database) : IClass
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -436,14 +435,14 @@ public class ObjectsOfReferencesTests(TemporaryDatabaseFixture database) : IClas
         var (orders, customers, _) = Data(linked: true);
         var suffix = Seed();
 
-        using var db = Create(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Create(suffix);
         Assert.Equal(expected(orders, customers), query(db));
     }
 
     [Fact]
     public void Tracks_an_owned_object_only_with_its_owner()
     {
-        using var db = Create(MongoQueryProvider.NativeOnly, Seed());
+        using var db = Create(Seed());
 
         var rows = db.Orders.AsTracking().OrderBy(o => o.Id).Select(o => new { o.Customer, o.Customer!.Home }).ToList();
         Assert.Equal(["Main", null, null, null, "Side"], rows.Select(r => r.Home?.Street));
@@ -453,14 +452,13 @@ public class ObjectsOfReferencesTests(TemporaryDatabaseFixture database) : IClas
         Assert.Contains("without a corresponding owner", exception.Message);
     }
 
-    private Db Create(MongoQueryProvider mode, string suffix)
+    private Db Create(string suffix)
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
             .ReplaceService<IModelCacheKeyFactory, PerInstanceModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
         return new Db(options.Options, suffix);
     }
 
@@ -468,7 +466,7 @@ public class ObjectsOfReferencesTests(TemporaryDatabaseFixture database) : IClas
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var (orders, customers, regions) = Data(linked: false);
-        using var db = Create(MongoQueryProvider.NativeOnly, suffix);
+        using var db = Create(suffix);
         db.AddRange(regions);
         db.AddRange(customers);
         db.SaveChanges();

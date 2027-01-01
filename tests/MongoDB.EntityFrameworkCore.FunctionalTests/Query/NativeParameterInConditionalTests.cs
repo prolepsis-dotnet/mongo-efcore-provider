@@ -20,7 +20,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -132,14 +131,14 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
         var predicate = Predicates[name];
         Assert.Equal(
             rows.Where(predicate.Compile()).Select(x => x.Id),
-            Seed(rows, MongoQueryProvider.NativeOnly).Entities.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToList());
+            Seed(rows).Entities.Where(predicate).OrderBy(x => x.Id).Select(x => x.Id).ToList());
     }
 
     [Fact]
     public void Projection_and_order_match_in_memory()
     {
         var rows = CreateRows();
-        using var db = Seed(rows, MongoQueryProvider.NativeOnly);
+        using var db = Seed(rows);
         var guid = G1;
         var date = Date1;
         var span = Span1;
@@ -177,7 +176,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
     public void A_choice_that_includes_a_captured_value_can_be_a_group_key()
     {
         var rows = CreateRows();
-        using var db = Seed(rows, MongoQueryProvider.NativeOnly);
+        using var db = Seed(rows);
         var guid = G1;
         var date = Date1;
         var time = Time1;
@@ -202,7 +201,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
     [Fact]
     public void A_captured_character_is_text_in_a_concatenation_but_not_beside_a_stored_one()
     {
-        using var db = Seed(CreateRows(), MongoQueryProvider.NativeOnly);
+        using var db = Seed(CreateRows());
         var ch = 'n';
 
         Assert.Equal([3], db.Entities.Where(x => x.S + (x.I > 0 ? 'q' : ch) == "n").Select(x => x.Id).ToList());
@@ -215,7 +214,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
     public void A_set_operation_finds_a_captured_character_equal_to_one_of_a_string()
     {
         var rows = CreateRows();
-        using var db = Seed(rows, MongoQueryProvider.NativeOnly);
+        using var db = Seed(rows);
         var ch = 'n';
         var first = db.Entities.Select(x => x.S.FirstOrDefault());
 
@@ -237,7 +236,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
     public void A_captured_value_is_read_on_every_execution()
     {
         var rows = CreateRows();
-        using var db = Seed(rows, MongoQueryProvider.NativeOnly);
+        using var db = Seed(rows);
 
         foreach (var guid in new[] { G1, G2 })
         {
@@ -251,7 +250,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
     [Fact]
     public void Values_that_are_stored_differently_are_refused()
     {
-        using var db = Seed(CreateRows(), MongoQueryProvider.NativeOnly);
+        using var db = Seed(CreateRows());
         var guid = G1;
         var ch = 'n';
 
@@ -266,7 +265,7 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
             () => db.Entities.Where(x => (x.I > 0 ? x.S.FirstOrDefault() : ch) == 'n').ToList());
     }
 
-    private SingleEntityDbContext<Row> Seed(List<Row> rows, MongoQueryProvider mode)
+    private SingleEntityDbContext<Row> Seed(List<Row> rows)
     {
         var collection = database.OpenCollection<Row>(TemporaryDatabaseFixtureBase.CreateCollectionName("cond") + Guid.NewGuid().ToString("N")[..8]);
         collection.Seed(BuildModel, rows);
@@ -276,7 +275,6 @@ public class NativeParameterInConditionalTests(TemporaryDatabaseFixture database
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

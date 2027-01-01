@@ -55,9 +55,6 @@ area. Connection and encryption env vars: see root `AGENTS.md`.
 - The spec MQL baselines are asserted by default. `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all of them and `=0` asserts all of them; any other non-empty value throws.
 - **Specification tests assert the result and its MQL, or the refusal (#183).** `SpecFails.TranslationFailed` and
   `MongoSpecTestHelpers.AssertNativeTranslationFailedAsync` accept only a refusal by the provider, not an exception from the driver.
-- `MONGODB_EF_QUERY_PROVIDER` and its alias `MONGODB_EF_NATIVE_ONLY` are still read (`TestQueryProvider`), but no longer change which translator
-  runs: there is only one. Leave them unset. An unrecognised value, or the alias combined with a different `MONGODB_EF_QUERY_PROVIDER`, throws at
-  startup, and with `DriverLinq` the MQL baselines are skipped (`TestQueryProvider.SkipMqlAssertionsFor`).
 - MQL assertions are field-order-sensitive; a new translator branch often needs baselines updated across many tests.
 - After a `Mongo:*` annotation change, regenerate design-time compiled-model output under
   `FunctionalTests/Design/Generated/EF{8,9,10}/`. `Encryption/` is gated on `CRYPT_SHARED_LIB_PATH` (tests skip silently, with

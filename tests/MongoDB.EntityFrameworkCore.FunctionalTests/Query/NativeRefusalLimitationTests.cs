@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -64,8 +63,7 @@ public class NativeRefusalLimitationTests(TemporaryDatabaseFixture database) : I
 
     private ItemContext CreateContext()
         => new(new DbContextOptionsBuilder<ItemContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(MongoQueryProvider.NativeOnly))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options);
 
@@ -79,7 +77,7 @@ public class NativeRefusalLimitationTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void Unstored_owned_key()
-        => AssertRefused("it reads the key property 'Id' of the owned type 'Line'",
+        => AssertRefused("It reads the key property 'Id' of the owned type 'Line'",
             q => q.Where(x => x.Lines.Any(l => EF.Property<int>(l, "Id") == 1)).ToList());
 
     [Fact]

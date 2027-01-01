@@ -17,7 +17,6 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -121,7 +120,7 @@ public class ElementConditionOnRowTests(ElementConditionOnRowTests.Fixture fixtu
     [Fact]
     public void Refuses_a_sorted_list_of_values_compared_with_the_grouped_row()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
 
         // The values are computed after the group is sorted, where the row is no longer the document (#470).
         Assert.Contains(
@@ -135,7 +134,7 @@ public class ElementConditionOnRowTests(ElementConditionOnRowTests.Fixture fixtu
     [Fact]
     public void Deletes_by_an_object_of_the_element_compared_with_the_row()
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
         using var transaction = db.Database.BeginTransaction();
 
         // Not the owner of an element without the object: a missing value is not less than another.
@@ -148,7 +147,7 @@ public class ElementConditionOnRowTests(ElementConditionOnRowTests.Fixture fixtu
 
     private void AssertSameRows((Func<IQueryable<Owner>, IEnumerable<object?>> Query, Func<IQueryable<Owner>, IEnumerable<object?>>? Objects) query)
     {
-        using var db = fixture.Create(MongoQueryProvider.NativeOnly);
+        using var db = fixture.Create();
 
         var expected = Text((query.Objects ?? query.Query)(Fixture.Owners.AsQueryable()));
 
@@ -268,13 +267,13 @@ public class ElementConditionOnRowTests(ElementConditionOnRowTests.Fixture fixtu
         public override async ValueTask InitializeAsync()
         {
             await base.InitializeAsync();
-            await using var db = Create(MongoQueryProvider.NativeOnly);
+            await using var db = Create();
             db.AddRange(Owners);
             await db.SaveChangesAsync();
         }
 
-        public Db Create(MongoQueryProvider mode)
-            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+        public Db Create()
+            => new(new DbContextOptionsBuilder<Db>().UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
     }
 }

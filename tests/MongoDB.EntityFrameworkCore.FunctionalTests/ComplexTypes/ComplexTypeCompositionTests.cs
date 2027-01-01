@@ -14,7 +14,6 @@
  */
 
 using Microsoft.EntityFrameworkCore;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.Composition;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
@@ -35,14 +34,14 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private Func<MongoQueryProvider, List<string>> Clients(
+    private Func<List<string>> Clients(
         Func<ShopContext, IEnumerable<string>> query, Filter filter = Filter.None,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collections = Seed(database, name + Guid.NewGuid().ToString("N")[..4]);
-        return mode =>
+        return () =>
         {
-            using var db = Create(database, collections, mode, filter);
+            using var db = Create(database, collections, filter);
             return query(db).ToList();
         };
     }
@@ -85,8 +84,7 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         // Billing.Zip: 75, BSON null, missing, missing; Shipping.Zip: missing, missing, 9, missing. A missing value is null, so the
         // Union holds null once.
         Assert.Equal(["75", "9", "<null>"],
-            Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Union(db.Clients.Select(c => c.Shipping.Zip))))(
-                MongoQueryProvider.NativeOnly));
+            Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Union(db.Clients.Select(c => c.Shipping.Zip))))());
         Native(Clients(db => Sorted(db.Clients.Select(c => c.Billing.Zip).Concat(db.Clients.Select(c => c.Shipping.Zip)))),
             "75", "9", "<null>", "<null>", "<null>", "<null>", "<null>", "<null>");
     }
@@ -226,9 +224,9 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
             var collections = Seed(database, nameof(Collection_Include_with_complex_leaf_filter_and_ordering) + tracking);
-            Native(mode =>
+            Native(() =>
                 {
-                    using var db = Create(database, collections, mode, tracking: tracking);
+                    using var db = Create(database, collections, tracking: tracking);
                     var rows = db.Clients.Include(c => c.Orders).Where(c => c.Billing.City != "Oslo").OrderBy(c => c.Shipping.Geo.Lat).ToList()
                         .Select(c => Fmt(c) + "|" + string.Join(",", c.Orders.Select(o => o.Rank).Order())).ToList();
                     Assert.Equal(tracking == QueryTrackingBehavior.TrackAll ? 7 : 0, db.ChangeTracker.Entries().Count());
@@ -274,9 +272,9 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         var collections = Seed(database, nameof(Filtered_Include_ordered_by_a_complex_leaf_sorts_by_the_leaf_not_a_same_named_root_property));
         database.MongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>(collections.Orders).UpdateOne(
             new MongoDB.Bson.BsonDocument("City", "Lima"), new MongoDB.Bson.BsonDocument("$set", new MongoDB.Bson.BsonDocument("City", "Zurich")));
-        Native(mode =>
+        Native(() =>
             {
-                using var db = Create(database, collections, mode);
+                using var db = Create(database, collections);
                 return [.. db.Clients.Where(c => c.Name == "Ann").Include(c => c.Orders.OrderBy(o => o.Ship.City)).ToList()
                     .Select(c => string.Join(",", c.Orders.Select(o => o.Rank)))];
             },
@@ -301,16 +299,16 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
             { "Ship", new MongoDB.Bson.BsonDocument { { "Street", "o-Paris" }, { "City", "Paris" }, { "Geo", new MongoDB.Bson.BsonDocument { { "Lat", 7.0 }, { "Lon", 7.0 } } }, { "Code", 0 } } }
         });
 
-        Native(mode =>
+        Native(() =>
             {
-                using var db = Create(database, collections, mode);
+                using var db = Create(database, collections);
                 return [.. db.Clients.Where(c => c.Name == "Ann").Include(c => c.Orders.OrderBy(o => o.Ship.City).ThenByDescending(o => o.Ship.Geo.Lat)).ToList()
                     .Select(c => string.Join(",", c.Orders.Select(o => o.Rank)))];
             },
             "6,2,1");
-        Native(mode =>
+        Native(() =>
             {
-                using var db = Create(database, collections, mode);
+                using var db = Create(database, collections);
                 return [.. db.Clients.Where(c => c.Name == "Ann").Include(c => c.Orders.OrderBy(o => o.Ship.City).ThenBy(o => o.Ship.Geo.Lat).Take(2)).ToList()
                     .Select(c => string.Join(",", c.Orders.Select(o => o.Rank)))];
             },

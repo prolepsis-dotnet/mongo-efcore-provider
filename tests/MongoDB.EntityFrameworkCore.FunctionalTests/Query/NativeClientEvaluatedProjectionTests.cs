@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using Xunit;
 
@@ -148,7 +147,6 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
     }
 
@@ -293,10 +291,10 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
                 .ToList().Select(r => r.S));
     }
 
-    private SquadContext CreateSquadContext(MongoQueryProvider mode)
+    private SquadContext CreateSquadContext()
     {
         var options = new DbContextOptionsBuilder()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;
         var db = new SquadContext(options);
@@ -314,7 +312,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void ToString_of_a_value_of_a_referenced_entity()
     {
-        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateSquadContext();
         var soldiers = db.Soldiers.AsNoTracking();
 
         Assert.Equal([5], soldiers.Select(s => s.Squad.Name.ToString().Length).ToList());
@@ -329,7 +327,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void ToString_of_a_referenced_value_beside_an_owned_object()
     {
-        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateSquadContext();
         var soldiers = db.Soldiers.AsNoTracking();
 
         Assert.Equal(SomeKey.ToString(), soldiers.Select(s => new { s.Home, C = s.Squad.Code.ToString() }).Single().C);
@@ -341,7 +339,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
     [Fact]
     public void ToString_of_a_null_value_under_Distinct_is_empty()
     {
-        using var db = CreateSquadContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateSquadContext();
 
         Assert.Equal("", db.Soldiers.AsNoTracking().Select(s => new { s.Home, A = s.Active.ToString() }).Distinct().Single().A);
     }

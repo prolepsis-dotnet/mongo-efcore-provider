@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -36,7 +35,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         public DateTime Created { get; set; }
     }
 
-    private SingleEntityDbContext<Row> CreateContext(MongoQueryProvider mode, string name)
+    private SingleEntityDbContext<Row> CreateContext(string name)
     {
         var collection = database.NewCollection<Row>(name);
         collection.Seed(
@@ -48,14 +47,13 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         return SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
     }
 
     [Fact]
     public void Random_in_predicate_throws_rather_than_being_evaluated_once()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "rp");
+        using var db = CreateContext("rp");
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.Where(o => o.Foo > Random.Shared.Next(0, 2) + o.Foo - o.Foo).ToList());
         Assert.Contains("Next", ex.Message);
@@ -64,7 +62,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void EF_Functions_Random_in_predicate_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "rf");
+        using var db = CreateContext("rf");
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.Where(o => EF.Functions.Random() < 1.0).ToList());
         Assert.Contains("Random", ex.Message);
@@ -73,7 +71,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_compared_to_column_in_predicate_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "rc");
+        using var db = CreateContext("rc");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Where(o => o.Foo > Random.Shared.Next()).ToList());
     }
@@ -81,7 +79,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_in_ordering_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "ro");
+        using var db = CreateContext("ro");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.OrderBy(o => o.Foo + Random.Shared.Next()).ToList());
     }
@@ -89,7 +87,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Guid_NewGuid_in_predicate_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "gp");
+        using var db = CreateContext("gp");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Where(o => o.Foo > 0 && Guid.NewGuid() != Guid.Empty && o.Foo == o.Foo).ToList());
     }
@@ -100,7 +98,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Guid_NewGuid_in_closed_date_add_receiver_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "gd");
+        using var db = CreateContext("gd");
 
         Func<object> query = () => db.Entities
             .Where(o => new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddTicks(Guid.NewGuid().GetHashCode()).AddDays(o.Foo)
@@ -113,28 +111,28 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void UtcNow_in_predicate_still_works()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "un");
+        using var db = CreateContext("un");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.UtcNow).Count());
     }
 
     [Fact]
     public void Now_in_predicate_still_works()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "nw");
+        using var db = CreateContext("nw");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.Now).Count());
     }
 
     [Fact]
     public void Today_add_days_in_predicate_works()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "td");
+        using var db = CreateContext("td");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTime.Today.AddDays(-1)).Count());
     }
 
     [Fact]
     public void DateTimeOffset_UtcNow_add_days_in_predicate_works()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "do");
+        using var db = CreateContext("do");
         Assert.Equal(2, db.Entities.Where(o => o.Created < DateTimeOffset.UtcNow.AddDays(-1).UtcDateTime).Count());
     }
 
@@ -152,7 +150,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         // ONE context for both executions: SingleEntityDbContext's IgnoreCacheKeyFactory gives every instance its own
         // model, so separate instances would each compile the query and could never observe a stale cached plan.
         var compilations = 0;
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly, () => compilations++);
+        using var db = CreateClockContext(collection, () => compilations++);
 
         // Warm-up (the one compilation) on the empty collection, so a slow first compile under parallel suites can't
         // eat into the margin; then a row slightly in the future, re-read until the clock passes it.
@@ -179,7 +177,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
             new Row { Id = ObjectId.GenerateNewId(), Foo = 1, Created = now.AddMinutes(-30) },
             new Row { Id = ObjectId.GenerateNewId(), Foo = 2, Created = now.AddMinutes(30) },
         ]);
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateClockContext(collection);
 
         Assert.Equal([1], db.Entities.Where(r => r.Created <= DateTime.Now.AddMinutes(0)).Select(r => r.Foo).ToList());
         Assert.Equal([1], db.Entities.Where(r => r.Created <= DateTime.Now.AddMinutes(r.Foo * 0)).Select(r => r.Foo).ToList());
@@ -197,7 +195,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Foo = 1, Created = DateTime.UtcNow });
 
         var compilations = 0;
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly, () => compilations++);
+        using var db = CreateClockContext(collection, () => compilations++);
 
         // Warm-up (the one compilation) with a threshold the clock never passes, then the same threshold both times: only
         // the clock moves past it between the two executions.
@@ -224,7 +222,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         collection.Seed(new Row { Id = ObjectId.GenerateNewId(), Foo = 1, Created = DateTime.UtcNow });
 
         var compilations = 0;
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly, () => compilations++);
+        using var db = CreateClockContext(collection, () => compilations++);
 
         var before = DateTime.UtcNow;
         var first = ProjectClock(db);
@@ -266,11 +264,10 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     }
 
     private static SingleEntityDbContext<Row> CreateClockContext(
-        TestCollection<Row> collection, MongoQueryProvider mode, Action? onCompilation = null)
+        TestCollection<Row> collection, Action? onCompilation = null)
         => SingleEntityDbContext.Create(collection, optionsBuilderAction: b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             if (onCompilation is not null)
                 b.LogTo(_ => onCompilation(), [CoreEventId.QueryCompilationStarting]);
         });
@@ -289,7 +286,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
 
         var collection = database.NewCollection<Row>("fc");
         var compilations = 0;
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly, () => compilations++);
+        using var db = CreateClockContext(collection, () => compilations++);
 
         // Warm-up (the one compilation) on the empty collection before taking "now", so a slow first compile under
         // parallel suites can't eat into the 3 s margin.
@@ -344,7 +341,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
         ]);
 
         var compilations = 0;
-        using var db = CreateClockContext(collection, MongoQueryProvider.NativeOnly, () => compilations++);
+        using var db = CreateClockContext(collection, () => compilations++);
         var query = FoldedConstantSourceQuery(db, [past, soon]).OrderBy(r => r.Foo);
 
         AssertWhileBefore(soon, [1], query.ToList().Select(r => r.Foo).ToList());
@@ -358,7 +355,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Folded_local_collection_filter_with_Guid_NewGuid_is_not_evaluated_once()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "fg");
+        using var db = CreateContext("fg");
 
         Func<object> query = () => db.Entities
             .Where(r => new[] { 1, 2, 3 }.Where(x => Guid.NewGuid() != Guid.Empty).Contains(r.Foo))
@@ -372,7 +369,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_in_projection_throws_rather_than_repeating_one_value()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "rj");
+        using var db = CreateContext("rj");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(o => new { o.Foo, R = Random.Shared.Next() }).ToList());
     }
@@ -382,7 +379,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_NextDouble_in_projection_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "nd");
+        using var db = CreateContext("nd");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(o => new { o.Foo, R = Random.Shared.NextDouble() }).ToList());
     }
@@ -390,7 +387,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_NextDouble_in_predicate_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "np");
+        using var db = CreateContext("np");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Where(o => o.Foo > Random.Shared.NextDouble()).ToList());
     }
@@ -398,7 +395,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_NextSingle_in_projection_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "ns");
+        using var db = CreateContext("ns");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(o => new { o.Foo, R = Random.Shared.NextSingle() }).ToList());
     }
@@ -406,7 +403,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_NextInt64_in_ordering_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "ni");
+        using var db = CreateContext("ni");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.OrderBy(o => Random.Shared.NextInt64()).ToList());
     }
@@ -415,7 +412,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Guid_CreateVersion7_in_projection_throws()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "g7");
+        using var db = CreateContext("g7");
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(o => new { o.Foo, G = Guid.CreateVersion7() }).ToList());
     }
@@ -424,7 +421,7 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
     [Fact]
     public void Random_evaluated_client_side_before_the_query_works()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly, "rv");
+        using var db = CreateContext("rv");
         var threshold = Random.Shared.Next(-10, 0);
         Assert.Equal(3, db.Entities.Where(o => o.Foo > threshold).Count());
     }

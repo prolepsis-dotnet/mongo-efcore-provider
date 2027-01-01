@@ -40,9 +40,7 @@ For all four EF versions, run `./test-all.sh` (or `test-all.cmd`), or invoke the
 which just runs it. Parallelism is chosen from the memory Docker reports, counted in Atlas containers (`--parallel N`
 overrides); it pulls the latest Atlas Local image first (`--no-pull` skips).
 Every EF version needs the .NET 11 SDK and runtime to build and run the tests.
-There is one way to translate a query, the provider's own translator, so the suites have no query provider to choose. The environment variables
-`MONGODB_EF_QUERY_PROVIDER` and `MONGODB_EF_NATIVE_ONLY` no longer change what runs (the script and CI still set the first to `NativeOnly`, which is also
-what the test helpers resolve to if it is unset; an unknown value still throws). Don't add a test that branches on `TestQueryProvider.IsNativeOnly`.
+There is one way to translate a query, the provider's own translator, so the suites have no query provider to choose.
 GitHub Actions runs EF10 and EF11 (the `native-only` job), and Evergreen EF8, EF9 and EF10.
 The spec MQL baselines are asserted by default. `MONGODB_EF_SKIP_MQL_ASSERTIONS=1` skips all and `=0` asserts all; any other non-empty value throws.
 

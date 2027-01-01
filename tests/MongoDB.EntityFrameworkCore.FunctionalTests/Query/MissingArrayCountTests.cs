@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -126,7 +125,7 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
         var collection = Seed();
         Assert.Equal(All.Length, collection.CountDocuments(FilterDefinition<BsonDocument>.Empty));
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Equal(expected, db.Set<Row>().Where(filter).OrderBy(x => x.Id).Select(x => x.Id).ToList());
 
 #if !EF8 // No bulk operations on EF8.
@@ -140,7 +139,7 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
     {
         Seed();
 
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Equal([1, 0, 0, 0], db.Set<Row>().OrderBy(x => x.Id).Select(x => x.Nums.Count).ToList());
         Assert.Equal([1, 0, 0, 0], db.Set<Row>().OrderBy(x => x.Id).Select(x => x.Lines.Count).ToList());
         Assert.Equal([2, 3, 4, 1], db.Set<Row>().OrderBy(x => x.Nums.Count).ThenBy(x => x.Id).Select(x => x.Id).ToList());
@@ -154,9 +153,9 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
         return collection;
     }
 
-    private RowContext CreateContext(MongoQueryProvider mode)
+    private RowContext CreateContext()
         => new(new DbContextOptionsBuilder<RowContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options);
 }

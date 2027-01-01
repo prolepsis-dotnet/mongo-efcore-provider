@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -106,7 +105,7 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
 
         void AssertRefused<T>(Func<IQueryable<Item>, IQueryable<T>> query)
         {
-            using var db = CreateContext(MongoQueryProvider.NativeOnly);
+            using var db = CreateContext();
 
             Assert.ThrowsAny<InvalidOperationException>(() => query(db.Entities).ToList());
         }
@@ -119,12 +118,12 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
 
     private void AssertSame<T>(Func<IQueryable<Item>, IQueryable<T>> query)
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
 
         Assert.Equal(query(Items().AsQueryable()).ToList().OrderBy(x => x?.ToString()), query(db.Entities).ToList().OrderBy(x => x?.ToString()));
     }
 
-    private SingleEntityDbContext<Item> CreateContext(MongoQueryProvider provider)
+    private SingleEntityDbContext<Item> CreateContext()
     {
         var db = SingleEntityDbContext.Create(
             database.OpenCollection<Item>("groupSelectMerge"),
@@ -132,7 +131,6 @@ public class GroupSelectMergeTests(TemporaryDatabaseFixture database) : IClassFi
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
             });
         if (!db.Entities.Any())
         {

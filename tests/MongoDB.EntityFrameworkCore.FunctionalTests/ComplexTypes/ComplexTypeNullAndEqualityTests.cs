@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -121,11 +120,11 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
 
     private static readonly EqAddress BobAddress = new() { City = "London", Zip = null, Geo = new GeoPoint { Lat = 3, Lon = 4 }, Grade = Grade.Low };
 
-    private Func<MongoQueryProvider, List<string>> Eq(
+    private Func<List<string>> Eq(
         Func<IQueryable<EqCustomer>, IEnumerable<string>> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = SeedEq(name + Guid.NewGuid().ToString("N")[..4]);
-        return mode => Run(collection, mode, ConfigureEq, query);
+        return () => Run(collection, ConfigureEq, query);
     }
 
     private static IEnumerable<string> Names(IQueryable<EqCustomer> q) => q.Select(c => c.Name).ToList().Order(StringComparer.Ordinal);
@@ -164,10 +163,10 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // EqAddress doesn't override Equals: the comparison is member-wise on the server.
         var other = AnnAddress;
         var run = Eq(q => q.OrderBy(c => c.Name).Select(c => new { c.Name, Same = c.Home == other }).ToList().Select(x => x.Name + ":" + x.Same));
-        Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["ann:True", "bob:False", "cid:False", "dee:False"], run());
         // Each operand reads its own element, though Home and Work share a CLR type.
         var sameRun = Eq(q => q.OrderBy(c => c.Name).Select(c => c.Home == c.Work).ToList().Select(x => x.ToString()));
-        Assert.Equal(["True", "True", "False", "False"], sameRun(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["True", "True", "False", "False"], sameRun());
     }
 
     [Fact]
@@ -238,7 +237,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // One lambda, one context per mode: the second run hits the compiled-query cache, so a member value baked into the
         // plan would answer the first run's rows again. A null captured value takes the per-execution null branch.
         var collection = SeedEq(nameof(Captured_instance_is_read_per_execution));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureEq);
+        using var db = Context(collection, ConfigureEq);
         EqAddress? other = null;
         List<string> RunWith(object? value)
         {
@@ -296,11 +295,11 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     private static TypedBox BoxY(int code)
         => new() { Tag = TagY, Seen = new DateTime(2025, 6, 7, 8, 9, 10, DateTimeKind.Utc), Price = 2.5m, Code = code, Represented = 60, Grade = Grade.Low };
 
-    private Func<MongoQueryProvider, List<string>> Typed(
+    private Func<List<string>> Typed(
         Func<IQueryable<TypedHolder>, IEnumerable<string>> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = database.NewCollection<TypedHolder>(Unique(name));
-        using (var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureTyped))
+        using (var db = Context(collection, ConfigureTyped))
         {
             // x: A = B = C. y: B's Code differs from A's.
             db.Entities.AddRange(
@@ -314,7 +313,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Assert.Equal("50", stored["A"]["Represented"].AsString);
         Assert.Equal(5, stored["C"]["Code"].AsInt32);
 
-        return mode => Run(collection, mode, ConfigureTyped, query);
+        return () => Run(collection, ConfigureTyped, query);
     }
 
     [Fact]
@@ -362,7 +361,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         });
         var other = new LabelBox { Name = "n", Labels = ["a"] };
 
-        Refuses(mode => Run(collection, mode, mb => mb.Entity<LabelHolder>().ComplexProperty(h => h.Box),
+        Refuses(() => Run(collection, mb => mb.Entity<LabelHolder>().ComplexProperty(h => h.Box),
                 q => q.Where(h => h.Box == other).Select(h => h.Box.Name)));
     }
 
@@ -394,8 +393,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             => mb.Entity<ShadowHolder>().ComplexProperty(h => h.Address, a => a.Property<string>("Hidden"));
 
         var other = new ShadowAddress { City = "c" };
-        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address == other).Select(h => h.Name)));
-        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.Address != null).Select(h => h.Name)),
+        Refuses(() => Run(collection, Configure, q => q.Where(h => h.Address == other).Select(h => h.Name)));
+        Native(() => Run(collection, Configure, q => q.Where(h => h.Address != null).Select(h => h.Name)),
             ["s"]);
     }
 #endif
@@ -527,11 +526,11 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         }
     }
 
-    private Func<MongoQueryProvider, List<string>> Opt(
+    private Func<List<string>> Opt(
         Func<IQueryable<OptCustomer>, IEnumerable<string>> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = SeedOpt(name + Guid.NewGuid().ToString("N")[..4]);
-        return mode => Run(collection, mode, ConfigureOpt, query);
+        return () => Run(collection, ConfigureOpt, query);
     }
 
     private static IEnumerable<string> Names(IQueryable<OptCustomer> q) => q.Select(c => c.Name).ToList().Order(StringComparer.Ordinal);
@@ -696,7 +695,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Expression<Func<SymComplexHolder, SymBox?>> right = pair[1] switch { 'B' => h => h.B, 'P' => h => h.P, _ => h => h.O };
         var predicate = SymPredicate(left, right, form);
         var expected = form.StartsWith("eq") ? SymEqual[pair] : [.. NotIn(SymEqual[pair])];
-        Native(mode => Run(collection, mode, ConfigureSymComplex, q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+        Native(() => Run(collection, ConfigureSymComplex, q => q.Where(predicate).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
             expected);
     }
 
@@ -763,11 +762,11 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             }
         }
 
-        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.L == h.R).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+        Native(() => Run(collection, Configure, q => q.Where(h => h.L == h.R).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
             ["m2", "m3"]);
-        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.R == h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+        Native(() => Run(collection, Configure, q => q.Where(h => h.R == h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
             ["m2", "m3"]);
-        Native(mode => Run(collection, mode, Configure, q => q.Where(h => h.R != h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
+        Native(() => Run(collection, Configure, q => q.Where(h => h.R != h.L).Select(h => h.Name).ToList().Order(StringComparer.Ordinal)),
             ["m1", "m4"]);
     }
 
@@ -796,7 +795,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     public void Captured_optional_instance_is_read_per_execution()
     {
         var collection = SeedOpt(nameof(Captured_optional_instance_is_read_per_execution));
-        using var db = Context(collection, MongoQueryProvider.NativeOnly, ConfigureOpt);
+        using var db = Context(collection, ConfigureOpt);
         InnerBits? value = null;
         List<string> RunWith(object? v)
         {
@@ -814,7 +813,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     {
         // The find filter `{ Opt: null }` matches null and missing alike.
         var deleteCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "d");
-        using (var db = Context(deleteCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
+        using (var db = Context(deleteCollection, ConfigureOpt))
         {
             Assert.Equal(2, db.Entities.Where(c => c.Opt == null).ExecuteDelete());
         }
@@ -823,7 +822,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             Raw(deleteCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
 
         var updateCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "u");
-        using (var db = Context(updateCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
+        using (var db = Context(updateCollection, ConfigureOpt))
         {
             Assert.Equal(5, db.Entities.Where(c => c.Opt != null).ExecuteUpdate(s => s.SetProperty(c => c.Name, c => c.Name + "!")));
         }
@@ -833,7 +832,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
 
         // A NON-null comparand: a whole complex value is compared member by member in a bulk filter too.
         var other = ParisAddress;
-        using (var db = Context(updateCollection, MongoQueryProvider.NativeOnly, ConfigureOpt))
+        using (var db = Context(updateCollection, ConfigureOpt))
         {
             Assert.Equal(1, db.Entities.Where(c => c.Opt == other).ExecuteDelete());
         }
@@ -878,7 +877,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     /// Owned per row: o-missing (no element), o-null (BSON null), o-empty-note (Note {}), o-value (Note t/1). Other: absent
     /// except on o-empty-note ({} too) and o-value (Note t/2).
     /// </summary>
-    private Func<MongoQueryProvider, List<string>> Notes(
+    private Func<List<string>> Notes(
         Func<IQueryable<NoteHolder>, IEnumerable<string>> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = database.NewCollection<NoteHolder>(Unique(name + Guid.NewGuid().ToString("N")[..4]));
@@ -898,7 +897,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
                 { "Other", new BsonDocument("Note", new BsonDocument { { "Text", "t" }, { "N", 2 } }) }
             }
         ]);
-        return mode => Run(collection, mode, ConfigureNotes, query);
+        return () => Run(collection, ConfigureNotes, query);
     }
 
     private static IEnumerable<string> Names(IQueryable<NoteHolder> q) => q.Select(c => c.Name).ToList().Order(StringComparer.Ordinal);
@@ -952,8 +951,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             mb.Entity<ScratchHolder>().ComplexProperty(h => h.Work);
         }
 
-        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
-        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
+        Refuses(() => Run(collection, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
+        Refuses(() => Run(collection, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
     }
 
     // Nested-complex half: Home ignores a NESTED COMPLEX property (Geo), Work maps it. Both operand orders must
@@ -992,8 +991,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             mb.Entity<GeoScratchHolder>().ComplexProperty(h => h.Work, a => a.ComplexProperty(x => x.Geo));
         }
 
-        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
-        Refuses(mode => Run(collection, mode, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
+        Refuses(() => Run(collection, Configure, q => q.Where(h => h.Home == h.Work).Select(h => h.Home.City)));
+        Refuses(() => Run(collection, Configure, q => q.Where(h => h.Work == h.Home).Select(h => h.Home.City)));
     }
 
     // Complex values inside owned-collection elements ($elemMatch, $filter/$map scopes).
@@ -1028,7 +1027,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     /// h-missing: one item whose Pos is MISSING (malformed: Pos is required). h-null: Pos BSON null. h-empty: Pos {} (every
     /// member missing). h-value: Pos 1/"t". Home on every row: Zip 1, Tag "t".
     /// </summary>
-    private Func<MongoQueryProvider, List<string>> Items(
+    private Func<List<string>> Items(
         Func<IQueryable<ItemHolder>, IEnumerable<string>> query, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = database.NewCollection<ItemHolder>(Unique(name + Guid.NewGuid().ToString("N")[..4]));
@@ -1040,7 +1039,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             Holder("h-empty", new BsonDocument { { "Sku", "a" }, { "Pos", new BsonDocument() } }),
             Holder("h-value", new BsonDocument { { "Sku", "a" }, { "Pos", new BsonDocument { { "Zip", 1 }, { "Tag", "t" } } } })
         ]);
-        return mode => Run(collection, mode, ConfigureItems, query);
+        return () => Run(collection, ConfigureItems, query);
 
         BsonDocument Holder(string n, BsonDocument item)
             => new() { { "_id", ObjectId.GenerateNewId() }, { "Name", n }, { "Items", new BsonArray { item } }, { "Home", home.DeepClone() } };
@@ -1067,7 +1066,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         var blank = new Pos();
         // $elemMatch (query dialect).
         var nullCheck = Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == null))));
-        Assert.Equal(["h-missing", "h-null"], nullCheck(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["h-missing", "h-null"], nullCheck());
         Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == new Pos { Zip = null, Tag = null })))), ["h-empty", "h-missing", "h-null"]);
         // A captured class comparand carries a per-execution `{ $expr: <is-null parameter> }` branch, which is illegal in
         // $elemMatch, so the quantifier is $anyElementTrue instead. It answers as the inline value does, and as `== null` when
@@ -1075,10 +1074,10 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Native(Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == blank)))), ["h-empty", "h-missing", "h-null"]);
         Pos? none = null;
         Assert.Equal(["h-missing", "h-null"],
-            Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == none))))(MongoQueryProvider.NativeOnly));
+            Items(q => Names(q.Where(h => h.Items.Any(i => i.Pos == none))))());
         // $filter scope (filtered Count).
         var nullCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == null)).ToList().Select(x => x.ToString()));
-        Assert.Equal(["0", "1", "1", "0"], nullCount(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["0", "1", "1", "0"], nullCount());
         Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == blank)).ToList().Select(x => x.ToString())),
             ["1", "1", "1", "0"]);
         Native(Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos == new Pos { Zip = null, Tag = null })).ToList()
@@ -1087,7 +1086,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         // A bare scalar leaf compared with null inside a $filter scope: a missing Zip is null, as C# and the two complex
         // predicates above answer.
         var leafCount = Items(q => q.OrderBy(h => h.Name).Select(h => h.Items.Count(i => i.Pos.Zip == null)).ToList().Select(x => x.ToString()));
-        Assert.Equal(["1", "1", "1", "0"], leafCount(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["1", "1", "1", "0"], leafCount());
     }
 
     [Fact]
@@ -1106,8 +1105,8 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         Native(Eq(q => [q.All(c => c.Home == other).ToString()]), ["False"]);
         Native(Eq(q => [q.Where(c => c.Name == "ann").All(c => c.Home == other).ToString()]), ["True"]);
         EqAddress? none = null;
-        Assert.Equal(["False"], Eq(q => [q.All(c => c.Home == none).ToString()])(MongoQueryProvider.NativeOnly));
-        Assert.Equal(["True"], Eq(q => [q.All(c => c.Home != none).ToString()])(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["False"], Eq(q => [q.All(c => c.Home == none).ToString()])());
+        Assert.Equal(["True"], Eq(q => [q.All(c => c.Home != none).ToString()])());
         Native(Eq(q => [q.All(c => c.Home == new EqAddress { City = "Paris", Zip = 7, Geo = new GeoPoint { Lat = 1, Lon = 2 }, Grade = Grade.High })
             .ToString()]), ["False"]);
         Native(Eq(q => [q.All(c => c.Home != new EqAddress { City = "x", Zip = null, Geo = new GeoPoint(), Grade = Grade.Low }).ToString()]),
@@ -1214,7 +1213,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         });
     }
 
-    private Func<MongoQueryProvider, List<string>> SymOwned(
+    private Func<List<string>> SymOwned(
         Func<IQueryable<SymOwnedHolder>, IEnumerable<string>> query, string name)
     {
         var collection = database.NewCollection<SymOwnedHolder>(Unique(name));
@@ -1237,7 +1236,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
 
             return doc;
         }));
-        return mode => Run(collection, mode, ConfigureSymOwned, query);
+        return () => Run(collection, ConfigureSymOwned, query);
     }
 
     public static TheoryData<string, string> SymPairs()
@@ -1288,21 +1287,20 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     // ── Plumbing ───────────────────────────────────────────────────────────────────────────────────────────────
 
     private static List<string> Run<TEntity>(
-        TestCollection<TEntity> collection, MongoQueryProvider mode, Action<ModelBuilder> configure,
+        TestCollection<TEntity> collection, Action<ModelBuilder> configure,
         Func<IQueryable<TEntity>, IEnumerable<string>> query)
         where TEntity : class
     {
-        using var db = Context(collection, mode, configure);
+        using var db = Context(collection, configure);
         return [.. query(db.Entities.AsNoTracking())];
     }
 
     private static SingleEntityDbContext<TEntity> Context<TEntity>(
-        TestCollection<TEntity> collection, MongoQueryProvider mode, Action<ModelBuilder> configure)
+        TestCollection<TEntity> collection, Action<ModelBuilder> configure)
         where TEntity : class
         => SingleEntityDbContext.Create(collection, configure, null, b =>
         {
             b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-            new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
         });
 
     private static IMongoCollection<BsonDocument> Raw<T>(TestCollection<T> collection)

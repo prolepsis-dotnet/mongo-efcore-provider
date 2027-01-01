@@ -25,7 +25,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -242,7 +241,6 @@ public class ArrayOfArraysTests(TemporaryDatabaseFixture database) : IClassFixtu
             builder.UseLoggerFactory(loggerFactory);
         }
 
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(MongoQueryProvider.NativeOnly);
         return new Context(builder.Options, suffix);
     }
 
