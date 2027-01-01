@@ -187,6 +187,8 @@ internal static class StoredSerialization
                     return IsComputedAsItsType(selector.Body);
                 case MethodCallExpression { Method.Name: nameof(Enumerable.Average) or nameof(Enumerable.Count) }:
                     return true;
+                case MethodCallExpression { Method.DeclaringType: var declaring } math when declaring == typeof(Math):
+                    return math.Arguments.All(a => a.Type != type || IsComputedAsItsType(a));
                 // `g.Select(o => (long)o.Count).Distinct().Sum()`, `g.Select(o => (long)o.Count).First()`
                 case MethodCallExpression { Method.DeclaringType: var declaringType } call
                     when declaringType == typeof(Enumerable) || declaringType == typeof(Queryable):

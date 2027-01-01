@@ -99,6 +99,10 @@ internal static partial class NativeGroupByBinder
     /// <summary>Parses the <c>GroupBy</c> key selector into <see cref="MongoSelectDefinition.PendingGroupKey"/>: a scalar (unnamed) key, or a composite anonymous-type/DTO key whose parts carry member names. <see langword="false"/> (pending state unset) for an untranslatable key.</summary>
     internal static bool TryBindGroupKey(MongoQueryExpression mongoQ, LambdaExpression keySelector)
     {
+        // `o.Id == 1 ? (object)o.Count : o.LongCount`: the server would put an equal int and long into one group.
+        if (HasObjectStoredEqual(keySelector.Body))
+            return false;
+
         var select = mongoQ.Select;
         // A join that can't be translated leaves no scope, and the fallback must not see lookups beside it.
         select.PendingGroupLookups = select.HasTerminalOperatorOverEntities || select.JoinScope is not null || mongoQ.Joins.Count > 0
@@ -122,6 +126,11 @@ internal static partial class NativeGroupByBinder
         select.HasDistinctOfOwnedValues |= parts.Exists(part => IsKeyObject(part, out _));
         return true;
     }
+
+    private static bool HasObjectStoredEqual(Expression key)
+        => IsKeyConstruction(key, out var members)
+            ? members.Any(m => HasObjectStoredEqual(m.Value))
+            : key.Type == typeof(object) && StoredSerialization.CanBeStoredEqual(StoredSerialization.TypesOfObject(key));
 
     // A constructed key is grouped by its members, also those of a construction inside it, whose parts are named by their path (`Place.City`).
     private static bool TryBindKeyParts(Expression node, string? name, MongoGroupElementTranslator translator, List<MongoGroupingKeyPart> parts)

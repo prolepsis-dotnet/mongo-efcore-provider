@@ -1141,6 +1141,17 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             return convertedNumberRead;
         }
 
+        // `V = g.Count() > 1 ? (object)g.Count() : g.Key` has the type of one of the branches.
+        if (memberType == typeof(object)
+            && construction.OriginalExpression.TryGetProjectionMembers(out var originals, allowPositionalConstructorArguments: true)
+            && originals.FirstOrDefault(m => m.MemberName == memberName).Value is { } original
+            && StoredSerialization.TypesOfObject(original).Count > 1)
+        {
+            return MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(original, _queryExpression.Select, path[0])
+                ? ReadDocumentConstructionMemberGeneric(construction, path, memberName, memberType)
+                : throw CreateUnknownTypeRefusal(memberName);
+        }
+
         // A plain field uses its own IProperty/serializer (only at depth 1, so `path[0]` is the alias); a nested construction
         // recurses. Anything else (accumulator output, g.Key reference, constant) reads at the value's own translated type,
         // then converts: reading at a declared `object` type (Odata_groupby_empty_key's `Value`) would yield a raw
@@ -1626,6 +1637,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             Expression.Default(type),
             CreateStrictAliasRead(alias, type));
 
+    private static NativeTranslationNotSupportedException CreateUnknownTypeRefusal(string name)
+        => new($"'{name}' is an object that can have different types, at least one of which can't be told from what is stored.");
+
     // The type of the value that `expression` boxes, if it is the same for every row. A byte[] isn't boxed, but `object` can't be read from binary data at all.
     private static Type? FindBoxedType(Expression expression)
         => StoredSerialization.TypesOfObject(expression) is { Count: 1 } types && types.Single() is var type && (type.IsValueType || type == typeof(byte[]))
@@ -1642,16 +1656,18 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)o.Price`: read as what it is, and boxed. `object` has no serializer that knows the type, only what is stored (a Decimal128).
         if (type == typeof(object)
             && _queryExpression.Projection.FirstOrDefault(p => p.Alias == alias) is { } boxed
-            && !_queryExpression.ObjectsOfManyTypes.ContainsKey(boxed.Expression))
+            && (!_queryExpression.ObjectsOfManyTypes.ContainsKey(boxed.Expression) || _queryExpression.UnreadableObjects.Contains(boxed.Expression)))
         {
+            if (_queryExpression.UnreadableObjects.Contains(boxed.Expression))
+                throw CreateUnknownTypeRefusal(alias);
+
             if (FindBoxedType(boxed.Expression) is { } boxedType)
                 return CreateAliasRead(alias, boxedType.MakeNullable()).ConvertIfRequired(type);
 
             // `o.Id == 1 ? (object)o.Level : o.Name`: only what is stored tells which one a row has.
             if (StoredSerialization.TypesOfObject(boxed.Expression).Count > 1
                 && !MongoQueryableMethodTranslatingExpressionVisitor.IsStoredAsItsType(boxed.Expression, _queryExpression.Select, alias))
-                throw new NativeTranslationNotSupportedException(
-                    $"'{alias}' is an object that can have different types, at least one of which can't be told from what is stored.");
+                throw CreateUnknownTypeRefusal(alias);
         }
 
         var valueType = type.UnwrapNullableType();

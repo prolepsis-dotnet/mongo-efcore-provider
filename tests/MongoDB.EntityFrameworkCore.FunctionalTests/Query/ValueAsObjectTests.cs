@@ -346,6 +346,8 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
     [InlineData("key int", true)]
     [InlineData("key int from enum", true)]
     [InlineData("member of key long", true)]
+    [InlineData("key year", true)]
+    [InlineData("key long sum", true)]
     // A set operation takes no object that is calculated or captured.
     [InlineData("long sum", false)]
     [InlineData("double product", false)]
@@ -412,6 +414,8 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             "key int from enum" => (orders.GroupBy(o => (int)o.Level).Select(g => new Cell { Value = g.Key }), (int)full.Level),
             "member of key long" => (orders.GroupBy(o => new { o.Long, o.Id }).Select(g => new Cell { Value = g.Key.Long }), full.Long),
             "key long from int" => (orders.GroupBy(o => (long)o.Int).Select(g => new Cell { Value = g.Key }), (long)full.Int),
+            "key year" => (orders.GroupBy(o => o.DateTime.Year).Select(g => new Cell { Value = g.Key }), full.DateTime.Year),
+            "key long sum" => (orders.GroupBy(o => o.Long + 1).Select(g => new Cell { Value = g.Key }), full.Long + 1),
             "key quotient" => (orders.GroupBy(o => o.Int / 2).Select(g => new Cell { Value = g.Key }), full.Int / 2),
             "member of key long from int" => (orders.GroupBy(o => new { A = (long)o.Int, o.Id }).Select(g => new Cell { Value = g.Key.A }), (long)full.Int),
             "group first of casts" => (groups.Select(g => new Cell { Value = g.Select(o => (long)o.Int).First() }), (long)full.Int),
@@ -493,9 +497,28 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         AssertRefused(orders.Select(o => new { X = new { V = (object)o.Sixteen } }).Union(orders.Select(o => new { X = new { V = (object)o.LongSixteen } })));
         AssertRefused(orders.Select(o => (object)o.Sixteen).Union(orders.Select(o => (object)o.LongSixteen)));
         AssertRefused(db.Orders.Select(o => new Cell { Value = o.Id == 1 ? (object)o.Sixteen : o.LongSixteen }).Distinct());
+        AssertRefused(db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Sixteen : o.LongSixteen).Select(g => g.Count()));
+        Assert.Equal([1, 1], db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Sixteen : o.Text).Select(g => g.Count()));
+
+        // A nested object of a group's result.
+        var nested = orders.GroupBy(o => o.Sixteen).Select(g => new { X = new { V = (object)g.Key } });
+        Assert.Equal([16, 1], nested.Concat(orders.GroupBy(o => o.One).Select(g => new { X = new { V = (object)g.Key } })).ToList().Select(r => r.X.V));
+        AssertRefused(nested.Concat(orders.GroupBy(o => o.LongSixteen).Select(g => new { X = new { V = (object)g.Key } })));
+        AssertRefused(nested.Union(orders.GroupBy(o => o.LongSixteen).Select(g => new { X = new { V = (object)g.Key } })));
+        AssertRefused(orders.GroupBy(o => o.Id).Select(g => new { X = new { V = g.Count() > 1 ? (object)g.Count() : g.Sum(o => o.Long) } }).Distinct());
+
+        // Nothing reads or compares the values.
+        Assert.Equal(2, levels.Concat(ints).Count());
+        Assert.True(levels.Concat(ints).Any());
+        Assert.Equal(2, decimals.Concat(texts).Count());
+        AssertRefused(levels.Concat(ints));
 
         static void AssertValues(object[] expected, IQueryable<Cell> query)
-            => Assert.Equal(expected.ToHashSet(), query.ToList().Select(r => r.Value!).ToHashSet());
+        {
+            var values = query.ToList().Select(r => r.Value!).ToList();
+            Assert.Equal(expected.Length, values.Count);
+            Assert.Equal(expected.ToHashSet(), values.ToHashSet());
+        }
 
         static void AssertRefused<T>(IQueryable<T> query)
         {
@@ -522,6 +545,20 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Guid : o.Text));
         AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Local : o.Text));
         AssertRefused(orders.Select(o => o.Id == 1 ? (object)(long)o.Int : o.Text));
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)Math.Abs((long)o.Int) : o.Text));
+
+        // The type of a captured object isn't known.
+        object captured = 2.5m;
+        AssertRefused(orders.Select(o => o.Id == 1 ? (object)o.Int : captured));
+
+        // Of a group.
+        Assert.Equal(["small", 16], db.Orders.GroupBy(o => o.Int).OrderBy(g => g.Key).Select(g => new { V = g.Key > 10 ? (object)g.Key : "small" }).ToList().Select(r => r.V));
+        AssertRefused(db.Orders.GroupBy(o => (long)o.Int).Select(g => new { V = g.Key > 10 ? (object)g.Key : "small" }));
+        Assert.Equal([17L], db.Orders.Where(o => o.Id == 1).GroupBy(o => o.Id)
+            .Select(g => new { X = new { V = g.Count() > 1 ? (object)g.Count() : g.Sum(o => o.Long) } }).ToList().Select(r => r.X.V));
+        Assert.Equal(["one"], db.Orders.Where(o => o.Id == 1).GroupBy(o => o.Id)
+            .Select(g => new { X = new { V = g.Count() > 1 ? (object)g.Count() : "one" } }).ToList().Select(r => r.X.V));
+        AssertRefused(db.Orders.GroupBy(o => o.Id).Select(g => new { X = new { V = g.Count() > 1 ? (object)g.Count() : g.Sum(o => o.Decimal) } }));
         AssertRefused(orders.Select(o => (object?)o.MaybeDecimal ?? o.Text));
         AssertRefused(orders.Select(o => (object?)o.MaybeLevel ?? o.Int));
         AssertRefused(orders.Select(o => new { V = o.Id == 1 ? (object)o.Level : o.Text }).Concat(orders.Select(o => new { V = o.Id == 1 ? (object)o.Level : o.Text })));

@@ -39,6 +39,11 @@ internal sealed partial class MongoQueryExpression : Expression
     internal Dictionary<Expression, IReadOnlySet<Type>> ObjectsOfManyTypes { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
+    /// Those of <see cref="ObjectsOfManyTypes"/> whose type can't be told from what is stored. A query that reads one is refused, but not one that only counts the rows.
+    /// </summary>
+    internal HashSet<Expression> UnreadableObjects { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
     /// The projected values of type <see cref="object"/> that an operand of a set operation stores as another type than the one that it boxes, so that
     /// they can't get into <see cref="ObjectsOfManyTypes"/>.
     /// </summary>
