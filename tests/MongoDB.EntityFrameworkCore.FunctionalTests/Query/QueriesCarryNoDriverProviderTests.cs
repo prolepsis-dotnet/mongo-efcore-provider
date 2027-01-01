@@ -26,7 +26,7 @@ using MongoDB.EntityFrameworkCore.Storage;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Under <c>NativeOnly</c> every query runs as a native pipeline through <c>Aggregate</c> (#160): a <see cref="MongoExecutableQuery"/> carries
+/// Every query runs as a native pipeline through <c>Aggregate</c> (#160): a <see cref="MongoExecutableQuery"/> carries
 /// no driver LINQ provider, so nothing can reach the driver's LINQ for it.
 /// </summary>
 public class QueriesCarryNoDriverProviderTests(TemporaryDatabaseFixture database)

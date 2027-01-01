@@ -114,7 +114,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     [Fact]
     public void GroupBy_computed_key_goes_native()
     {
-        // A computed key (o.OrderDate.Year) translates via TryTranslateValue, so NativeOnly doesn't throw.
+        // A computed key (o.OrderDate.Year) translates via TryTranslateValue.
         using var db = CreateContext(SeedOrders(),
             nameof(GroupBy_computed_key_goes_native));
 
@@ -1017,7 +1017,7 @@ public class NativeGroupByTests(TemporaryDatabaseFixture database) : IClassFixtu
     }
 
     // GroupBy(key).{Count()|LongCount()|Any()|Any(pred)|All(pred)|Count(pred)|LongCount(pred)} with no
-    // intervening Select — the spec suite's "GroupBy_without_aggregate" family. NativeOnly success is the proof.
+    // intervening Select — the spec suite's "GroupBy_without_aggregate" family.
 
     [Fact]
     public void GroupBy_then_bare_Count_goes_native()

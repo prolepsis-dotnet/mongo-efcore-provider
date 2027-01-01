@@ -210,7 +210,7 @@ public class SlotPopulationTests
     }
 
     // PipelineOps are emitted in arrival order. These assert op ordering / Route only; NativeBasicQueryTests has
-    // the end-to-end NativeOnly proof.
+    // the end-to-end tests.
 
     [Fact]
     public void Take_before_Skip_is_native_representable()
@@ -384,8 +384,8 @@ public class SlotPopulationTests
     }
 
     // Renamed-alias: `new { Addr = c.Address, c.Age }` stages the owned element under its own name ("Address") and maps
-    // the member to it with a DocumentPath alias override, so the alias-addressed shaper and a whole-document late
-    // fallback read the same element.
+    // the member to it with a DocumentPath alias override, so the shaper reads the element under the name that it has in
+    // the document.
     [Fact]
     public void Renamed_owned_reference_entity_leaf_is_staged_under_the_element_name()
     {
@@ -520,7 +520,7 @@ public class SlotPopulationTests
     public void GroupBy_without_terminal_Select_declines_without_throwing()
     {
         // A bare GroupBy(key) (no aggregate Select) binds the key but never finalizes the grouping projection,
-        // so no accumulator is produced; the query must still translate and fall back rather than hard-throw.
+        // so no accumulator is produced; this must mark the query as not translated (Route = Fallback) rather than throw.
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.GroupBy(c => c.Age));
 
         Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
@@ -578,7 +578,7 @@ public class SlotPopulationTests
 
         Assert.True(mongoQuery.Select.HasArrayProjectionLeaf);
         // IsPlainProjectedSelect gates on that flag, so SetOperation stays unset and the query is marked
-        // non-native (Union/Concat's graceful fallback; see TryTranslateSetOperation).
+        // non-native (see TryTranslateSetOperation).
         Assert.Null(mongoQuery.Select.SetOperation);
     }
 

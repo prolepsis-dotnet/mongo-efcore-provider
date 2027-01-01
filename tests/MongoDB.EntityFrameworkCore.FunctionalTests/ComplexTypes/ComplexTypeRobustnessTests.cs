@@ -439,7 +439,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     private static string FmtM(MRoot r)
         => $"{r.Name}|{r.Value.City}|{r.Value.Note ?? "-"}|{r.Value.Floor}|{r.Value.Geo.Lat}|{r.Value.Geo.Alt?.ToString() ?? "-"}";
 
-    // Each read is run so that NativeOnly ToList takes the one-pass streaming materializer (the entity is streaming
+    // Each read is run so that ToList takes the one-pass streaming materializer (the entity is streaming
     // eligible) and First takes the native DOM shaper.
     private static IEnumerable<(string Read, Func<TestCollection<MRoot>, List<string>> Run)> MalformedReads()
     {

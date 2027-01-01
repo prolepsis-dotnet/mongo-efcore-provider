@@ -216,7 +216,7 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
             () => db.Entities.AsNoTracking().Where(r => Regex.IsMatch(r.Foo!, r.Bar!)).ToList());
     }
 
-    // A non-constant RegexOptions can't be mapped to the constant $regexMatch options string: NativeOnly declines.
+    // A non-constant RegexOptions can't be mapped to the constant $regexMatch options string, so the query is refused.
     [Fact]
     public void Non_constant_options_decline()
     {

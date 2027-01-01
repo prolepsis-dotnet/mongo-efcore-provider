@@ -598,9 +598,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array()
     {
-        // A missing or null stored array projects as Count 0 (EF-358 normalizes it to an empty collection on every
-        // path). The count is computed server-side as {$size: {$ifNull: [...]}} under `_v`; the sibling test pins
-        // the MQL. A routing flip must not move a value, and the ragged rows are where a wrong rendering would.
+        // A missing or null stored array projects as Count 0, like an empty collection (EF-358). The count is computed
+        // server-side as {$size: {$ifNull: [...]}} under `_v`; the sibling test pins the MQL. The ragged rows are where a
+        // wrong rendering would show.
         // The full ragged net lives in NativeComputedBareProjectionTests.
         var collection = SeedLengths(
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
@@ -1034,8 +1034,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Filtered_count_projection_now_goes_native_EF359()
     {
-        // A filtered count projection emits { $project: { N: { $size: { $filter: ... } } } } and is correct in
-        // every mode. Full breadth lives in NativeOwnedCollectionFilteredCountTests.
+        // A filtered count projection emits { $project: { N: { $size: { $filter: ... } } } }.
+        // Full breadth lives in NativeOwnedCollectionFilteredCountTests.
         //
         // LenRow ranks are 0..n-1, so "Rank > 0" counts length - 1: len0 -> 0, len1 -> 0, len2 -> 1, len3 -> 2;
         // missing/null -> 0.

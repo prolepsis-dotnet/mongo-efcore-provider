@@ -30,8 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// <c>All</c> over an owned (embedded) collection translates natively to a negated <c>$elemMatch</c> over the
-/// exact complement of the element predicate. Admitted shapes assert a NativeOnly routing proof; excluded
-/// shapes a refusal.
+/// exact complement of the element predicate. Excluded shapes assert a refusal.
 /// </summary>
 public class NativeOwnedCollectionAllTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {

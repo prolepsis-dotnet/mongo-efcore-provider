@@ -352,8 +352,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         // { field: { $not: { <op>: value } } }.
         var (collection, logs) = SeedCustomers(nameof(Negated_comparison_predicate_goes_native) + name);
         using var db = CreateContext(collection, logs);
-        // Whole-entity Where + ToList(): a bare-scalar Select falls back for unrelated reasons and would mask
-        // this.
+        // Whole-entity Where + ToList(): the name is read on the client, so only the predicate is under test.
         var nativeNames = db.Entities.Where(predicate).ToList().Select(c => c.Name).OrderBy(n => n).ToList();
 
         var expected = InMemoryCustomers.Where(predicate.Compile()).Select(c => c.Name).OrderBy(n => n).ToList();
@@ -413,8 +412,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
     //
     // The aggregation dialect orders null and missing below every value, so a bare $lt with a null left side (or $gt
     // with a null right side) is true; C# lifted semantics make it false. MongoAggregationExpressionRenderer adds
-    // `$gt: [<lower side>, null]` when that side may be null. Each test pins the hand-computed C# answer under
-    // NativeOnly.
+    // `$gt: [<lower side>, null]` when that side may be null. Each test pins the hand-computed C# answer.
 
     public class RankedCustomer
     {
@@ -459,7 +457,7 @@ public class NativeExprComparisonTests(TemporaryDatabaseFixture database)
         return names;
     }
 
-    // Asserts the NativeOnly answer against the hand oracle. Returns the NativeOnly MQL.
+    // Asserts the answer against the hand oracle. Returns the MQL.
     private string AssertNullGuardedWhere(
         string name, Expression<Func<RankedCustomer, bool>> predicate, string[] expected)
     {

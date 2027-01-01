@@ -168,7 +168,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var result = db.Entities.Select(o => new { o.Country }).Distinct()
             .AsEnumerable().OrderBy(r => r.Country).ToList();
 
-        Assert.Equal(new[] { "FR", "UK", "US" }, result.Select(r => r.Country).ToArray()); // deduped, went native
+        Assert.Equal(new[] { "FR", "UK", "US" }, result.Select(r => r.Country).ToArray()); // deduped
     }
 
     [Fact]

@@ -91,7 +91,6 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
 
         List<Parent?> parents = seed.Parents.Where(p => p.Name == "Alice").ToList<Parent?>();
 
-        // NativeOnly: success proves the native FK-based $in path was taken.
         var results = db.Children.AsNoTracking().Where(c => parents.Contains(c.Parent)).ToList();
 
         Assert.Equal(2, results.Count);

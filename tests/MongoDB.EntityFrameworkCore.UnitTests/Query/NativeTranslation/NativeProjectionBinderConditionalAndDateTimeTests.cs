@@ -118,8 +118,8 @@ public class NativeProjectionBinderConditionalAndDateTimeTests
         mongoQ.AllowsComputedLeafBesideDocument = false;
         Expression<Func<Row, int>> selector = x => x.Flag ? x.Items.Count : 0;
 
-        // A conditional top node passes the node-kind gate, but its IfTrue is a MongoSizeExpression; a fallback
-        // push-down would render a bare $size that errors on a missing/null array. Proves the conditional arm runs
+        // A conditional top node passes the node-kind gate, but its IfTrue is a MongoSizeExpression,
+        // which isn't admitted without AllowsComputedLeafBesideDocument. Proves the conditional arm runs
         // IsArrayFreeComputedSubtree.
         Assert.False(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
         Assert.Empty(mongoQ.Select.Projection);

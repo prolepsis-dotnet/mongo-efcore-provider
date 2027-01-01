@@ -252,7 +252,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
         Assert.Equal(0, lookup["collectionScans"].ToInt32());
     }
 
-    // A mode that can't translate a shape has to say so: it can never return other rows.
+    // A shape that can't be translated has to be refused: it can never return other rows.
     private static void AssertRefused(Func<object> query)
     {
         var exception = Assert.ThrowsAny<Exception>(query);

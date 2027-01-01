@@ -240,7 +240,7 @@ public class MongoPipelineFactoryTests
     [Fact]
     public void Build_rewrites_limit_zero_constant_to_an_always_false_match()
     {
-        // MongoDB rejects $limit: 0, so it is rewritten to an always-false $match (as driver-LINQ does for Take(0)).
+        // MongoDB rejects $limit: 0, so it is rewritten to an always-false $match.
         var ageProperty = GetProperty<Customer>("Age");
         var stages = new List<MongoPipelineStage>
         {
@@ -981,8 +981,8 @@ public class MongoPipelineFactoryTests
     [Fact]
     public void Lookup_stage_uses_let_pipeline_shape_for_NestedInclude()
     {
-        // NestedInclude lookups render via LookupExpression.ToLookupStageDocument()'s let+pipeline shape (as
-        // the driver-LINQ bridge does), not the CorrelatedReducer localField/foreignField+pipeline shape.
+        // NestedInclude lookups render via LookupExpression.ToLookupStageDocument()'s let+pipeline shape,
+        // not the CorrelatedReducer localField/foreignField+pipeline shape.
         var navigation = ChildrenNavigation();
         var lookup = new LookupExpression(navigation) { PipelineKind = LookupPipelineKind.NestedInclude };
         lookup.PipelineStages.Add(new BsonDocument("$limit", 1));

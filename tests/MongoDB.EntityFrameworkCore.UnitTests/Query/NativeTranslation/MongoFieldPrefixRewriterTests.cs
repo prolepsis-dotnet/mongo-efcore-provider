@@ -208,7 +208,7 @@ public class MongoFieldPrefixRewriterTests
         Assert.Equal("Name", rewritten.ElementName);
     }
 
-    // A node kind with no prefixing rule declines (driver-LINQ fallback) rather than throwing.
+    // A node kind with no prefixing rule declines rather than throwing.
     // MongoExpressionNodeCoverageTests pins which kinds land here.
     [Fact]
     public void Declines_rather_than_throwing_for_a_node_kind_with_no_prefixing_rule()

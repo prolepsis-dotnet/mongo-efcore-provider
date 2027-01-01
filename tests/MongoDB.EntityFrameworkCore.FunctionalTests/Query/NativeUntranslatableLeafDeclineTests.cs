@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Leaf spellings over an owned-then-complex chain (owned <c>Home</c> holding a <c>[ComplexType]</c> struct
-/// <c>Spot</c>). Each runs NativeOnly + Native against a hand-written answer, or, where the projection
+/// <c>Spot</c>). Each runs against a hand-written answer, or, where the projection
 /// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must be refused: a binder
 /// failure must never become a <c>default(T)</c> read, i.e. silent null rows.
 /// </summary>
@@ -110,7 +110,7 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
     public void Owned_then_complex_leaf_spelling_reads_the_leaf(string shape)
     {
         // Never null rows: if the binder can't bind a spelling, TranslationFailed declines it (pinned by mutation of the
-        // whole-leaf arm: these rows then decline under NativeOnly instead of reading default).
+        // whole-leaf arm: these queries are then refused instead of reading default).
         var collection = Seed(nameof(Owned_then_complex_leaf_spelling_reads_the_leaf) + shape);
         var (run, expected) = Shapes[shape];
         NativeQueryAssert.NativeRowsEqual(() => Run(collection, run), [.. expected]);

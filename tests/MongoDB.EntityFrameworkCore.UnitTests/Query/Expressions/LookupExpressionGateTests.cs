@@ -26,7 +26,7 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.Expressions;
 
 /// <summary>
-/// Truth-table tests for the predicates that gate native-versus-fallback decisions on <see cref="LookupExpression"/>,
+/// Truth-table tests for the predicates that decide if a query is translated, on <see cref="LookupExpression"/>,
 /// <see cref="JoinInfo"/> and <see cref="MongoQueryExpression"/>'s lookup ordering and registration.
 /// </summary>
 public class LookupExpressionGateTests

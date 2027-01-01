@@ -322,9 +322,8 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         }
     }
 
-    // With one-pass streaming the shaper is identity, so _currentRow and Current are the same reference;
-    // ReleaseCurrentRow must not dispose a mapped entity (possibly now owned by the state manager). Only the
-    // RawBsonDocument fallback row type may be released.
+    // With one-pass streaming the row that the cursor yields is the mapped entity itself (possibly owned by the state
+    // manager), so the enumerator must not dispose it.
 
     private class DisposableItem : IDisposable
     {

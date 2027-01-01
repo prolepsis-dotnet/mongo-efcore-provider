@@ -311,7 +311,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         // Of the outer row.
         Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Kind") == "pB")).ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => !i.Parts.Any(p => p.Name + EF.Property<object>(i, "Flag") == "pTrue")).ExecuteDelete());
-        // The server can't write these, and the driver would write the number.
+        // The server can't write these: its text would be that of the number.
         Assert.Equal("na", db.Entities.Select(i => i.Name + EF.Property<object>(i, "Letter")).Single());
         Assert.ThrowsAny<Exception>(() => db.Entities.Count(i => i.Name + EF.Property<object>(i, "Letter") == "na"));
         Assert.ThrowsAny<Exception>(() => db.Entities.Count(i => i.Name + EF.Property<object>(i, "Marks") == "nRed, Blue"));

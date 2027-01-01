@@ -73,7 +73,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         var collection = SeedCustomers(nameof(Select_with_whole_entity_ctor_only_dto_goes_native));
         using var db = CreateContext(collection);
 
-        // Succeeding under NativeOnly proves it went native (NativeRoute.WholeEntity, no $project).
+        // NativeRoute.WholeEntity, no $project.
         var results = db.Entities.Select(x => new CustomerDtoWithEntityInCtor(x)).ToList();
 
         Assert.Equal(2, results.Count);
@@ -177,7 +177,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         var collection = SeedCustomers(nameof(Select_with_two_argument_ctor_only_dto_goes_native));
         using var db = CreateContext(collection);
 
-        // Succeeding under NativeOnly proves it went native.
         var results = db.Entities.Select(x => new TwoArgDto(x.CustomerID, x.CustomerID)).ToList();
 
         Assert.Equal(2, results.Count);

@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A whole-entity query over an entity with an owned collection (OwnsMany, auto-included) goes native and streams:
 /// IsOwnedEmbeddedIncludeSelector admits the synthetic <c>Select(x => IncludeExpression(x, ownedCollection))</c>.
-/// Each case runs under NativeOnly and asserts the values from the seeded documents.
+/// Each case asserts the values from the seeded documents.
 /// </summary>
 public class NativeOwnedCollectionWholeEntityTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

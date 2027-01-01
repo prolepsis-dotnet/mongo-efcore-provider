@@ -505,7 +505,7 @@ public class MongoExpressionNegatorTests
     public void Field_to_field_comparison_declines()
     {
         // No query-dialect rendering means no query-dialect complement. Must decline here: a mirrored node would go
-        // to the $expr catch-all, and $expr inside $elemMatch is a server error, not a clean fallback.
+        // to the $expr catch-all, and $expr inside $elemMatch is a server error, not a clean refusal.
         var rank = GetPostProperty(nameof(Post.Rank));
         var fieldToField = new MongoBinaryExpression(
             MongoBinaryOperator.GreaterThan,

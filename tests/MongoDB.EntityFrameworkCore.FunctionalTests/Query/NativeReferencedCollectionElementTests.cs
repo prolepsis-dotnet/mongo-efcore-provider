@@ -216,7 +216,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_filter_after_the_Take_filters_the_page_and_is_not_moved_into_the_lookup()
     {
         // The page is the group's first two orders (1:10, 2:20 for A1); the filter then keeps the one above 15. Applying the filter before
-        // the page would answer A1:2,3 instead. The shape is declined, so native-only fails loudly rather than answering either.
+        // the page would answer A1:2,3 instead. The shape is refused.
         var names = Seed();
         using var db = Create(names, withNavigation: true);
 

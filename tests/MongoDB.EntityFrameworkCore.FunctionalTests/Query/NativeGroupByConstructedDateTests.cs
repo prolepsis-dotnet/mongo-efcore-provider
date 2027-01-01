@@ -249,7 +249,6 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.ThrowsAny<Exception>(() => Rows(query(db.Entities)));
     }
 
-    // The driver would compare the key in local time, which no test shows on a computer in UTC.
     public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesOfBareValuesThatCannotBeTranslated
     {
         get

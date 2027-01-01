@@ -159,9 +159,8 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         var (orders, customers, regions, employees) = CreateCollectionNames(testName);
         SeedOrders(orders, customers, regions, employees);
 
-        // NativeOnly proves it went native; the explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
-        // Select over a chained scope is a different (still depth-1-only) arm, and would decline regardless of the
-        // filter under test. Sorted client-side so the comparison doesn't depend on pipeline order.
+        // The explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side,
+        // so only the filter is under test. Sorted client-side so the comparison doesn't depend on pipeline order.
         return NativeQueryAssert.NativeRows(() =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees);

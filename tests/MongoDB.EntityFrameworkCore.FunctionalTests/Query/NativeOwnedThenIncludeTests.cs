@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>Include(o =&gt; o.Buyer).ThenInclude(b =&gt; b.Address).ThenInclude(a =&gt; a.Region)</c>: a reference declared on an owned
 /// type, reached through a single-reference owned hop. The Region <c>$lookup</c> reads its key at
 /// <c>_lookup_Buyer.Address.RegionId</c>, which the confirm step verifies. Every level that can be absent (no buyer, no
-/// address, no region key, a dangling region key) must still return its row in every mode.
+/// address, no region key, a dangling region key) must still return its row.
 /// </summary>
 public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {

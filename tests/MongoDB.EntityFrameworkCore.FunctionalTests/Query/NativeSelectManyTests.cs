@@ -1407,7 +1407,6 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Nested_reference_selectmany_projected_goes_native()
     {
-        // Native + NativeOnly against an in-memory expectation.
         using var db = CreateNestContext(nameof(Nested_reference_selectmany_projected_goes_native), out var owners, out var mids, out var leaves);
 
         var result = (
@@ -2243,8 +2242,8 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Reference_form_computed_filter_operator_hard_fails()
     {
-        // Unsupported filter operator (ToUpper over a computed receiver): the inner-scope translator rejects it, so hard-fail in every
-        // mode.
+        // Unsupported filter operator (ToUpper over a computed receiver): the inner-scope translator rejects it, so the
+        // query fails.
         using var db = CreateRefContext(nameof(Reference_form_computed_filter_operator_hard_fails), out _, out _);
 
         Assert.ThrowsAny<Exception>(() =>
@@ -2256,7 +2255,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Not a SelectMany: a projected filtered Count (c.Refs.Count(pred)) over a referenced collection, now a `$size` of a
         // `$filter` over the `$lookup` array (design: 2026-10-08-native-referenced-collection-aggregates-design.md, slice 1).
-        // It used to fail with InvalidOperationException in every mode.
+        // It used to fail with InvalidOperationException.
         using var db = CreateRefContext(nameof(Filtered_reference_collection_count_goes_native),
             out var owners, out var items);
 
@@ -2439,7 +2438,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // The second SelectMany's collection selector (`new[] { x.Tag }`) matches no NativeSelectManyBinder entry
         // point, so TranslateSelectMany returns null without MarkNotNativelyRepresentable(): EF's translation
-        // failure fires at translation time, identically in all modes.
+        // failure fires at translation time.
         using var db = CreateRefContext(nameof(Reference_form_followed_by_another_SelectMany_hard_fails), out _, out _);
 
         Assert.Throws<InvalidOperationException>(() =>
@@ -2527,7 +2526,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Bare_SelectMany_tracking_query_throws_InvalidOperationException()
     {
         // Tracking bare `SelectMany(o => o.Items)`: routes native, but EF Core's own "owned entity without its owner"
-        // guard fires at materializer injection, so all modes throw the same
+        // guard fires at materializer injection and throws an
         // InvalidOperationException. The tracking contract is EF Core's, not the provider's.
         using var db = CreateContext(SeedOwners(),
             nameof(Bare_SelectMany_tracking_query_throws_InvalidOperationException));
@@ -2700,7 +2699,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
         // Bare whole-inner-element owned SelectMany, three spellings: $unwind(includeArrayIndex) +
         // $replaceRoot($mergeObjects) with owner key and ordinal in sentinel fields, shaped at the owned Item type.
         // Requires AsNoTracking. The trailing Select runs client-side, since an in-query Select would be post-terminal
-        // composition and throw under NativeOnly.
+        // composition and throw.
         var seed = SeedOwners();
 
         using var oneArg = CreateContext(seed,
@@ -2758,7 +2757,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     public void Whole_outer_entity_form_still_declines_cleanly()
     {
         // Whole-outer form (`select o`): IsWholeInnerEntitySelector requires Member.Name == "Inner", so this declines
-        // with NotSupportedException at translation time in every mode, regardless of tracking. $replaceRoot re-rooting
+        // with NotSupportedException at translation time, regardless of tracking. $replaceRoot re-rooting
         // only targets the inner element, so there's no native form for this.
         var seed = SeedOwners();
 
@@ -3298,7 +3297,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     [Fact]
     public void Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails()
     {
-        // A second SelectMany over `new[] { r.Name }` hard-fails in every mode: NativeSelectManyBinder.TryBind
+        // A second SelectMany over `new[] { r.Name }` hard-fails: NativeSelectManyBinder.TryBind
         // rejects it.
         using var db = CreateContext(SeedOwners(),
             nameof(Explicit_result_selector_form_followed_by_another_SelectMany_hard_fails));
@@ -3341,7 +3340,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // Tracking explicit-result-selector and query-syntax spellings (1-arg is covered by
         // Bare_SelectMany_tracking_query_throws_InvalidOperationException): EF Core's own owned-tracking
-        // guard throws the same InvalidOperationException in every mode.
+        // guard throws the same InvalidOperationException.
         var seed = SeedOwners();
 
         using var explicitDb = CreateContext(seed,
@@ -3393,7 +3392,7 @@ public class NativeSelectManyTests(TemporaryDatabaseFixture database) : IClassFi
     {
         // An owned sub-navigation on the reference element is a single-hop IncludeExpression(ti.Inner, ownedNav),
         // which TryGetWholeEntityScope unwraps, so IsWholeElementRepresentable's eager-nav check declines it
-        // with NotSupportedException at translation time, identically in every mode.
+        // with NotSupportedException at translation time.
         using var db = CreateOwnedSubNavContext(nameof(Reference_form_bare_entity_with_owned_embedded_navigation_declines_cleanly_via_representability_guard));
         Assert.Throws<NotSupportedException>(() => db.Parents.SelectMany(p => p.Children).ToList());
     }

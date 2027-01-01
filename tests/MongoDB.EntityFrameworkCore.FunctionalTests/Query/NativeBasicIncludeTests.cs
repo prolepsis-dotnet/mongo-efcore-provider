@@ -32,15 +32,14 @@ using MongoDB.EntityFrameworkCore.Infrastructure;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Tests covering <c>Include</c> behavior under the query-provider gate.
+/// Tests covering <c>Include</c> behavior.
 /// <para>
 /// Not version-gated: a required reference <c>Include</c> lowers to <c>Queryable.Join</c> on every EF major
 /// (only an optional one uses the EF10-only <c>LeftJoin</c>).
 /// </para>
 /// </summary>
 /// <remarks>
-/// A recognized single-level reference Include goes native (root-level <c>_lookup_&lt;NavigationName&gt;</c> alias);
-/// a declined shape falls back to the driver-LINQ LeftJoin path (<c>_outer</c> / <c>$$ROOT</c> / <c>_inner</c>).
+/// A recognized single-level reference Include goes native (root-level <c>_lookup_&lt;NavigationName&gt;</c> alias).
 /// </remarks>
 public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
@@ -135,13 +134,12 @@ public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
         // A required nav (non-nullable CustomerId) is an inner join, and nothing follows the lookup, so the cursor drops an unmatched row.
         Assert.DoesNotContain("$match", mql);
         Assert.DoesNotContain("$arrayElemAt", mql);
-        Assert.DoesNotContain("$$ROOT", mql);   // not the driver's LeftJoin shape
+        Assert.DoesNotContain("$$ROOT", mql);   // the order is not wrapped in an `_outer` document
         Assert.DoesNotContain("_outer", mql);
         Assert.DoesNotContain("_inner", mql);
     }
 
-    // Single-level collection Include emits a flat $lookup (no $unwind) natively; success under NativeOnly
-    // proves it didn't fall back.
+    // Single-level collection Include emits a flat $lookup (no $unwind) natively.
 
     [Fact]
     public void Single_level_collection_Include_runs_native()
@@ -360,9 +358,8 @@ public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
     public void Separate_Include_plus_projected_list_of_the_same_nav_goes_native()
     {
         // A projected `Orders = c.Orders.ToList()` alongside a separate `.Include(c => c.Orders).ThenInclude(...)`
-        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape). Under NativeOnly,
-        // succeeding proves native, and a terminal `$project` retaining `FullName`/`_lookup_Orders`/`_id` confirms
-        // the route.
+        // on the same navigation (the Multi_level_includes_are_applied_with_skip shape). A terminal `$project` retaining
+        // `FullName`/`_lookup_Orders`/`_id` confirms the route.
         var customersName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListCustomers") + Guid.NewGuid().ToString("N")[..8];
         var ordersName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListOrders") + Guid.NewGuid().ToString("N")[..8];
         var orderDetailsName = TemporaryDatabaseFixtureBase.CreateCollectionName("IncludeAndListOrderDetails") + Guid.NewGuid().ToString("N")[..8];
@@ -417,7 +414,6 @@ public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "desc", "Order 2" }, { "cust_id", customerId }, { "Freight", 2.0 } }
         ]);
 
-        // Under the context's default NativeOnly, so succeeding proves native.
         using var db = new NestedOrderCustomerDbContext(database, ordersName, customersName, orderDetailsName);
         var customer = db.Customers.Include(c => c.Orders.Where(o => o.Freight > 0)).ToList().Single();
 
@@ -498,8 +494,7 @@ public class NativeBasicIncludeTests(TemporaryDatabaseFixture database)
         using var db = new OrderCustomerDbContext(database, ordersName, customersName, logs);
 
         // c.Orders.Count(o => ...) is a correlated Count-with-predicate: a `$size` of a `$filter` over the `$lookup` array (it
-        // used to throw InvalidOperationException in every mode). NativeOnly proves it is native; the empty description
-        // is the one order the predicate excludes.
+        // used to throw InvalidOperationException). The empty description is the one order the predicate excludes.
         var counts = db.Customers
             .Select(c => new { c._id, OrderCount = c.Orders.Count(o => o.OrderDescription != "") })
             .ToList();

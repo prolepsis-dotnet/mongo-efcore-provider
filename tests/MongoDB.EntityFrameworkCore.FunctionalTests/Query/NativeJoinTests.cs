@@ -1754,7 +1754,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.All(result, x => Assert.Equal(x.Item2, x.Item4));
     }
 
-    // Whole-entity join leaves stay correct with a real query parameter under Native and NativeOnly (a
+    // Whole-entity join leaves stay correct with a real query parameter (a
     // parameterized StartsWith is natively representable via a regex placeholder).
     [Fact]
     public void Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values()
@@ -1850,7 +1850,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
                 .Select(x => (x.Id, x.o.Name, x.rOwnerId, x.r.Total)).ToList());
     }
 
-    // Whole-entity leaf plus an alias≠path scalar leaf with a real query parameter, under Native and NativeOnly.
+    // Whole-entity leaf plus an alias≠path scalar leaf with a real query parameter.
     [Fact]
     public void Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where()
     {

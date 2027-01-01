@@ -830,7 +830,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // The key EF gives an element of an owned collection is its position, which isn't stored, so there is no field to compare.
-    // The generated key of an owned element is not in the document, so the driver would compare or return a value that is never there.
+    // Comparing or returning it as a field would give a value that is never there.
     [Fact]
     public void The_key_of_an_owned_element_is_refused()
     {

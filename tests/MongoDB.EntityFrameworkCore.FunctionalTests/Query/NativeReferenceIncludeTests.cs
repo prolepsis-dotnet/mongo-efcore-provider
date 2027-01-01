@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Native reference <c>Include</c>: a confirmed reference-Include join registers a forced-unwind
-/// <see cref="Query.Expressions.LookupExpression"/> so the native lowerer, DOM shaper and driver-LINQ fallback all
+/// <see cref="Query.Expressions.LookupExpression"/> so the native lowerer and the DOM shaper
 /// agree on the <c>_lookup_&lt;Nav&gt;</c> field. The <c>$unwind</c> is inner (drops the row) for a required
 /// navigation (<c>Buyer</c>) and left-outer (nav null) for an optional one (<c>Carrier</c>).
 /// </summary>
@@ -43,7 +43,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     {
         // `new { o, b }` has whole-entity Outer and Inner leaves, which the join-scope binder stages whole; the inner
         // $unwind reproduces inner-join semantics (O3's dangling BuyerId drops it). A user join with no confirming
-        // projection would still fall back (HasUnconfirmedCandidateJoin).
+        // projection is still refused (HasUnconfirmedCandidateJoin).
         using var db = CreateContext(nameof(User_join_projecting_both_whole_entities_goes_native_with_inner_join_results));
         var nativeResults = db.Orders
             .Join(db.Buyers, o => o.BuyerId, b => b.Id, (o, b) => new { o, b })
@@ -106,7 +106,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     {
         // A real nav (Region) ThenIncluded under an owned one (Address) is a reference declared on an owned type, reached
         // through a single-reference owned hop: the Region $lookup reads its key at "_lookup_Buyer.Address.RegionId",
-        // which the confirm step verifies (OwnedHopLocalFieldMatches). NativeOnly succeeding is the "went native" signal.
+        // which the confirm step verifies.
         using var db = CreateContext(nameof(A_real_ThenInclude_nested_underneath_an_embedded_hop_goes_native));
 
         var orders = db.Orders.Include(o => o.Buyer).ThenInclude(b => b.Address).ThenInclude(a => a.Region).ToList();
@@ -248,9 +248,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     }
 
     /// <summary>
-    /// Composite FK/PK Include declines. The fallback can't translate a composite-key Join/Include either
-    /// ("cannot be translated to a dotted field name"), so the claim is that every mode throws rather than
-    /// returning rows with a dropped FK correlation.
+    /// Composite FK/PK Include is refused, rather than returning rows with a dropped FK correlation.
     /// </summary>
     [Fact]
     public void Composite_FK_and_PK_still_declines()
@@ -611,11 +609,7 @@ public class NativeReferenceIncludeTests(TemporaryDatabaseFixture database)
     public void Optional_reference_Include_with_a_reducer_and_a_navigation_null_predicate()
     {
         // EF pushes the predicate below the Include's flattening Select, so First's own
-        // source item type is already Order. For the fallback, ReattachComposedOperator must gate its "generic argument still
-        // mentions the TransparentIdentifier" check on IsTransparentIdentifier(oldSourceItemType); otherwise it
-        // refuses the strip, the driver renders its own _outer/_inner LeftJoin, and the shaper (committed to
-        // _lookup_Carrier) throws. GuardAgainstUnstrippableForceUnwindJoin turns any such future mismatch into
-        // a clean InvalidOperationException.
+        // source item type is already Order. The $match and the $limit must still come after the $lookup.
         using var db = CreateContext(nameof(Optional_reference_Include_with_a_reducer_and_a_navigation_null_predicate),
             out var spyLogger);
 

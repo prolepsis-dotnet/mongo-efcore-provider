@@ -101,7 +101,7 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     }
 
     // Bare projection leaf: the $project alias derives from the leaf's document path, not a member name. An alias
-    // miss is silent (nullable leaves read back null), so this needs its own parameterized-Where leg.
+    // miss is silent (nullable leaves read back null), so the values are asserted.
 
     [Fact]
     public void Bare_projection_leaf_goes_native()
@@ -122,7 +122,7 @@ public class NativeEfPropertyLeafTests(TemporaryDatabaseFixture database) : ICla
     public void Bare_projection_leaf_behind_a_parameterized_predicate_returns_correct_values()
     {
         var collection = Seed(nameof(Bare_projection_leaf_behind_a_parameterized_predicate_returns_correct_values));
-        var prefix = "a"; // captured local — the mandatory late-decline leg, mirroring test 4 below.
+        var prefix = "a"; // captured local, so the predicate is parameterized
 
         using var db = CreateContext(collection);
 

@@ -27,16 +27,15 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Projection-binding fallbacks that must not crash:
+/// Projections over an owned collection that must not crash:
 ///
 /// Bare <c>First</c>/<c>FirstOrDefault</c>/<c>Single</c>/<c>SingleOrDefault</c>/<c>Any</c> over a materialized
 /// owned-collection leaf (e.g. <c>Select(b => b.Posts.First().Heading)</c>) fold client-side,
-/// like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>;
-/// they are not natively representable.
+/// like the Count/LongCount arms in <see cref="NativeOwnedCollectionCountTests"/>.
 ///
 /// A filtered <c>Count(pred)</c> under a pure arithmetic/cast spine (e.g.
-/// <c>Select(b => b.Posts.Count(p => p.Rank > 0) * 2)</c>) is rebuilt via <c>IsReachableThroughArithmeticSpine</c>
-/// rather than requiring the Count to be the selector body.
+/// <c>Select(b => b.Posts.Count(p => p.Rank > 0) * 2)</c>) is one computed value,
+/// though the Count isn't the selector body.
 /// </summary>
 public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -156,8 +155,8 @@ public class NativeProjectionReducerTests(TemporaryDatabaseFixture database) : I
     [Fact]
     public void Filtered_count_as_operand_of_arithmetic()
     {
-        // The Count call is an operand of `*`, not the selector body, so the fallback shaper must reach it through
-        // the arithmetic spine. Natively it is one computed value, like the unfiltered `b.Posts.Count * 2`.
+        // The Count call is an operand of `*`, not the selector body, but the
+        // whole is one computed value, like the unfiltered `b.Posts.Count * 2`.
         var collection = Seed(
             nameof(Filtered_count_as_operand_of_arithmetic),
             Row("none", PostDoc(-1, "a")),

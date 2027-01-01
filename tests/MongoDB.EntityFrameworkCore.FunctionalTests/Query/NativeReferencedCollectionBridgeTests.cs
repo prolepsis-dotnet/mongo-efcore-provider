@@ -27,7 +27,7 @@ using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Aggregate, quantifier, predicate and ordering leaves over a cross-document collection, under NativeOnly and Native. Same
+/// Aggregate, quantifier, predicate and ordering leaves over a cross-document collection. Same
 /// data and expectations as <see cref="NativeReferencedCollectionAggregateTests"/> and
 /// <see cref="NativeReferencedCollectionPredicateTests"/>.
 /// </summary>

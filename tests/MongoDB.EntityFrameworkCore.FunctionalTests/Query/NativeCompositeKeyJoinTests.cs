@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// is stored nested under <c>_id</c> (<c>{ _id: { OrderId: 1, ProductId: 7 } }</c>), so the raw-key
 /// <c>$lookup</c> must match on <c>_id.ProductId</c> (<c>LookupExpression.GetFieldPath</c>), not the bare element
 /// name — which names no field at all, silently matching nothing. Differential against an in-memory LINQ oracle,
-/// Native and NativeOnly, inner and left-outer.
+/// inner and left-outer.
 /// </summary>
 public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

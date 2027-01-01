@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Bare projections of a stored field at a DOTTED path (owned-reference hops, a composite-key component under
 /// <c>_id</c>), which go native under the synthetic <c>_v</c> alias (<c>NativeProjectionBinder.TryDeriveSyntheticAlias</c>
-/// gate 1f; formerly the EF-362 decline). Every row is NativeOnly + Native against a hand-written answer.
+/// gate 1f; formerly the EF-362 decline). Every query runs against a hand-written answer.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class NativeBareDottedLeafTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

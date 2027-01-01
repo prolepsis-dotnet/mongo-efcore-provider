@@ -461,7 +461,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     }
 
     // A projection is where an alias miss fails silently (see NativeBareProjectionTests), so the
-    // computed-sort-then-projection shape gets its own late-decline leg alongside case 13.
+    // computed-sort-then-projection shape gets its own test with a captured local.
 
     [Fact]
     public void Parameterized_where_leg_for_computed_sort_then_projection()
@@ -731,7 +731,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
     //
     // $set silently overwrites a same-named field (and the trailing $unset removes it), so
-    // SyntheticSortFieldAllocator must avoid every reachable element name. Both tests run under NativeOnly;
+    // SyntheticSortFieldAllocator must avoid every reachable element name;
     // MongoSelectLowererTests has the allocator-level unit tests.
 
     public class ClashItem
@@ -770,7 +770,6 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             database.OpenCollection<ClashItem>(name), out var spy,
             mb => mb.Entity<ClashItemDerived>().Property(x => x.Special).HasElementName("__sort0"));
 
-        // NativeOnly: a fallback would throw here.
         var rows = db.Entities.AsNoTracking().OrderBy(x => x.A + x.B).ToList();
 
         // Order, not just count (A+B: 3, 10, 25).
@@ -823,7 +822,6 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
         using var db = new SetOpElementNameContext(database, mains, others);
 
-        // NativeOnly: a fallback would throw rather than mask the collision.
         var rows = db.Mains.AsNoTracking().Select(m => new {N = m.Name})
             .Union(db.Others.AsNoTracking().OrderBy(o => o.X + o.Y).Select(o => new {N = o.Clash}))
             .AsEnumerable()

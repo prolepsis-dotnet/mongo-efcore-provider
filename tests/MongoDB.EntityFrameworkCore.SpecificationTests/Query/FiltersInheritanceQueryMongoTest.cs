@@ -167,7 +167,7 @@ Animals.{ "$match" : { "_t" : { "$eq" : "Eagle" }, "_id" : { "$eq" : 1000019 } }
 
     private void AssertMqlIgnoringGeneratedKeys(params string[] expected)
     {
-        // The native and driver-LINQ MQL legitimately differ, as in TestMqlLoggerFactory.AssertBaseline.
+        // Skipped on the same condition as TestMqlLoggerFactory.AssertBaseline.
         if (Fixture.TestMqlLoggerFactory.SkipsMqlAssertions)
         {
             Fixture.TestMqlLoggerFactory.Clear();

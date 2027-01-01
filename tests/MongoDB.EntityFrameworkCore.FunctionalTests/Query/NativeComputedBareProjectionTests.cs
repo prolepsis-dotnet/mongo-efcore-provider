@@ -61,7 +61,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
     /// <summary>
     /// Same as <see cref="Blog"/>, but the navigation is declared as <see cref="ICollection{T}"/>. Nav-expansion
-    /// uses the declared type, so the count rewrite sees an interface-typed node.
+    /// uses the declared type, so the count is over an interface-typed node.
     /// </summary>
     public class InterfaceBlog
     {
@@ -72,7 +72,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
 
     /// <summary>
     /// Same as <see cref="Blog"/>, but the navigation is declared <see cref="ISet{T}"/>, which
-    /// <c>List&lt;Post&gt;</c> is not assignable to — the only coverage of the count rewrite's decline branch.
+    /// <c>List&lt;Post&gt;</c> is not assignable to.
     /// </summary>
     public class SetBlog
     {
@@ -336,7 +336,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_count_projection_goes_native_for_every_array_state()
     {
-        // All four states, read into. NativeOnly succeeding is the nativeness proof; Native must give the same values.
+        // All four states, read into.
         var (collection, _) = Seed(nameof(Bare_count_projection_goes_native_for_every_array_state));
 
         using var db = CreateContext(collection);
@@ -379,8 +379,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Bare_arithmetic_projection_leaf_goes_native_for_every_array_state()
     {
-        // Ragged rows are read past (`Rank` exists on every row): $multiply never touches an array. NativeOnly
-        // succeeding is the nativeness proof.
+        // Ragged rows are read past (`Rank` exists on every row): $multiply never touches an array.
         var (collection, _) = Seed(nameof(Bare_arithmetic_projection_leaf_goes_native_for_every_array_state));
 
         using var db = CreateContext(collection);
@@ -449,7 +448,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     {
         // `b.Posts.Count * 2` is an arithmetic node over a MongoSizeExpression. A bare {"$size": "$Posts"} aborts with
         //   MongoCommandException : The argument to $size must be an array, but was of type: missing
-        // so the array has to be coalesced in every mode, also when a filter with a captured variable is ahead of the Select.
+        // so the array has to be coalesced, also when a filter with a captured variable is ahead of the Select.
         var (collection, _) = Seed(nameof(Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty));
         var prefix = "p";
 
@@ -536,7 +535,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native()
     {
-        // A filtered count over the same ISet navigation is native too. NativeOnly is the routing proof.
+        // A filtered count over the same ISet navigation is native too.
         var collection =
             SeedSet(nameof(Set_typed_collection_navigation_FILTERED_count_is_unaffected_and_still_goes_native));
         var prefix = "p";

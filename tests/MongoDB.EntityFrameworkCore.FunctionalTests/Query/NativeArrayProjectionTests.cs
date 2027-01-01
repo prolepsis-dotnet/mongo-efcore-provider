@@ -479,14 +479,14 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(new[] {"", "h1", "h2|h3"}, actual.Select(r => r.Headings));
     }
 
-    // EF.Property with a renamed alias is declined like `Mine = b.Posts`: the admissibility rule checks the alias
-    // regardless of how the member access is spelled.
+    // EF.Property with a renamed alias goes native, as `P = b.Posts` does: how the member access is spelled makes no
+    // difference.
     [Fact]
     public void EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data()
     {
         var collection = SeedKeyed(nameof(EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data));
 
-        // Contents, not just counts, on both legs: a decline could return the right count with the wrong elements.
+        // Contents, not just counts: a wrong read could return the right count with the wrong elements.
         static List<(string Title, int Count, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new {b.Title, P = EF.Property<List<Post>>(b, "Posts")})
@@ -712,7 +712,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(expected, actual);
     }
 
-    // Element converters must survive the native alias read (NativeOnly), not just the whole-entity/Include/mixed
+    // Element converters must survive the native alias read, not just the whole-entity/Include/mixed
     // paths. Code's converter is transforming ("g:High" isn't a Grade name), so only the configured converter can
     // produce Grade.High — that is the discriminating assertion. Ref is a round-trip pin only; see SeedConverters.
     // Both elements carry distinct non-empty Guids, so each assertion requires a real read of its own element.
@@ -802,8 +802,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     // For Intersect/Except, TryTranslateSetOperation returns null for an out-of-scope
-    // shape rather than marking it non-native: EF Core's translation failure, the same InvalidOperationException
-    // in every mode. The exception type of an unsupported shape isn't contract; re-measure if it changes.
+    // shape rather than marking it non-native: EF Core's translation failure, an InvalidOperationException.
+    // The exception type of an unsupported shape isn't contract; re-measure if it changes.
     [Fact]
     public void Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails()
     {

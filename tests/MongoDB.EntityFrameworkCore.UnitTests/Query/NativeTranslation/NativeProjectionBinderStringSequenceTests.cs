@@ -61,9 +61,8 @@ public class NativeProjectionBinderStringSequenceTests
         var field = Assert.IsType<MongoFieldExpression>(projection.Expression);
         Assert.Equal("City", field.ElementName);
 
-        // The push-down gate keys off this flag: the leaf is only correct when this provider's shaper reads it
-        // back, since driver LINQ v3 can't project Enumerable.*-over-string (EF-250/EF-231). See
-        // MongoShapedQueryCompilingExpressionVisitor.VisitProjectedQuery's CanPushDown gate.
+        // The server returns the string, and the shaper makes the sequence from it. A later operator (Distinct, a set
+        // operation, an aggregate) keys off this flag, since on the server it would compare the strings.
         Assert.True(mongoQ.Select.HasStringSequenceProjectionLeaf);
     }
 

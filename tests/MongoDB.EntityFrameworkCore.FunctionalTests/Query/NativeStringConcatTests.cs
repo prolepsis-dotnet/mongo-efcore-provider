@@ -114,7 +114,7 @@ public class NativeStringConcatTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(oracle, db.Entities.AsNoTracking().Select(selector).ToList());
     }
 
-    // DateTime: must go native under NativeOnly, give the server's rendering, and differ from the CLR
+    // DateTime: must give the server's rendering, and differ from the CLR
     // oracle (so the check isn't vacuous).
     private static void AssertConcatAcceptedDivergence(
         TestCollection<Row> collection, Expression<Func<Row, string>> selector, string expected)

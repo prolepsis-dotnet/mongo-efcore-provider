@@ -27,9 +27,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// <c>Math.Sign/Max/Min</c> over a nullable operand in a predicate. Sign's <c>$switch</c> orders null below 0 and
-/// <c>$max/$min</c> skip null, so native matched null rows where driver-LINQ (the released path) threw
-/// <c>ExpressionNotSupportedException</c>. Native declines such shapes (NativeOnly throws
-/// <see cref="NativeTranslationNotSupportedException"/>). Null-propagating
+/// <c>$max/$min</c> skip null, so a plain translation would match null rows. The released versions, which use the
+/// driver's LINQ provider, throw <c>ExpressionNotSupportedException</c>; such shapes are refused here too
+/// (<see cref="NativeTranslationNotSupportedException"/>). Null-propagating
 /// functions, non-nullable operands, and null-guarded (<c>??</c>) operands stay native.
 /// </summary>
 public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture database)
@@ -79,10 +79,9 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         Assert.Throws<NativeTranslationNotSupportedException>(() => Run());
     }
 
-    // The expected rows are hand-computed. driverThrows: driver-LINQ has no translation for the shape, so
-    // NativeRowsEqual can't be used.
+    // The expected rows are hand-computed.
     private void CheckNative(
-        string name, Func<IQueryable<Row>, IQueryable<Row>> where, bool driverThrows, params string[] expected)
+        string name, Func<IQueryable<Row>, IQueryable<Row>> where, params string[] expected)
     {
         var collection = Seed(name);
         List<string> Run()
@@ -91,13 +90,7 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
             return where(db.Entities.AsNoTracking()).OrderBy(x => x.Title).Select(x => x.Title).ToList();
         }
 
-        if (!driverThrows)
-        {
-            NativeQueryAssert.NativeRowsEqual(Run, [.. expected]);
-            return;
-        }
-
-        Assert.Equal(expected, Run());
+        NativeQueryAssert.NativeRowsEqual(Run, [.. expected]);
     }
 
     [Fact]
@@ -114,11 +107,11 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
 
     [Fact]
     public void Math_Max_over_coalesced_nullable_stays_native()
-        => CheckNative(nameof(Math_Max_over_coalesced_nullable_stays_native), q => q.Where(d => Math.Max(d.D ?? 0, 1.0) > 2), true, "c");
+        => CheckNative(nameof(Math_Max_over_coalesced_nullable_stays_native), q => q.Where(d => Math.Max(d.D ?? 0, 1.0) > 2), "c");
 
     [Fact]
     public void Math_Sign_over_non_nullable_stays_native()
-        => CheckNative(nameof(Math_Sign_over_non_nullable_stays_native), q => q.Where(d => Math.Sign(d.A) < 0), true, "a");
+        => CheckNative(nameof(Math_Sign_over_non_nullable_stays_native), q => q.Where(d => Math.Sign(d.A) < 0), "a");
 
     [Fact]
     public void Math_Max_over_non_nullable_and_captured_non_nullable_int_stays_native()
@@ -126,10 +119,10 @@ public class NativeNullAbsorbingMathPredicateTests(TemporaryDatabaseFixture data
         var captured = 3;
         CheckNative(
             nameof(Math_Max_over_non_nullable_and_captured_non_nullable_int_stays_native),
-            q => q.Where(d => Math.Max(d.A, captured) == 3), true, "a", "b", "d");
+            q => q.Where(d => Math.Max(d.A, captured) == 3), "a", "b", "d");
     }
 
     [Fact]
     public void Math_Abs_over_nullable_value_stays_native()
-        => CheckNative(nameof(Math_Abs_over_nullable_value_stays_native), q => q.Where(d => Math.Abs(d.D!.Value) > 2), false, "c");
+        => CheckNative(nameof(Math_Abs_over_nullable_value_stays_native), q => q.Where(d => Math.Abs(d.D!.Value) > 2), "c");
 }

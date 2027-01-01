@@ -267,7 +267,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         using var db = CreateContext(collection, BlogModel);
 
         // Materialize entities first and project titles client-side: a server-side bare-scalar Select could fail
-        // under NativeOnly for an unrelated reason.
+        // for an unrelated reason.
         var titles = db.Entities.AsNoTracking()
             .Where(b => b.Posts.Count(p => p.Rank > 0) > 1)
             .ToList().Select(b => b.Title).OrderBy(t => t).ToList();
@@ -453,7 +453,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     }
 
     // The primitive-collection `Tags.Count(pred)` and `Posts.Where(pred).Count()` (not fused into Count(pred) by EF) are computed by the
-    // server in every mode.
+    // server.
     [Fact]
     public void Primitive_and_where_count_filtered_projections_match()
     {
@@ -496,8 +496,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             ["x=0", "y=0"]);
     }
 
-    // Deliberately without ragged (empty/missing/null Posts) rows: on a late-fallback route the pipeline is the
-    // driver's, whose ragged-array behavior is out of scope. Native $ifNull-over-$filter is covered elsewhere.
+    // Deliberately without ragged (empty/missing/null Posts) rows: $ifNull-over-$filter is covered elsewhere.
     private static BsonDocument[] MatchRowsNoRagged() =>
         [MatchRow("none", 0, 3), MatchRow("one", 1, 2), MatchRow("three", 3, 0)];
 
@@ -556,9 +555,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
             ["none=3", "one=2", "three=0"]);
     }
 
-    // Identical results in every mode, including NativeOnly. The projection-side filtered-count branch is gate-free on
-    // purpose: a translate-time check on the element predicate hard-fails the leaf in every mode, so the renderer
-    // decides and a render-time throw is caught in TryBuildPipeline and becomes a fallback.
+    // The projection-side filtered-count branch has no gate on the element predicate on purpose: the renderer decides, and
+    // refuses what it can't render with NativeTranslationNotSupportedException.
     private void AssertElementPredicateGoesNative(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, List<string>> run, string[] expected)
     {
@@ -620,8 +618,8 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     [Fact]
     public void Mixed_projection_with_a_regex_filtered_count_goes_native_EF365()
     {
-        // Risk case (Query/AGENTS.md, "alias-agreement and sibling-readability"): the shaper is built alias-addressed before
-        // native-vs-fallback is decided. Three leaves so a member/alias mis-pairing shows up as swapped values.
+        // Risk case (Query/AGENTS.md, "alias-agreement and sibling-readability"): the shaper reads each leaf by its
+        // alias. Three leaves so a member/alias mis-pairing shows up as swapped values.
         var collection = Seed(nameof(Mixed_projection_with_a_regex_filtered_count_goes_native_EF365),
             MatchRowsNoRagged());
 
@@ -802,7 +800,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     {
         // NativeProjectionBinder's arithmetic projection-leaf branch places no restriction on operand kinds, so
         // an arithmetic wrapper around a filtered count goes native. The $filter/$size composition keeps the
-        // $ifNull wrap, so missing/null Posts arrays agree across modes.
+        // $ifNull wrap, so a missing or null Posts array counts as 0.
         var collection = Seed(nameof(Arithmetic_projection_leaf_containing_a_filtered_count_goes_native), MatchRows());
 
         List<(string Title, int X)> Run()
@@ -837,9 +835,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.Equal([0, 0, 0, 0, 1, 3], counts);
     }
 
-    // Arm 1a of TryDeriveSyntheticAlias admits a bare filtered count because its driver fallback cannot abort (the driver
-    // renders {$sum: {$map: ...}}, which tolerates a missing array). Still declined through an owned-reference hop
-    // (b.Home.Notes.Count(pred)); see IsFallbackSafeBareSizeLeaf. Covers present, empty, absent and BSON-null arrays.
+    // A bare filtered count is arm 1a of TryDeriveSyntheticAlias. Covers present, empty, absent and BSON-null arrays.
     [Fact]
     public void Bare_filtered_count_projection_goes_native()
     {
@@ -874,7 +870,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
     }
 
     // Pins the server-side rendering under `_v`: `$size` over `$filter` over `$ifNull`. No array-index form exists for a
-    // predicated count. Asserts a non-empty pipeline so a revert to client-side folding fails. NativeOnly only.
+    // predicated count. Asserts a non-empty pipeline so a revert to client-side folding fails.
     [Fact]
     public void Bare_filtered_count_projection_emits_a_native_size_over_filter_under_the_reserved_alias()
     {
@@ -897,7 +893,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
         Assert.DoesNotContain("aggregate([])", mql);
     }
 
-    // A captured-local predicate goes native in every mode (an ordinary pipeline parameter). Oracle is in-memory LINQ
+    // A captured-local predicate goes native (an ordinary pipeline parameter). Oracle is in-memory LINQ
     // over the same Expression; valid because Rank is never missing/null.
     [Fact]
     public void Bare_filtered_count_projection_with_a_captured_parameter_goes_native()
@@ -948,7 +944,7 @@ public class NativeOwnedCollectionFilteredCountTests(TemporaryDatabaseFixture da
 
     // Bare correlated predicate: the Count is the whole selector body. MongoExpressionTranslator.SelfParam is
     // wired through NativeProjectionBinder for every Select, so ReferencesEnclosingScope resolves b.Title
-    // against the outer scope and the MongoFilteredSizeExpression leaf goes native in every mode.
+    // against the outer scope and the MongoFilteredSizeExpression leaf goes native.
     [Fact]
     public void Bare_correlated_element_predicate_now_goes_native_EF421()
     {

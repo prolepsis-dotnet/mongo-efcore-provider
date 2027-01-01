@@ -262,7 +262,7 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
         using var db = CreateContext(seed,
             nameof(Count_predicate_on_join_inner_side_declines_cleanly));
 
-        // Must decline in every mode, like the non-count control case (`o.Name != "Carol"`).
+        // Must be refused, never run without the filter.
         AssertDeclinesCleanly(() =>
             db.Orders.Join(
                     db.Owners.Where(o => o.Orders.Count > 1),
@@ -271,8 +271,8 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     // Correlated SelectMany after the count predicate: the predicate's $lookup could share a document path with
-    // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is unsupported in
-    // every mode, so Route declines when `_unwindSources.Count > 0`.
+    // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is
+    // unsupported, so Route declines when `_unwindSources.Count > 0`.
     [Fact]
     public void Count_predicate_before_correlated_SelectMany_declines_cleanly()
     {

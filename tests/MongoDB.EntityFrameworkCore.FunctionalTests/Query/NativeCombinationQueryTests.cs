@@ -81,9 +81,9 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
             });
 
     [Fact]
-    public void Asc_then_desc_with_paging_goes_native_with_correct_order_and_parity()
+    public void Asc_then_desc_with_paging_goes_native_with_correct_order()
     {
-        var collection = Seed(nameof(Asc_then_desc_with_paging_goes_native_with_correct_order_and_parity));
+        var collection = Seed(nameof(Asc_then_desc_with_paging_goes_native_with_correct_order));
 
         // Full active set ordered by A asc, then B desc:
         //   A=1: B30,B20,B10 → a1b30, a1b20, a1b10
@@ -114,9 +114,9 @@ public class NativeCombinationQueryTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Desc_then_asc_with_paging_goes_native_with_correct_order_and_parity()
+    public void Desc_then_asc_with_paging_goes_native_with_correct_order()
     {
-        var collection = Seed(nameof(Desc_then_asc_with_paging_goes_native_with_correct_order_and_parity));
+        var collection = Seed(nameof(Desc_then_asc_with_paging_goes_native_with_correct_order));
 
         // Full active set ordered by A desc, then B asc:
         //   A=3: B7            → a3b7

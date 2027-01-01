@@ -157,8 +157,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
     }
 
     // The intermediate has only a bare FK property (no navigation), while the root has both the same-named FK
-    // and a navigation to the joined type. The transitive scan finds no candidate, no $lookup is registered,
-    // and the driver resolves the join correctly, as long as the root tiers are still skipped. The only test
+    // and a navigation to the joined type. The intermediate has no navigation to use, so the $lookup is
+    // built from the written keys, and the root tiers must still be skipped. The only test
     // here that catches a gate tightened to "skip the root tiers only when a transitive candidate exists".
 
     [Fact]
@@ -259,8 +259,8 @@ public class Ef379RootNavigationMisroutingTests(TemporaryDatabaseFixture databas
 
     // An owned-collection SelectMany also produces a transparent identifier, so the first TranslateJoinCore
     // call can see a "ti.Inner" receiver and classify TransitiveHop with no prior inner collection. A
-    // "transitive hop with no navigation declines" rule would hard-fail this user-authored join under DriverLinq.
-    // The native modes record the join as a source of the unwound rows instead.
+    // "transitive hop with no navigation declines" rule would refuse this user-authored join.
+    // The join is recorded as a source of the unwound rows instead.
 
     [Fact]
     public void Owned_SelectMany_then_join_off_the_unwound_element_still_works()

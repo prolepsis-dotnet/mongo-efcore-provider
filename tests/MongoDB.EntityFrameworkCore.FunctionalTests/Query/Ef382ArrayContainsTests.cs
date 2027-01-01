@@ -98,8 +98,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(["A", "C"], labels);
     }
 
-    // #40: a captured value of a type that cannot be null is translated too (serialized through the element serializer);
-    // a captured string can be null at run time, so it is not (it falls back as before).
+    // #40: a captured value is translated too (serialized through the element serializer), also a string, which can be null
+    // at run time.
 
     [Fact]
     public void Array_field_contains_a_captured_non_nullable_value_goes_native_and_returns_correct_rows()
@@ -141,7 +141,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     }
 
     // inside an owned SelectMany's inner filter, the predicate's paths are rewritten by
-    // MongoFieldPrefixRewriter, which must have an arm for MongoArrayContainsExpression (otherwise it throws).
+    // MongoFieldPrefixRewriter, which must have an arm for MongoArrayContainsExpression (otherwise the query is refused).
 
     public class SelectManyOwner
     {
@@ -193,8 +193,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(["Thing", "Widget"], names);
     }
 
-    // a whole-collection value converter has no per-element serializer, so the translator declines (falls
-    // back under Native, throws under NativeOnly) rather than comparing against the wrong shape.
+    // a whole-collection value converter has no per-element serializer, so the query is
+    // refused rather than comparing against the wrong shape.
 
     public class ConvertedRow
     {
@@ -208,8 +208,7 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
     [Fact]
     public void Whole_collection_value_converted_array_contains_declines_at_translate_time()
     {
-        // Translate-time only: NativeOnly turns the decline into NativeTranslationNotSupportedException before any
-        // document is read. (Under Native, driver-LINQ can't translate this either — a separate limitation.)
+        // Refused when the query is translated, before any document is read.
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(
             nameof(Whole_collection_value_converted_array_contains_declines_at_translate_time)) + Guid.NewGuid().ToString("N")[..8];
         var mongoCollection = database.OpenCollection<ConvertedRow>(collectionName);
@@ -444,8 +443,8 @@ public class Ef382ArrayContainsTests(TemporaryDatabaseFixture database) : IClass
             });
 
     // #40: outside a complex element scope the query dialect's `{f: null}` also matches a MISSING array, so an item that can be null
-    // (null constant, nullable or string parameter) must not be translated there; it declines (NativeOnly throws) rather than
-    // answering a missing array as "contains null".
+    // (null constant, nullable or string parameter) must not be rendered like that there, which would
+    // answer a missing array as "contains null".
 
     public class NullableRow
     {

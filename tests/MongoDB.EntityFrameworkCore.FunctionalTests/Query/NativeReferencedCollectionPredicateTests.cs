@@ -83,7 +83,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         return names;
     }
 
-    /// <summary>NativeOnly and Native answer exactly.</summary>
+    /// <summary>The query returns exactly the <paramref name="expected"/> rows, in that order.</summary>
     private void AssertExact(Func<Ctx, List<string>> query, List<string> expected)
     {
         var names = Seed();
@@ -324,8 +324,7 @@ public class NativeReferencedCollectionPredicateTests(TemporaryDatabaseFixture d
         Assert.Contains("\"foreignField\" : \"CustId\", \"as\" : \"_lookup_Ord_CustId__id\"", mql);
     }
 
-    // A count-shaped or presence-shaped lookup has no array to index or wrap: negating it must still translate and answer exactly. NativeOnly and
-    // Native must answer.
+    // A count-shaped or presence-shaped lookup has no array to index or wrap: negating it must still translate and answer exactly.
     [Fact]
     public void Where_not_Count_greater_than()
         => AssertExact(db => SortedIds(db.Set<Cust>().Where(c => !(c.Orders.Count > 1))), ["A2", "B1", "C0"]);

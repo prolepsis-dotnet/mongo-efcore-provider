@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A constructed (non-navigation) sub-entity leaf in a projection —
 /// <c>Select(b => new { Copy = new BookCopy { Id = b.Id, Title = b.Title }, b.Rank })</c> — mixed with a
-/// sibling leaf, across NativeOnly and Native. See also <c>NativeOwnedReferenceWholeEntityTests</c>.
+/// sibling leaf. See also <c>NativeOwnedReferenceWholeEntityTests</c>.
 /// </summary>
 public class NativeDocumentConstructionProjectionTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

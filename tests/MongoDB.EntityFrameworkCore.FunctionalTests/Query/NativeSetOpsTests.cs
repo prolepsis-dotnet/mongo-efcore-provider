@@ -605,7 +605,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList();
         }
 
-        var native = Run(); // NativeOnly succeeding is the "went native" signal
+        var native = Run();
 
         Assert.Equal([1, 2, 3], native.Select(i => i.Value));
         Assert.Equal(["a1", "a2"], native.Single(i => i.Value == 1).Details.Select(d => d.Text).Order());
@@ -757,7 +757,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
                 .ToList();
         }
 
-        var native = Run(); // NativeOnly succeeding is the "went native" signal
+        var native = Run();
 
         Assert.Equal([0, 1, 2, 8], native.Order());
     }
@@ -1258,7 +1258,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
 
     // A Where through the projection's member, or a second pure member-remapping Select, never reaches the
     // post-projection seam: EF's pending-selector mechanism pushes the predicate before the Select, so these go fully
-    // native in every mode.
+    // native.
     [Fact]
     public void Where_after_trailing_projection_on_union_goes_native_via_ef_predicate_pushdown()
     {
@@ -1292,7 +1292,7 @@ public class NativeSetOpsTests(TemporaryDatabaseFixture database) : IClassFixtur
         using var db = Make(collection);
         var result = db.Entities.Where(i => i.Value <= 3).Union(db.Entities.Where(i => i.Value >= 3))
             .Select(i => new { N = i.Value }).Select(x => new { M = x.N }).ToList();
-        Assert.Equal(5, result.Count); // NativeOnly succeeding proves native — a single fused $project, no seam
+        Assert.Equal(5, result.Count); // a single fused $project, no seam
         Assert.Equal([1, 2, 3, 4, 5], result.Select(r => r.M).OrderBy(v => v));
     }
 

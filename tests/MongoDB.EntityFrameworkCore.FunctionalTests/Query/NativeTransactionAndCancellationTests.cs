@@ -140,7 +140,7 @@ public class NativeTransactionAndCancellationTests(TemporaryDatabaseFixture data
     }
 
     // TPH makes the base type non-streaming-eligible, so this covers the DOM `collection.Aggregate(session,
-    // pipeline)` branch of MongoClientWrapper.Execute rather than the RawBsonDocument streaming branch.
+    // pipeline)` branch of MongoClientWrapper.Execute rather than the streaming branch.
     private class SpecialDiscriminatedItem : DiscriminatedItem
     {
         public string Note { get; set; } = "";

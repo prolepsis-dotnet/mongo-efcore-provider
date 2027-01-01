@@ -83,7 +83,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         // The lambda is written inline at every call site: a Func<Row,int> local would bind Enumerable.OrderBy and
         // sort client-side, never sending the sort to the server.
 
-        // NativeOnly: TryTranslateField declines the order-changing cast and TryTranslateValue renders $toInt.
+        // TryTranslateField declines the order-changing cast and TryTranslateValue renders $toInt.
         using var db = CreateContext(collection);
         var labels = db.Entities.AsNoTracking()
             .OrderBy(x => (int)x.D).ThenBy(x => x.Label).Select(x => x.Label).ToList();
@@ -162,8 +162,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
         Assert.Equal(IntDOrder, labels);
 
-        // Stage-shape pin only (MQL shape can't prove routing; NativeOnly success does): $set → $sort → $unset with
-        // an explicit $toInt body.
+        // The shape of the stages: $set → $sort → $unset with an explicit $toInt body.
         var mql = Mql(logs);
         Assert.Contains("$set", mql);
         Assert.Contains("\"$toInt\"", mql);
@@ -269,7 +268,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     //
     // The only test reaching MongoFieldPrefixRewriter.Rewrite with a MongoConvertExpression: an owned SelectMany's
     // field-to-field inner filter goes through TryBuildOwnedInnerFilter, which rewrites it with the "Posts"
-    // prefix. Without that case Rewrite throws at translate time, outside the lowering fallback's catch.
+    // prefix. Without a case for that node the query would be refused.
 
     [Fact]
     public void Cast_inside_an_owned_SelectMany_inner_filter_goes_native()
@@ -404,7 +403,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Widening_cast_comparison_emits_the_constant_in_the_comparison_type));
 
-        // Stage-shape pin (case 9 is the routing proof): the constant is 2.5, not the property-coerced 2.
+        // The shape of the stage: the constant is 2.5, not the property-coerced 2.
         var nativeLogs = new List<string>();
         using var db = CreateContext(collection, nativeLogs);
         _ = db.Entities.AsNoTracking().Where(x => (double)x.I >= 2.5).ToList();
@@ -799,7 +798,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // IsWideningNumericConvert(Int32, Double) is true, so without restriction (double)x.Level >= n would be admitted
     // as identity-like and the constant would keep the enum property's serializer; BsonValueSerializer.Coerce's
-    // Enum.ToObject then throws ArgumentException for 1.5, uncaught under default Native. The identity-like arm
+    // Enum.ToObject then throws ArgumentException for 1.5. So the identity-like arm has a guard.
 
     private enum RankTier { Low, Medium, High }
 
@@ -812,7 +811,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // With that guard, HasNumericConvert declines the query-native branch and the comparison falls through to
     // $expr, going native as {$expr: {$gte: [{$toDouble: "$Level"}, 1.5]}} with the same rows as in-memory LINQ.
-    // If the guard regressed, the query-native branch would crash; the Native leg below catches that.
+    // If the guard regressed, the query-native branch would crash, which this test catches.
 
     [Fact]
     public void Enum_to_floating_cast_now_goes_native_and_still_never_crashes()
@@ -853,7 +852,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // MongoExpressionTranslatorTests.Boxing_over_a_widening_cast_lets_the_widening_arm_win_precedence pins the node
     // shape; this pins the rendered value. If the boxing (identity-like) layer won, the constant would keep I's int
-    // serializer and BsonValueSerializer.Coerce(int, 2.5) would truncate it to 2 at render time (invisible at the
+    // serializer and BsonValueSerializer.Coerce(int, 2.5) would truncate it to 2 at render time.
 
     [Fact]
     public void Boxing_over_a_widening_cast_precedence_returns_the_untruncated_row()
@@ -944,8 +943,6 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         var collection = Seed(nameof(Bare_cast_projection_leaf_goes_native_and_returns_correct_values));
 
-        // NativeOnly success is the routing proof. The `_v` alias is reserved because the
-        // driver's own push-down uses it too, so one shaper reads either pipeline.
         using var db = CreateContext(collection);
         Assert.Equal([1, 1, 2, -1, 0], db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => (int)x.D).ToList());
     }
@@ -978,9 +975,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     //
-    // The leaf is admitted and the shaper reads the `_v` alias, so any late (render-time) decline must leave the
-    // driver's own push-down in place: the late-fallback strip is tier-conditional and skips Synthetic overrides.
-    // An alias mismatch is silent, so this asserts values.
+    // The leaf is admitted and the shaper reads the `_v` alias. An alias mismatch is silent, so this asserts values.
 
     [Fact]
     public void Bare_cast_projection_leaf_behind_a_parameterized_predicate_returns_correct_values()
@@ -997,7 +992,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // TryTranslateLeaf's cast-leaf branch gates on the resulting node kind, so a captured local reaches it as a
     // MongoParameterExpression. A bare falsy value (0) would make $project read it as an exclusion flag and abort
-    // the aggregate; MongoPipelineFactory.RenderProject $literal-wraps bare constant/parameter values (as
+    // the aggregate; MongoPipelineFactory.RenderProject $literal-wraps bare constant/parameter values.
 
     [Fact]
     public void Constant_leaf_now_goes_native_via_the_project_literal_wrap()
@@ -1178,8 +1173,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     //
     // `Where(x => (int)x.Weight > x.Other)`, model Weight 3.5 (stored 7.0) vs Other 5: correct answer is zero rows.
-    // Without the guard on TranslateOperand's convert branch, $toInt reads the stored 7.0 and silently returns p
-    // under NativeOnly and default Native.
+    // Without the guard on TranslateOperand's convert branch, $toInt reads the stored 7.0 and silently returns p.
 
     private class ConvertedWeightPairRow
     {
@@ -1292,8 +1286,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         var collection = SeedNullablePrices(
             nameof(Relational_cast_comparison_over_a_nullable_property_goes_native_with_a_numeric_type_bracket));
 
-        // All four operators go native with the same type-bracketed rows in every mode. Expected sets are asserted
-        // per operator, since parity alone would pass if all paths returned the ragged rows.
+        // All four operators go native with type-bracketed rows. Expected sets are asserted per operator.
         AssertRelationalCastGoesNative(collection, x => (int?)x.Price < 100, ["p1_50"]);
         AssertRelationalCastGoesNative(collection, x => (int?)x.Price <= 100, ["p1_50"]);
         AssertRelationalCastGoesNative(collection, x => (int?)x.Price > 100, ["p2_150"]);
@@ -1519,7 +1512,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
 
     // $expr is evaluated for every scanned document, so one unconvertible value aborts the aggregate, even for a
     // predicate that matches nothing. Deliberately no $convert onError: a null operand would then take part in a
-    // BSON-total-order comparison and silently move rows in or out depending on the operator (see case 34). A loud
+    // BSON-total-order comparison and silently move rows in or out depending on the operator (see case 34).
 
     private class BigRow
     {

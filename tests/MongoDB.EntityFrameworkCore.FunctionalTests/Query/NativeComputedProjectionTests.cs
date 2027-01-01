@@ -497,8 +497,8 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal(14, results.Single(r => r.c.Name == "Alice").Total);
     }
 
-    // Bind side (MongoProjectionBindingExpressionVisitor) must not decline the whole-entity + computed shape under
-    // NativeOnly; it's emitted as {"c": "$$ROOT"} with Route == Projection.
+    // Bind side (MongoProjectionBindingExpressionVisitor) must not decline the whole-entity + computed shape;
+    // it's emitted as {"c": "$$ROOT"} with Route == Projection.
     [Fact]
     public void Mixed_whole_entity_and_computed_leaf_goes_native()
     {
@@ -524,8 +524,7 @@ public class NativeComputedProjectionTests(TemporaryDatabaseFixture database)
         Assert.Equal([14, 400, -14], results.Select(r => r.Total).ToArray());
     }
 
-    // Whole-entity + computed leaf with a genuine query parameter (parameterized StartsWith, now natively
-    // representable), under Native and NativeOnly.
+    // Whole-entity + computed leaf with a genuine query parameter (parameterized StartsWith).
     [Fact]
     public void Mixed_whole_entity_and_computed_leaf_behind_a_parameterized_where_reads_correct_values()
     {

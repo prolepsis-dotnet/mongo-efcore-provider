@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Any/All/Count over an owned (embedded) collection translates natively to <c>$elemMatch</c>/<c>$exists</c>.
-/// Admitted shapes assert the rows under NativeOnly; excluded shapes a refusal.
+/// Admitted shapes assert the rows; excluded shapes a refusal.
 /// </summary>
 public class NativeOwnedCollectionPredicateTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>

@@ -125,7 +125,7 @@ public class NativeBasicQueryTests(TemporaryDatabaseFixture database)
         var (collection, logs) = SeedCustomers(nameof(Arithmetic_computed_projection_is_translated));
         using var db = CreateContext(collection, logs);
 
-        // An arithmetic computed projection leaf renders as a computed $project, so NativeOnly succeeds.
+        // An arithmetic computed projection leaf renders as a computed $project.
         var results = db.Entities.Where(c => c.Score > 15).OrderBy(c => c.Score)
             .Select(c => new { c.Name, Doubled = c.Score * 2 }).ToList();
 
@@ -141,7 +141,7 @@ public class NativeBasicQueryTests(TemporaryDatabaseFixture database)
         var (collection, logs) = SeedCustomers(nameof(Untranslatable_query_is_refused));
         using var db = CreateContext(collection, logs);
 
-        // A PadLeft in a filter has no native translation, so NativeOnly must throw at compile time.
+        // A PadLeft in a filter has no native translation.
         var query = db.Entities.Where(c => c.Name.PadLeft(10) == "       Bob");
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
@@ -377,7 +377,7 @@ public class NativeBasicQueryTests(TemporaryDatabaseFixture database)
         Assert.Contains("$nin", Mql(logs));
     }
 
-    // The asserted shape (`options: "s"`, anchored per kind) matches what the driver-LINQ path emits.
+    // The regexes have `options: "s"` and are anchored per kind.
 
     [Fact]
     public void Starts_with_uses_anchored_regex()

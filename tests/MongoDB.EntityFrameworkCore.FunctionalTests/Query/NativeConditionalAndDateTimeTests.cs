@@ -95,9 +95,8 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     public void DateTimeOffset_date_part_matches_in_memory_LINQ(string part)
     {
         // One fixed projection per part via a switch, since a per-part expression can't be built from a string.
-        // Each part is projected in its natural type and boxed only after materialization: a boxing cast inside the
-        // tree (`(object)x.Foo.Year`) has no `$toX` target (MongoConvertExpression.ToOperatorFor) and declines
-        // under NativeOnly for any leaf, an unrelated gap.
+        // Each part is projected in its natural type and boxed only after materialization, so that the
+        // tree holds no boxing cast (`(object)x.Foo.Year`).
         var collection = Seed(nameof(DateTimeOffset_date_part_matches_in_memory_LINQ) + part);
         using var db = CreateContext(collection);
 

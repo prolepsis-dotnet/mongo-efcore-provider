@@ -371,7 +371,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         => AssertWhere(x => (x.S ?? "z").StartsWith("a"));
 
     // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), so these
-    // compare NativeOnly with the CLR oracle.
+    // compare with the CLR oracle.
     [Fact]
     public void Negated_EndsWith_over_concat_receiver()
         => AssertWhereAgainstClrOracle(x => !(x.S + "q").EndsWith("q1"));
@@ -419,7 +419,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
 
     // Null receiver: `x.S + x.S2` with both null is "" in C# and in native ($concat coalesces each operand to ""),
     // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below).
-    // NativeOnly is compared with the CLR oracle.
+    // Compared with the CLR oracle.
     [Fact]
     public void StartsWith_over_concat_of_null_fields()
     {

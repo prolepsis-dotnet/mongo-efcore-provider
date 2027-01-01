@@ -199,8 +199,8 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     {
         var collection = SeedCustomers(nameof(One_pass_and_DOM_materializers_agree));
 
-        // The plain whole-entity ToList is streaming-eligible, so NativeOnly runs the one-pass materializer (an
-        // un-streamable shape would throw under NativeOnly instead of falling back to DOM).
+        // The one-pass materializer reads the plain whole-entity ToList only if the entity type is streaming-eligible.
+        // Otherwise the DOM one reads it, and this test would compare the DOM materializer with itself.
         using (var db = Context(collection, ConfigureCustomer))
         {
             Assert.True(StreamingEligibility.IsEligible(db.Model.FindEntityType(typeof(MCustomer))!));
@@ -377,7 +377,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     public void Operators_over_a_construction_holding_a_complex_value_are_refused(string construction, string op)
     {
         // Every construction arm of the projection binder (positional ctor, record, member-init, anonymous, nested) must
-        // set the refusal flag (the positional-ctor arm used to bypass it and fall back unguarded).
+        // set the refusal flag (the positional-ctor arm used to bypass it).
         var collection = SeedCustomers(nameof(Operators_over_a_construction_holding_a_complex_value_are_refused) + construction + op);
         AssertOperandRefused(() => Customers(collection, q => construction switch
         {
@@ -676,7 +676,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
     private static BsonDocument GoodAddress()
         => new() { { "Street", "s" }, { "City", "c" }, { "Location", Geo(1, 2) }, { "Floor", 1 }, { "Tier", 0 } };
 
-    // Every read of the row: one pass (NativeOnly ToList), DOM (First), and the whole-value
+    // Every read of the row: one pass (ToList), DOM (First), and the whole-value
     // projections. Each must throw `TException` with a message containing `message`.
     private void AssertEveryReadThrows<TException>(TestCollection<MCustomer> collection, string message, bool includeAddressProjection = true)
         where TException : Exception

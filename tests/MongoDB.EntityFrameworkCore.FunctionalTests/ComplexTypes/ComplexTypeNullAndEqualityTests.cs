@@ -234,7 +234,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Captured_instance_is_read_per_execution()
     {
-        // One lambda, one context per mode: the second run hits the compiled-query cache, so a member value baked into the
+        // One lambda, one context: the second run hits the compiled-query cache, so a member value baked into the
         // plan would answer the first run's rows again. A null captured value takes the per-execution null branch.
         var collection = SeedEq(nameof(Captured_instance_is_read_per_execution));
         using var db = Context(collection, ConfigureEq);

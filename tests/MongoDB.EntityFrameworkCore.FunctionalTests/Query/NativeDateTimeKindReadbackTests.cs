@@ -451,7 +451,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Correlated_reducer_leaf_reads_back_with_the_property_kind()
     {
-        // NativeOnly is compared with the tracked-entity reference.
+        // Compared with the tracked-entity reference.
         Func<IQueryable<Order>, IQueryable<Owner>, List<string>> query = (_, w) =>
         [
             ..w.Select(x => new { x.Name, D = x.Orders.OrderByDescending(o => o.LocalDate).FirstOrDefault()!.LocalDate })
@@ -650,7 +650,7 @@ public class NativeDateTimeKindReadbackTests(TemporaryDatabaseFixture database) 
         ]);
 
     // The server extracts parts from the stored UTC instant, but the entity materializes as local time, so Hour/Date/
-    // Year... would disagree with the C# value. Every path must decline loudly rather than answer wrongly.
+    // Year... would disagree with the C# value. The query must be refused rather than answered wrongly.
 
     private static readonly (string Name, Func<IQueryable<Order>, List<string>> Local, Func<IQueryable<Order>, List<string>> Utc)[]
         DatePartShapes =
