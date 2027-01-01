@@ -114,8 +114,8 @@ public class MongoClientWrapper : IMongoClientWrapper
                 // cursor yields constructed rows in one pass (no intermediate BsonDocument or copy). The driver reads
                 // a whole batch at once, so tracking is left to the enumerator, which replays it as each row is read.
                 var entityCollection = Database.GetCollection<BsonDocument>(executableQuery.CollectionNamespace.CollectionName);
-                PipelineDefinition<BsonDocument, BsonDocument> basePipe = loggedStages;
-                var typedPipeline = basePipe.As((IBsonSerializer<T>)executableQuery.OutputSerializer);
+                var typedPipeline = PipelineDefinition<BsonDocument, T>.Create(
+                    loggedStages, (IBsonSerializer<T>)executableQuery.OutputSerializer);
                 var typedCursor = executableQuery.Session is { } typedSession
                     ? entityCollection.Aggregate(typedSession, typedPipeline)
                     : entityCollection.Aggregate(typedPipeline);
@@ -123,10 +123,9 @@ public class MongoClientWrapper : IMongoClientWrapper
             }
 
             var collection = Database.GetCollection<BsonDocument>(executableQuery.CollectionNamespace.CollectionName);
-            PipelineDefinition<BsonDocument, BsonDocument> pipeline = loggedStages;
             var cursor = executableQuery.Session is { } session
-                ? collection.Aggregate(session, pipeline)
-                : collection.Aggregate(pipeline);
+                ? collection.Aggregate<BsonDocument>(session, loggedStages)
+                : collection.Aggregate<BsonDocument>(loggedStages);
             Debug.Assert(typeof(T) == typeof(BsonDocument), "Non-streaming native path yields BsonDocument.");
             return (IEnumerable<T>)cursor.ToEnumerable();
         }
