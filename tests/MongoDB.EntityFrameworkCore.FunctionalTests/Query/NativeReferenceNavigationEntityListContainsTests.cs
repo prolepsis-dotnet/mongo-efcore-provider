@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Entity-list <c>Contains</c> where the item is a reference navigation (<c>parents.Contains(c.Parent)</c>, as in
-/// EF's <c>Where_navigation_contains</c>): translated without <c>$lookup</c> as an <c>$in</c> on the root's FK.
+/// EF's <c>Where_navigation_contains</c>): an <c>$in</c> on the key of the joined document, because the foreign key can point to none (#614).
 /// </summary>
 public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -95,6 +95,7 @@ public class NativeReferenceNavigationEntityListContainsTests(TemporaryDatabaseF
 
         Assert.Equal(2, results.Count);
         Assert.All(results, c => Assert.StartsWith("Alice-", c.Name));
+        spyLogger.AssertExecutedMqlContains("\"$lookup\"");
         spyLogger.AssertExecutedMqlContains("\"$in\"");
     }
 
