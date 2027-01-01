@@ -730,7 +730,7 @@ internal static class NativeJoinScopeTranslator
         var rewritten = splitter.Visit(body);
 
         // Require at least one Outer/Inner access and no other access to rootParam: otherwise a Where after an Include-generated join with an ordinary
-        // root-scoped body resolves against scope.InnerEntityType, silently returning zero rows instead of falling back (NativeJoinTests /
+        // root-scoped body resolves against scope.InnerEntityType, silently returning zero rows instead of declining (NativeJoinTests /
         // RequiredNavigationUnwindTests / Ef369MultiJoinComposedTests).
         if (!splitter.SawScopedAccess || splitter.SawUnscopedRootAccess)
             return false;
@@ -756,7 +756,7 @@ internal static class NativeJoinScopeTranslator
         {
             if (ReferenceEquals(node.Expression, rootParam))
             {
-                // Checked by declaring type, not just name, so a joined entity with its own Outer/Inner member isn't mistaken for join plumbing (agree with MongoEFToLinqTranslatingExpressionVisitor.LeftJoin.cs).
+                // Checked by declaring type, not just name, so a joined entity with its own Outer/Inner member isn't mistaken for join plumbing.
                 if (node.IsTransparentIdentifierOuterOrInnerAccess())
                 {
                     SawScopedAccess = true;

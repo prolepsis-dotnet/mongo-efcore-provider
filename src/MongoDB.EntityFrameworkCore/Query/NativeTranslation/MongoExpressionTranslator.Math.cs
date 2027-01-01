@@ -131,8 +131,8 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // Sign's $switch orders null below 0 and $max/$min skip null: over a possibly-null operand they answer a non-null
-    // value where C# throws, and the relational null guard cannot see the null. Decline, as released driver-LINQ (which
-    // translates none of the three) did. Null-propagating functions are unaffected; a parameter is judged by its CLR
+    // value where C# throws, and the relational null guard cannot see the null. Decline.
+    // Null-propagating functions are unaffected; a parameter is judged by its CLR
     // type, so Math.Max(x.A, capturedInt) and Math.Max(x.A ?? 0, 1) stay native.
     private static bool MayAbsorbNull(MongoMathFunction function, params MongoExpression[] operands)
         => !MongoGroupElementTranslator.IsNullPropagatingMathFunction(function)

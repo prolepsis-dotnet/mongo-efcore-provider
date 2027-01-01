@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </para>
 /// <para>
 /// <b>Exact complement or decline, never an approximation</b> — an approximate complement returns wrong rows
-/// rather than falling back.
+/// rather than declining.
 /// </para>
 /// <para>
 /// <b>Relational operators are <c>$not</c>-wrapped; <c>$eq</c>/<c>$ne</c> are inverted.</b> Relational operators

@@ -159,20 +159,19 @@ internal static class ComplexElementNullGuardRefusal
 
     /// <summary>
     /// <para>
-    /// Non-strict (queries): finds the deny-listed null-guard-requiring node kinds in keyed element scopes.
+    /// Non-strict (<see cref="Find"/>): finds the deny-listed null-guard-requiring node kinds in keyed element scopes.
     /// </para>
     /// <para>
-    /// Strict (bulk): additionally, every read of a keyed complex element parameter must sit in an ALLOWED ATOM, a node the
-    /// driver evaluates over a null element exactly as the native path does: <c>member ==/!= v</c> with <c>v</c> non-null and element-free
-    /// (not over a bool member: a null element's bool reads false natively, the driver's <c>$eq</c> misses it); a bare
+    /// Strict (bulk): additionally, every read of a keyed complex element parameter must sit in an ALLOWED ATOM, a node that
+    /// gives the same truth value over a null element as a query does: <c>member ==/!= v</c> with <c>v</c> non-null and element-free
+    /// (not over a bool member: a null element's bool reads false, and <c>$eq</c> misses it); a bare
     /// non-nullable bool member (a lambda body, an <c>&amp;&amp;</c>/<c>||</c> operand, a <c>!</c> operand); and
-    /// <c>list.Contains(member)</c> over a local list whose item type can't hold null. Each atom gives the same truth value
-    /// on both paths, so every <c>&amp;&amp;</c>/<c>||</c>/<c>!</c> combination of them does too. Any other read (a
+    /// <c>list.Contains(member)</c> over a local list whose item type can't hold null. So every
+    /// <c>&amp;&amp;</c>/<c>||</c>/<c>!</c> combination of them does too. Any other read (a
     /// relational comparison, arithmetic, a string method, a nested collection, a <c>Select</c>/<c>OrderBy</c> body, a
     /// comparison with another member), an element-typed lambda parameter the keying can't bind (e.g. through a
-    /// navigation), and an operator over an OPTIONAL complex collection (which the bridge doesn't normalize, so the server
-    /// errors mid-operation on a null one) are refused. A positive list, so a shape nobody classified is refused rather
-    /// than served: the documented limits of the query net don't apply to bulk.
+    /// navigation), and an operator over an OPTIONAL complex collection are refused. A positive list, so a shape nobody
+    /// classified is refused rather than served.
     /// </para>
     /// </summary>
     private sealed class Finder(IModel model, bool strict, Func<string, object?>? parameterValue) : ExpressionVisitor
@@ -232,8 +231,7 @@ internal static class ComplexElementNullGuardRefusal
         {
             if (strict)
             {
-                // `c.Lines.Count`: a required collection reads empty for a null/missing array, as the bridge's coalesce to
-                // `[]` does; an optional one's `$size` over null is a server error, possibly after earlier writes.
+                // `c.Lines.Count`: a required collection reads empty for a null/missing array.
                 if (node is { Member.Name: nameof(List<int>.Count), Expression: { } countReceiver }
                     && ResolveCollectionReads(countReceiver.RemoveConvert()!) is { Count: > 0 } counted
                     && counted.All(c => !c.IsOptional()))
@@ -309,8 +307,8 @@ internal static class ComplexElementNullGuardRefusal
             }
 
             // `s.Nums.Contains(x)`: the SEQUENCE is a primitive collection member of the element. A null element reads the
-            // member as MISSING, and the driver's `$in` over a missing array is a server error that fails the whole query
-            // (not just the null row), so the fallback is refused rather than made unusable by one null element.
+            // member as MISSING, and `$in` over a missing array is a server error that fails the whole query
+            // (not just the null row).
             if (!strict && _complexElementCollections.Count > 0 && node.Method.Name == nameof(Enumerable.Contains)
                 && TryGetContainsOperands(node, out var memberSequence, out _)
                 && memberSequence.RemoveConvert() is not ParameterExpression
@@ -324,8 +322,8 @@ internal static class ComplexElementNullGuardRefusal
         }
 
         // KEEP IN STEP with the renderer's structural MayBeNull arms and ScopeField/ScopeValue: a node kind
-        // that gets the native null guard in a complex element scope must be refused here on the fallback.
-        // ComplexElementNullGuardRefusalTests pairs every discovered structural arm with an example this method refuses.
+        // that gets the native null guard in a complex element scope must be found here.
+        // ComplexElementNullGuardRefusalTests pairs every discovered structural arm with an example this method finds.
         protected override Expression VisitBinary(BinaryExpression node)
         {
             // A complex collection itself compared with null, keyed structurally by the same resolver as the element
@@ -544,7 +542,7 @@ internal static class ComplexElementNullGuardRefusal
 
         // Collection reads a consumer has approved (the source of an allowed operator, a required collection's `.Count`).
         // Approval happens when the consumer is visited, before its children. An optional collection's null check
-        // (`r.Opt == null`) is NOT approved: the driver renders `{Opt: null}`, which also matches an array that CONTAINS a
+        // (`r.Opt == null`) is NOT approved: `{Opt: null}` also matches an array that CONTAINS a
         // null element (measured: [null] matched), so the operation would select a non-null collection.
         private readonly HashSet<Expression> _approvedCollectionReads = new(ReferenceEqualityComparer.Instance);
 
@@ -557,8 +555,7 @@ internal static class ComplexElementNullGuardRefusal
 
         // The operators over complex collection elements a bulk filter/setter may use: quantifiers and counts (whose
         // predicates are checked by IsBulkSafePredicate) and the pass-throughs that don't read an element. An operator over
-        // an OPTIONAL collection is refused: the bridge does not normalize a null optional array, so the server errors
-        // (deleteMany/updateMany are not atomic: documents before the failing one are already written).
+        // an OPTIONAL collection is refused.
         private bool IsBulkSafeOperator(
             MethodCallExpression node, Expression collectionRead, IReadOnlyList<IReadOnlyComplexProperty> collections, string collectionName)
         {
@@ -568,9 +565,7 @@ internal static class ComplexElementNullGuardRefusal
                 return false;
             }
 
-            // The bridge coalesces a null/missing REQUIRED collection to [] only when a List<T> fits the property's CLR type
-            // (the same predicate, IsNormalizableToEmptyList). Otherwise (T[], ObservableCollection<T>, ...) the server's
-            // `$anyElementTrue`/`$size` over a null array errors MID-OPERATION, after earlier documents were written.
+            // So is one over a collection whose CLR type a List<T> doesn't fit (T[], ObservableCollection<T>, ...).
             if (collections.Any(c => !c.ClrType.IsNormalizableToEmptyList(out _)))
             {
                 Found = (ComplexTypeRefusals.BulkOperatorOverNonListCollectionShape(node.Method.Name), collectionName);
@@ -589,8 +584,8 @@ internal static class ComplexElementNullGuardRefusal
             return true;
         }
 
-        // Whether `expression` (a lambda body over complex elements) is built only from atoms the driver evaluates over a
-        // null element (and a missing member) exactly as the native path does. Parts that read no complex element are left to the
+        // Whether `expression` (a lambda body over complex elements) is built only from atoms whose answer over a
+        // null element (and a missing member) is the one a query gives. Parts that read no complex element are left to the
         // outer visit (which checks nested lambdas over other collections when it reaches them).
         private bool IsBulkSafePredicate(Expression expression)
         {
@@ -607,9 +602,9 @@ internal static class ComplexElementNullGuardRefusal
                 case UnaryExpression { NodeType: ExpressionType.Not, Type: var notType } not when notType == typeof(bool):
                     return IsBulkSafePredicate(not.Operand);
 
-                // `member == v` / `!= v`, v a non-null value: a null element's member is MISSING, `$eq` false and `$ne` true
-                // in every dialect the driver renders, which is the native `null == v` / `null != v`. Not over a non-nullable bool
-                // (the native path reads it false, so `== false` is true there) unless v is true.
+                // `member == v` / `!= v`, v a non-null value: a null element's member is MISSING, `$eq` false and `$ne` true,
+                // as `null == v` / `null != v` are. Not over a non-nullable bool
+                // (a query reads it false, so `== false` is true there) unless v is true.
                 case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } equality:
                     return (IsElementLeafRead(equality.Left, out var leftLeaf) && TryGetKnownValue(equality.Right, out var rightValue)
                                && IsSafeEqualityValue(leftLeaf, rightValue))
@@ -627,8 +622,7 @@ internal static class ComplexElementNullGuardRefusal
                            && (sequence.Type.TryGetItemType() is { IsValueType: true } itemType && Nullable.GetUnderlyingType(itemType) is null
                                || !items.Cast<object?>().Any(i => i is null));
 
-                // A bare non-nullable, default-serialized bool member: the driver's truthiness of MISSING is false, the native
-                // read of a null element's bool.
+                // A bare non-nullable, default-serialized bool member: MISSING is false, as a query reads a null element's bool.
                 default:
                     return expression.Type == typeof(bool)
                            && IsElementLeafRead(expression, out var flag)

@@ -26,12 +26,12 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// (<c>p.Home == x</c>, <c>locations.Contains(x)</c>, <c>locations.Any(l =&gt; l == x)</c>).
 /// </summary>
 /// <remarks>
-/// Parity with driver-LINQ, which rewrites owned equality to a per-property conjunction over every CLR-mapped, non-shadow
+/// Owned equality is a per-property conjunction over every CLR-mapped, non-shadow
 /// property of the owned type (<c>!=</c> is the disjunction): NOT a whole-sub-document match, so stored field order and
 /// extra elements are irrelevant. Declines: owned == owned, an outer-scoped operand, a TPH owned hierarchy, a
 /// comparand that is not a constant/inline construction/query parameter, and a parameter comparand when every compared
 /// property is nullable (a runtime null would then become per-property null checks that match a present-but-empty
-/// sub-document, where the bridge compares the reference to null).
+/// sub-document).
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator
 {

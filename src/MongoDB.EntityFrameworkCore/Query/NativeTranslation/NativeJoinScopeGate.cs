@@ -41,7 +41,7 @@ internal static class NativeJoinScopeGate
     /// <c>ForceUnwind</c> honors <see cref="LookupExpression.PreserveNullAndEmptyArrays"/>.
     /// <c>HasUnsupportedOperator</c> is defence in depth: confirming registers the <c>$lookup</c>, flipping
     /// <c>UsesDriverJoinFields</c> and changing the fallback's shape; <see cref="MongoSelectDefinition.HasBareJoinInnerEntityLeaf"/>
-    /// now closes the wrong-rows case, and no test fails without this conjunct. Deliberately not <c>Route == Fallback</c>,
+    /// now closes the wrong-rows case, and no test fails without this conjunct. Deliberately not <c>Route == NotTranslated</c>,
     /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperatorOverEntities</c>/<c>UnwindSource</c> are
     /// excluded because the <c>$lookup</c> would be emitted at a different point than these arms assume.
     /// </remarks>

@@ -644,7 +644,7 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// Recognizes <c>string.StartsWith/EndsWith/Contains(string|char)</c> and the <see cref="StringComparison"/> overload
-    /// for Ordinal[IgnoreCase] and CurrentCulture[IgnoreCase] (matched ordinally, as driver-LINQ does: accepted
+    /// for Ordinal[IgnoreCase] and CurrentCulture[IgnoreCase] (matched ordinally: accepted
     /// divergence). Invariant comparisons are left unmatched.
     /// </summary>
     private static bool TryMatchRegexMethod(
@@ -684,7 +684,7 @@ internal sealed partial class MongoExpressionTranslator
 
             case 2 when call.Arguments[0].Type == typeof(string)
                         && call.Arguments[1] is ConstantExpression { Value: StringComparison comparison }:
-                // D-CULTURE: CurrentCulture[IgnoreCase] is wrong for culture-special data on both paths.
+                // D-CULTURE: CurrentCulture[IgnoreCase] is wrong for culture-special data.
                 if (comparison is not (StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase
                     or StringComparison.CurrentCulture or StringComparison.CurrentCultureIgnoreCase))
                     return false;
@@ -901,7 +901,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // $strLenCP counts Unicode code points, .NET counts UTF-16 units, so a surrogate pair is one shorter than in C#.
-    // Matches driver-LINQ and the other CP operators; pinned by NativeStringLengthTests.
+    // So do the other CP operators; pinned by NativeStringLengthTests.
     private static bool TryMatchStringLength(Expression node, [NotNullWhen(true)] out Expression? receiver)
     {
         receiver = null;
