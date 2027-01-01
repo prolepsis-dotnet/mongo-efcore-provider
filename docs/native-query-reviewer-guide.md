@@ -70,7 +70,7 @@ Where compatibility with established behavior matters more than purity, the code
 
 1. **A dialect-neutral IR.** `MongoSelectDefinition` and `MongoExpression` nodes contain no BSON. A *lowerer* produces typed stages (still BSON-free), and only the *renderer/factory* emits BSON. This keeps translation logic testable without a server and keeps the layering enforceable (the lowerer has no `MongoDB.Bson` using).
 2. **Recorded ops, not a rewritten tree.** Filter, sort and paging are appended to ordered op lists in arrival order instead of being merged into a normal form. Arrival order is emission order, which is how non-canonical sequences like `Skip().Take().Where()` stay correct.
-3. **Default-deny.** The route is derived from the IR state. Unconfirmed candidates and unsupported operators force `NativeRoute.Fallback`, which means that the query is refused. Nothing becomes native by omission.
+3. **Default-deny.** The route is derived from the IR state. Unconfirmed candidates and unsupported operators force `NativeRoute.NotTranslated`, which means that the query is refused. Nothing becomes native by omission.
 4. **Shared predicates, not restated ones.** Where emit and read sides, or gate and fix, must agree, both call the *same* predicate (`TryMatchOwnedArraySelectLeaf`, `StoredOrdering.PreservesClrOrdering`). A gate that restates a condition drifts, and drift means wrong rows.
 5. **Compile-time vs run-time split.** Constants are baked into the template. Parameters become placeholders. The clock (`DateTime.UtcNow`) is the server's, and non-deterministic calls are refused (section 8).
 
@@ -138,19 +138,19 @@ Other work must be done on each query execution:
 
 ### 3.3 The gate
 
-The gate `ClassifyNativeDisposition` (in MSQCEV) is a pure function of `(Route, IsFallbackWrongData, hasUnboundVectorSearch)`:
+The gate `ClassifyNativeDisposition` (in MSQCEV) is a pure function of `(Route, IsHardDecline, hasUnboundVectorSearch, HasJoinWithoutLookup)`:
 
 | **Disposition** | **Meaning** |
 |---|---|
 | `Native` | Build a native pipeline. |
-| `Refused` | There is no translation: throw `NativeTranslationNotSupportedException`. |
+| `Refused` | There is no translation, or a join has no registered `$lookup`: throw `NativeTranslationNotSupportedException`. |
 | `HardDecline` | Throw too, for a cause that the message names by itself (today: GroupBy combined with a Join, a `Distinct` or grouping of whole owned objects, a set operation with joins in an operand). |
 
 `MongoSelectDefinition.Route` is the authoritative is-native signal, derived (never stored) from IR state:
 
 | **Route** | **When** | **Pipeline ends with** |
 |---|---|---|
-| `Fallback` | An unsupported operator was marked, an unconfirmed candidate join remains, or certain illegal combinations exist | n/a |
+| `NotTranslated` | An unsupported operator was marked, an unconfirmed candidate join remains, or certain illegal combinations exist | n/a |
 | `ScalarAggregate` | Terminal `Count`/`Sum`/`Min`/`Max`/`Average`/`Any`/`All` | `$count` / `$group` / `$limit 1` |
 | `GroupBy` | A bound `$group` | `$group` plus a flattening `$project` |
 | `Projection` | A pushed-down `Select` | `$project` |
@@ -182,7 +182,7 @@ Orders.{ "$match" : { "CustomerID" : { "$regularExpression" : { "pattern" : "^F"
    - keeps `_finalExpression` (the original chain) and writes it to `CapturedExpression` after every call;
    - calls `NativeSlotPopulator.PopulateNativeSlots`.
 
-EF itself translates nothing for `Where`; the shaper is unchanged. The predicate goes through `MongoExpressionTranslator` into a `MongoMatchOp` on `Select.PipelineOps`. The `LeftJoin` is recorded as a **candidate** reference-Include join. In `TranslateSelect` the trailing `Include` selector matches the reference-Include recognizer, which **confirms** it and registers the `$lookup`. Unconfirmed, `Route` would be `Fallback`.
+EF itself translates nothing for `Where`; the shaper is unchanged. The predicate goes through `MongoExpressionTranslator` into a `MongoMatchOp` on `Select.PipelineOps`. The `LeftJoin` is recorded as a **candidate** reference-Include join. In `TranslateSelect` the trailing `Include` selector matches the reference-Include recognizer, which **confirms** it and registers the `$lookup`. Unconfirmed, `Route` would be `NotTranslated`.
 
 3. **Postprocess.** `ApplyProjection` finalizes the read-side projection mapping.
 
@@ -337,7 +337,7 @@ Read-modes for a non-nullable value that comes back null or missing (`Plain`, `T
 
 ### 6.1 How a query is refused
 
-`MarkNotNativelyRepresentable()` is sticky (set once, never unset) and makes `Route` `NativeRoute.Fallback`. Other causes of that route are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with a set op, grouping, join scope or unwind.
+`MarkNotNativelyRepresentable()` is sticky (set once, never unset) and makes `Route` `NativeRoute.NotTranslated`. Other causes of that route are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with a set op, grouping, join scope or unwind.
 
 ### 6.2 Three decline levels
 
@@ -374,7 +374,7 @@ Short notes per feature. Each shows the shape, the main mechanism and the main t
 **Reference** **`Include`** **and user** **`Join`****/****`LeftJoin`****/****`GroupJoin`** **look identical** after EF's navigation expansion: `TransparentIdentifier(Outer, Inner)` plus a result selector. The provider handles this with a *two-phase handshake*:
 
 1. **Record** (`NativeSlotPopulator`, `TranslateJoinCore`): every `Join`/`GroupJoin`/`LeftJoin` call bumps a *candidate* counter (`MarkSawCandidateReferenceIncludeJoin`) and builds a `JoinInfo` (target, left-outer?, navigation, alias `_lookup_<Nav>`, forced-unwind `LookupExpression`) plus a `MongoJoinScope` of levels. Nothing is registered with the query yet.
-2. **Confirm** (`TranslateSelect`: the reference-Include recognizer, or `NativeJoinScopeProjectionBinder.ConfirmEntireChain` for user joins): only when the consuming `Select` is bound natively is the `$lookup` registered and the confirmation counter bumped. `HasUnconfirmedCandidateJoin` is `candidates != confirmations`, and `Route` is `Fallback` while it holds, so the query is refused if no `Select` confirms the join.
+2. **Confirm** (`TranslateSelect`: the reference-Include recognizer, or `NativeJoinScopeProjectionBinder.ConfirmEntireChain` for user joins): only when the consuming `Select` is bound natively is the `$lookup` registered and the confirmation counter bumped. `HasUnconfirmedCandidateJoin` is `candidates != confirmations`, and `Route` is `NotTranslated` while it holds, so the query is refused if no `Select` confirms the join.
 
 Mechanism: `$lookup` + `$unwind` (`preserveNullAndEmptyArrays` = left-outer). A collection `Include` registers its `$lookup` when the binding visitor reaches its `IncludeExpression` (5.6).
 
@@ -511,7 +511,7 @@ EF8/EF9 versus EF10 differ in the `LeftJoin` shim, GroupJoin composite-key guard
 | **Project** | **Role** | **Location** |
 |---|---|---|
 | UnitTests | IR, translator, renderer, lowerer, factory: no database | `tests/MongoDB.EntityFrameworkCore.UnitTests/Query/` (`NativeTranslation/`) |
-| FunctionalTests | Real server. Differential theories compare native results to an in-memory oracle over ragged data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`). | `tests/.../FunctionalTests/Query/` (~170 files) |
+| FunctionalTests | Real server. Differential theories compare native results to an in-memory oracle over ragged data (`NativeOwnedCollectionAllTests`, `NativeQueryAssert`). | `tests/.../FunctionalTests/Query/` (~170 files) |
 | SpecificationTests | EF Core's conformance suite plus MQL baselines (`AssertMql`) | `tests/.../SpecificationTests/Query/` |
 
 - A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
@@ -594,7 +594,7 @@ From an earlier architecture review that is not part of the repository. Re-check
 | **Binder** | A class (`Native*Binder`) that recognizes one family of LINQ shapes and fills the IR, or declines. |
 | **Slot / op** | A place in the IR for an operator's effect, usually an entry in an ordered op list. |
 | **Decline /** **`MarkNotNativelyRepresentable`** | A native step saying "I cannot handle this exactly". If no other arm handles it, the query is refused. |
-| **Route / disposition / gate** | `Route` is derived IR state (`Fallback`/`WholeEntity`/`Projection`/`ScalarAggregate`/`GroupBy`; `Fallback` means no translation); the *gate* is the compile-time decision, and its disposition is `Native`, `Refused` or `HardDecline`. |
+| **Route / disposition / gate** | `Route` is derived IR state (`NotTranslated`/`WholeEntity`/`Projection`/`ScalarAggregate`/`GroupBy`; `NotTranslated` means no translation); the *gate* is the compile-time decision, and its disposition is `Native`, `Refused` or `HardDecline`. |
 | **Refusal** | The exception for a query that can't be translated (`QueryRefusal`). |
 | **Hard decline** | A refusal for a cause that the message names by itself. |
 | **Lowerer** | `MongoSelectLowerer`: IR to ordered, typed (BSON-free) stages. |
