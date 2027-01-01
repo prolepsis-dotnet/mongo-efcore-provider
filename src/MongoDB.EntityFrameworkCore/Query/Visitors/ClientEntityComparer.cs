@@ -16,8 +16,6 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Collections.Immutable;
-using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -68,8 +66,8 @@ internal sealed class ClientEntityComparer
     public static bool Contains(
         object? list, object? item, Func<object?, object?, bool> own, bool isCaptured, QueryContext queryContext, string entityTypeName, string refusal)
     {
-        var rule = list is null ? ListRule.Own : RuleOf(list);
-        if (rule == ListRule.Own)
+        var rule = list is null ? ListRule.AsWritten : RuleOf(list);
+        if (rule == ListRule.AsWritten)
             return own(list, item);
 
         if (rule == ListRule.Unknown && own(list, item))
@@ -88,7 +86,7 @@ internal sealed class ClientEntityComparer
 
     /// <summary>Whether <paramref name="list"/> has <paramref name="item"/>, by a comparer of its own. Refused if it would compare the instances.</summary>
     public static bool ContainsByOwnRule(object? list, object? item, Func<object?, object?, bool> own, string refusal)
-        => list is null || RuleOf(list) == ListRule.Own
+        => list is null || RuleOf(list) == ListRule.AsWritten
             ? own(list, item)
             : ((IEnumerable)list).Cast<object?>().All(other => other is null)
                 ? item is null && ((IEnumerable)list).Cast<object?>().Any()
@@ -140,8 +138,8 @@ internal sealed class ClientEntityComparer
     private enum ListRule
     {
         // By the default comparer, which for entities is the one that the query replaces.
-        Default,
-        Own,
+        ByKey,
+        AsWritten,
         Unknown
     }
 
@@ -149,42 +147,17 @@ internal sealed class ClientEntityComparer
     {
         var type = list.GetType();
         // EF Core gives a collection navigation a set that compares references, and its entities come from another query.
-        if ((type.GetProperty("Comparer") ?? type.GetProperty("KeyComparer"))?.GetValue(list) is { } comparer && !IsDictionary(type))
-            return comparer is ReferenceEqualityComparer || IsDefault(comparer) ? ListRule.Default : ListRule.Own;
+        if ((type.GetProperty("Comparer") ?? type.GetProperty("KeyComparer"))?.GetValue(list) is { } comparer)
+            return comparer is ReferenceEqualityComparer || IsDefault(comparer) ? ListRule.ByKey : ListRule.AsWritten;
 
-        if (type.IsArray)
-            return ListRule.Default;
-
-        var collection = type.GetInterfaces().FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(ICollection<>));
-        // `Enumerable.Contains` compares the items of a sequence by the default comparer.
-        if (collection is null)
-            return ListRule.Default;
-
-        var map = type.GetInterfaceMap(collection);
-        var method = map.TargetMethods[Array.FindIndex(map.InterfaceMethods, m => m.Name == nameof(ICollection<object>.Contains))];
-        var declaring = method.DeclaringType!;
-        // These ask the list that they wrap.
-        if (declaring.IsGenericType && declaring.GetGenericTypeDefinition() is var wrapper
-            && (wrapper == typeof(Collection<>) || wrapper == typeof(ReadOnlyCollection<>))
-            && declaring.GetProperty("Items", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(list) is { } wrapped)
-        {
-            return RuleOf(wrapped);
-        }
-
-        return !IsOfFramework(declaring) ? ListRule.Own
-            : declaring.IsGenericType && PlainLists.Contains(declaring.GetGenericTypeDefinition()) ? ListRule.Default
+        return type.IsArray || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>) ? ListRule.ByKey
+            : type.GetMethods().Any(m => m.Name == nameof(IList.Contains) && !IsOfFramework(m.DeclaringType!)) ? ListRule.AsWritten
             : ListRule.Unknown;
 
-        static bool IsDictionary(Type type)
-            => type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDictionary<,>));
-
         static bool IsDefault(object comparer)
-            => comparer.GetType() is var type
-               && (type.BaseType is { IsGenericType: true } parent && parent.GetGenericTypeDefinition() == typeof(EqualityComparer<>)
-                   && comparer.Equals(parent.GetProperty(nameof(EqualityComparer<object>.Default))!.GetValue(null)));
+            => comparer.GetType().BaseType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(EqualityComparer<>)
+               && comparer.Equals(type.GetProperty(nameof(EqualityComparer<object>.Default))!.GetValue(null));
     }
-
-    private static readonly HashSet<Type> PlainLists = [typeof(List<>), typeof(LinkedList<>), typeof(ImmutableList<>), typeof(ImmutableArray<>)];
 
     // Equal for the same instance only.
     private sealed class ByReference(object value)

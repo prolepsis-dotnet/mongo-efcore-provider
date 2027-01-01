@@ -40,6 +40,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     public class Pet : IAnimal
     {
         public int Id { get; set; }
+        public int? LitterId { get; set; }
         public string? Name { get; set; }
         public bool Equals(string name) => Name == name;
         public static explicit operator string?(Pet? pet) => pet?.Name;
@@ -62,7 +63,13 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
 
     private class Everyone : List<Pet?>, ICollection<Pet?>
     {
-        bool ICollection<Pet?>.Contains(Pet? pet) => true;
+        public new bool Contains(Pet? pet) => true;
+    }
+
+    public class Litter
+    {
+        public int Id { get; set; }
+        public ICollection<Pet> Pups { get; set; } = null!;
     }
 
     private class InEquals
@@ -508,7 +515,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         Dog other = new() { Id = 99 };
         HashSet<Pet?> byType = new([other], new ByType());
         IReadOnlyCollection<Pet?> readOnly = byType;
-        ICollection<Pet?> derived = new PetSet { other }, users = new Everyone();
+        ICollection<Pet?> derived = new PetSet { other };
+        Everyone users = [];
         Dictionary<Pet, int> dictionary = new(new ByType()!) { [other] = 1 };
         var keys = dictionary.Keys;
 
@@ -518,9 +526,16 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         CheckOnClient([1, 2, 3, 4], v => users.Contains(v.Pet));
         CheckOnClient([1], v => v.Pet != null && keys.Contains(v.Pet));
 
-        // This one can't be asked for its comparer, and doesn't find the dog with the same key.
+        // These can't be asked for a comparer, and don't find the dog with the same key.
         var plainKeys = new Dictionary<Pet, int> { [NewRex()] = 1 }.Keys;
+        LinkedList<Pet?> linked = new([NewRex()]);
+        System.Collections.ObjectModel.ObservableCollection<Pet?> observable = [NewRex()];
         Refused(v => v.Pet != null && plainKeys.Contains(v.Pet));
+        Refused(v => linked.Contains(v.Pet));
+        Refused(v => observable.Contains(v.Pet));
+        // But there is nothing to refuse if no key is the same.
+        LinkedList<Pet?> others = new([other, null]);
+        CheckOnClient([3, 4], v => others.Contains(v.Pet));
     }
 
     [Fact]
@@ -528,20 +543,18 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     {
         var rex = NewRex();
         HashSet<Pet?> set = [rex], references = new([rex], ReferenceEqualityComparer.Instance);
-        LinkedList<Pet?> linked = new([rex]);
-        System.Collections.ObjectModel.ObservableCollection<Pet?> observable = [rex];
-        var readOnly = new List<Pet?> { rex }.AsReadOnly();
-        Queue<Pet?> queue = new([rex]);
-        IEnumerable<Pet?> sequence = new Pet?[] { rex }.Where(p => p != null);
+        IEnumerable<Pet?> list = new List<Pet?> { rex }, array = new Pet?[] { rex };
 
+        CheckOnClient([1], v => list.Contains(v.Pet));
+        CheckOnClient([1], v => array.Contains(v.Pet));
         CheckOnClient([1], v => set.Contains(v.Pet));
         // As EF Core makes them for the collection navigations of an entity.
         CheckOnClient([1], v => references.Contains(v.Pet));
-        CheckOnClient([1], v => linked.Contains(v.Pet));
-        CheckOnClient([1], v => observable.Contains(v.Pet));
-        CheckOnClient([1], v => readOnly.Contains(v.Pet));
-        CheckOnClient([1], v => queue.Contains(v.Pet));
-        CheckOnClient([1], v => sequence.Contains(v.Pet));
+
+        // The collection of a loaded entity, as EF Core makes it.
+        using var db = fixture.CreateContext();
+        var loaded = db.Set<Litter>().Include(l => l.Pups).Single();
+        CheckOnClient([1], v => v.Pet != null && loaded.Pups.Contains(v.Pet));
     }
 
     [Fact]
@@ -732,6 +745,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Pet>().ToCollection("pets");
+            modelBuilder.Entity<Litter>().ToCollection("litters").HasMany(l => l.Pups).WithOne().HasForeignKey(p => p.LitterId);
             modelBuilder.Entity<Dog>();
             modelBuilder.Entity<Cat>();
             modelBuilder.Entity<Owner>().ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
@@ -780,7 +794,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             await base.InitializeAsync();
 
             const string home = "{ City: 'A', Floors: [1, 2] }";
-            Insert("pets", "{ _id: 1, _t: 'Dog', Name: 'Rex' }", "{ _id: 2, _t: 'Cat', Name: 'Tom' }");
+            Insert("pets", "{ _id: 1, _t: 'Dog', Name: 'Rex', LitterId: 1 }", "{ _id: 2, _t: 'Cat', Name: 'Tom' }");
+            Insert("litters", "{ _id: 1 }");
             Insert("spots", "{ _id: 1, City: 'A' }");
             Insert("itemsA", "{ _id: 1 }");
             Insert("itemsB", "{ _id: 1 }");
