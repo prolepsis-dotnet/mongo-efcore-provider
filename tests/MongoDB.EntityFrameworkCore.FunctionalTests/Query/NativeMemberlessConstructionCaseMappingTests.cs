@@ -39,10 +39,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// queried on its own.
 /// </para>
 /// <para>
-/// A construction whose constructor parameters each name a member of the type (<c>KeyValuePair</c>, <c>Tuple</c>, a
-/// positional record) is read from whole documents in every mode, argument by argument, so it isn't native and
-/// NativeOnly throws. A constructor-only DTO whose parameters name no member stays native, re-applying the call over
-/// the projected receiver.
+/// Two kinds of construction are covered: one whose constructor parameters each name a member of the type
+/// (<c>KeyValuePair</c>, <c>Tuple</c>, a positional record), and a constructor-only DTO whose parameters name no
+/// member. Both are answered.
 /// </para>
 /// </remarks>
 public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixture database)
@@ -119,7 +118,7 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
             ["ABC:b", "<null>:<null>", "<null>:<null>", "ÉCOLE:é"]);
     }
 
-    // Parameters that name no member: native in Native/NativeOnly.
+    // Parameters that name no member.
     [Fact]
     public void Constructor_only_dto_with_a_case_mapped_argument()
         => AssertRows(q => q.Select(x => new CDto(x.S!.ToUpper(), x.N * 2))
@@ -171,7 +170,7 @@ public class NativeMemberlessConstructionCaseMappingTests(TemporaryDatabaseFixtu
 
     private static string Show(string? value) => value ?? "<null>";
 
-    // Each row answers the oracle, or throws NativeOnly's decline.
+    // Each row must give the oracle's answer. A refused query shows up as <throws>.
     private void AssertRows(
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,

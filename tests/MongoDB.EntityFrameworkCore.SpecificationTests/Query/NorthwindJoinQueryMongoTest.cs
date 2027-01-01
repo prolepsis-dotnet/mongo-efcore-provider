@@ -347,7 +347,7 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     {
         // Fails: same unflattened-GroupJoin shape as Unflattened_GroupJoin_composed above: EF Core rewrites the
         // GroupJoin into a correlated DbSet<Order>().Where(...) in the projection, which the provider's projection
-        // binder can't translate (InvalidOperationException, every mode). EF-X023
+        // binder can't translate. EF-X023
         await AssertTranslationFailed(() => base.Unflattened_GroupJoin_composed_2(async));
 
         AssertMql(
@@ -366,8 +366,8 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
 
     public override async Task GroupJoin_DefaultIfEmpty_multiple(bool async)
     {
-        // EF-375: two joins onto the same target type flatten to one $lookup per join instead of
-        // leaving the driver to nest the document twice (which threw at shaper time). On EF8/EF9 nav-expansion
+        // EF-375: two joins onto the same target type flatten to one $lookup per join. They used to nest the document
+        // twice, which threw at shaper time. On EF8/EF9 nav-expansion
         // produces EF Core's internal LeftJoin shim (Microsoft.EntityFrameworkCore.Internal.QueryableExtensions
         // .LeftJoin) rather than the BCL Queryable.LeftJoin; both are recognized, so this is native everywhere.
         await base.GroupJoin_DefaultIfEmpty_multiple(async);
@@ -511,8 +511,8 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^F", "o
     public override async Task Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(bool async)
     {
         // Fails: Multiple query roots issue EF-220, and Join/GroupJoin inner sub-query (filtered/ordered) not
-        // supported EF-X022. As in Inner_join_with_tautology_predicate_converts_to_cross_join, driver 3.11 rejects
-        // the sorted+paged inner after logging the outer collection, on every EF version.
+        // supported EF-X022. As in Inner_join_with_tautology_predicate_converts_to_cross_join, only the
+        // sorted and paged inner matters.
         await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
             () => base.Left_join_with_tautology_predicate_doesnt_convert_to_cross_join(async));
 

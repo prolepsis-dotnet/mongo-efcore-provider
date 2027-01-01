@@ -97,7 +97,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         using var db = CreateContext([1, 2, 3], nameof(First_returns_first_and_goes_native));
         var first = db.Entities.OrderBy(e => e.Value).First();
-        Assert.Equal(1, first.Value); // succeeds under NativeOnly => went native
+        Assert.Equal(1, first.Value);
     }
 
     [Fact]
@@ -179,7 +179,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void First_after_Take_now_goes_native()
     {
         using var db = CreateContext([1, 2, 3, 4, 5], nameof(First_after_Take_now_goes_native));
-        Assert.Equal(1, db.Entities.OrderBy(e => e.Value).Take(3).First().Value); // NativeOnly succeeds => native
+        Assert.Equal(1, db.Entities.OrderBy(e => e.Value).Take(3).First().Value);
     }
 
     [Fact]
@@ -187,9 +187,9 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // Correct emission is [$sort, $skip 2, $limit 2, $limit 1] => row 3. Hoisting the reducer's $limit
         // ahead of the paging would yield no rows and throw.
-        using var nativeOnly = CreateContext(
+        using var db = CreateContext(
             [1, 2, 3, 4, 5], nameof(First_after_Skip_then_Take_composes_in_recorded_order) + "only");
-        Assert.Equal(3, nativeOnly.Entities.OrderBy(e => e.Value).Skip(2).Take(2).First().Value);
+        Assert.Equal(3, db.Entities.OrderBy(e => e.Value).Skip(2).Take(2).First().Value);
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Count_goes_native_and_counts()
     {
         using var db = CreateContext([1, 2, 3], nameof(Count_goes_native_and_counts));
-        Assert.Equal(3, db.Entities.Count()); // succeeds under NativeOnly => went native
+        Assert.Equal(3, db.Entities.Count());
     }
 
     [Fact]
@@ -371,7 +371,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void All_over_empty_is_true()
     {
         using var db = CreateContext([], nameof(All_over_empty_is_true));
-        Assert.True(db.Entities.All(e => e.Value > 0)); // vacuously true over an empty set — succeeds under NativeOnly
+        Assert.True(db.Entities.All(e => e.Value > 0)); // vacuously true over an empty set
     }
 
     [Fact]
@@ -396,8 +396,8 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
         [CallerMemberName] string testName = "")
     {
-        using var nativeOnly = CreateContext(seed, project, testName + "native");
-        var nativeResult = query(nativeOnly.Entities); // succeeds only if the aggregate went native
+        using var db = CreateContext(seed, project, testName + "native");
+        var nativeResult = query(db.Entities);
 
         Assert.Equal(query(seed.Select(project).AsQueryable()), nativeResult);
         return nativeResult;
@@ -497,7 +497,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Sum_over_decimal_goes_native()
     {
         using var db = CreateDecimalContext([1.5m, 2.25m, 3.0m], nameof(Sum_over_decimal_goes_native));
-        Assert.Equal(6.75m, db.Entities.Sum(e => e.DecimalValue)); // succeeds under NativeOnly => went native
+        Assert.Equal(6.75m, db.Entities.Sum(e => e.DecimalValue));
     }
 
     [Fact]
@@ -615,7 +615,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Count_after_Take_stays_native()
     {
         using var db = CreateContext([1, 2, 3], nameof(Count_after_Take_stays_native));
-        Assert.Equal(2, db.Entities.Take(2).Count()); // succeeds under NativeOnly => went native
+        Assert.Equal(2, db.Entities.Take(2).Count());
     }
 
     [Fact]
@@ -639,7 +639,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         using var db = CreateContext([1, 2, 3], nameof(Select_projection_First_goes_native));
         var first = db.Entities.OrderBy(e => e.Value).Select(e => new { e.Value }).First();
-        Assert.Equal(1, first.Value); // succeeds under NativeOnly => went native
+        Assert.Equal(1, first.Value);
     }
 
     [Fact]
@@ -655,9 +655,9 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Select_bare_scalar_First_goes_native()
     {
-        using var nativeOnly = CreateContext(
+        using var db = CreateContext(
             [1, 2, 3], nameof(Select_bare_scalar_First_goes_native));
-        Assert.Equal(1, nativeOnly.Entities.OrderBy(e => e.Value).Select(e => e.Value).First());
+        Assert.Equal(1, db.Entities.OrderBy(e => e.Value).Select(e => e.Value).First());
     }
 
     [Fact]

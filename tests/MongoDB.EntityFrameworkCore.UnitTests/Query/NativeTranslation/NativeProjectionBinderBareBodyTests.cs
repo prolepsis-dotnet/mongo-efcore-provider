@@ -157,7 +157,7 @@ public class NativeProjectionBinderBareBodyTests
 
         // The leaf resolves to the dotted path "Address.City". A dotted alias is read back as a literal key while
         // `$project: {"Address.City": …}` renders nested output, so tier 1 declines it; tier 2 stages it under the
-        // driver's own bare alias `_v` (gate 1f), which the un-stripped fallback push-down also writes.
+        // reserved alias `_v` (gate 1f).
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
         var projection = Assert.Single(mongoQ.Select.Projection);
@@ -167,9 +167,8 @@ public class NativeProjectionBinderBareBodyTests
         Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
     }
 
-    // Tier 2: a computed bare leaf under the reserved `_v` alias. The tier is asserted, not just the alias: the
-    // late-fallback strip is tier-conditional (it must not fire for Synthetic, whose `_v` is what the driver's bare
-    // push-down writes), so a DocumentPath regression would silently read a missing element.
+    // Tier 2: a computed bare leaf under the reserved `_v` alias. The tier is asserted, not just the alias: `_v` is not
+    // a path of the stored document.
 
     [Fact]
     public void Bare_arithmetic_leaf_is_admitted_under_the_reserved_alias_and_the_synthetic_tier()
@@ -177,8 +176,7 @@ public class NativeProjectionBinderBareBodyTests
         var mongoQ = TestQuery();
         Expression<Func<Order, int>> selector = o => o.Amount * 2;
 
-        // Not a relaxation of tier 1: `_v` is still not whole-document readable, which is why the strip must not
-        // fire for it.
+        // Not a relaxation of tier 1: `_v` is still not whole-document readable.
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
         var projection = Assert.Single(mongoQ.Select.Projection);
@@ -362,16 +360,11 @@ public class NativeProjectionBinderBareBodyTests
     {
         var mongoQ = TestQuery();
 
-        // The lowered spelling EF's nav-expansion produces (Queryable.Count over AsQueryable over EF.Property):
-        // arm 1a asks the null-coalescing rewrite's own matcher, which only recognizes this form. A source-spelled
-        // `o => o.Lines.Count` still translates to MongoSizeExpression but never reaches the rewrite at runtime.
+        // The lowered spelling EF's nav-expansion produces (Queryable.Count over AsQueryable over EF.Property).
         Expression<Func<Order, int>> selector = o => EF.Property<List<Line>>(o, "Lines").AsQueryable().Count();
 
-        // A bare `$size` over a missing/null array aborts the aggregate on a late fallback under Native. It is
-        // admitted only because NullCoalesceSyntheticBareCountBody rewrites the pushed-down body to its `$ifNull`
-        // form, so the driver's push-down renders the same MQL as native (pinned end-to-end by
-        // NativeComputedBareProjectionTests). Gate 1a skips the subtree check because the rewrite reaches exactly
-        // a body that is the count; a count nested under arithmetic or a cast stays declined (tests below).
+        // The pipeline renders the count as `$size` over `$ifNull`, so a missing or null array counts as 0 (pinned
+        // end-to-end by NativeComputedBareProjectionTests).
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
         var projection = Assert.Single(mongoQ.Select.Projection);
@@ -380,8 +373,7 @@ public class NativeProjectionBinderBareBodyTests
 
         Assert.True(mongoQ.Select.IsBareProjection);
         Assert.Equal(ProjectionAliasTier.Synthetic, mongoQ.Select.BareProjectionTier);
-        // The late-fallback strip is tier-conditional and must not fire here, or the shaper gets whole documents
-        // while reading `_v`.
+        // `_v` is not a path of the stored document.
         Assert.False(mongoQ.Select.HasDocumentPathAliasOverride);
     }
 
@@ -391,9 +383,7 @@ public class NativeProjectionBinderBareBodyTests
         var mongoQ = TestQuery();
         Expression<Func<Order, int>> selector = o => o.Lines.Count(l => l.Quantity > 0);
 
-        // MongoFilteredSizeExpression is a separate node kind, so gate 1a must name it. No rewrite needed: the
-        // driver renders a filtered count as `{$sum: {$map: …}}`, and $map over a missing/null array yields
-        // missing instead of aborting. Pinned by
+        // MongoFilteredSizeExpression is a separate node kind, so gate 1a must name it. Pinned end-to-end by
         // NativeComputedBareProjectionTests.Bare_filtered_count_leaf_goes_native_for_every_array_state.
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
@@ -415,10 +405,9 @@ public class NativeProjectionBinderBareBodyTests
         Expression<Func<Order, int>> selector =
             o => EF.Property<List<Note>>(o.Address, "Notes").AsQueryable().Count();
 
-        // Gate 1a's node-kind test admits this MongoSizeExpression; IsFallbackSafeBareSizeLeaf declines it via the
-        // rewrite's matcher, which accepts only a navigation on the selector parameter. Admitting it would commit
-        // a projection the rewrite can't coalesce, and the driver's un-stripped push-down would abort on a
-        // missing/null array. End-to-end:
+        // Gate 1a's node-kind test names this MongoSizeExpression. If the query isn't known to run natively,
+        // IsFallbackSafeBareSizeLeaf declines it via the rewrite's matcher, which accepts only a navigation on the
+        // selector parameter. End-to-end:
         // NativeComputedBareProjectionTests.Bare_count_leaf_through_an_owned_reference_HOP_reads_a_missing_array_as_empty.
         Assert.False(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
         Assert.Empty(mongoQ.Select.Projection);
@@ -458,8 +447,7 @@ public class NativeProjectionBinderBareBodyTests
     public void Bare_collection_count_leaf_over_a_navigation_type_the_rewrite_cannot_build_an_empty_for_is_admitted_only_if_it_runs_natively()
     {
         // A non-dotted path ("Lines"), but List<Line> is not assignable to ISet<Line>, so the rewrite can't build
-        // the `??` substitute and the driver's push-down would render a bare {"$size": "$Lines"} that aborts on a
-        // missing/null array. IsFallbackSafeBareSizeLeaf calls the rewrite's own matcher, so the gate knows every
+        // the `??` substitute. IsFallbackSafeBareSizeLeaf calls the rewrite's own matcher, so the gate knows every
         // dimension the rewrite does. End-to-end:
         // NativeComputedBareProjectionTests.Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty.
         var mongoQ = TestSetQuery();
@@ -493,9 +481,8 @@ public class NativeProjectionBinderBareBodyTests
         mongoQ.AllowsComputedLeafBesideDocument = false;
         Expression<Func<Order, int>> selector = o => o.Lines.Count * 2;
 
-        // The top node is arithmetic, so gate 1 admits it, but its operand is a MongoSizeExpression: the driver's
-        // push-down renders a bare `$size` that aborts on a missing/null array (late decline under Native, or
-        // DriverLinq). End-to-end:
+        // The top node is arithmetic, so gate 1 names it, but its operand is a MongoSizeExpression, which
+        // IsArrayFreeComputedSubtree allows only if the query runs natively. End-to-end:
         // NativeComputedBareProjectionTests.Bare_arithmetic_over_a_collection_count_reads_a_missing_array_as_empty.
         Assert.False(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
         Assert.Empty(mongoQ.Select.Projection);
@@ -674,9 +661,8 @@ public class NativeProjectionBinderBareBodyTests
     [Fact]
     public void Bare_collection_navigation_Count_body_is_rewritten_to_its_null_coalesced_form()
     {
-        // The driver renders a bare {"$size": "$Lines"}, which aborts on a missing/null array whenever a
-        // Synthetic bare count reaches the driver-LINQ bridge. (b.Lines ?? new List<Line>()).Count renders
-        // {"$size": {"$ifNull": ["$Lines", []]}}, identical to native.
+        // The rewritten chain counts a missing or null array as 0, as the pipeline does:
+        // (b.Lines ?? new List<Line>()).Count corresponds to {"$size": {"$ifNull": ["$Lines", []]}}.
         var captured = CapturedSelect(o => EF.Property<List<Line>>(o, "Lines").AsQueryable().Count());
         var mongoQ = SyntheticBareQuery(captured);
 
@@ -756,7 +742,7 @@ public class NativeProjectionBinderBareBodyTests
     public void A_navigation_CLR_type_no_substitute_is_assignable_to_is_left_untouched(Type navigationType)
     {
         // ISet<T>/IReadOnlySet<T> are EF-supported types List<T> isn't assignable to, so the rewrite declines —
-        // and so does IsFallbackSafeBareSizeLeaf, which keeps the un-rewritten bare $size from being committed
+        // and so does IsFallbackSafeBareSizeLeaf
         // (see Bare_collection_count_leaf_over_a_navigation_type_the_rewrite_cannot_build_an_empty_for_is_admitted_only_if_it_runs_natively).
         var captured = CapturedSelectOfType(navigationType);
         var mongoQ = SyntheticBareQuery(captured);
@@ -782,8 +768,7 @@ public class NativeProjectionBinderBareBodyTests
         Assert.NotSame(captured, rewritten);
         var rebuiltTerminator = Assert.IsAssignableFrom<MethodCallExpression>(rewritten);
 
-        // The terminator's MethodInfo must be unchanged: unlike StripPushedDownSelect (which removes the Select
-        // and so must retarget), this rewrite keeps the Select's element type.
+        // The terminator's MethodInfo must be unchanged: the rewrite keeps the Select's element type.
         Assert.Same(((MethodCallExpression)captured).Method, rebuiltTerminator.Method);
 
         var innerSelect = Assert.IsAssignableFrom<MethodCallExpression>(rebuiltTerminator.Arguments[0]);
@@ -852,10 +837,8 @@ public class NativeProjectionBinderBareBodyTests
     [Fact]
     public void A_wrapped_count_body_is_left_untouched()
     {
-        // The rewrite navigates only to the pushed-down bare Select's body (the same navigation
-        // StripPushedDownSelect uses), so it never reaches a wrapped leaf. Wrapped counts are coalesced elsewhere
-        // (MongoEFToLinqTranslatingExpressionVisitor); see
-        // NativeOwnedCollectionCountTests.Wrapped_count_projection_under_DriverLinq_works_for_present_and_ragged_arrays_alike.
+        // The rewrite navigates only to the bare Select's body, so it never reaches a wrapped leaf. A wrapped count is
+        // pinned end-to-end by NativeOwnedCollectionCountTests.Wrapped_count_projection_reads_zero_for_ragged_arrays.
         var captured = CapturedSelect(o => new {o.Country, N = EF.Property<List<Line>>(o, "Lines").AsQueryable().Count()});
         var mongoQ = SyntheticBareQuery(captured);
 
@@ -895,8 +878,7 @@ public class NativeProjectionBinderBareBodyTests
         Expression<Func<Order, object>> selector = o => new {o.Country, o.Amount};
 
         // A wrapped projection's aliases come from member names, so it must register no override; otherwise
-        // IsBareProjection/BareProjectionTier would answer for a non-bare projection and wrongly trip the
-        // late-fallback strip.
+        // IsBareProjection/BareProjectionTier would answer for a non-bare projection.
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(mongoQ, selector));
 
         Assert.Equal(2, mongoQ.Select.Projection.Count);

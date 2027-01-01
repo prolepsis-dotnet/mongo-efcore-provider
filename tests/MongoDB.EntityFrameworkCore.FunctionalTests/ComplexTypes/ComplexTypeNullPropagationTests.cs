@@ -158,7 +158,7 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
         return query(db);
     }
 
-    // The aggregate pipeline the NativeOnly query sends, as JSON.
+    // The aggregate pipeline the query sends, as JSON.
     private string Pipeline(Func<IQueryable<Person>, IQueryable<Person>> filter, [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Seed(name + "_mql");
@@ -175,7 +175,7 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
     public void Correlated_root_leaf_under_an_optional_parent_reads_null_when_the_parent_is_absent()
     {
         // n1 (Opt null) and n4 (Opt missing) read Opt.Text as null; n1's X has Street null, n4's null element reads Street
-        // null. RED (5547cfa2): Native/NativeOnly [] ("$Opt.Text" is MISSING, the element side is $ifNull'd to null).
+        // null. RED (5547cfa2): [] ("$Opt.Text" is MISSING, the element side is $ifNull'd to null).
         Native(People(q => q.Where(p => p.Addresses.Any(a => a.Street == p.Opt!.Text))), ["n1", "n4"]);
         // RED: [n1, n2, n3].
         Native(People(q => q.Where(p => p.Addresses.All(a => a.Street != p.Opt!.Text))), ["n2", "n3"]);
@@ -232,7 +232,7 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
     public void CompareTo_over_a_complex_element_leaf_orders_a_null_element_first()
     {
         // n1's and n4's null elements read City null: CompareTo(null, "X") == -1. n4's "$Name" sorts before "X" too.
-        // RED (5547cfa2): Native/NativeOnly [n4] (folded to {City: {$lt: "X"}}, which a null element never matches).
+        // RED (5547cfa2): [n4] (folded to {City: {$lt: "X"}}, which a null element never matches).
         Native(People(q => q.Where(p => p.Addresses.Any(a => a.City.CompareTo("X") < 0))), ["n1", "n4"]);
         Native(People(q => q.Where(p => p.Addresses.Any(a => string.Compare(a.City, "X") < 0))), ["n1", "n4"]);
         Native(People(q => q.Where(p => p.Addresses.All(a => a.City.CompareTo("X") >= 0))), ["n2", "n3"]);
@@ -244,7 +244,7 @@ public class ComplexTypeNullPropagationTests(TemporaryDatabaseFixture database) 
     public void CompareTo_over_a_leaf_under_an_optional_complex_parent_orders_an_absent_parent_first()
     {
         // n1 (Opt null), n3 (Req null), n4 (Opt missing) read Req null: -1 < 0. n2's "A" < "X". RED (5547cfa2):
-        // Native/NativeOnly [n2] ({"Opt.Req": {$lt: "X"}}).
+        // [n2] ({"Opt.Req": {$lt: "X"}}).
         Native(People(q => q.Where(p => p.Opt!.Req.CompareTo("X") < 0)), ["n1", "n2", "n3", "n4"]);
         Native(People(q => q.Where(p => string.Compare(p.Opt!.Req, "X") <= 0)), ["n1", "n2", "n3", "n4"]);
         Native(People(q => q.Where(p => p.Opt!.Req.CompareTo("B") > 0)), []);

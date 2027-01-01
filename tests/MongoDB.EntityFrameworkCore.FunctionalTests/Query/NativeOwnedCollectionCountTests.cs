@@ -281,9 +281,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
     private List<string> NativeTitles(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
-        => NativeModeAssert.NativeRows(() => RunTitles(collection, query));
+        => NativeQueryAssert.NativeRows(() => RunTitles(collection, query));
 
-    private List<string> AssertNativeOnlyMatches(
+    private List<string> AssertMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
         => RunTitles(collection, query);
 
@@ -297,7 +297,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_greater_than_with_a_parameterized_threshold_goes_native(int threshold, string[] expected)
     {
         var collection = SeedLengths($"gt{threshold}");
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count > threshold));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count > threshold));
         Assert.Equal(expected, titles);
     }
 
@@ -308,7 +308,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // "len0".
         var collection = SeedLengths(nameof(Count_equal_zero_matches_empty_missing_and_null_arrays));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count == 0));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count == 0));
 
         Assert.Equal(new[] { "len0", "missing", "null" }, titles);
     }
@@ -317,7 +317,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_equal_nonzero_goes_native()
     {
         var collection = SeedLengths(nameof(Count_equal_nonzero_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count == 2));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count == 2));
         Assert.Equal(new[] { "len2" }, titles);
     }
 
@@ -325,7 +325,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_not_equal_goes_native()
     {
         var collection = SeedLengths(nameof(Count_not_equal_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count != 2));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count != 2));
         Assert.Equal(new[] { "len0", "len1", "len3", "missing", "null" }, titles);
     }
 
@@ -333,7 +333,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_less_than_goes_native()
     {
         var collection = SeedLengths(nameof(Count_less_than_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count < 2));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count < 2));
         Assert.Equal(new[] { "len0", "len1", "missing", "null" }, titles);
     }
 
@@ -341,7 +341,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_less_than_or_equal_goes_native()
     {
         var collection = SeedLengths(nameof(Count_less_than_or_equal_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count <= 1));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count <= 1));
         Assert.Equal(new[] { "len0", "len1", "missing", "null" }, titles);
     }
 
@@ -349,7 +349,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Count_greater_than_or_equal_goes_native()
     {
         var collection = SeedLengths(nameof(Count_greater_than_or_equal_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count >= 2));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count >= 2));
         Assert.Equal(new[] { "len2", "len3" }, titles);
     }
 
@@ -359,16 +359,16 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = SeedLengths(nameof(Count_call_form_and_LongCount_go_native));
 
         Assert.Equal(new[] { "len2", "len3" },
-            AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count() > 1)));
+            AssertMatches(collection, q => q.Where(b => b.Posts.Count() > 1)));
         Assert.Equal(new[] { "len2", "len3" },
-            AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.LongCount() > 1L)));
+            AssertMatches(collection, q => q.Where(b => b.Posts.LongCount() > 1L)));
     }
 
     [Fact]
     public void Reversed_operand_order_goes_native()
     {
         var collection = SeedLengths(nameof(Reversed_operand_order_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => 1 < b.Posts.Count));
+        var titles = AssertMatches(collection, q => q.Where(b => 1 < b.Posts.Count));
         Assert.Equal(new[] { "len2", "len3" }, titles);
     }
 
@@ -378,7 +378,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = SeedLengths(nameof(A_parameterized_threshold_goes_native_via_the_expr_tier));
         var threshold = 1;
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Posts.Count > threshold));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Posts.Count > threshold));
 
         // Without $ifNull the missing/null rows would abort the aggregate.
         Assert.Equal(new[] { "len2", "len3" }, titles);
@@ -388,7 +388,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     public void Negated_count_comparison_goes_native()
     {
         var collection = SeedLengths(nameof(Negated_count_comparison_goes_native));
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => !(b.Posts.Count > 1)));
+        var titles = AssertMatches(collection, q => q.Where(b => !(b.Posts.Count > 1)));
         Assert.Equal(new[] { "len0", "len1", "missing", "null" }, titles);
     }
 
@@ -398,7 +398,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         var collection = Seed(nameof(Count_through_an_owned_reference_hop_goes_native),
             RowWithNotes("notes0", 0), RowWithNotes("notes2", 2));
 
-        var titles = AssertNativeOnlyMatches(collection, q => q.Where(b => b.Home.Notes.Count > 1));
+        var titles = AssertMatches(collection, q => q.Where(b => b.Home.Notes.Count > 1));
 
         Assert.Equal(new[] { "notes2" }, titles);
     }
@@ -411,7 +411,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             Row("few", new BsonArray { PostWithComments("a", 1) }),
             Row("many", new BsonArray { PostWithComments("a", 3) }));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Comments.Count > 2)));
 
         Assert.Equal(new[] { "many" }, titles);
@@ -570,7 +570,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // Emitted-MQL pin, collected with the legs; alias check scoped to the $project field names.
         using (var db = CreateContextWithLogging(collection, BlogModel, out var spyLogger))
         {
-            legs.Add(("NativeOnly MQL", LegOutcome(() =>
+            legs.Add(("MQL", LegOutcome(() =>
             {
                 _ = db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList();
 
@@ -590,7 +590,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
             [
                 ("direct", expected),
                 ("captured filter", expected),
-                ("NativeOnly MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
+                ("MQL", "$project=True $size=True $ifNull=True N=False _v=True empty=False")
             ],
             legs);
     }
@@ -598,9 +598,9 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array()
     {
-        // A missing or null stored array projects as Count 0 (EF-358 normalizes it to an empty collection on every
-        // path). The count is computed server-side as {$size: {$ifNull: [...]}} under `_v`; the sibling test pins
-        // the MQL. A routing flip must not move a value, and the ragged rows are where a wrong rendering would.
+        // A missing or null stored array projects as Count 0, like an empty collection (EF-358). The count is computed
+        // server-side as {$size: {$ifNull: [...]}} under `_v`; the sibling test pins the MQL. The ragged rows are where a
+        // wrong rendering would show.
         // The full ragged net lives in NativeComputedBareProjectionTests.
         var collection = SeedLengths(
             nameof(Bare_embedded_collection_Count_projection_returns_zero_for_a_missing_or_null_array));
@@ -1004,7 +1004,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         // read back correctly, so an alias collapse is visible only here.
         using (var db = CreateContextWithLogging(collection, BlogModel, out var wrappedSpy))
         {
-            legs.Add(("NativeOnly wrapped alias", LegOutcome(() =>
+            legs.Add(("wrapped alias", LegOutcome(() =>
             {
                 _ = db.Entities.AsNoTracking().Select(b => new { N = b.Posts.Count }).ToList();
                 return ProjectAliasSummary(wrappedSpy);
@@ -1013,7 +1013,7 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
 
         using (var db = CreateContextWithLogging(collection, BlogModel, out var bareSpy))
         {
-            legs.Add(("NativeOnly bare alias", LegOutcome(() =>
+            legs.Add(("bare alias", LegOutcome(() =>
             {
                 _ = db.Entities.AsNoTracking().Select(b => b.Posts.Count).ToList();
                 return ProjectAliasSummary(bareSpy);
@@ -1025,8 +1025,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
                 ("wrapped", expected),
                 ("bare", expected),
                 ("bare captured filter", expected),
-                ("NativeOnly wrapped alias", "N=True _v=False"),
-                ("NativeOnly bare alias", "N=False _v=True")
+                ("wrapped alias", "N=True _v=False"),
+                ("bare alias", "N=False _v=True")
             ],
             legs);
     }
@@ -1034,8 +1034,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Filtered_count_projection_now_goes_native_EF359()
     {
-        // A filtered count projection emits { $project: { N: { $size: { $filter: ... } } } } and is correct in
-        // every mode. Full breadth lives in NativeOwnedCollectionFilteredCountTests.
+        // A filtered count projection emits { $project: { N: { $size: { $filter: ... } } } }.
+        // Full breadth lives in NativeOwnedCollectionFilteredCountTests.
         //
         // LenRow ranks are 0..n-1, so "Rank > 0" counts length - 1: len0 -> 0, len1 -> 0, len2 -> 1, len3 -> 2;
         // missing/null -> 0.

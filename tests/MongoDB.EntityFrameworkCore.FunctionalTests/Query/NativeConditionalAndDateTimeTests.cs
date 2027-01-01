@@ -71,8 +71,8 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(Conditional_null_check_over_DateTimeOffset_matches_in_memory_LINQ));
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label)
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().OrderBy(x => x.Label)
             .Select(x => new { x.Label, DT = x.OccurredOffset == null ? (DateTime?)null : x.OccurredOffset.Value.DateTime.Date })
             .ToList();
 
@@ -80,7 +80,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
             .Select(r => (r.Label, DT: r.OccurredOffset == null ? (DateTime?)null : r.OccurredOffset.Value.DateTime.Date))
             .ToList();
 
-        Assert.Equal(inMemoryResult, nativeOnlyResult.Select(r => (r.Label, r.DT)));
+        Assert.Equal(inMemoryResult, result.Select(r => (r.Label, r.DT)));
     }
 
     [Theory]
@@ -92,34 +92,33 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     [InlineData("Second")]
     [InlineData("DayOfWeek")]
     [InlineData("DayOfYear")]
-    public void DateTimeOffset_date_part_matches_in_memory_LINQ_under_NativeOnly(string part)
+    public void DateTimeOffset_date_part_matches_in_memory_LINQ(string part)
     {
         // One fixed projection per part via a switch, since a per-part expression can't be built from a string.
-        // Each part is projected in its natural type and boxed only after materialization: a boxing cast inside the
-        // tree (`(object)x.Foo.Year`) has no `$toX` target (MongoConvertExpression.ToOperatorFor) and declines
-        // under NativeOnly for any leaf, an unrelated gap.
-        var collection = Seed(nameof(DateTimeOffset_date_part_matches_in_memory_LINQ_under_NativeOnly) + part);
-        using var nativeOnly = CreateContext(collection);
+        // Each part is projected in its natural type and boxed only after materialization, so that the
+        // tree holds no boxing cast (`(object)x.Foo.Year`).
+        var collection = Seed(nameof(DateTimeOffset_date_part_matches_in_memory_LINQ) + part);
+        using var db = CreateContext(collection);
 
         var nonNullRows = Rows.Where(r => r.OccurredOffset is not null).ToArray();
 
         object[] actual = part switch
         {
-            "Year" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Year" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Year).ToArray().Cast<object>().ToArray(),
-            "Month" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Month" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Month).ToArray().Cast<object>().ToArray(),
-            "Day" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Day" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Day).ToArray().Cast<object>().ToArray(),
-            "Hour" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Hour" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Hour).ToArray().Cast<object>().ToArray(),
-            "Minute" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Minute" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Minute).ToArray().Cast<object>().ToArray(),
-            "Second" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "Second" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.Second).ToArray().Cast<object>().ToArray(),
-            "DayOfWeek" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "DayOfWeek" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.DayOfWeek).ToArray().Cast<object>().ToArray(),
-            "DayOfYear" => nativeOnly.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
+            "DayOfYear" => db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
                 .OrderBy(x => x.Label).Select(x => x.OccurredOffset!.Value.DayOfYear).ToArray().Cast<object>().ToArray(),
             _ => throw new ArgumentOutOfRangeException(nameof(part))
         };
@@ -184,7 +183,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(A_DateTime_literal_built_in_the_predicate_goes_native_and_matches_LINQ));
 
-        var native = NativeModeAssert.NativeRows(() =>
+        var native = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             var before = db.Entities.AsNoTracking().Where(x => x.When < new DateTime(2024, 3, 11, 0, 0, 0, DateTimeKind.Utc))
@@ -226,7 +225,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_bare_projection_goes_native_and_matches_LINQ));
 
-        var native = NativeModeAssert.NativeRows(() =>
+        var native = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.When.TimeOfDay).ToList();
@@ -245,7 +244,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_member_projection_goes_native_and_matches_LINQ));
 
-        var native = NativeModeAssert.NativeRows(() =>
+        var native = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label)
@@ -261,7 +260,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_over_a_nullable_date_goes_native_for_non_null_rows));
 
-        var native = NativeModeAssert.NativeRows(() =>
+        var native = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.MaybeWhen != null).OrderBy(x => x.Label)
@@ -303,7 +302,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(Year_over_a_nullable_date_goes_native_for_non_null_rows));
 
-        var native = NativeModeAssert.NativeRows(() =>
+        var native = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.MaybeWhen != null).OrderBy(x => x.Label)
@@ -365,7 +364,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_Distinct_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Distinct().AsEnumerable().Order().ToList();
@@ -379,7 +378,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_projection_then_terminal_Max_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return new List<TimeSpan> { db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay).Max() };
@@ -394,7 +393,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_Distinct_then_Max_and_Min_match_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return new List<TimeSpan>
@@ -412,7 +411,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_ordered_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Select(x => new { T = x.When.TimeOfDay }).Distinct().OrderByDescending(a => a.T)
@@ -429,7 +428,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         var collection = SeedTimeRows(nameof(TimeOfDay_member_Distinct_then_filtered_matches_LINQ));
         var noon = TimeSpan.FromHours(12);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Select(x => new { T = x.When.TimeOfDay }).Distinct().Where(a => a.T > noon)
@@ -489,7 +488,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_match_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.Label != "a").Select(x => x.When.TimeOfDay)
@@ -505,7 +504,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_projections_combined_by_Union_then_Max_match_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return new List<TimeSpan>
@@ -525,7 +524,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_concatenated_with_a_TimeSpan_property_declines));
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Select(x => x.When.TimeOfDay)
@@ -539,7 +538,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_projection_ordered_by_it_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Select(x => new { x.Label, T = x.When.TimeOfDay }).OrderBy(a => a.T)
@@ -557,7 +556,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         var collection = SeedTimeRows(nameof(TimeOfDay_in_a_filter_matches_LINQ));
         var noon = TimeSpan.FromHours(12);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.When.TimeOfDay > noon).OrderBy(x => x.Label).Select(x => x.Label).ToList();
@@ -651,7 +650,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(DateTimeOffset_TimeOfDay_group_key_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
@@ -670,7 +669,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(DateTimeOffset_TimeOfDay_projection_goes_native_and_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.OccurredOffset != null)
@@ -688,7 +687,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_in_a_positional_container_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => new object[] { x.Label, x.When.TimeOfDay })
@@ -705,7 +704,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_in_a_nested_construction_goes_native_and_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => new { x.Label, Inner = new { T = x.When.TimeOfDay } })
@@ -720,7 +719,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_beside_the_whole_entity_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => new { x, T = x.When.TimeOfDay })
@@ -750,7 +749,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_member_Union_with_a_TimeSpan_property_declines));
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking()
@@ -765,7 +764,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeSpan_property_member_Union_with_TimeOfDay_declines));
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking()
@@ -803,7 +802,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(TimeOfDay_member_Union_with_TimeOfDay_matches_LINQ));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.Label != "a").Select(x => new { T = x.When.TimeOfDay })
@@ -835,7 +834,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(Boxed_TimeOfDay_projection_is_evaluated_on_the_client));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => (object)x.When.TimeOfDay).ToList();
@@ -870,7 +869,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
         var collection = SeedTimeRows(nameof(AddDays_by_a_captured_non_nullable_amount_Max_and_Min_over_a_Distinct_alias_go_native));
         var days = 3;
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return new List<DateTime>
@@ -888,7 +887,7 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     {
         var collection = SeedTimeRows(nameof(AddDays_over_a_nullable_date_goes_native_for_non_null_rows));
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateTimeContext(collection);
             return db.Entities.AsNoTracking().Where(x => x.MaybeWhen != null).OrderBy(x => x.Label)
@@ -924,12 +923,12 @@ public class NativeConditionalAndDateTimeTests(TemporaryDatabaseFixture database
     }
 
     [Fact]
-    public void Plain_DateTime_Date_matches_in_memory_LINQ_under_NativeOnly()
+    public void Plain_DateTime_Date_matches_in_memory_LINQ()
     {
-        var collection = Seed(nameof(Plain_DateTime_Date_matches_in_memory_LINQ_under_NativeOnly));
-        using var nativeOnly = CreateContext(collection);
+        var collection = Seed(nameof(Plain_DateTime_Date_matches_in_memory_LINQ));
+        using var db = CreateContext(collection);
 
-        var actual = nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.Occurred.Date).ToList();
+        var actual = db.Entities.AsNoTracking().OrderBy(x => x.Label).Select(x => x.Occurred.Date).ToList();
         var expected = Rows.OrderBy(r => r.Label).Select(r => r.Occurred.Date).ToList();
 
         Assert.Equal(expected, actual);

@@ -24,7 +24,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// A computed value selected beside an entity, an owned object or a collection (#248). Every query is compared with LINQ over the same objects in
-/// memory. The driver returns whole documents for such a projection, so a value that is computed on the server can only come from the native pipeline.
+/// memory. The stored document doesn't have the computed value, so reading whole documents is not enough for such a projection.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
@@ -239,7 +239,7 @@ public class ComputedValueBesideEntityTests(TemporaryDatabaseFixture database) :
     {
         using var db = Create(Seed(), QueryTrackingBehavior.NoTracking);
 
-        // The driver would return whole documents, in which the computed value is missing.
+        // Whole documents don't have the computed value, so the query can't be answered from them.
         Assert.ThrowsAny<Exception>(
             () => db.Orders.Select(o => new { o, V = o.Total * 2, None = o.Customer == null }).GroupBy(x => x.V).Select(g => g.OrderBy(x => x.o.Label).ToList()).ToList());
         Assert.ThrowsAny<Exception>(() => db.Orders.Select(o => new { o, V = o.Customer!.Rank > 1 }).Distinct().ToList());

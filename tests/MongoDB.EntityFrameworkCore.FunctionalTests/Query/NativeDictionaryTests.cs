@@ -77,7 +77,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     public void Dictionary_entry_goes_native_with_the_expected_rows(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -133,7 +133,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     public void Whole_dictionary_equality_with_operator_shaped_parameter_compares_as_a_value(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -155,7 +155,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
     public void Terminal_operators_with_operator_shaped_dictionary_parameter_match_nothing()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -207,7 +207,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
 
         var red = new Dictionary<string, string> { ["l"] = "red" };
         var ne = new Dictionary<string, string> { ["$ne"] = "zzz" };
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = SingleEntityDbContext.Create(

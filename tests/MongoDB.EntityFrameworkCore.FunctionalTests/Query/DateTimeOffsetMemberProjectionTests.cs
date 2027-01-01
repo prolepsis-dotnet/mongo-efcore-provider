@@ -54,7 +54,7 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(TestValue.DateTime, result);
     }
 
-    // UtcDateTime alone under NativeOnly: sibling members (TimeOfDay) in Select_DateTimeOffset_remaining_components make that query fall back.
+    // UtcDateTime alone, without the sibling members of Select_DateTimeOffset_remaining_components.
     [Fact]
     public void Select_DateTimeOffset_UtcDateTime_goes_native()
     {
@@ -287,8 +287,8 @@ public class DateTimeOffsetMemberProjectionTests(TemporaryDatabaseFixture databa
 
     public static TheoryData<string> ConcatenationShapes => new(ConcatenationQueries.Keys);
 
-    // Each concatenation boxes the DateTimeOffset operand (the object overloads of string.Concat), which both paths
-    // render as $toString over the stored sub-document: BSON JSON, or no matching rows in a predicate (EF-217).
+    // Each concatenation boxes the DateTimeOffset operand (the object overloads of string.Concat). $toString over the
+    // stored sub-document would give BSON JSON, or no matching rows in a predicate (EF-217).
     private static readonly Dictionary<string, Func<IQueryable<DateTimeOffsetEntity>, object>> ConcatenationQueries = new()
     {
         ["prefix"] = q => q.Select(e => "a" + e.DateTimeOffset).Single(),

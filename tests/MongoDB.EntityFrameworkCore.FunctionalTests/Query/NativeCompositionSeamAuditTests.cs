@@ -29,8 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A native <c>SelectMany</c> composed after a native terminal (<c>Union</c>/<c>Concat</c>). The lowerer emits only
 /// one terminal (by precedence), so without the <c>HasTerminalOperator</c> guard in <c>TranslateSelectMany</c> the
-/// SelectMany was silently dropped. The guard makes this a hard failure in every mode; fallback isn't possible
-/// because the by-index projection shaper can't be re-read (see <c>NativeSelectManyTests</c>).
+/// SelectMany was silently dropped. The guard makes the query fail instead (see <c>NativeSelectManyTests</c>).
 /// </summary>
 public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -81,7 +80,7 @@ public class NativeCompositionSeamAuditTests(TemporaryDatabaseFixture database) 
     [Fact]
     public void Union_then_SelectMany_hard_fails_cleanly()
     {
-        // Must hard-fail in every mode, never silently return whole outer rows.
+        // Must hard-fail, never silently return whole outer rows.
         var seed = SeedOwners();
         using var db = CreateContext(seed, nameof(Union_then_SelectMany_hard_fails_cleanly));
 

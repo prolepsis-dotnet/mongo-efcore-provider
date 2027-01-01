@@ -114,7 +114,7 @@ public class MongoSelectDefinitionProjectionAliasTests
         var select = new MongoSelectDefinition();
         select.AddProjectionAliasOverride(MongoSelectDefinition.BareProjectionMemberKey, alias, tier);
 
-        // The tier is carried as data so the late-fallback strip never sniffs the alias string for "_v".
+        // The tier is carried as data so nothing has to infer it from the alias string "_v".
         Assert.Equal(tier, select.BareProjectionTier);
         Assert.True(select.TryGetProjectionAlias(null, out var readBack));
         Assert.Equal(alias, readBack);

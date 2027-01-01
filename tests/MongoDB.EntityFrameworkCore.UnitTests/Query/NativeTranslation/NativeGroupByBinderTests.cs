@@ -987,7 +987,7 @@ public class NativeGroupByBinderTests
     public void Where_then_Min_over_non_nullable_result_throws_for_an_empty_group()
     {
         // If every element fails the filter, $$REMOVE leaves $min/$max/$avg null and the shaper would read
-        // default(T) for a non-nullable result — silently wrong (LINQ and driver-LINQ throw on an empty
+        // default(T) for a non-nullable result — silently wrong (LINQ throws on an empty
         // sequence), so it is read strictly.
         var mongoQ = BoundScalarKeyQuery();
         Expression<Func<IGrouping<string, Order>, object>> proj =
@@ -1393,7 +1393,7 @@ public class NativeGroupByBinderTests
     public void Aggregate_over_non_grouping_source_returns_false()
     {
         // The accumulator's source is an in-scope array, not g. Binding it would silently return the group's
-        // row count instead; must fall back.
+        // row count instead; must decline.
         var mongoQ = BoundScalarKeyQuery();
         var others = new[] { 1, 2, 3, 4, 5, 6 };
         Expression<Func<IGrouping<string, Order>, object>> proj =
@@ -1557,7 +1557,7 @@ public class NativeGroupByBinderTests
     }
 
     [Fact]
-    public void Pending_order_by_bare_key_over_composite_key_leaves_the_query_to_the_fallback()
+    public void Pending_order_by_bare_key_over_composite_key_declines()
     {
         var mongoQ = TestQuery();
         Expression<Func<Order, object>> key = x => new { x.Country, x.Region };
@@ -1569,7 +1569,7 @@ public class NativeGroupByBinderTests
         Expression<Func<IGrouping<object, Order>, object>> proj =
             g => new { Count = g.Count() };
 
-        // The Select is still bound, for the shaper that reads the fallback's rows.
+        // The Select is still bound; the sort makes the query one that is refused.
         Assert.True(NativeGroupByBinder.TryBindGroupProjection(mongoQ, proj, out _));
         Assert.True(mongoQ.Select.HasUnsupportedOperator);
     }

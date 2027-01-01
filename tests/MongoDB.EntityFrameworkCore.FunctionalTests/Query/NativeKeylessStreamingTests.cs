@@ -73,7 +73,7 @@ public class NativeKeylessStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Readings.OrderBy(r => r.Sensor).ToList().Select(r => $"{r.Sensor}:{r.Value}:{r.Count?.ToString() ?? "-"}").ToList();

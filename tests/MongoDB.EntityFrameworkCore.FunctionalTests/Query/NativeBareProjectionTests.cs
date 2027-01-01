@@ -156,7 +156,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_primary_key_projection_emits_id_and_no_id_exclusion));
 
-        // Not a routing proof. Pins the alias: the PK element is `_id`, so RenderProject must not also add
+        // Pins the alias: the PK element is `_id`, so RenderProject must not also add
         // `_id : 0` (an invalid inclusion/exclusion mix).
         using var db = CreateContextWithLogging(collection, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => b.Id).ToList();
@@ -250,7 +250,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Bare_owned_collection_projection_emits_the_element_name_alias));
 
-        // Not a routing proof; pins the emitted alias plus the owner key an array leaf must carry so
+        // Pins the emitted alias plus the owner key an array leaf must carry so
         // shadow-keyed elements can materialize.
         using var db = CreateContextWithLogging(collection, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => b.Posts).ToList();
@@ -350,7 +350,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         // nested), so it takes the reserved bare alias `_v` (NativeProjectionBinder.TryDeriveSyntheticAlias, gate 1f).
         Assert.Equal(
             ["Bristol", "Cardiff"],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateHopContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(b => b.Title).Select(b => b.Home.City).ToList();

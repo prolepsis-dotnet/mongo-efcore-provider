@@ -127,9 +127,8 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
 
-        // Not a routing proof (driver LINQ can emit a similar $project); test 1's NativeOnly leg is. This pins the
-        // dotted alias, which MongoDB renders as nested output, so the shaper's segment walk resolves it identically
-        // against a projected document and a whole one.
+        // MongoDB renders the dotted alias as nested output, so the shaper's segment walk resolves it in a projected
+        // document as in a whole one.
         Assert.Contains("\"Home.Notes\" : \"$Home.Notes\"", mql);
         Assert.Contains("\"_id\" : \"$_id\"", mql);
         Assert.DoesNotContain("aggregate([])", mql);
@@ -138,9 +137,8 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
     [Fact]
     public void Renamed_owned_hop_array_alias_goes_native_and_returns_correct_data()
     {
-        // The renamed-alias narrowing is orthogonal to the hop: `N = b.Home.Notes` keeps alias `N`, which isn't the
-        // document path, so IsNativeArrayProjectionLeaf declines the whole projection. Dropping
-        // DeriveWrappedLeafAlias's `memberName == GetContainingElementName()` conjunct makes the NativeOnly leg pass.
+        // `N = b.Home.Notes`: the member name isn't the document path, so DeriveWrappedLeafAlias takes the path as the
+        // alias and an alias override maps N to "Home.Notes".
         var collection = Seed(nameof(Renamed_owned_hop_array_alias_goes_native_and_returns_correct_data));
 
         static List<string> Run(SingleEntityDbContext<NestedOwnerBlog> db)
@@ -161,7 +159,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
     public void Owned_hop_SCALAR_leaf_alongside_the_array_leaf_goes_native_and_reads_the_scalar_from_its_path()
     {
         // A dotted scalar (`b.Home.City`) takes its document path as its alias, so the projection stays native beside the
-        // array leaf, and a whole-document late fallback reads the same path (the alias == document-path invariant).
+        // array leaf.
         var collection = Seed(nameof(Owned_hop_SCALAR_leaf_alongside_the_array_leaf_goes_native_and_reads_the_scalar_from_its_path));
 
         static List<string> Run(SingleEntityDbContext<NestedOwnerBlog> db)

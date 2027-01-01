@@ -54,10 +54,10 @@ public class NativeJoinOwnedIncludeTests(TemporaryDatabaseFixture database) : IC
     }
 
     [Fact]
-    public void A_joined_owner_materializes_its_owned_reference_and_collection_in_every_mode()
+    public void A_joined_owner_materializes_its_owned_reference_and_collection()
     {
         var (owners, tags) = Seed();
-        var results = NativeModeAssert.NativeAndExpected(
+        var results = NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(owners, tags);

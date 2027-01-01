@@ -100,7 +100,7 @@ public class NativeAggregateReadBackTests(TemporaryDatabaseFixture database) : I
     public void MinMax_reads_back_through_property_serializer(string shape, string expected)
     {
         var collection = SeedValues();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

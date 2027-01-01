@@ -173,7 +173,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     }
 
     /// <summary>
-    /// A supported shape: the query (NativeOnly) returns the hand-written rows, and ExecuteUpdate and ExecuteDelete each
+    /// A supported shape: the query returns the hand-written rows, and ExecuteUpdate and ExecuteDelete each
     /// select exactly those rows (affected count + raw documents; untouched documents byte-identical).
     /// </summary>
     private void Supported(Expression<Func<Route, bool>> predicate, string[] expected, [CallerMemberName] string name = "")
@@ -207,7 +207,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     }
 
     /// <summary>
-    /// A refused shape: the query (NativeOnly) returns <paramref name="queryRows"/> (C#'s answer), and ExecuteDelete,
+    /// A refused shape: the query returns <paramref name="queryRows"/> (C#'s answer), and ExecuteDelete,
     /// ExecuteUpdate and the two-phase (ordered/paged) forms are refused with the bulk message before any write, leaving
     /// every document byte-identical.
     /// </summary>
@@ -940,7 +940,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
     public void A_required_collection_under_an_optional_hop_is_served_when_the_predicate_is_safe()
     {
         // Admitted by the allow-list: the collection itself is REQUIRED (it reads as empty, also under an absent parent), and the
-        // predicate is an allowed atom. The query (NativeOnly) and both bulk operations select the same rows, including h-null
+        // predicate is an allowed atom. The query and both bulk operations select the same rows, including h-null
         // (Opt BSON null), h-missing (no Opt) and h-empty (Opt {}).
         BsonDocument Row(string name, BsonValue? opt)
         {

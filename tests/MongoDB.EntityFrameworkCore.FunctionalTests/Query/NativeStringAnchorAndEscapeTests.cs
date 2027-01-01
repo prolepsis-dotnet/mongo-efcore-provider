@@ -103,7 +103,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
     }
 
 #if !EF8 // The provider has no ExecuteDelete/ExecuteUpdate translation on EF8.
-    // ExecuteDelete/ExecuteUpdate translate their filter through the driver-LINQ bridge, not the native translator.
+    // The filter of ExecuteDelete/ExecuteUpdate needs the same anchor: a wrong match would change the wrong documents.
     [Fact]
     public void ExecuteDelete_EndsWith_does_not_match_before_a_trailing_newline()
     {

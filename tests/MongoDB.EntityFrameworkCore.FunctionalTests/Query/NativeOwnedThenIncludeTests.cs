@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>Include(o =&gt; o.Buyer).ThenInclude(b =&gt; b.Address).ThenInclude(a =&gt; a.Region)</c>: a reference declared on an owned
 /// type, reached through a single-reference owned hop. The Region <c>$lookup</c> reads its key at
 /// <c>_lookup_Buyer.Address.RegionId</c>, which the confirm step verifies. Every level that can be absent (no buyer, no
-/// address, no region key, a dangling region key) must still return its row in every mode.
+/// address, no region key, a dangling region key) must still return its row.
 /// </summary>
 public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -97,10 +97,10 @@ public class NativeOwnedThenIncludeTests(TemporaryDatabaseFixture database) : IC
     }
 
     [Fact]
-    public void Every_level_that_can_be_absent_keeps_its_row_in_every_mode()
+    public void Every_level_that_can_be_absent_keeps_its_row()
     {
         var (orders, buyers, regions) = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = new Ctx(database, orders, buyers, regions);

@@ -206,7 +206,7 @@ public class Ef373InterleavedPagingTests(TemporaryDatabaseFixture database)
     // Control: paging written AFTER both joins (hoisted ahead of the chain's pending selector with every join
     // present) still goes native and pages the fully joined rows.
     [Fact]
-    public void Paging_after_both_transparent_identifier_joins_still_goes_native_under_NativeOnly()
+    public void Paging_after_both_transparent_identifier_joins_still_goes_native()
     {
         using var db = Setup();
 

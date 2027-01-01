@@ -54,7 +54,7 @@ public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database)
             "Rome/3/-/2", "Oslo/1/-/3", "<null>", "<null>");
 
     [Fact]
-    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused_in_every_mode()
+    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused()
     {
 #if EF8 || EF9
         // EF8/EF9 reject DefaultIfEmpty over this projection before the provider sees it (EF's own message).

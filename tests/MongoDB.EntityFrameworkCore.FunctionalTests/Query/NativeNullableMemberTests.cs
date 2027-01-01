@@ -423,7 +423,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
 
         // The test proves Score non-null in the true branch, so the leaf stays a plain read.
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -442,7 +442,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [4, 11],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Rank <= 2)
@@ -464,7 +464,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [10],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value).Max()};
@@ -487,7 +487,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [11],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).Max()};

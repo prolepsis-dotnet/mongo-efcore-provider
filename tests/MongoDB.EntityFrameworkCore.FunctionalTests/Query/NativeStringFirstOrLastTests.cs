@@ -123,10 +123,10 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
     {
         var expected = expectedLabels.OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateNullableContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
+        using var db = CreateNullableContext(collection);
+        var result = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(expected, nativeOnlyResult);
+        Assert.Equal(expected, result);
     }
 
     private static SingleEntityDbContext<NullableRow> CreateNullableContext(TestCollection<NullableRow> collection)
@@ -172,13 +172,13 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
 
     [Fact]
     public void A_filter_on_a_cast_to_a_nullable_char_is_refused()
-        => NativeModeAssert.Refused(() => RunOptional(rows => rows.Where(x => (char?)x.S!.FirstOrDefault() == 'a').Select(x => x.Id)));
+        => NativeQueryAssert.Refused(() => RunOptional(rows => rows.Where(x => (char?)x.S!.FirstOrDefault() == 'a').Select(x => x.Id)));
 
     private static string Show(char? value)
         => value switch { null => "null", '\0' => "0", _ => value.ToString()! };
 
     private void AssertOptional(Func<IQueryable<OptionalRow>, IEnumerable<string>> query, params string[] expected)
-        => NativeModeAssert.NativeAndExpected(() => RunOptional(query), expected.ToList());
+        => NativeQueryAssert.NativeRowsEqual(() => RunOptional(query), expected.ToList());
 
     private List<string> RunOptional(Func<IQueryable<OptionalRow>, IEnumerable<string>> query)
     {
@@ -208,10 +208,10 @@ public class NativeStringFirstOrLastTests(TemporaryDatabaseFixture database) : I
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
         // OrderBy(comparer) runs after ToList(); a custom IComparer has no MQL translation.
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeOnlyResult);
+        Assert.Equal(oracle, result);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S)[] rows)

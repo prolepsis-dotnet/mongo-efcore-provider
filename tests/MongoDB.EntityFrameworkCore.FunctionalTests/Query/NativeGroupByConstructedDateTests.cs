@@ -249,7 +249,6 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
         Assert.ThrowsAny<Exception>(() => Rows(query(db.Entities)));
     }
 
-    // The driver would compare the key in local time, which no test shows on a computer in UTC.
     public static TheoryData<string, Func<IQueryable<Order>, IEnumerable>> QueriesOfBareValuesThatCannotBeTranslated
     {
         get
@@ -279,7 +278,7 @@ public class NativeGroupByConstructedDateTests(TemporaryDatabaseFixture database
 
     [Theory]
     [MemberData(nameof(QueriesOfBareValuesThatCannotBeTranslated))]
-    public void Does_not_fall_back_for_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
+    public void Refuses_bare_values(string name, Func<IQueryable<Order>, IEnumerable> query)
     {
         using var db = CreateContext("bare " + name);
         Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => Rows(query(db.Entities))).Message);

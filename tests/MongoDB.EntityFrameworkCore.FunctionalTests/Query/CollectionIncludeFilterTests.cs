@@ -215,7 +215,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     private static string Describe(Owner o)
         => string.Join(" ", o.Kids.Select(k => $"{k.Id}:{k.Region?.Name ?? "-"}").Concat(o.Plains.Select(k => $"p{k.Id}:{k.Region?.Name ?? "-"}")));
 
-    public static readonly TheoryData<bool> Modes = new()
+    public static readonly TheoryData<bool> Tracking = new()
     {
         true, false,
     };
@@ -247,7 +247,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_is_applied(bool tracked)
     {
         var minAge = 6;
@@ -258,7 +258,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_before_a_reference_ThenInclude_is_applied(bool tracked)
     {
         var minAge = 6;
@@ -271,13 +271,13 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void User_filter_on_a_navigation_is_applied(bool tracked)
         => AssertFiltered("p1:- p3:-", tracked, FilterModel.Unfiltered,
             db => db.Owners.Include(o => o.Plains.Where(k => k.Region!.Name == "north")));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_of_the_included_type_is_applied(bool tracked)
     {
         foreach (var model in new[] { FilterModel.ConstantFilter, FilterModel.ContextFilter, FilterModel.AutoIncludeWithContextFilter })
@@ -294,7 +294,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_that_reads_a_navigation_is_applied(bool tracked)
     {
         AssertFiltered("1:- 3:-", tracked, FilterModel.FilterOnNavigation, db => db.Owners.Include(o => o.Kids));
@@ -306,7 +306,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_of_a_referenced_type_is_applied(bool tracked)
     {
         AssertFiltered("1:north 2:- 3:north", tracked, FilterModel.FilterOnReferenced,
@@ -316,7 +316,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Ordering_and_paging_before_a_reference_ThenInclude_are_applied(bool tracked)
     {
         Assert.Equal("2:south 3:north", Run(tracked, FilterModel.Unfiltered,
@@ -326,13 +326,13 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Ordering_by_a_member_of_the_referenced_entity_is_refused(bool tracked)
         => AssertRefused(tracked, FilterModel.Unfiltered,
             db => db.Owners.Include(o => o.Plains.OrderBy(k => k.Region!.Group)).ThenInclude(k => k.Region));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Paging_by_a_captured_variable_is_applied(bool tracked)
     {
         var count = 1;
@@ -350,13 +350,13 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Ordering_and_paging_beside_an_owned_type_are_applied(bool tracked)
         => Assert.Equal("2:- 3:-", Run(tracked, FilterModel.Unfiltered,
             db => db.Owners.Include(o => o.Kids.OrderByDescending(k => k.Age).Take(2))));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filters_below_a_nested_collection_are_applied(bool tracked)
     {
         // A tracking query connects the entities to their regions, which it returns.
@@ -370,7 +370,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Ordering_by_a_member_of_a_composite_key_is_applied(bool tracked)
     {
         using var db = new FilterDbContext(database, SharedData(), FilterModel.Unfiltered);
@@ -379,7 +379,7 @@ public class CollectionIncludeFilterTests(TemporaryDatabaseFixture database) : I
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void ThenInclude_of_a_many_to_many_navigation_is_refused(bool tracked)
     {
         AssertRefused(tracked, FilterModel.ManyToMany, db => db.Owners.Include(o => o.Kids).ThenInclude(k => k.Tags));

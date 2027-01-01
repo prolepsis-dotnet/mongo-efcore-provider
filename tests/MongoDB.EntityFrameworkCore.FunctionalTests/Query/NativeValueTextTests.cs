@@ -224,7 +224,7 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         AssertSame(collection, q => q.OrderBy(r => r.Id).SelectMany(r => r.Parts, (r, p) => p.S + r.Letter + p.Level).ToList());
     }
 
-    // The fallback to the driver would compare with the stored form, so it refuses these too.
+    // The server's text of these values isn't the one .NET makes, so a filter on it is refused.
     [Fact]
     public void What_the_server_cannot_write_is_refused()
     {
@@ -236,7 +236,7 @@ public class NativeValueTextTests(TemporaryDatabaseFixture database) : IClassFix
         Refused(r => r.S + r.Marks == "aRed");
         Refused(r => r.Marks.ToString().Contains("Red"));
         Refused(r => r.S + r.Unsigned == "aOne");
-        // The driver would write the number of either character.
+        // The server would write the number of either character.
         Refused(r => r.S + (r.Flag ? r.Letter : 'q') == "aq");
         Refused(r => (r.Flag ? r.Letter : 'q').ToString() != "q");
         Assert.ThrowsAny<Exception>(() => db.Entities.GroupBy(r => r.Letter).Select(g => new { K = "k" + g.Key, N = g.Count() }).ToList());

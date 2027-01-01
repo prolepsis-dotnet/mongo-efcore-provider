@@ -385,7 +385,7 @@ OwnedPerson.{ "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" 
 #else
     public override async Task Client_method_skip_loads_owned_navigations_variation_2(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
+        // Fails: Owned indexer properties / owned-collection element expressions not supported EF-X514
         await SpecFails.ThrowsAsync(() => base.Client_method_skip_loads_owned_navigations_variation_2(async), "Expression not supported");
     }
 #endif
@@ -399,7 +399,7 @@ OwnedPerson.{ "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" 
 #else
     public override async Task Client_method_take_loads_owned_navigations_variation_2(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
+        // Fails: Owned indexer properties / owned-collection element expressions not supported EF-X514
         await SpecFails.ThrowsAsync(() => base.Client_method_take_loads_owned_navigations_variation_2(async), "Expression not supported");
     }
 #endif
@@ -413,7 +413,7 @@ OwnedPerson.{ "$project" : { "PersonAddress" : "$PersonAddress", "_id" : "$_id" 
 #else
     public override async Task Client_method_skip_take_loads_owned_navigations_variation_2(bool async)
     {
-        // Fails: Owned indexer properties / owned-collection element expressions not supported by driver LINQ EF-X514
+        // Fails: Owned indexer properties / owned-collection element expressions not supported EF-X514
         await SpecFails.ThrowsAsync(() => base.Client_method_skip_take_loads_owned_navigations_variation_2(async), "Expression not supported");
     }
 #endif

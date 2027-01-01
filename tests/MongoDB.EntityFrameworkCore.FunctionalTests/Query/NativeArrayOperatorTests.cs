@@ -410,7 +410,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
         using var db = Create(collection);
 
         void Twice(Func<int, Expression<Func<Row, bool>>> query, Func<int, Func<Row, bool>> oracle, int first, int second)
-            => NativeModeAssert.TwiceWithDifferentValues(
+            => NativeQueryAssert.TwiceWithDifferentValues(
                 v => db.Entities.Where(query((int)v!)).OrderBy(x => x.Name).Select(x => x.Name).ToList(),
                 first, rows.Where(oracle(first)).Select(x => x.Name).ToList(),
                 second, rows.Where(oracle(second)).Select(x => x.Name).ToList());
@@ -448,7 +448,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
         using var db = Create(collection);
 
         void Twice(Func<List<int>?, Expression<Func<Row, bool>>> query, Func<List<int>?, Func<Row, bool>> oracle, List<int> first, List<int>? second)
-            => NativeModeAssert.TwiceWithDifferentValues(
+            => NativeQueryAssert.TwiceWithDifferentValues(
                 v => db.Entities.Where(query((List<int>?)v)).OrderBy(x => x.Name).Select(x => x.Name).ToList(),
                 first, rows.Where(oracle(first)).Select(x => x.Name).ToList(),
                 second, rows.Where(oracle(second)).Select(x => x.Name).ToList());
@@ -471,7 +471,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
         var (collection, rows) = Seed();
         using var db = Create(collection);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v =>
             {
                 var p = (string?)v;
@@ -480,7 +480,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
             "b", rows.Where(x => RefAt(x.Tags, 1) == "b").Select(x => x.Name).ToList(),
             null, rows.Where(x => RefAt(x.Tags, 1) == null).Select(x => x.Name).ToList());
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v =>
             {
                 var p = (string?)v;
@@ -830,7 +830,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
     }
 
     // The key EF gives an element of an owned collection is its position, which isn't stored, so there is no field to compare.
-    // The generated key of an owned element is not in the document, so the driver would compare or return a value that is never there.
+    // Comparing or returning it as a field would give a value that is never there.
     [Fact]
     public void The_key_of_an_owned_element_is_refused()
     {

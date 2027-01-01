@@ -258,7 +258,7 @@ public class NestedObjectAfterDistinctTests(TemporaryDatabaseFixture database) :
     // A Distinct over an object that the shaper makes (#474).
     private static readonly Dictionary<string, Func<IQueryable<Row>, IEnumerable<object?>>> Refusals = new()
     {
-        // An object that the query makes compared with null, and a constant in one before a Concat: only the driver answers these (#280).
+        // An object that the query makes compared with null, and a constant in one before a Concat (#280).
         ["Value_object_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q == null),
         ["Value_object_not_null_concat"] = q => q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank }).Concat(q.Select(d => new { P = new { Q = new { A = d.Number + 1 }, B = d.Number + 2 }, Q = d.Rank })).Where(r => r.P.Q != null),
         ["Inner_name_not_null_concat"] = q => q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } }).Concat(q.Select(d => new { Name = new { Name = d.Rank, N = d.Number + 1 } })).Where(r => r.Name != null),

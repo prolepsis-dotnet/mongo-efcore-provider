@@ -26,10 +26,10 @@ using MongoDB.EntityFrameworkCore.Storage;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Under <c>NativeOnly</c> every query runs as a native pipeline through <c>Aggregate</c> (#160): a <see cref="MongoExecutableQuery"/> carries
+/// Every query runs as a native pipeline through <c>Aggregate</c> (#160): a <see cref="MongoExecutableQuery"/> carries
 /// no driver LINQ provider, so nothing can reach the driver's LINQ for it.
 /// </summary>
-public class NativeOnlyUsesNoDriverLinqTests(TemporaryDatabaseFixture database)
+public class QueriesCarryNoDriverProviderTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private class Item
@@ -79,7 +79,7 @@ public class NativeOnlyUsesNoDriverLinqTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public async Task NativeOnly_queries_are_native_pipelines_that_carry_no_driver_provider()
+    public async Task Queries_are_native_pipelines_that_carry_no_driver_provider()
     {
         using var db = CreateContext();
         db.Entities.AddRange(
