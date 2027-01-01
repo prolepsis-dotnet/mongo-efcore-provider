@@ -3274,11 +3274,12 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
 
     public override async Task Comparing_entity_to_null_using_Equals(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await AssertTranslationFailed(() =>
-            base.Comparing_entity_to_null_using_Equals(async));
+        await base.Comparing_entity_to_null_using_Equals(async);
 
-        AssertMql();
+        AssertMql(
+            """
+            Customers.{ "$match" : { "$and" : [{ "_id" : { "$regularExpression" : { "pattern" : "^A", "options" : "s" } } }, { "$expr" : { "$not" : [{ "$eq" : ["$$ROOT", null] }] } }] } }, { "$sort" : { "_id" : 1 } }, { "$project" : { "_id" : "$_id" } }
+            """);
     }
 
     public override async Task Comparing_navigations_using_Equals(bool async)
