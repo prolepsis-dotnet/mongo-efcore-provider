@@ -249,7 +249,7 @@ Cross-collection `$lookup` state (`_pendingLookups`, `JoinInfo`, `_joins`) lives
 | `PostGroupOps` | after `$group`'s flattening `$project` | filters, ordering and paging over grouped or distinct output |
 | `TrailingOps` | after a set op | operators composed on the combined result |
 
-- **Projection** (`MongoProjection`: alias + `MongoExpression`) and alias overrides (`ProjectionAliasTier`).
+- **Projection** (`MongoProjection`: alias + `MongoExpression`) and alias overrides (`AddProjectionAliasOverride`).
 
 - **Terminal structures.** `Grouping` (`$group`), `Cardinality` (reducer or scalar aggregate), `SetOperations`, `UnwindSource` (native `SelectMany`), `VectorSearch`, `JoinScope`.
 
@@ -337,7 +337,7 @@ Read-modes for a non-nullable value that comes back null or missing (`Plain`, `T
 
 ### 6.1 How a query is refused
 
-`MarkNotNativelyRepresentable()` is sticky (set once, never unset) and makes `Route` `NativeRoute.NotTranslated`. Other causes of that route are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with a set op, grouping, join scope or unwind.
+`MarkNotNativelyRepresentable()` is sticky (set once, never unset) and makes `Route` `NativeRoute.NotTranslated`. Other causes of that route are unconfirmed candidate joins, `PendingGroupKey` without a finalized grouping, and `ReferenceCollectionCountPredicateConfirmed` combined with an unwind.
 
 ### 6.2 Three decline levels
 

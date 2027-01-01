@@ -1044,7 +1044,7 @@ Rendering (null/missing/dialect semantics):
   `== p` agree with `!a.Verified` (true for a null element; two-valued; no owned pin exists); a `bool?` keeps null semantics;
   owned element scopes keep the RenderBinary no-`$ifNull` rule (a missing owned leaf is malformed data, a null complex element
   is EF-written). A new null-guard-requiring node kind (`ScopeField`/`MayBeNull`/`ScopeValue`) must also be refused by the bulk allow-list
-  (`ComplexElementNullGuardRefusal`), which restates those kinds rather than calling the predicates (design debt).
+  (`ComplexElementNullGuardRefusal`), which refuses whatever it doesn't list.
   Indexed overloads and `SelectMany` over a complex collection are refused by EF. A complex COLLECTION itself compared with null
   (`r.Detours == null`, `!=`, in a predicate or sort key) is declined, because `{Detours: null}` also matches `[null]` (and,
   for a required collection, a missing/null array that reads empty); a final `Select` evaluates it on the client. Use `!c.X.Any()`/`c.X.Count == 0`.

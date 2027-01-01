@@ -1008,6 +1008,12 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                             lookup.ReadLocalFieldThrough(intermediateLookup.As, intermediateLookup.PreserveNullAndEmptyArrays);
                             lookup.As = $"{intermediateLookup.As}.{lookup.As}";
                         }
+                        else if (!isDeclaringDocumentKnown && QueryExpression.HasJoinWithoutLookup)
+                        {
+                            // The join of this entity was declined, so the query is refused. Keep its collection apart from one of the same name on
+                            // the root, or AddLookup would report that clash instead of the reason.
+                            lookup.As = $"_lookup_{includableNavigation.DeclaringEntityType.ShortName()}.{lookup.As}";
+                        }
 
                         ExtractNestedIncludePipeline(includeExpression.NavigationExpression, lookup, includableNavigation.TargetEntityType);
 

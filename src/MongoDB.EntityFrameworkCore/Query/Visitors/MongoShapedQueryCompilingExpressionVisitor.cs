@@ -300,6 +300,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         if (mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
         {
+            // BuildNativeFactory, which checks this for the other routes, isn't used here.
+            if (mongoQueryExpression.HasJoinWithoutLookup)
+            {
+                throw Refusal(mongoQueryExpression, QueryRefusal.NoNativeTranslation);
+            }
+
             var aggregateFactory = BuildPipeline(mongoQueryExpression);
             var cardinality = mongoQueryExpression.Select.Cardinality!;
 
