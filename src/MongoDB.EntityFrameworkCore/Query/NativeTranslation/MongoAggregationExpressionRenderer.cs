@@ -1478,10 +1478,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// only known at execution).
     /// </summary>
     /// <remarks>
-    /// KEEP IN STEP: an arm that is STRUCTURAL (true over a <c>NullSafe</c> complex-element operand that its CLR type alone
-    /// would not flag) null-guards a relational comparison, and the null-element scanner
-    /// (<c>ComplexElementNullGuardRefusal</c>) must find that shape. <c>ComplexElementNullGuardRefusalTests</c>
-    /// discovers the structural arms and fails for one without a paired scanner example.
+    /// Some arms are STRUCTURAL: true over a <c>NullSafe</c> complex-element operand that the CLR type alone would not flag. A relational comparison
+    /// over such a node is null-guarded (<c>Nodes_over_a_null_safe_operand_may_be_null</c> lists them).
     /// </remarks>
     internal static bool MayBeNull(MongoExpression node)
         => node switch

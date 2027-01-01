@@ -26,19 +26,16 @@ using MongoDB.EntityFrameworkCore.Extensions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Finds a shape inside a complex collection's element scope that is evaluated wrongly over a NULL element unless it is guarded
-/// (EF10 writes a null element as BSON null; in a <c>$map</c>/<c>$filter</c> scope its members are MISSING, which aggregation
-/// operators order below every value and never equate with null, where a query reads every member as null). A bulk operation
-/// with such a shape is refused instead of silently changing the wrong documents.
+/// Refuses a bulk operation that reads a complex collection's element in a way whose answer over a NULL element is not known to be the one
+/// the same query gives (EF10 writes a null element as BSON null; in a <c>$map</c>/<c>$filter</c> scope its members are MISSING, which
+/// aggregation operators order below every value and never equate with null, where a query reads every member as null). It would silently
+/// change the wrong documents.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Structural, compile time: the element scope is recognized by resolving a lambda's source through
-/// <see cref="StructuralPath.TryResolveCollection"/> (by parameter identity, never member name) to an
-/// <see cref="IComplexType"/> element; the node kinds are those whose native rendering needs a null guard or a
-/// missing-safe equality (relational comparison, <c>==</c>/<c>!=</c> null, membership of an element value in a local
-/// collection, equality on a non-nullable <c>bool</c> member). The data isn't consulted: the shape is refused
-/// even over a collection that holds no null element today.
+/// The element scope is recognized by resolving a lambda's source through <see cref="StructuralPath.TryResolveCollection"/> (by parameter
+/// identity, never member name) to an <see cref="IComplexType"/> element. The data isn't consulted: the shape is refused even over a
+/// collection that holds no null element today.
 /// </para>
 /// <para>
 /// Owned collections (an <see cref="IEntityType"/> element) are untouched: EF never stores a null owned element.
@@ -47,38 +44,9 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 internal static class ComplexElementNullGuardRefusal
 {
     /// <summary>
-    /// The <see cref="Find"/> shape for a complex COLLECTION compared with <see langword="null"/>:
-    /// <c>{Detours: null}</c> also matches <c>[null]</c> (EF10 writes a null
-    /// element as BSON null) and, for a required collection, a missing or null array (which reads as empty).
-    /// </summary>
-    internal const string CollectionNullCheckShape = "a comparison of the collection with null";
-
-    /// <summary>
-    /// The <see cref="Find"/> shape for <c>Contains</c> over a primitive collection member of a complex element
-    /// (<c>m.Nums.Contains(5)</c>): over a null element <c>$in</c> gets a missing array and fails the query.
-    /// </summary>
-    internal const string MemberContainsShape = "a membership test over a collection member of the element";
-
-    /// <summary>
-    /// The first null-guard-requiring shape in a complex element scope of <paramref name="captured"/>, or
-    /// <see langword="null"/>. Exposed for unit tests.
-    /// </summary>
-    internal static (string Shape, string Collection)? Find(Expression? captured, IModel model)
-    {
-        if (captured is null)
-        {
-            return null;
-        }
-
-        var finder = new Finder(model, strict: false, parameterValue: null);
-        finder.Visit(captured);
-        return finder.Found;
-    }
-
-    /// <summary>
     /// Bulk <c>ExecuteUpdate</c>/<c>ExecuteDelete</c>: a complex-element read in the filter or a <c>SetProperty</c>
     /// value that doesn't follow the null-element rule would update or DELETE rows the equivalent query excludes. Throws <see cref="NativeTranslationNotSupportedException"/> unless every
-    /// read of a complex collection's element in <paramref name="expressions"/> is on the strict allow-list (<see cref="Finder"/>).
+    /// read of a complex collection's element in <paramref name="expressions"/> is on the allow-list (<see cref="Finder"/>).
     /// </summary>
     /// <param name="expressions">The bulk source chain and each setter value.</param>
     /// <param name="model">The model.</param>
@@ -97,18 +65,18 @@ internal static class ComplexElementNullGuardRefusal
             ComplexTypeRefusals.BulkMisreadsNullElements(found.Shape, found.Collection));
     }
 
-    /// <summary>The strict (bulk) scan of <see cref="ThrowIfBulkMisreadsNullElements"/>. Exposed for unit tests.</summary>
+    /// <summary>The scan of <see cref="ThrowIfBulkMisreadsNullElements"/>. Exposed for unit tests.</summary>
     internal static (string Shape, string Collection)? FindForBulk(
         IEnumerable<Expression?> expressions, IModel model, Func<string, object?>? parameterValue = null)
     {
-        // A model with no complex collection has nothing to refuse: one cached lookup, no walk (the strict no-op for every
+        // A model with no complex collection has nothing to refuse: one cached lookup, no walk (the no-op for every
         // non-complex-collection bulk operation).
         if (ModelComplexTypes.For(model).Collections.Count == 0)
         {
             return null;
         }
 
-        var finder = new Finder(model, strict: true, parameterValue);
+        var finder = new Finder(model, parameterValue);
         foreach (var expression in expressions)
         {
             if (expression is not null && finder.Found is null)
@@ -158,11 +126,7 @@ internal static class ComplexElementNullGuardRefusal
     }
 
     /// <summary>
-    /// <para>
-    /// Non-strict (<see cref="Find"/>): finds the deny-listed null-guard-requiring node kinds in keyed element scopes.
-    /// </para>
-    /// <para>
-    /// Strict (bulk): additionally, every read of a keyed complex element parameter must sit in an ALLOWED ATOM, a node that
+    /// Every read of a keyed complex element parameter must sit in an ALLOWED ATOM, a node that
     /// gives the same truth value over a null element as a query does: <c>member ==/!= v</c> with <c>v</c> non-null and element-free
     /// (not over a bool member: a null element's bool reads false, and <c>$eq</c> misses it); a bare
     /// non-nullable bool member (a lambda body, an <c>&amp;&amp;</c>/<c>||</c> operand, a <c>!</c> operand); and
@@ -172,9 +136,8 @@ internal static class ComplexElementNullGuardRefusal
     /// comparison with another member), an element-typed lambda parameter the keying can't bind (e.g. through a
     /// navigation), and an operator over an OPTIONAL complex collection are refused. A positive list, so a shape nobody
     /// classified is refused rather than served.
-    /// </para>
     /// </summary>
-    private sealed class Finder(IModel model, bool strict, Func<string, object?>? parameterValue) : ExpressionVisitor
+    private sealed class Finder(IModel model, Func<string, object?>? parameterValue) : ExpressionVisitor
     {
         private HashSet<Type>? _complexElementClrTypes;
 
@@ -191,11 +154,11 @@ internal static class ComplexElementNullGuardRefusal
             => Found is null ? base.Visit(node) : node;
 
         // EF query roots and query parameters hold no lambda (measured: the only extension nodes in a bulk plan's captured
-        // chain). Strict: any OTHER extension node might hide a lambda over complex elements this visitor can't see into, so
+        // chain). Any OTHER extension node might hide a lambda over complex elements this visitor can't see into, so
         // it is refused rather than skipped (only when the model has complex collections: FindForBulk exits earlier).
         protected override Expression VisitExtension(Expression node)
         {
-            if (strict && node is not (Microsoft.EntityFrameworkCore.Query.QueryRootExpression or Microsoft.EntityFrameworkCore.Query.QueryParameterExpression))
+            if (node is not (Microsoft.EntityFrameworkCore.Query.QueryRootExpression or Microsoft.EntityFrameworkCore.Query.QueryParameterExpression))
             {
                 Found = ($"an expression node of type '{node.GetType().Name}' the bulk check cannot inspect", "(any)");
             }
@@ -207,11 +170,11 @@ internal static class ComplexElementNullGuardRefusal
         {
             foreach (var parameter in node.Parameters)
             {
-                // Strict: a lambda over complex collection elements the keying couldn't bind (reached through a navigation,
+                // A lambda over complex collection elements the keying couldn't bind (reached through a navigation,
                 // a join, an operator nobody classified) can't be checked, so it is refused. Checked before the entity-type
                 // binding below, so a CLR type that is also an (owned) entity type isn't taken for a root; an owned
                 // element's lambda was already bound by its operator.
-                if (strict && !_scopes.ContainsKey(parameter) && ComplexElementClrTypes.Contains(parameter.Type))
+                if (!_scopes.ContainsKey(parameter) && ComplexElementClrTypes.Contains(parameter.Type))
                 {
                     Found = (ComplexTypeRefusals.BulkUnboundElementLambdaShape(ExpressionShapePrinter.Print(node)),
                         parameter.Type.Name);
@@ -229,22 +192,19 @@ internal static class ComplexElementNullGuardRefusal
 
         protected override Expression VisitMember(MemberExpression node)
         {
-            if (strict)
+            // `c.Lines.Count`: a required collection reads empty for a null/missing array.
+            if (node is { Member.Name: nameof(List<int>.Count), Expression: { } countReceiver }
+                && ResolveCollectionReads(countReceiver.RemoveConvert()!) is { Count: > 0 } counted
+                && counted.All(c => !c.IsOptional()))
             {
-                // `c.Lines.Count`: a required collection reads empty for a null/missing array.
-                if (node is { Member.Name: nameof(List<int>.Count), Expression: { } countReceiver }
-                    && ResolveCollectionReads(countReceiver.RemoveConvert()!) is { Count: > 0 } counted
-                    && counted.All(c => !c.IsOptional()))
-                {
-                    _approvedCollectionReads.Add(countReceiver.RemoveConvert()!);
-                }
+                _approvedCollectionReads.Add(countReceiver.RemoveConvert()!);
+            }
 
-                if (IsComplexCollectionRead(node) && !_approvedCollectionReads.Contains(node))
-                {
-                    Found = ("a read of the collection other than as the source of Any, All, Count, LongCount, Where, Skip or Take",
-                        DescribeCollectionRead(node));
-                    return node;
-                }
+            if (IsComplexCollectionRead(node) && !_approvedCollectionReads.Contains(node))
+            {
+                Found = ("a read of the collection other than as the source of Any, All, Count, LongCount, Where, Skip or Take",
+                    DescribeCollectionRead(node));
+                return node;
             }
 
             return base.VisitMember(node);
@@ -254,11 +214,11 @@ internal static class ComplexElementNullGuardRefusal
         {
             // Bind each single-parameter lambda of a sequence operator to the elements of its source.
             if ((node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable))
-                && node.Arguments.Count >= (strict ? 1 : 2))
+                && node.Arguments.Count >= 1)
             {
                 var elementScopes = ResolveElementScopes(node.Arguments[0], out var collectionName, out var collectionRead, out var collections);
                 var isComplexElementScope = collectionName is not null && elementScopes.Count > 0 && elementScopes.All(StructuralPath.IsComplexElementScope);
-                if (strict && isComplexElementScope && !IsBulkSafeOperator(node, collectionRead!, collections, collectionName!))
+                if (isComplexElementScope && !IsBulkSafeOperator(node, collectionRead!, collections, collectionName!))
                 {
                     return node;
                 }
@@ -273,7 +233,7 @@ internal static class ComplexElementNullGuardRefusal
                             if (isComplexElementScope)
                             {
                                 _complexElementCollections[parameter] = collectionName!;
-                                if (strict && !IsBulkSafePredicate(lambda.Body))
+                                if (!IsBulkSafePredicate(lambda.Body))
                                 {
                                     Found = ($"the element predicate '{ExpressionShapePrinter.Print(lambda)}'", collectionName!);
                                     return node;
@@ -284,118 +244,14 @@ internal static class ComplexElementNullGuardRefusal
                 }
             }
 
-            if (strict && IsComplexCollectionRead(node) && !_approvedCollectionReads.Contains(node))
+            if (IsComplexCollectionRead(node) && !_approvedCollectionReads.Contains(node))
             {
                 Found = ("a read of the collection other than as the source of Any, All, Count, LongCount, Where, Skip or Take",
                     DescribeCollectionRead(node));
                 return node;
             }
 
-            // `list.Contains(s.Zip)` (Enumerable/Queryable, a List<T> instance method, or the C# 14 span lowering
-            // MemoryExtensions.Contains(span, value[, comparer])): the needle is a MEMBER of the element. The element itself
-            // as the needle (`list.Contains(s)`) is member-wise equality, owned elsewhere.
-            // (Strict: the positive list in IsBulkSafePredicate decides instead, so a deny-listed node kind it admits, e.g.
-            // a non-nullable list's Contains, isn't refused here.)
-            if (!strict && _complexElementCollections.Count > 0 && node.Method.Name == nameof(Enumerable.Contains)
-                && TryGetContainsOperands(node, out var sequence, out var value)
-                && value.RemoveConvert() is not ParameterExpression
-                && FindComplexElementRead(value) is { } containsElement
-                && FindComplexElementRead(sequence) is null)
-            {
-                Found = ("a membership test of a member value in a local collection", _complexElementCollections[containsElement]);
-                return node;
-            }
-
-            // `s.Nums.Contains(x)`: the SEQUENCE is a primitive collection member of the element. A null element reads the
-            // member as MISSING, and `$in` over a missing array is a server error that fails the whole query
-            // (not just the null row).
-            if (!strict && _complexElementCollections.Count > 0 && node.Method.Name == nameof(Enumerable.Contains)
-                && TryGetContainsOperands(node, out var memberSequence, out _)
-                && memberSequence.RemoveConvert() is not ParameterExpression
-                && FindComplexElementRead(memberSequence) is { } sequenceElement)
-            {
-                Found = (MemberContainsShape, _complexElementCollections[sequenceElement]);
-                return node;
-            }
-
             return base.VisitMethodCall(node);
-        }
-
-        // KEEP IN STEP with the renderer's structural MayBeNull arms and ScopeField/ScopeValue: a node kind
-        // that gets the native null guard in a complex element scope must be found here.
-        // ComplexElementNullGuardRefusalTests pairs every discovered structural arm with an example this method finds.
-        protected override Expression VisitBinary(BinaryExpression node)
-        {
-            // A complex collection itself compared with null, keyed structurally by the same resolver as the element
-            // scopes (a member chain rooted on a bound parameter, through StructuralPath.TryResolveCollection; owned
-            // collections are never in `collections`). Strict (bulk) mode refuses the read already: an unapproved
-            // collection read.
-            if (!strict
-                && node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-                && (IsNullConstant(node.Left) ? node.Right : IsNullConstant(node.Right) ? node.Left : null) is { } nullCompared)
-            {
-                ResolveElementScopes(nullCompared, out var nullComparedName, out _, out var nullComparedCollections);
-                if (nullComparedCollections.Count > 0)
-                {
-                    Found = (CollectionNullCheckShape, nullComparedName!);
-                    return node;
-                }
-            }
-
-            if (!strict && _complexElementCollections.Count > 0)
-            {
-                switch (node.NodeType)
-                {
-                    case ExpressionType.LessThan or ExpressionType.LessThanOrEqual
-                        or ExpressionType.GreaterThan or ExpressionType.GreaterThanOrEqual:
-                        if ((FindComplexElementRead(node.Left) ?? FindComplexElementRead(node.Right)) is { } relational)
-                        {
-                            Found = ("a relational comparison", _complexElementCollections[relational]);
-                            return node;
-                        }
-
-                        break;
-
-                    case ExpressionType.Equal or ExpressionType.NotEqual:
-                        if (IsNullConstant(node.Left) || IsNullConstant(node.Right))
-                        {
-                            if ((FindComplexElementRead(node.Left) ?? FindComplexElementRead(node.Right)) is { } nullCheck)
-                            {
-                                Found = ("a comparison with null", _complexElementCollections[nullCheck]);
-                                return node;
-                            }
-                        }
-                        else if ((FindBoolMemberRoot(node.Left) ?? FindBoolMemberRoot(node.Right)) is { } boolMember)
-                        {
-                            Found = ("an equality on a non-nullable bool member", _complexElementCollections[boolMember]);
-                            return node;
-                        }
-
-                        break;
-                }
-            }
-
-            return base.VisitBinary(node);
-        }
-
-        private static bool IsNullConstant(Expression expression)
-            => expression.RemoveConvert()! is ConstantExpression { Value: null };
-
-        // `x.Flag == v`: a non-nullable bool member read rooted on a complex element parameter.
-        private ParameterExpression? FindBoolMemberRoot(Expression operand)
-        {
-            var stripped = operand.RemoveConvert()!;
-            return stripped.Type == typeof(bool) && stripped.TryGetMemberOrEFProperty(out var receiver, out _)
-                ? FindComplexElementRead(receiver)
-                : null;
-        }
-
-        // The complex element parameter `expression` reads (by identity), or null.
-        private ParameterExpression? FindComplexElementRead(Expression expression)
-        {
-            var finder = new ParameterReadFinder(_complexElementCollections);
-            finder.Visit(expression);
-            return finder.Found;
         }
 
         // A membership test `list.Contains(value)`: a static Enumerable/MemoryExtensions call or an instance call on a
@@ -431,10 +287,7 @@ internal static class ComplexElementNullGuardRefusal
 
         // The element structural type(s) of a sequence operator's source: a member chain (owned / complex hops, then
         // an embedded collection) rooted on a bound parameter, under pass-through operators. Empty when unknown.
-        private IReadOnlyList<ITypeBase> ResolveElementScopes(Expression source, out string? collectionName)
-            => ResolveElementScopes(source, out collectionName, out _, out _);
-
-        // As above; also the collection read the chain starts from (`r.Stops`, under pass-through operators) and the
+        // Also the collection read the chain starts from (`r.Stops`, under pass-through operators) and the
         // collection member(s) it resolves to.
         private IReadOnlyList<ITypeBase> ResolveElementScopes(
             Expression source, out string? collectionName, out Expression? collectionRead, out IReadOnlyList<IReadOnlyComplexProperty> collections)
@@ -499,7 +352,7 @@ internal static class ComplexElementNullGuardRefusal
             return elementScopes;
         }
 
-        // ---- Strict (bulk) allow-list ----
+        // ---- The allow-list ----
 
         internal void BindFreeEntityParameters(Expression expression)
         {
@@ -549,7 +402,7 @@ internal static class ComplexElementNullGuardRefusal
         // The CLR types of every complex collection's element in the model (for the unbound-lambda check). Deliberately
         // NOT StructuralPath.IsComplexElementScope: that judges a structural scope the keying has BOUND; this asks a
         // different question, whether a lambda parameter the keying could NOT bind (no scope to judge) might range over
-        // complex elements, which only its CLR type can answer (an over-approximation, refused in strict mode).
+        // complex elements, which only its CLR type can answer (an over-approximation, refused).
         private HashSet<Type> ComplexElementClrTypes
             => _complexElementClrTypes ??= [.. ModelComplexTypes.For(model).Collections.Select(c => c.ComplexType.ClrType)];
 
@@ -779,33 +632,6 @@ internal static class ComplexElementNullGuardRefusal
 
                 return node;
             }
-
-            protected override Expression VisitExtension(Expression node) => node;
-        }
-
-        // Whether an operand reads a keyed complex element parameter DIRECTLY (not from inside a nested lambda): a
-        // relational `r.Stops.Count(s2 => s2.City == s.City) >= 1` compares a count, never the element, so it needs no
-        // guard; the nested lambda's own body is still visited by the outer Finder, which finds any guard-requiring
-        // shape inside it. (The cost: an element read inside a nested lambda whose RESULT feeds the relational, e.g.
-        // `r.Stops.Select(s2 => s.Floor).First() < 1`, is not found; a documented limit, pinned.)
-        private sealed class ParameterReadFinder(Dictionary<ParameterExpression, string> complexElements) : ExpressionVisitor
-        {
-            public ParameterExpression? Found { get; private set; }
-
-            public override Expression? Visit(Expression? node)
-                => Found is null ? base.Visit(node) : node;
-
-            protected override Expression VisitParameter(ParameterExpression node)
-            {
-                if (complexElements.ContainsKey(node))
-                {
-                    Found = node;
-                }
-
-                return node;
-            }
-
-            protected override Expression VisitLambda<T>(Expression<T> node) => node;
 
             protected override Expression VisitExtension(Expression node) => node;
         }

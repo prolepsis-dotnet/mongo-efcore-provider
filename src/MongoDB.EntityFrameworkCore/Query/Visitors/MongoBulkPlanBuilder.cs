@@ -21,7 +21,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using MongoDB.EntityFrameworkCore.Extensions;
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 #if !EF8
@@ -52,29 +51,6 @@ internal static class MongoBulkPlanBuilder
     /// <summary>Builds the plan for a bulk delete or update: filter, update and target-id queries are translated at execution time; only the definitions cross to the executor.</summary>
     internal static MongoBulkPlan Create(
         IReadOnlyEntityType entityType, BsonSerializerFactory bsonSerializerFactory, MongoNonQueryExpression nonQuery)
-        => (MongoBulkPlan)InvokeUnwrapped(
-            CreateBulkPlanMethodInfo.MakeGenericMethod(entityType.ClrType), [entityType, bsonSerializerFactory, nonQuery])!;
-
-    // MethodInfo.Invoke wraps whatever the target throws in TargetInvocationException, whose message ("Exception has been thrown by the
-    // target of an invocation") hides the real failure. Rethrow the original.
-    private static object? InvokeUnwrapped(MethodInfo method, object?[] arguments)
-    {
-        try
-        {
-            return method.Invoke(null, arguments);
-        }
-        catch (TargetInvocationException exception) when (exception.InnerException != null)
-        {
-            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-            throw;
-        }
-    }
-
-    // Invoked once via reflection, by Create. Only the resulting definitions cross to the executor.
-    private static MongoBulkPlan CreateBulkPlan<TSource>(
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery)
     {
         var isUpdate = nonQuery.Kind == MongoNonQueryExpression.OperationKind.Update;
         var isTwoPhase = nonQuery.Strategy == MongoNonQueryExpression.BulkStrategy.TwoPhase;
@@ -133,7 +109,7 @@ internal static class MongoBulkPlanBuilder
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
     /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element whose reading is not pinned for a null
-    /// element (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
+    /// element (the allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
     /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
     /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values.
     /// </summary>
@@ -414,12 +390,5 @@ internal static class MongoBulkPlanBuilder
         protected override Expression VisitParameter(ParameterExpression node)
             => node.Type == target.Type ? target : base.VisitParameter(node);
     }
-
-    private static readonly MethodInfo CreateBulkPlanMethodInfo =
-        typeof(MongoBulkPlanBuilder)
-            .GetTypeInfo()
-            .DeclaredMethods
-            .Single(m => m.Name == nameof(CreateBulkPlan));
-
 }
 #endif
