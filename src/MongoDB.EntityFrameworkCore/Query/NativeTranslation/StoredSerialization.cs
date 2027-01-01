@@ -96,7 +96,8 @@ internal static class StoredSerialization
     /// <summary>
     /// Whether the server gives <paramref name="value"/>, which a query selects as an <see cref="object"/>, as the type that it has in C#, so that it can be
     /// read without that. Not so for a <c>decimal</c> or an enum, nor for a number that the server computes as another type: a cast to a wider
-    /// type leaves an <c>int</c> as it is, a count is an <c>int</c>, and the quotient of two whole numbers is a <c>long</c>.
+    /// type leaves an <c>int</c> as it is, a count is an <c>int</c>, and the quotient of two whole numbers is a <c>long</c>. A <c>Guid</c> can't be read
+    /// without its type either, unless the application has registered a serializer for it (the functional tests do).
     /// </summary>
     /// <remarks>A date's kind and how a property is stored (<see cref="HasDefaultKeySerialization"/>) aren't looked at.</remarks>
     internal static bool IsReadAsItsTypeWithoutSerializer(Expression value)
@@ -117,7 +118,7 @@ internal static class StoredSerialization
         var type = value.Type.UnwrapNullableType();
         return type == typeof(int) || type == typeof(long) || type == typeof(double)
             ? IsComputedAsItsType(value)
-            : type == typeof(bool) || type == typeof(string) || type == typeof(DateTime) || type == typeof(Guid) || type == typeof(ObjectId)
+            : type == typeof(bool) || type == typeof(string) || type == typeof(DateTime) || type == typeof(ObjectId)
               || type == typeof(Decimal128);
 
         static bool IsComputedAsItsType(Expression value)

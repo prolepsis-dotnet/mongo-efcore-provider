@@ -219,7 +219,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         }
 
         static bool IsStoredAsItself(string name)
-            => name is "Int" or "Text" or "DateTime" or "Guid" or "Long" or "Double" or "Bool";
+            => name is "Int" or "Text" or "DateTime" or "Long" or "Double" or "Bool";
 
         static string Describe(object? value)
             => $"{value?.GetType().Name} {(value is DateTime d ? d.ToString("O") : value)}";
@@ -286,6 +286,10 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
             .Concat(orders.Select(o => new { V = (object)o.Text })).ToList());
 
         AssertRefused(() => orders.Select(o => new { V = (object)o.Text }).Concat(orders.Select(o => new { V = (object)o.Bytes })).ToList());
+
+        // These tests register a serializer for Guid, without which reading one as an object throws.
+        AssertRefused(() => orders.Select(o => new { V = (object)o.Guid }).Concat(orders.Select(o => new { V = (object)o.Text })).ToList());
+        AssertRefused(() => orders.Select(o => new { V = (object)o.Text }).Concat(orders.Select(o => new { V = (object)o.Guid })).ToList());
 
         // The values of an array are read as the first operand's types.
         AssertRefused(() => orders.Select(o => new object[] { o.Int }).Concat(orders.Select(o => new object[] { o.Text })).ToList());
@@ -412,6 +416,32 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.True(IsRefusal(Record.Exception(() => stored.Concat(cast).Concat(text).ToList())!));
         Assert.True(IsRefusal(Record.Exception(() => text.Concat(stored.Concat(cast)).ToList())!));
         Assert.Equal([16], orders.Select(o => new { V = (object)o.Int }).Except(orders.Select(o => new { V = (object)o.Decimal })).ToList().Select(r => r.V));
+    }
+
+    // What to write instead of the set operations that are refused.
+    [Fact]
+    public void A_nullable_member_for_each_type_in_a_set_operation()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        AssertBoth(
+            orders.Select(o => new { A = (Level?)o.Level, B = (int?)null }), orders.Select(o => new { A = (Level?)null, B = (int?)o.Int }),
+            r => (object?)r.A ?? r.B, Level.High, 16);
+        AssertBoth(
+            orders.Select(o => new { A = (decimal?)o.Decimal, B = (string?)null }), orders.Select(o => new { A = (decimal?)null, B = (string?)o.Text }),
+            r => (object?)r.A ?? r.B, 11.5m, "text");
+        AssertBoth(
+            orders.Select(o => new { A = (long?)o.Int, B = (string?)null }), orders.Select(o => new { A = (long?)null, B = (string?)o.Text }),
+            r => (object?)r.A ?? r.B, 16L, "text");
+
+        static void AssertBoth<T>(IQueryable<T> first, IQueryable<T> second, Func<T, object?> value, object value1, object value2)
+        {
+            Assert.Equal([value1, value2], first.Concat(second).ToList().Select(value));
+            Assert.Equal([value2, value1], second.Concat(first).ToList().Select(value));
+            Assert.Equal(new[] { value1, value2 }.ToHashSet(), first.Union(second).ToList().Select(r => value(r)!).ToHashSet());
+            Assert.Equal(new[] { value1, value2 }.ToHashSet(), second.Union(first).ToList().Select(r => value(r)!).ToHashSet());
+        }
     }
 
     private static bool IsRefusal(Exception exception)
