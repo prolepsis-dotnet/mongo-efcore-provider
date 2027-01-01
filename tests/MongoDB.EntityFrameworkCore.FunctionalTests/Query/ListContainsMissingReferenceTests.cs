@@ -232,8 +232,9 @@ public class ListContainsMissingReferenceTests(ListContainsMissingReferenceTests
         var objects = new List<object?> { new Pet { Id = 1 }, new Stranger { Id = 3 }, "3", new Pet { Id = 9 } };
         Check(v => EF.Constant(objects).Contains(v.Pet), v => PetOf(v.PetId) == 1);
 
-        objects.Add(null);
-        Check(v => EF.Constant(objects).Contains(v.Pet), v => PetOf(v.PetId) is 1 or null);
+        // Another list, because EF Core 8 takes the same one for the same query.
+        List<object?> withNull = [.. objects, null];
+        Check(v => EF.Constant(withNull).Contains(v.Pet), v => PetOf(v.PetId) is 1 or null);
     }
 
     // The type of an item doesn't say whether it is such an entity, or the cast fails for some rows.
