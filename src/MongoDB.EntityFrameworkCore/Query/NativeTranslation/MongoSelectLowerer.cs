@@ -549,18 +549,18 @@ internal sealed class MongoSelectLowerer
                 : value;
     }
 
-    // The `$group` of a Distinct or GroupBy leaves out a part of the key that is missing, and a Distinct tells that from a null one
+    // The `$group` of a Distinct leaves out a part of the key that is missing, and tells a missing required member from a null one
     // (MongoGroupingKeyPart.MarksMissing). Under a parent it is missing whenever the parent isn't there, a joined document or an owned object, and other
     // operands have null for that (ComparedMissingAsNull). The read from `_id` doesn't show what the part was, so its type is made nullable, which says the same.
     private static MongoProjection WithNullUnderMissingParent(
         MongoSelectDefinition operand, MongoProjection projection, IReadOnlyList<string> presentDocuments)
-        => operand.Grouping is { } grouping
+        => operand is { IsDistinct: true, Grouping: { } grouping }
            && projection.Expression switch
                {
                    // One of a nullable type is read as null already.
                    MongoElementRefExpression element when !element.Type.IsNullableType() => element,
                    // With the marker, a required string or array is left out as well.
-                   MongoConditionalExpression { IfFalse: MongoElementRefExpression element } when operand.IsDistinct => element,
+                   MongoConditionalExpression { IfFalse: MongoElementRefExpression element } => element,
                    _ => null
                } is { } key
            && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { FieldRef: var value }

@@ -1423,21 +1423,15 @@ internal static partial class MongoAggregationExpressionRenderer
         => node is MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath } };
 
     /// <summary>
-    /// Whether <paramref name="node"/> is, or can hand on, a member of a document that a row can be without: a referenced or an owned one. Such a member is
-    /// MISSING in ordinary data. <paramref name="presentDocuments"/> are the paths of the documents that every row has.
+    /// Whether <paramref name="node"/> is a member of a document that a row can be without: a referenced or an owned one. Such a member is MISSING in ordinary
+    /// data. <paramref name="presentDocuments"/> are the paths of the documents that every row has. Not for a conditional or <c>??</c> that hands one on:
+    /// read as a non-nullable type, a missing value there is the default and a null throws, and the node doesn't tell the type.
     /// </summary>
     internal static bool IsUnderParent(MongoExpression node, IReadOnlyList<string> presentDocuments)
-        => node switch
-        {
-            MongoFieldExpression { ElementName: var name, Property: var property }
-                => name.LastIndexOf('.') is >= 0 and var end
-                   // A document of another type doesn't have the property of a derived one.
-                   && !(property.DeclaringType is IEntityType { BaseType: null } && presentDocuments.Contains(name[..end])),
-            MongoConditionalExpression conditional
-                => IsUnderParent(conditional.IfTrue, presentDocuments) || IsUnderParent(conditional.IfFalse, presentDocuments),
-            MongoCoalesceExpression coalesce => IsUnderParent(coalesce.Right, presentDocuments),
-            _ => false
-        };
+        => node is MongoFieldExpression { ElementName: var name, Property: var property }
+           && name.LastIndexOf('.') is >= 0 and var end
+           // A document of another type doesn't have the property of a derived one.
+           && !(property.DeclaringType is IEntityType { BaseType: null } && presentDocuments.Contains(name[..end]));
 
     // Whether node is null because a stored value under it is missing, which MayBeNull, judging by CLR type, doesn't see for a
     // non-nullable member (one under an absent optional owned value, say).

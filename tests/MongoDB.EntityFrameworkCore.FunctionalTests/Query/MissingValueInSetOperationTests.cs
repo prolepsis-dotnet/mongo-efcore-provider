@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// A set operation compares rows as documents, where a value that is missing isn't a null. Every operand has to have a null for what an absent reference or
-/// owned object doesn't have, also one with a <c>Distinct</c> or <c>GroupBy</c> of its own (#626).
+/// owned object doesn't have, also one with a <c>Distinct</c> of its own (#626).
 /// </summary>
 public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fixture fixture) : IClassFixture<MissingValueInSetOperationTests.Fixture>
 {
@@ -52,7 +52,6 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         public Guid Code { get; set; }
         public Level Level { get; set; }
         public int? Score { get; set; }
-        public bool? Maybe { get; set; }
         public string Name { get; set; } = null!;
         public byte[] Bytes { get; set; } = null!;
     }
@@ -183,19 +182,6 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         Assert.Empty(grouped.Except(rows));
     }
 
-    // The null of the condition, and the one of the missing object.
-    [Fact]
-    public void A_value_behind_a_condition()
-    {
-        using var db = fixture.CreateContext();
-        var orders = db.Orders;
-
-        AssertOneNull(orders.Select(o => new { o.Group, V = o.Id > 1 ? (int?)o.Box!.Rank : null }), new { Group = 1, V = (int?)2 }, new { Group = 1, V = (int?)null });
-        AssertOneNull(orders.Select(o => new { o.Group, V = o.Id > 1 ? (bool?)o.Customer!.Active : null }), new { Group = 1, V = (bool?)false }, new { Group = 1, V = (bool?)null });
-        AssertOneNull(orders.Select(o => new { o.Group, V = o.Box!.Maybe ?? (bool?)o.Box.Active }), new { Group = 1, V = (bool?)true }, new { Group = 1, V = (bool?)false }, new { Group = 1, V = (bool?)null });
-        AssertOneNull(orders.Select(o => new { o.Group, V = o.Box!.Score ?? (int?)o.Customer!.Rank }), new { Group = 1, V = (int?)1 }, new { Group = 1, V = (int?)2 }, new { Group = 1, V = (int?)null });
-    }
-
     [Fact]
     public void A_value_in_a_nested_object()
     {
@@ -243,17 +229,6 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
     }
 
     [Fact]
-    public void A_group_key_behind_a_condition()
-    {
-        using var db = fixture.CreateContext();
-        var rows = db.Orders.Select(o => new { o.Group, V = o.Box!.Maybe ?? (bool?)o.Box.Active });
-        var grouped = db.Orders.GroupBy(o => new { o.Group, V = o.Box!.Maybe ?? (bool?)o.Box.Active }).Select(g => new { g.Key.Group, g.Key.V });
-
-        Assert.Equal(["1:", "1:False", "1:True"], rows.Union(grouped).ToList().Select(r => $"{r.Group}:{r.V}").Order());
-        Assert.Empty(grouped.Except(rows));
-    }
-
-    [Fact]
     public void Operators_on_the_operand_and_on_the_result()
     {
         using var db = fixture.CreateContext();
@@ -263,8 +238,8 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
             rows.Union(rows.Distinct().OrderBy(r => r.V).Take(2)).ToList().Select(r => $"{r.Group}:{r.V}").Order());
         Assert.Equal(["1:"], rows.Union(rows.Distinct().Where(r => r.V == null)).Where(r => r.V == null).ToList().Select(r => $"{r.Group}:{r.V}"));
         Assert.Equal(["1:", "1:False", "1:True"], rows.Union(rows).Union(rows.Distinct()).ToList().Select(r => $"{r.Group}:{r.V}").Order());
-        Assert.Equal(["False:3", "True:2", ":3"],
-            rows.Concat(rows.Distinct()).GroupBy(r => r.V).Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => $"{r.Key}:{r.N}").OrderDescending().OrderBy(r => r[0] == ':'  ? 1 : 0).ThenBy(r => r));
+        Assert.Equal(["True:2", ":3", "False:3"],
+            rows.Concat(rows.Distinct()).GroupBy(r => r.V).Select(g => new { g.Key, N = g.Count() }).OrderBy(r => r.N).ThenBy(r => r.Key).ToList().Select(r => $"{r.Key}:{r.N}"));
     }
 
     // A value without a cast has to be there.
@@ -274,11 +249,9 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         using var db = fixture.CreateContext();
         var active = db.Orders.Select(o => new { o.Group, V = o.Customer!.Active });
         var rank = db.Orders.Select(o => new { o.Group, V = o.Box!.Rank });
-        var condition = db.Orders.Select(o => new { o.Group, V = o.Id > 1 ? o.Box!.Rank : 0 });
 
         Assert.Throws<InvalidOperationException>(() => active.Union(active.Distinct()).ToList());
         Assert.Throws<InvalidOperationException>(() => rank.Union(rank.Distinct()).ToList());
-        Assert.Throws<InvalidOperationException>(() => condition.Union(condition.Distinct()).ToList());
     }
 
     // A null must be the same value to every operand.
