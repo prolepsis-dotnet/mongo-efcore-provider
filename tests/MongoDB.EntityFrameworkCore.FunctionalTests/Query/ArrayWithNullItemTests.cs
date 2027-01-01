@@ -51,6 +51,8 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
         Filter("cast", x => (object?)x.Tags == null);
         Filter("static Equals with a variable", x => object.Equals(x.Tags, noTags));
         Filter("not static Equals with a variable", x => !object.Equals(noTags, x.Tags));
+        Filter("static Equals", x => Equals(x.Tags, null));
+        Filter("not static Equals", x => !Equals(x.Tags, null));
         Filter("numbers", x => x.Numbers == null);
         Filter("numbers with a variable", x => x.Numbers != noNumbers);
         Filter("items that can't be null", x => x.Plain == null);

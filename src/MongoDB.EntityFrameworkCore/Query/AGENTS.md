@@ -1215,6 +1215,8 @@ Shapers and projections:
   contributes no value (its `null` in `$in` would match a document with no discriminator). A `GetType()` test against a
   type outside the hierarchy folds to false (EF-202). It tests the root row or either side of a
   join (`pathPrefix`), never an array element.
+- **`Equals(x, null)` with a literal null is `x == null`** (#629): `EqualsNullRewriter` writes it so before everything else, and again for query filters. `x.Equals(null)`
+  is left alone: .NET throws for a null, or answers false.
 - **A cast entity compared with a value** (`(a as Dog) == dog`, `!=`, `Equals`, `dogs.Contains(a as Dog)`, #320) compares the type as well as the key:
   `DowncastEqualityRewriter` writes it as `a is Dog && a == dog || !(a is Dog) && dog == null` before parameters are extracted, and again
   after navigation expansion, for query filters and casts from an earlier `Select`, where whether the value is null is a parameter of its own. It leaves alone
