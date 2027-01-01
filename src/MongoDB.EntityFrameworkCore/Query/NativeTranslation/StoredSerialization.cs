@@ -14,10 +14,13 @@
  */
 
 using System;
+using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Serializers;
@@ -89,6 +92,65 @@ internal static class StoredSerialization
     /// </summary>
     private static ValueConverter? EffectiveConverter(IProperty property)
         => property.FindTypeMapping()?.Converter ?? property.GetValueConverter();
+
+    /// <summary>
+    /// Whether the server gives <paramref name="value"/>, which a query selects as an <see cref="object"/>, as the type that it has in C#, so that it can be
+    /// read without that. Not so for a <c>decimal</c> or an enum, nor for a number that the server computes as another type: a cast to a wider
+    /// type leaves an <c>int</c> as it is, a count is an <c>int</c>, and the quotient of two whole numbers is a <c>long</c>.
+    /// </summary>
+    /// <remarks>A date's kind and how a property is stored (<see cref="HasDefaultKeySerialization"/>) aren't looked at.</remarks>
+    internal static bool IsReadAsItsTypeWithoutSerializer(Expression value)
+    {
+        switch (value)
+        {
+            case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
+                when !convert.Type.IsValueType || convert.Type.UnwrapNullableType() == convert.Operand.Type.UnwrapNullableType():
+                return IsReadAsItsTypeWithoutSerializer(convert.Operand);
+            case ConstantExpression { Value: null }:
+                return true;
+            case ConditionalExpression conditional:
+                return IsReadAsItsTypeWithoutSerializer(conditional.IfTrue) && IsReadAsItsTypeWithoutSerializer(conditional.IfFalse);
+            case BinaryExpression { NodeType: ExpressionType.Coalesce } coalesce:
+                return IsReadAsItsTypeWithoutSerializer(coalesce.Left) && IsReadAsItsTypeWithoutSerializer(coalesce.Right);
+        }
+
+        var type = value.Type.UnwrapNullableType();
+        return type == typeof(int) || type == typeof(long) || type == typeof(double)
+            ? IsComputedAsItsType(value)
+            : type == typeof(bool) || type == typeof(string) || type == typeof(DateTime) || type == typeof(Guid) || type == typeof(ObjectId)
+              || type == typeof(Decimal128);
+
+        static bool IsComputedAsItsType(Expression value)
+        {
+            var type = value.Type.UnwrapNullableType();
+            switch (value)
+            {
+                case UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert:
+                    var from = convert.Operand.Type.UnwrapNullableType();
+                    return from == type
+                        ? IsComputedAsItsType(convert.Operand)
+                        : type == typeof(int) || from == typeof(float) || from == typeof(double) || from == typeof(decimal);
+                case UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } negate:
+                    return IsComputedAsItsType(negate.Operand);
+                case BinaryExpression { NodeType: ExpressionType.Divide } when type != typeof(double):
+                    return type == typeof(long);
+                // The wider type of the operands. An int beside a long that is an int as well is one.
+                case BinaryExpression binary when type == typeof(int):
+                    return IsComputedAsItsType(binary.Left) && IsComputedAsItsType(binary.Right);
+                case BinaryExpression binary:
+                    return IsComputedAsItsType(binary.Left) || IsComputedAsItsType(binary.Right);
+                case ConditionalExpression conditional:
+                    return IsComputedAsItsType(conditional.IfTrue) && IsComputedAsItsType(conditional.IfFalse);
+                case MethodCallExpression { Method.Name: nameof(Enumerable.LongCount) }:
+                    return false;
+                case MethodCallExpression { Method.Name: nameof(Enumerable.Sum) or nameof(Enumerable.Min) or nameof(Enumerable.Max) } aggregate
+                    when aggregate.Arguments.Count == 2 && aggregate.Arguments[1].UnwrapLambdaFromQuote() is { } selector:
+                    return IsComputedAsItsType(selector.Body);
+                default:
+                    return true;
+            }
+        }
+    }
 
     /// <summary>
     /// Whether two converters encode every value identically: both absent, the same instance, or the same converter

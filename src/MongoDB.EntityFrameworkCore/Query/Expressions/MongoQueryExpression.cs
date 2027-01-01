@@ -39,6 +39,12 @@ internal sealed partial class MongoQueryExpression : Expression
     internal HashSet<Expression> ObjectsReadAsStored { get; } = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>
+    /// The projected values of type <see cref="object"/> that an operand of a set operation stores as another type than the one that it boxes, so that
+    /// they can't get into <see cref="ObjectsReadAsStored"/>.
+    /// </summary>
+    internal HashSet<Expression> ObjectsStoredAsOtherType { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>
     /// Create a <see cref="MongoQueryExpression"/> for the given entity type.
     /// </summary>
     /// <param name="entityType">The <see cref="IEntityType"/> this collection relates to.</param>

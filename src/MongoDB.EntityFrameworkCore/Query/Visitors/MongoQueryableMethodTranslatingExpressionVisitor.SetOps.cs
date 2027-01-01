@@ -25,7 +25,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
-using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -103,7 +102,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                  && NewObjectsHaveOneMemberOrder(mongo1.Select, mongo2.Select))
                 // Aligned bare scalars already require default serialization on both sides (ReadsOnlyDefaultSerializedFields).
                 || (alignBareScalarAliases = CanAlignBareScalarAliases(source1, mongo1, source2, mongo2)))
-            && TryReadObjectsAlike(source1.ShaperExpression, mongo1, source2.ShaperExpression, mongo2)
+            // The rows of Intersect and Except are all source1's.
+            && (kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except
+                || TryReadObjectsAlike(source1.ShaperExpression, mongo1, source2.ShaperExpression, mongo2))
             && TryStoreCharsAlike(mongo1.Select, mongo2.Select))
         {
             foreach (var operand in new[] { mongo1, mongo2 })
@@ -584,14 +585,16 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     }
 
     // `(object)o.Price` is read as the type that source1 boxes (CreateAliasRead), on source2's rows too. Where source2 boxes another type, only what is
-    // stored can tell which one a row has, so both types must be stored as themselves.
-    private static bool TryReadObjectsAlike(Expression shaper1, MongoQueryExpression mongo1, Expression shaper2, MongoQueryExpression mongo2)
+    // stored can tell which one a row has, so the values of all operands must be stored as the type that they have in C#. `alias` is that of the
+    // projection that has the value, null for a bare one.
+    private static bool TryReadObjectsAlike(
+        Expression shaper1, MongoQueryExpression mongo1, Expression shaper2, MongoQueryExpression mongo2, string? alias = null)
     {
         if (TryGetMembers(shaper1, out var members1) && TryGetMembers(shaper2, out var members2))
         {
             return members1.All(
                 m1 => members2.FirstOrDefault(m2 => m2.MemberName == m1.MemberName).Value is not { } value2
-                      || TryReadObjectsAlike(m1.Value, mongo1, value2, mongo2));
+                      || TryReadObjectsAlike(m1.Value, mongo1, value2, mongo2, alias ?? m1.MemberName));
         }
 
         // Only one is an `object` in `new object[] { o.Id }` and `new object[] { o.Name }`: a string isn't cast.
@@ -599,16 +602,20 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             return true;
 
         var (value1, value2) = (Projected(shaper1, mongo1), Projected(shaper2, mongo2));
-        var (isMixed1, isMixed2) = (mongo1.ObjectsReadAsStored.Contains(value1), mongo2.ObjectsReadAsStored.Contains(value2));
-        if (value2.RemoveConvert() is ConstantExpression { Value: null }
-            || !isMixed1 && !isMixed2 && TypeOf(value1) == TypeOf(value2))
+        if (value2.RemoveConvert() is ConstantExpression { Value: null })
             return true;
 
+        var isStoredAsItself = IsStoredAsItself(value1, mongo1) && IsStoredAsItself(value2, mongo2);
+        if (!mongo1.ObjectsReadAsStored.Contains(value1) && !mongo2.ObjectsReadAsStored.Contains(value2) && TypeOf(value1) == TypeOf(value2))
+        {
+            // For the next operand.
+            if (!isStoredAsItself)
+                mongo1.ObjectsStoredAsOtherType.Add(value1);
+            return true;
+        }
+
         // A binding of the value's own type isn't read through `object`.
-        if (shaper1.RemoveConvert() is not ProjectionBindingExpression binding
-            || binding.Type != typeof(object)
-            || !(isMixed1 || IsStoredAsItself(value1))
-            || !(isMixed2 || IsStoredAsItself(value2)))
+        if (!isStoredAsItself || shaper1.RemoveConvert() is not ProjectionBindingExpression binding || binding.Type != typeof(object))
             return false;
 
         mongo1.ObjectsReadAsStored.Add(value1);
@@ -626,12 +633,15 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         static Type TypeOf(Expression value)
             => MongoProjectionBindingRemovingExpressionVisitor.FindBoxedType(value) ?? value.RemoveConvert().Type;
 
-        // A whole number can be stored as an int whatever its type is, unless it is a property's, and a DateTime of another kind is a property's too.
-        static bool IsStoredAsItself(Expression value)
-            => TypeOf(value) is var type
-               && (type == typeof(int) || type == typeof(bool) || type == typeof(string) || type == typeof(Guid) || type == typeof(ObjectId)
-                   || (type == typeof(long) || type == typeof(double) || type == typeof(DateTime))
-                   && value.RemoveConvert() is MemberExpression member && member.Type.UnwrapNullableType() == type);
+        bool IsStoredAsItself(Expression value, MongoQueryExpression mongo)
+            => !mongo.ObjectsStoredAsOtherType.Contains(value)
+               && StoredSerialization.IsReadAsItsTypeWithoutSerializer(value)
+               && mongo.Select.Projection.Where(p => alias is null || p.Alias == alias).All(
+                   p => (StoredField(mongo.Select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
+                        // A DateTime of another kind than UTC is stored like any other.
+                        && (TypeOf(value) != typeof(DateTime)
+                            || NativeDateTimeKindReadBack.FindForProjectionAlias(mongo.Select, p.Alias) is null
+                            && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(mongo.Select, p.Expression)));
     }
 
     // A character of a string is text, and any other char a number, so the combine would never find them equal. A constant or captured character

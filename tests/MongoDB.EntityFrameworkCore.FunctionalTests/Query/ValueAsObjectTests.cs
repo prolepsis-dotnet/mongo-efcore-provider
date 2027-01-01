@@ -270,6 +270,120 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         }
     }
 
+    // A number has the type that it has in C#, or the query is refused, in whatever order the operands are.
+    [Theory]
+    [InlineData("long property", true)]
+    [InlineData("EF.Property", true)]
+    [InlineData("long constant", true)]
+    [InlineData("double constant", true)]
+    [InlineData("int from long", true)]
+    [InlineData("int from double", true)]
+    [InlineData("int from enum", true)]
+    [InlineData("double from float", true)]
+    [InlineData("conditional", true)]
+    [InlineData("group sum", true)]
+    [InlineData("group average", true)]
+    [InlineData("group count", true)]
+    [InlineData("UTC date", true)]
+    // A set operation takes no object that is calculated or captured.
+    [InlineData("long sum", false)]
+    [InlineData("double product", false)]
+    [InlineData("captured long", false)]
+    [InlineData("int sum", false)]
+    [InlineData("long and int", false)]
+    [InlineData("quotient", false)]
+    [InlineData("quotient and int", false)]
+    [InlineData("long from int and int", false)]
+    // The server would give another type of number, or an instant.
+    [InlineData("long from int", false)]
+    [InlineData("double from int", false)]
+    [InlineData("double from long", false)]
+    [InlineData("conditional cast", false)]
+    [InlineData("group long count", false)]
+    [InlineData("group sum of casts", false)]
+    [InlineData("clock time", false)]
+    [InlineData("local date", false)]
+    public void A_computed_value_beside_another_type(string name, bool isAnswered)
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+        var full = Fixture.Full(new Order { Id = 1 });
+        var captured = 5L;
+        var groups = orders.GroupBy(o => o.Id);
+        (IQueryable<Cell> Query, object Expected) value = name switch
+        {
+            "long property" => (orders.Select(o => new Cell { Value = o.Long }), full.Long),
+            "EF.Property" => (orders.Select(o => new Cell { Value = EF.Property<long>(o, "Long") }), full.Long),
+            "long sum" => (orders.Select(o => new Cell { Value = (o.Long + 1) }), full.Long + 1),
+            "double product" => (orders.Select(o => new Cell { Value = (o.Double * 2) }), full.Double * 2),
+            "long constant" => (orders.Select(o => new Cell { Value = 3L }), 3L),
+            "double constant" => (orders.Select(o => new Cell { Value = 1.5 }), 1.5),
+            "captured long" => (orders.Select(o => new Cell { Value = captured }), captured),
+            "int from long" => (orders.Select(o => new Cell { Value = (int)o.Long }), (int)full.Long),
+            "int from double" => (orders.Select(o => new Cell { Value = (int)o.Double }), (int)full.Double),
+            "int from enum" => (orders.Select(o => new Cell { Value = (int)o.Level }), (int)full.Level),
+            "int sum" => (orders.Select(o => new Cell { Value = (o.Int + 1) }), full.Int + 1),
+            "long and int" => (orders.Select(o => new Cell { Value = (o.Long + o.Int) }), full.Long + full.Int),
+            "double from float" => (orders.Select(o => new Cell { Value = (double)o.Float }), (double)full.Float),
+            "conditional" => (orders.Select(o => new Cell { Value = (o.Bool ? o.Long : 0L) }), full.Long),
+            "group sum" => (groups.Select(g => new Cell { Value = g.Sum(o => o.Long) }), full.Long),
+            "group average" => (groups.Select(g => new Cell { Value = g.Average(o => o.Int) }), (double)full.Int),
+            "group count" => (groups.Select(g => new Cell { Value = g.Count() }), 1),
+            "UTC date" => (orders.Select(o => new Cell { Value = o.DateTime }), full.DateTime),
+            "long from int" => (orders.Select(o => new Cell { Value = (long)o.Int }), (long)full.Int),
+            "double from int" => (orders.Select(o => new Cell { Value = (double)o.Int }), (double)full.Int),
+            "double from long" => (orders.Select(o => new Cell { Value = (double)o.Long }), (double)full.Long),
+            "quotient" => (orders.Select(o => new Cell { Value = (o.Int / 2) }), full.Int / 2),
+            "quotient and int" => (orders.Select(o => new Cell { Value = (o.Int / 2 + 1) }), full.Int / 2 + 1),
+            "long from int and int" => (orders.Select(o => new Cell { Value = ((long)o.Int + o.Short) }), (long)full.Int + full.Short),
+            "conditional cast" => (orders.Select(o => new Cell { Value = (o.Bool ? (long)o.Int : 0L) }), (long)full.Int),
+            "group long count" => (groups.Select(g => new Cell { Value = g.LongCount() }), 1L),
+            "group sum of casts" => (groups.Select(g => new Cell { Value = g.Sum(o => (long)o.Int) }), (long)full.Int),
+            "clock time" => (orders.Select(o => new Cell { Value = o.Offset.DateTime }), full.Offset.DateTime),
+            "local date" => (orders.Select(o => new Cell { Value = o.Local }), full.Local),
+            _ => throw new ArgumentOutOfRangeException(nameof(name))
+        };
+        var text = orders.Select(o => new Cell { Value = (object)o.Text });
+
+        Assert.Equal(value.Expected, Assert.Single(value.Query.ToList()).Value);
+        AssertRows(text.Concat(value.Query));
+
+        // The first operand's shaper has a value that isn't the row's, which isn't read back as an object.
+        if (!name.Contains("constant") && !name.Contains("captured"))
+        {
+            AssertRows(value.Query.Concat(text));
+            AssertRows(value.Query.Concat(value.Query).Concat(text));
+            AssertRows(text.Concat(value.Query.Concat(value.Query)));
+        }
+
+        void AssertRows(IQueryable<Cell> query)
+        {
+            if (isAnswered)
+            {
+                Assert.Equal(new[] { value.Expected, "text" }.ToHashSet(), query.ToList().Select(r => r.Value!).ToHashSet());
+            }
+            else
+            {
+                var exception = Record.Exception(() => query.ToList());
+                Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_third_operand_of_another_type_than_two_that_are_stored_differently()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+        var (stored, cast, text) = (orders.Select(o => new Cell { Value = o.Long }), orders.Select(o => new Cell { Value = (long)o.Int }), orders.Select(o => new Cell { Value = (object)o.Text }));
+
+        Assert.Equal([17L, 16L], stored.Concat(cast).ToList().Select(r => r.Value));
+        Assert.Equal([17L, 17L, "text"], stored.Concat(stored).Concat(text).ToList().Select(r => r.Value));
+        Assert.True(IsRefusal(Record.Exception(() => stored.Concat(cast).Concat(text).ToList())!));
+        Assert.True(IsRefusal(Record.Exception(() => text.Concat(stored.Concat(cast)).ToList())!));
+        Assert.Equal([16], orders.Select(o => new { V = (object)o.Int }).Except(orders.Select(o => new { V = (object)o.Decimal })).ToList().Select(r => r.V));
+    }
+
     private static bool IsRefusal(Exception exception)
         => exception is InvalidOperationException && exception.Message.Contains("could not be translated");
 
