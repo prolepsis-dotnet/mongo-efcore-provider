@@ -21,6 +21,7 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -29,14 +30,49 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// Comparisons in the part of a <c>Select</c> that the client evaluates (#613). The query makes new objects, so entities are compared by their keys, and owned
-/// objects and complex values by their contents, as on the server.
+/// Comparisons in the part of a <c>Select</c> that the client evaluates (#613). The query makes new objects, so entities are compared by their keys, as on the
+/// server. Owned objects and complex values are compared only on the server, and refused on the client.
 /// </summary>
 public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests.Fixture fixture) : IClassFixture<CompareObjectsInClientSelectTests.Fixture>
 {
     public class Pet
     {
         public int Id { get; set; }
+        public string? Name { get; set; }
+        public bool Equals(string name) => Name == name;
+        public static explicit operator string?(Pet? pet) => pet?.Name;
+    }
+
+    private class NameOf(string name)
+    {
+        public bool Equals(Pet? pet) => pet?.Name == name;
+        public override bool Equals(object? other) => other is Pet pet && Equals(pet);
+        public override int GetHashCode() => 0;
+    }
+
+    private class ByType : IEqualityComparer<Pet?>
+    {
+        public bool Equals(Pet? x, Pet? y) => x?.GetType() == y?.GetType();
+        public int GetHashCode(Pet? pet) => 0;
+    }
+
+    // An entity, and a complex value of a visit.
+    public class Spot
+    {
+        public int Id { get; set; }
+        public string? City { get; set; }
+    }
+
+    // Every property can be null, so the server doesn't compare it with a captured one.
+    public class Note
+    {
+        public string? Text { get; set; }
+    }
+
+    public class Mark
+    {
+        public string? Text { get; set; }
+        public int Rank { get; set; }
     }
 
     public class Dog : Pet;
@@ -120,6 +156,9 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         public Label Label { get; set; } = null!;
         public Size Size { get; set; } = null!;
         public Size Limit { get; set; } = null!;
+        public Spot At { get; set; } = null!;
+        public Note? Note { get; set; }
+        public Mark? Mark { get; set; }
     }
 
     public class Hidden
@@ -241,78 +280,183 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     }
 
     [Fact]
-    public void Owned_objects()
+    public void Owned_objects_are_refused_on_the_client()
     {
-        Address? none = null;
         var same = Home("A", 1, 2);
-        List<Address?> homes = [Home("B"), same];
-        List<Address?> withNull = [null];
-
-        Check([1], v => v.Home == same, owned: true);
-        Check([2, 3, 4], v => v.Home != same, owned: true);
-        Check([1], v => Equals(v.Home, same), owned: true);
-        Check([1], v => v.Home == new Address { City = "A", Floors = new[] { 1, 2 } }, owned: true);
-        Check([1, 4], v => v.Home == v.Work, owned: true);
-        Check([2, 3], v => v.Home != v.Work, owned: true);
-        Check([4], v => v.Home == none, owned: true);
-        Check([1, 2], v => homes.Contains(v.Home), owned: true);
-        Check([4], v => withNull.Contains(v.Home), owned: true);
-    }
-
-    // Each differs from the home of visit 1 in one thing.
-    [Fact]
-    public void Owned_objects_with_different_contents()
-    {
-        foreach (var other in (Address[])[Home("a", 1, 2), Home(null, 1, 2), Home("A", 1, 3), Home("A", 2, 1), Home("A", 1), Home("A")])
-        {
-            Check([], v => v.Home == other && v.Id == 1, owned: true);
-            Check([1], v => v.Home != other && v.Id == 1, owned: true);
-        }
-    }
-
-    // EF Core loads an object that is only compared without the owned objects in it, so equal ones would be different.
-    [Fact]
-    public void Owned_objects_that_have_others_in_them_are_refused()
-    {
         Place place = new() { City = "A" };
+        List<Address?> homes = [same], withNull = [null];
+        Mark mark = new() { Text = "a", Rank = 1 };
+        List<Mark?> marks = [mark];
+
+        Refused(v => v.Home == same);
+        Refused(v => v.Home != same);
+        Refused(v => same == v.Home);
+        Refused(v => Equals(v.Home, same));
+        Refused(v => v.Home!.Equals(same));
+        Refused(v => v.Home == new Address { City = "A" });
+        Refused(v => v.Home == v.Work);
+        Refused(v => v.Place == place);
+        Refused(v => v.Mark == mark);
+        Refused(v => homes.Contains(v.Home));
+        Refused(v => withNull.Contains(v.Home));
+        Refused(v => marks.Contains(v.Mark));
+        Refused(v => homes.Any(h => h == v.Home));
+
+        // The server declines these, so they would be the client's.
+        using var db = fixture.CreateContext();
+        var visits = db.Visits.AsNoTracking();
+        Note note = new() { Text = "a" };
+        Refused(() => visits.Select(v => new { v.Id, Same = v.Note == note }).ToList());
+        Refused(() => visits.Select(v => new { v.Id, Same = v.Home == v.Work }).ToList());
+        Refused(() => visits.Select(v => new { v.Id, Same = Equals(v.Mark, mark) }).ToList());
+        Refused(() => visits.Select(v => new { v.Id, Same = marks.Contains(v.Mark) }).ToList());
+    }
+
+    [Fact]
+    public void What_the_refusal_of_an_owned_object_advises()
+    {
+        Note note = new() { Text = "a" };
         using var db = fixture.CreateContext();
         var visits = db.Visits.AsNoTracking();
 
-        Assert.Throws<NativeTranslationNotSupportedException>(() => visits.Select(v => new Box(Keep(v.Place == place))).ToList());
-        Assert.Throws<NativeTranslationNotSupportedException>(() => visits.Select(v => new Box(Keep(Equals(v.Place, place)))).ToList());
-        Assert.Equal(3, visits.Select(v => new Box(Keep(v.Place == null))).ToList().Count(b => b.Value));
+        var message = Assert.Throws<NativeTranslationNotSupportedException>(() => visits.Select(v => new { v.Id, Same = v.Note == note }).ToList()).Message;
+        Assert.Contains("Compare their members, or compare the objects after 'AsEnumerable()'.", message);
 
-        // What the message advises.
-        int? x = 1;
-        Assert.Equal(1, visits.Select(v => new Box(Keep(v.Place!.City == place.City && (int?)v.Place.Point!.X == x))).ToList().Count(b => b.Value));
+        Assert.Equal([1], visits.Select(v => new Row(v.Id, v.Note != null && v.Note.Text == note.Text)).ToList().Where(r => r.Value).Select(r => r.Id));
+        Assert.Equal([1], visits.Select(v => new { v.Id, v.Note }).AsEnumerable().Where(r => r.Note is { } n && n.Text == note.Text).Select(r => r.Id));
+    }
+
+    // These never reach the client.
+    [Fact]
+    public void Owned_objects_that_the_server_compares_stay_answered()
+    {
+        Mark mark = new() { Text = "a", Rank = 1 };
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = fixture.CreateContext(loggerFactory);
+        var visits = db.Visits.AsNoTracking().OrderBy(v => v.Id);
+
+        Assert.Equal([true, false, false, false], visits.Select(v => new { v.Id, Same = v.Mark == mark }).ToList().Select(r => r.Same));
+        spyLogger.AssertExecutedMqlContains("Mark.Rank");
+        Assert.Equal([false, true, true, true], visits.Select(v => new { v.Id, Other = v.Mark != mark }).ToList().Select(r => r.Other));
+        Assert.Equal([true, false, false, false], visits.Select(v => v.Mark == mark).ToList());
         Assert.Equal(
-            [1],
-            visits.Select(v => new { v.Id, v.Place }).AsEnumerable()
-                .Where(r => r.Place is { City: "A", Point.X: 1 } && r.Place.Tags.Select(t => t.Text).SequenceEqual(["x", "y"])).Select(r => r.Id));
+            [true, false, false, false],
+            visits.Select(v => new { v.Id, Same = v.Mark == new Mark { Text = "a", Rank = 1 } }).ToList().Select(r => r.Same));
+        // The server knows the members of an object that is written in the query, also if every one can be null.
+        Assert.Equal([true, false, false, false], visits.Select(v => new { v.Id, Same = v.Note == new Note { Text = "a" } }).ToList().Select(r => r.Same));
+    }
+
+    // The same comparison beside a value that only the client can compute, or a whole entity: right or refused, but never wrong.
+    [Fact]
+    public void Owned_objects_beside_a_value_of_the_client_are_never_wrong()
+    {
+        Mark mark = new() { Text = "a", Rank = 1 };
+        using var db = fixture.CreateContext();
+        var visits = db.Visits.AsNoTracking().OrderBy(v => v.Id);
+
+        RightOrRefused(() => visits.Select(v => new { v.Id, Same = v.Mark == mark, Other = Keep(v.Id) }).ToList().Select(r => r.Same));
+        RightOrRefused(() => visits.Select(v => new { v.Id, Same = v.Mark == mark, Pet = Keep(v.Pet) }).ToList().Select(r => r.Same));
+        RightOrRefused(() => visits.Select(v => new { Visit = v, Same = v.Mark == mark }).ToList().Select(r => r.Same));
+        RightOrRefused(() => visits.Select(v => new { v.Mark, Same = v.Mark == mark }).ToList().Select(r => r.Same));
+        RightOrRefused(() => visits.Select(v => new { Visit = v, Same = v.Mark == new Mark { Text = "a", Rank = 1 }, Pet = Keep(v.Pet) }).ToList().Select(r => r.Same));
+
+        static void RightOrRefused(Func<IEnumerable<bool>> query)
+        {
+            List<bool> result;
+            try
+            {
+                result = query().ToList();
+            }
+            catch (NativeTranslationNotSupportedException)
+            {
+                return;
+            }
+
+            Assert.Equal([true, false, false, false], result);
+        }
+    }
+
+    [Fact]
+    public void Owned_objects_and_a_null()
+    {
+        Address? noHome = null;
+        Place? noPlace = null;
+        Note? noNote = null;
+
+        Check([4], v => v.Home == null, owned: true);
+        Check([1, 2, 3], v => v.Home != null, owned: true);
+        Check([4], v => v.Home == noHome, owned: true);
+        Check([1, 2, 3], v => v.Home != noHome, owned: true);
+        Check([4], v => Equals(v.Home, noHome), owned: true);
+        Check([2, 3, 4], v => v.Place == noPlace, owned: true);
+        Check([2, 3, 4], v => v.Note == noNote, owned: true);
+
+        // The same query with and without an object.
+        var query = EF.CompileQuery((Context db, Address? home) => db.Visits.AsNoTracking().Select(v => new Row(v.Id, Keep(v.Home == home))));
+        using var db = fixture.CreateContext();
+        Assert.Equal([4], query(db, null).ToList().Where(r => r.Value).Select(r => r.Id));
+        Refused(() => query(db, Home()).ToList());
+        Assert.Equal([4], query(db, null).ToList().Where(r => r.Value).Select(r => r.Id));
     }
 
     [Fact]
     public void An_owned_type_with_its_own_Equals_keeps_it()
     {
-        Label label = new() { Name = "ONE" }, exact = new() { Name = "one" };
+        Label label = new() { Name = "ONE" };
         List<Label> labels = [label];
 
         Check([1], v => Equals(v.Label, label), owned: true);
+        Check([1], v => v.Label.Equals(label), owned: true);
         Check([1], v => labels.Contains(v.Label), owned: true);
-        // It has no `==`, so that compares the contents, as in a filter.
-        Check([1], v => v.Label == exact, owned: true);
-        Check([], v => v.Label == label, owned: true);
+        // It has no `==`.
+        Refused(v => v.Label == label);
     }
 
     [Fact]
-    public void Complex_values()
+    public void Complex_values_are_refused_on_the_client()
     {
         Size size = new() { Width = 1 };
 
-        Check([1, 2], v => v.Size == size);
-        Check([3, 4], v => v.Size != size);
-        Check([1, 3], v => v.Size == v.Limit);
-        Check([1, 2], v => Equals(v.Size, size));
+        Refused(v => v.Size == size);
+        Refused(v => v.Size != size);
+        Refused(v => v.Size == v.Limit);
+        Refused(v => Equals(v.Size, size));
+    }
+
+    // The class of a complex value can be that of an entity too, which doesn't make it one.
+    [Fact]
+    public void A_class_that_is_an_entity_and_a_complex_value_is_refused()
+    {
+        Spot spot = new() { Id = 1, City = "B" };
+        List<Spot> spots = [spot];
+
+        Refused(v => v.At == spot);
+        Refused(v => spot == v.At);
+        Refused(v => spots.Contains(v.At));
+    }
+
+    // Methods and conversions of the user's that take or give an entity don't compare two of them.
+    [Fact]
+    public void What_the_user_wrote_is_left_alone()
+    {
+        NameOf spec = new("Rex");
+        Dictionary<string, object> dictionary = new() { ["a"] = 1 }, same = dictionary;
+
+        Check([1], v => v.Pet != null && v.Pet.Equals("Rex"));
+        Check([1], v => spec.Equals(v.Pet));
+        Check([1], v => Equals(spec, v.Pet));
+        Check([1], v => (string?)v.Pet == "Rex");
+        Check([1], v => v.Id == 1 && Keep(dictionary) == same);
+    }
+
+    [Fact]
+    public void A_set_with_its_own_comparer_keeps_it()
+    {
+        HashSet<Pet?> byType = new([new Dog { Id = 99 }], new ByType());
+        HashSet<Pet?> plain = [new Dog { Id = 1 }];
+
+        Check([1], v => byType.Contains(v.Pet));
+        Check([1], v => plain.Contains(v.Pet));
     }
 
     [Fact]
@@ -320,12 +464,10 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     {
         var rex = NewRex();
         List<Pet?> pets = [rex, new Cat { Id = 9 }];
-        List<Address> homes = [Home("B"), Home("A", 1, 2)];
         using var db = fixture.CreateContext();
         var visits = db.Visits.AsNoTracking().OrderBy(v => v.Id);
 
         Assert.Equal([1], visits.Select(v => new { v.Id, v.Pet, Any = pets.Any(p => p == v.Pet) }).ToList().Where(r => r.Any).Select(r => r.Id));
-        Assert.Equal([1, 2], visits.Select(v => new { v.Id, v.Home, Any = homes.Any(h => h == v.Home) }).ToList().Where(r => r.Any).Select(r => r.Id));
     }
 
     [Fact]
@@ -366,6 +508,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Hidden.Select(h => new Box(h.Next == hidden)).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Hidden.Select(h => new Box(h.Next != h)).ToList());
+        Hidden? none = null;
+        Assert.Equal([false, true], db.Hidden.OrderBy(h => h.Name).Select(h => new Box(Keep(h.Next == none))).ToList().Select(b => b.Value));
         Assert.Equal([false, true], db.Hidden.OrderBy(h => h.Name).Select(h => new Box(h.Next == null)).ToList().Select(b => b.Value));
 
         // What the message advises.
@@ -395,6 +539,17 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         }
     }
 
+    private void Refused(Expression<Func<Visit, bool>> comparison)
+    {
+        using var db = fixture.CreateContext();
+        var visits = db.Visits.AsNoTracking();
+        Refused(() => visits.Select(With((id, value) => new Row(id, Keep(value)), comparison)).ToList());
+        Refused(() => visits.Select(With((_, value) => new Box(Keep(value)), comparison)).ToList());
+    }
+
+    private static void Refused(Action query)
+        => Assert.Throws<NativeTranslationNotSupportedException>(query);
+
     private static IEnumerable<int> Ids(IQueryable<Row> rows)
         => rows.ToList().Where(r => r.Value).Select(r => r.Id).Order();
 
@@ -421,6 +576,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             modelBuilder.Entity<Dog>();
             modelBuilder.Entity<Cat>();
             modelBuilder.Entity<Owner>().ToCollection("owners").Property(o => o.Id).HasConversion(i => "o" + i, s => int.Parse(s.Substring(1)));
+            modelBuilder.Entity<Spot>().ToCollection("spots");
             modelBuilder.Entity<Badge>().ToCollection("badges");
             modelBuilder.Entity<Seat>().ToCollection("seats").HasKey(s => new { s.Row, s.Number });
             modelBuilder.Entity<Room>().ToCollection("rooms");
@@ -445,6 +601,9 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
                 b.OwnsOne(v => v.Label);
                 b.ComplexProperty(v => v.Size);
                 b.ComplexProperty(v => v.Limit);
+                b.ComplexProperty(v => v.At);
+                b.OwnsOne(v => v.Note);
+                b.OwnsOne(v => v.Mark);
             });
         }
     }
@@ -456,24 +615,25 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             await base.InitializeAsync();
 
             const string home = "{ City: 'A', Floors: [1, 2] }";
-            Insert("pets", "{ _id: 1, _t: 'Dog' }", "{ _id: 2, _t: 'Cat' }");
+            Insert("pets", "{ _id: 1, _t: 'Dog', Name: 'Rex' }", "{ _id: 2, _t: 'Cat', Name: 'Tom' }");
             Insert("owners", "{ _id: 'o1' }", "{ _id: 'o2' }");
             Insert("badges", "{ _id: 'b1' }", "{ _id: 'b2' }");
             Insert("seats", "{ _id: { Row: 1, Number: 2 } }", "{ _id: { Row: 2, Number: 2 } }");
             Insert("rooms", "{ _id: 1, Name: 'one' }", "{ _id: 2, Name: 'two' }");
             Insert("hidden", "{ _id: 1, Name: 'a', NextKey: 2 }", "{ _id: 2, Name: 'b', NextKey: null }");
             Insert("visits",
-                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }} }}",
-                $"{{ _id: 2, PetId: 2, OtherId: 1, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }} }}",
-                $"{{ _id: 3, PetId: 9, OtherId: 8, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }} }}",
-                "{ _id: 4, PetId: null, Label: { Name: 'four' }, Size: { Width: 3 }, Limit: { Width: 2 } }");
+                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }}, At: {{ Id: 0, City: 'A' }}, Note: {{ Text: 'a' }}, Mark: {{ Text: 'a', Rank: 1 }} }}",
+                $"{{ _id: 2, PetId: 2, OtherId: 1, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
+                $"{{ _id: 3, PetId: 9, OtherId: 8, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
+                "{ _id: 4, PetId: null, Label: { Name: 'four' }, Size: { Width: 3 }, Limit: { Width: 2 }, At: { Id: 2, City: 'A' } }");
         }
 
         private void Insert(string collection, params string[] documents)
             => MongoDatabase.GetCollection<BsonDocument>(collection).InsertMany(documents.Select(BsonDocument.Parse));
 
-        public Context CreateContext()
+        public Context CreateContext(ILoggerFactory? loggerFactory = null)
             => new(new DbContextOptionsBuilder()
+                .UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName).Options);
     }
