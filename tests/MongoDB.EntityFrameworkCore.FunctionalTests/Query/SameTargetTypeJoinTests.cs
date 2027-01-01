@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -93,9 +92,9 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
     {
         var names = Seed();
 
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = new StJoinDbContext(database, names, null, mode);
+            using var db = new StJoinDbContext(database, names, null);
             var rows = db.Employees.OrderBy(e => e.Id).Select(e => new object[] { e, e.Manager }).ToList();
 
             Assert.Equal(3, rows.Count);
@@ -262,23 +261,18 @@ public class SameTargetTypeJoinTests(TemporaryDatabaseFixture database)
         private readonly CollectionNames _names;
 
         public StJoinDbContext(
-            TemporaryDatabaseFixture database, CollectionNames names, Action<string>? logTo, MongoQueryProvider? mode = null)
-            : base(Build(database, logTo, mode))
+            TemporaryDatabaseFixture database, CollectionNames names, Action<string>? logTo)
+            : base(Build(database, logTo))
         {
             _names = names;
         }
 
-        private static DbContextOptions Build(TemporaryDatabaseFixture database, Action<string>? logTo, MongoQueryProvider? mode)
+        private static DbContextOptions Build(TemporaryDatabaseFixture database, Action<string>? logTo)
         {
             var builder = new DbContextOptionsBuilder<StJoinDbContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-
-            if (mode is { } queryProvider)
-            {
-                new MongoDbContextOptionsBuilder(builder).UseQueryProvider(queryProvider);
-            }
 
             if (logTo != null)
             {

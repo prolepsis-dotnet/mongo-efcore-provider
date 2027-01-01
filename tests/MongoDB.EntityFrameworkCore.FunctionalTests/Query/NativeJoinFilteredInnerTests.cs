@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -130,7 +129,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
         ]);
 
         // Animals go through EF so the TPH discriminator is stored exactly as the provider reads it.
-        using (var seeding = Create(names, MongoQueryProvider.NativeOnly))
+        using (var seeding = Create(names))
         {
             seeding.AddRange(
                 new Dog { Id = 1, Name = "Rex", OwnerId = "A1" },
@@ -147,7 +146,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     {
         var names = Seed();
 
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.True(expected.SequenceEqual(query(db)), $"expected [{string.Join(", ", expected)}]");
     }
 
@@ -229,7 +228,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
         // One context, one lambda: the second run hits the compiled-query cache, so a baked value would repeat the
         // first run's rows.
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         NativeModeAssert.TwiceWithDifferentValues(
             v => ParameterizedQuery(db, (int?)v), 25, ["A1:1", "A1:2"], 500, ["A1:1", "A1:2", "B1:5"]);
         NativeModeAssert.TwiceWithDifferentValues(
@@ -254,7 +253,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.Empty(Run(db));
     }
 
@@ -266,7 +265,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
     {
         var names = Seed();
 
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.Empty(
             db.Set<ReqOrd>().OrderBy(o => o.Id).Take(2)
                 .Join(db.Set<Cust>().Where(c => c.Id == "B1"), o => o.CustId, c => c.Id, (o, c) => new { o, c })
@@ -289,7 +288,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                         .Join(db.Set<Cust>(), o => o.CustId, c => c.Id, (o, c) => new { o, c }))
                 .AsNoTracking().AsEnumerable().Select(x => $"{x.o.Id}:{x.c.Id}").OrderBy(s => s).ToList();
 
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         Assert.Equal(["1:A1", "2:A1"], Run(db));
     }
 
@@ -380,7 +379,7 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
 
     private void AssertRefused(Func<Ctx, List<string>> query)
     {
-        using var db = Create(Seed(), MongoQueryProvider.NativeOnly);
+        using var db = Create(Seed());
         Assert.Throws<NativeTranslationNotSupportedException>(() => query(db));
     }
 
@@ -413,12 +412,11 @@ public class NativeJoinFilteredInnerTests(TemporaryDatabaseFixture database) : I
                    select new { c, o }).AsNoTracking().AsEnumerable()
                 .Select(x => $"{x.c.Id}:{x.o.Id}").OrderBy(s => s).ToList());
 
-    private Ctx Create(Names names, MongoQueryProvider mode)
+    private Ctx Create(Names names)
     {
         var builder = new DbContextOptionsBuilder<Ctx>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new Ctx(builder.Options, names);

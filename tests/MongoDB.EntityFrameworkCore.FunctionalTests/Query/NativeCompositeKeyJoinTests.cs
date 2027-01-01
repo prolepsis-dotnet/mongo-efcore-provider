@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -64,14 +63,14 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + leftOuter;
         var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + leftOuter;
 
-        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName))
         {
             seed.Set<Product>().AddRange(products);
             seed.Set<LineItem>().AddRange(lineItems);
             seed.SaveChanges();
         }
 
-        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly);
+        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName);
 
         System.Collections.Generic.List<(string Name, int? Quantity)> actual, expected;
         if (leftOuter)
@@ -116,14 +115,14 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         var productsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(Product)) + suffix + "chain";
         var lineItemsName = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(LineItem)) + suffix + "chain";
 
-        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly))
+        using (var seed = new CompositeKeyJoinDbContext(database, productsName, lineItemsName))
         {
             seed.Set<Product>().AddRange(products);
             seed.Set<LineItem>().AddRange(lineItems);
             seed.SaveChanges();
         }
 
-        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName, MongoQueryProvider.NativeOnly);
+        using var db = new CompositeKeyJoinDbContext(database, productsName, lineItemsName);
 
         var actual = db.Set<Product>()
             .Join(db.Set<LineItem>(), p => p.Id, li => li.ProductId, (p, li) => new { p, li })
@@ -144,10 +143,9 @@ public class NativeCompositeKeyJoinTests(TemporaryDatabaseFixture database)
         private readonly string _lineItemsCollection;
 
         public CompositeKeyJoinDbContext(
-            TemporaryDatabaseFixture database, string productsCollection, string lineItemsCollection, MongoQueryProvider mode)
+            TemporaryDatabaseFixture database, string productsCollection, string lineItemsCollection)
             : base(new DbContextOptionsBuilder<CompositeKeyJoinDbContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                    b => b.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .Options)

@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -646,7 +645,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
             new BlobRow { Name = "c" }
         ]);
         using var db = SingleEntityDbContext.Create(
-            collection, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection);
         var value = new byte[] { 1, 2, 3 };
 
         List<string> Names(Expression<Func<BlobRow, bool>> predicate)
@@ -754,7 +753,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
             },
             new BsonDocument("_id", "missing"));
         using var db = SingleEntityDbContext.Create(
-            collection, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection);
 
         List<string> Ids(int count)
             => db.Entities.Where(x => x.Middles.Select(m => m.Items).Distinct().Count() == count).OrderBy(x => x.Id).Select(x => x.Id).ToList();
@@ -811,7 +810,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
 
         collection.Seed(Model, rows);
         using var db = SingleEntityDbContext.Create(
-            collection, Model, optionsBuilderAction: b => new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly));
+            collection, Model);
 
         foreach (var (query, oracle) in new (Expression<Func<StoredRow, bool>>, Func<StoredRow, bool>)[]
                  {
@@ -836,7 +835,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
     public void The_key_of_an_owned_element_is_refused()
     {
         var (collection, rows) = Seed();
-        using var db = Create(collection, MongoQueryProvider.NativeOnly);
+        using var db = Create(collection);
 
         void Refused<T>(Func<IQueryable<Row>, IQueryable<T>> query)
         {
@@ -871,7 +870,7 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
                 .Select(x => x.Name + x.City).Order(StringComparer.Ordinal));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Row>(b =>
@@ -882,7 +881,6 @@ public class NativeArrayOperatorTests(TemporaryDatabaseFixture database) : IClas
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // Arrays that are empty, missing, null, short, repeated and holding nulls. A filter reads a missing or null array as an empty one,

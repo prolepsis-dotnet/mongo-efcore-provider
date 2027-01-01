@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -87,7 +86,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     private void Strict<T>(bool withNavigation, Func<Ctx, IQueryable<T>> query, Func<T, string> format, List<string> expected)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation);
+        using var db = Create(names, withNavigation);
         var rows = query(db).AsEnumerable().Select(format).OrderBy(s => s).ToList();
         Assert.True(expected.SequenceEqual(rows), $"returned [{string.Join(", ", rows)}], expected [{string.Join(", ", expected)}]");
     }
@@ -137,7 +136,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void Navigation_ToList_with_an_aggregate_beside_it()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
         var rows = db.Set<Cust>().Select(c => new { c.Id, N = c.Orders.Count, Os = c.Orders.OrderBy(o => o.Id).ToList() })
             .AsEnumerable().Select(z => z.Id + ":" + z.N + ":" + Ids(z.Os)).OrderBy(s => s).ToList();
         Assert.Equal(["A1:3:1,2,3", "A2:1:4", "B1:1:5", "C0:0:"], rows);
@@ -219,7 +218,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         // The page is the group's first two orders (1:10, 2:20 for A1); the filter then keeps the one above 15. Applying the filter before
         // the page would answer A1:2,3 instead. The shape is declined, so native-only fails loudly rather than answering either.
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         Assert.ThrowsAny<Exception>(() => db.Set<Cust>()
             .Select(c => new { c.Id, Os = c.Orders.OrderBy(o => o.Id).Take(2).Where(o => o.Total > 15).ToList() })
@@ -233,7 +232,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     {
         // `Name` is also a stored field of the customer.
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var rows = db.Set<Cust>().Select(c => new { c.Id, Name = c.Orders.OrderBy(o => o.Id).ToList() })
             .AsEnumerable().Select(z => z.Id + ":" + Ids(z.Name)).OrderBy(s => s).ToList();
@@ -253,7 +252,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
 
         // One context and one lambda shape: the second run hits the compiled-query cache, so a baked value would repeat
         // the first run's rows.
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
         NativeModeAssert.TwiceWithDifferentValues(
             v => FirstAbove(db, (int)v!), 15, ["A1:2", "A2:4", "B1:5", "C0:null"], 650, ["A1:null", "A2:4", "B1:null", "C0:null"]);
     }
@@ -276,7 +275,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         var names = Seed();
 
         // One context and one lambda shape, so every run after the first hits the compiled-query cache.
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
         NativeModeAssert.TwiceWithDifferentValues(
             v => Taking(db, (int)v!), 2, ["A1:1,2", "A2:4", "B1:5", "C0:"], 1, ["A1:1", "A2:4", "B1:5", "C0:"]);
 
@@ -291,7 +290,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void Parameterized_Skip_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         NativeModeAssert.TwiceWithDifferentValues(
             v => Skipping(db, (int)v!), 1, ["A1:2,3", "A2:", "B1:", "C0:"], 0, ["A1:1,2,3", "A2:4", "B1:5", "C0:"]);
@@ -304,7 +303,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void Parameterized_Skip_with_a_constant_Take_is_read_per_execution()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         NativeModeAssert.TwiceWithDifferentValues(
             v => SkippingThenTakingOne(db, (int)v!), 1, ["A1:2", "A2:", "B1:", "C0:"], 2, ["A1:3", "A2:", "B1:", "C0:"]);
@@ -315,7 +314,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     {
         // The parameters are told apart by name, not by value: two leaves over one group with different parameters get their own arrays.
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
         var first = 1;
         var second = 2;
 
@@ -336,7 +335,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_scalar_selector_of_a_list_returns_the_stored_value_in_every_tracking_behavior(string tracking)
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var tracked = db.Set<Ord>().Single(o => o.Id == 2);
         tracked.Total = 999;
@@ -359,7 +358,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_computed_scalar_selector_of_a_list_reads_stored_values_and_tracks_nothing()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var tracked = db.Set<Ord>().Single(o => o.Id == 2);
         tracked.Total = 999;
@@ -377,7 +376,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_scalar_selector_of_a_list_over_an_empty_group_is_empty()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var rows = db.Set<Cust>()
             .Select(c => new { c.Id, Ts = c.Orders.OrderBy(o => o.Id).Select(o => o.Total).ToList() })
@@ -390,7 +389,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_tracked_root_beside_a_scalar_selector_list_keeps_its_identity()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var tracked = db.Set<Ord>().Single(o => o.Id == 2);
         tracked.Total = 999;
@@ -411,7 +410,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_scalar_selector_the_fusion_declines_reads_the_stored_value_and_tracks_nothing()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var tracked = db.Set<Ord>().Single(o => o.Id == 2);
         tracked.Total = 999;
@@ -430,7 +429,7 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
     public void A_list_of_entities_is_resolved_against_the_change_tracker()
     {
         var names = Seed();
-        using var db = Create(names, MongoQueryProvider.NativeOnly, withNavigation: true);
+        using var db = Create(names, withNavigation: true);
 
         var tracked = db.Set<Ord>().Single(o => o.Id == 2);
         tracked.Total = 999;
@@ -442,10 +441,10 @@ public class NativeReferencedCollectionElementTests(TemporaryDatabaseFixture dat
         Assert.Equal(999, orders.Single(o => o.Id == 2).Total);
     }
 
-    private Ctx Create(string[] names, MongoQueryProvider mode, bool withNavigation)
+    private Ctx Create(string[] names, bool withNavigation)
     {
         var options = new DbContextOptionsBuilder<Ctx>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options;

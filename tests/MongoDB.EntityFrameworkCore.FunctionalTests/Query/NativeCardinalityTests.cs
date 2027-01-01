@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -30,7 +29,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// Native reducers and scalar aggregates. Reducers synthesize a native <c>$limit</c> and EF Core's cardinality
 /// reduction runs over the result (empty ⇒ throw/null, more-than-one ⇒ throw for Single*).
-/// <see cref="MongoQueryProvider.NativeOnly"/> is the "went native" signal.
 /// </summary>
 public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -52,7 +50,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
 
     /// <summary>Shared seed/context builder for the int/decimal/nullable-int/bool <see cref="ValueEntity"/> shapes.</summary>
     private SingleEntityDbContext<ValueEntity> CreateContext<TSeed>(
-        TSeed[] seed, Func<TSeed, ValueEntity> project, MongoQueryProvider mode, string name)
+        TSeed[] seed, Func<TSeed, ValueEntity> project, string name)
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<ValueEntity>(collectionName);
@@ -64,23 +62,22 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
-    private SingleEntityDbContext<ValueEntity> CreateContext(int[] seed, MongoQueryProvider mode, string name)
-        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = v }, mode, name);
+    private SingleEntityDbContext<ValueEntity> CreateContext(int[] seed, string name)
+        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), Value = v }, name);
 
-    private SingleEntityDbContext<ValueEntity> CreateDecimalContext(decimal[] seed, MongoQueryProvider mode, string name)
-        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), DecimalValue = v }, mode, name);
+    private SingleEntityDbContext<ValueEntity> CreateDecimalContext(decimal[] seed, string name)
+        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), DecimalValue = v }, name);
 
-    private SingleEntityDbContext<ValueEntity> CreateNullableContext(int?[] seed, MongoQueryProvider mode, string name)
-        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), NullableValue = v }, mode, name);
+    private SingleEntityDbContext<ValueEntity> CreateNullableContext(int?[] seed, string name)
+        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), NullableValue = v }, name);
 
-    private SingleEntityDbContext<ValueEntity> CreateBoolContext(bool[] seed, MongoQueryProvider mode, string name)
-        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), IsActive = v }, mode, name);
+    private SingleEntityDbContext<ValueEntity> CreateBoolContext(bool[] seed, string name)
+        => CreateContext(seed, v => new ValueEntity { Id = ObjectId.GenerateNewId(), IsActive = v }, name);
 
-    private SingleEntityDbContext<ValueEntity> CreateStringContext(string[] seed, MongoQueryProvider mode, string name)
+    private SingleEntityDbContext<ValueEntity> CreateStringContext(string[] seed, string name)
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + Guid.NewGuid().ToString("N")[..8];
         var collection = database.OpenCollection<ValueEntity>(collectionName);
@@ -92,14 +89,13 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
     [Fact]
     public void First_returns_first_and_goes_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(First_returns_first_and_goes_native));
+        using var db = CreateContext([1, 2, 3], nameof(First_returns_first_and_goes_native));
         var first = db.Entities.OrderBy(e => e.Value).First();
         Assert.Equal(1, first.Value); // succeeds under NativeOnly => went native
     }
@@ -107,7 +103,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void FirstOrDefault_returns_first_and_goes_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(FirstOrDefault_returns_first_and_goes_native));
+        using var db = CreateContext([1, 2, 3], nameof(FirstOrDefault_returns_first_and_goes_native));
         var first = db.Entities.OrderBy(e => e.Value).FirstOrDefault();
         Assert.NotNull(first);
         Assert.Equal(1, first!.Value);
@@ -116,7 +112,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Single_returns_match_and_goes_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Single_returns_match_and_goes_native));
+        using var db = CreateContext([1, 2, 3], nameof(Single_returns_match_and_goes_native));
         var single = db.Entities.Where(e => e.Value == 2).Single();
         Assert.Equal(2, single.Value);
     }
@@ -124,7 +120,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void SingleOrDefault_returns_match_and_goes_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(SingleOrDefault_returns_match_and_goes_native));
+        using var db = CreateContext([1, 2, 3], nameof(SingleOrDefault_returns_match_and_goes_native));
         var single = db.Entities.Where(e => e.Value == 2).SingleOrDefault();
         Assert.NotNull(single);
         Assert.Equal(2, single!.Value);
@@ -133,7 +129,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void First_on_empty_throws_sequence_contains_no_elements()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(First_on_empty_throws_sequence_contains_no_elements));
+        using var db = CreateContext([], nameof(First_on_empty_throws_sequence_contains_no_elements));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.First());
         Assert.Contains("no elements", ex.Message);
     }
@@ -141,14 +137,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void FirstOrDefault_on_empty_returns_null()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(FirstOrDefault_on_empty_returns_null));
+        using var db = CreateContext([], nameof(FirstOrDefault_on_empty_returns_null));
         Assert.Null(db.Entities.FirstOrDefault());
     }
 
     [Fact]
     public void Single_on_empty_throws_sequence_contains_no_elements()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Single_on_empty_throws_sequence_contains_no_elements));
+        using var db = CreateContext([], nameof(Single_on_empty_throws_sequence_contains_no_elements));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Single());
         Assert.Contains("no elements", ex.Message);
     }
@@ -156,14 +152,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void SingleOrDefault_on_empty_returns_null()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(SingleOrDefault_on_empty_returns_null));
+        using var db = CreateContext([], nameof(SingleOrDefault_on_empty_returns_null));
         Assert.Null(db.Entities.SingleOrDefault());
     }
 
     [Fact]
     public void Single_with_two_matches_throws_more_than_one()
     {
-        using var db = CreateContext([5, 5], MongoQueryProvider.NativeOnly, nameof(Single_with_two_matches_throws_more_than_one));
+        using var db = CreateContext([5, 5], nameof(Single_with_two_matches_throws_more_than_one));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(e => e.Value == 5).Single());
         Assert.Contains("more than one", ex.Message);
     }
@@ -171,7 +167,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void SingleOrDefault_with_two_matches_throws_more_than_one()
     {
-        using var db = CreateContext([5, 5], MongoQueryProvider.NativeOnly, nameof(SingleOrDefault_with_two_matches_throws_more_than_one));
+        using var db = CreateContext([5, 5], nameof(SingleOrDefault_with_two_matches_throws_more_than_one));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Where(e => e.Value == 5).SingleOrDefault());
         Assert.Contains("more than one", ex.Message);
     }
@@ -182,7 +178,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void First_after_Take_now_goes_native()
     {
-        using var db = CreateContext([1, 2, 3, 4, 5], MongoQueryProvider.NativeOnly, nameof(First_after_Take_now_goes_native));
+        using var db = CreateContext([1, 2, 3, 4, 5], nameof(First_after_Take_now_goes_native));
         Assert.Equal(1, db.Entities.OrderBy(e => e.Value).Take(3).First().Value); // NativeOnly succeeds => native
     }
 
@@ -192,7 +188,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // Correct emission is [$sort, $skip 2, $limit 2, $limit 1] => row 3. Hoisting the reducer's $limit
         // ahead of the paging would yield no rows and throw.
         using var nativeOnly = CreateContext(
-            [1, 2, 3, 4, 5], MongoQueryProvider.NativeOnly, nameof(First_after_Skip_then_Take_composes_in_recorded_order) + "only");
+            [1, 2, 3, 4, 5], nameof(First_after_Skip_then_Take_composes_in_recorded_order) + "only");
         Assert.Equal(3, nativeOnly.Entities.OrderBy(e => e.Value).Skip(2).Take(2).First().Value);
     }
 
@@ -202,7 +198,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // Take(2) keeps rows 1,2; the Where then rejects both. The reducer's $limit composes onto an empty
         // stream and FirstOrDefault must answer null (not throw, and not see row 5, which Take excluded).
         using var db = CreateContext(
-            [1, 2, 5], MongoQueryProvider.NativeOnly, nameof(FirstOrDefault_after_Take_that_selects_nothing_is_null));
+            [1, 2, 5], nameof(FirstOrDefault_after_Take_that_selects_nothing_is_null));
         Assert.Null(db.Entities.OrderBy(e => e.Value).Take(2).Where(e => e.Value == 5).FirstOrDefault());
     }
 
@@ -212,7 +208,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // Single appends $limit 2: [$limit 2, $limit 2] => two rows => throws. Replacing the Take's limit with
         // 1 would wrongly return a value.
         using var db = CreateContext(
-            [1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Single_after_Take_of_two_still_throws_more_than_one));
+            [1, 2, 3], nameof(Single_after_Take_of_two_still_throws_more_than_one));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.OrderBy(e => e.Value).Take(2).Single());
         Assert.Contains("more than one", ex.Message);
     }
@@ -223,7 +219,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // [$limit 1, $limit 2] => one row. With the test above, proves the limits take the minimum rather than
         // one clobbering the other.
         using var db = CreateContext(
-            [7, 8, 9], MongoQueryProvider.NativeOnly, nameof(Single_after_Take_of_one_returns_that_element));
+            [7, 8, 9], nameof(Single_after_Take_of_one_returns_that_element));
         Assert.Equal(7, db.Entities.OrderBy(e => e.Value).Take(1).Single().Value);
     }
 
@@ -232,7 +228,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         // Take(0) is normalized to an always-false $match, so the reducer sees an empty stream and throws
         // "no elements", not the ArgumentOutOfRangeException a raw $limit:0 would raise.
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(First_after_Take_zero_throws_no_elements));
+        using var db = CreateContext([1, 2, 3], nameof(First_after_Take_zero_throws_no_elements));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Take(0).First());
         Assert.Contains("no elements", ex.Message);
     }
@@ -241,44 +237,44 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void First_after_Skip_only_is_unaffected()
     {
         // Skip alone, as a baseline for the Take cases above.
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(First_after_Skip_only_is_unaffected));
+        using var db = CreateContext([1, 2, 3], nameof(First_after_Skip_only_is_unaffected));
         Assert.Equal(2, db.Entities.OrderBy(e => e.Value).Skip(1).First().Value);
     }
 
     [Fact]
     public void Count_goes_native_and_counts()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Count_goes_native_and_counts));
+        using var db = CreateContext([1, 2, 3], nameof(Count_goes_native_and_counts));
         Assert.Equal(3, db.Entities.Count()); // succeeds under NativeOnly => went native
     }
 
     [Fact]
     public void LongCount_goes_native_and_counts()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(LongCount_goes_native_and_counts));
+        using var db = CreateContext([1, 2, 3], nameof(LongCount_goes_native_and_counts));
         Assert.Equal(3L, db.Entities.LongCount());
     }
 
     [Fact]
     public void Count_on_empty_is_zero()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Count_on_empty_is_zero));
+        using var db = CreateContext([], nameof(Count_on_empty_is_zero));
         Assert.Equal(0, db.Entities.Count());
     }
 
     [Fact]
     public void Sum_on_empty_is_zero()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Sum_on_empty_is_zero));
+        using var db = CreateContext([], nameof(Sum_on_empty_is_zero));
         Assert.Equal(0, db.Entities.Sum(e => e.Value));
     }
 
     [Fact]
     public void Any_true_and_false()
     {
-        using var db = CreateContext([1], MongoQueryProvider.NativeOnly, nameof(Any_true_and_false) + "1");
+        using var db = CreateContext([1], nameof(Any_true_and_false) + "1");
         Assert.True(db.Entities.Any());
-        using var empty = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Any_true_and_false) + "2");
+        using var empty = CreateContext([], nameof(Any_true_and_false) + "2");
         Assert.False(empty.Entities.Any());
     }
 
@@ -295,7 +291,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
             {
                 b.LogTo(logs.Add).EnableSensitiveDataLogging()
                     .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         AssertAnswer(true, q => q.Any());
@@ -324,7 +319,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Any_answers_over_filters_paging_and_distinct()
     {
-        using var db = CreateContext([1, 2, 2, 3], MongoQueryProvider.NativeOnly, nameof(Any_answers_over_filters_paging_and_distinct));
+        using var db = CreateContext([1, 2, 2, 3], nameof(Any_answers_over_filters_paging_and_distinct));
         Assert.True(db.Entities.Any(e => e.Value > 2));
         Assert.False(db.Entities.Any(e => e.Value > 3));
         Assert.True(db.Entities.Where(e => e.Value == 2).Any());
@@ -341,7 +336,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public async Task Any_async_answers_over_empty_and_non_empty()
     {
-        using var db = CreateContext([1], MongoQueryProvider.NativeOnly, nameof(Any_async_answers_over_empty_and_non_empty));
+        using var db = CreateContext([1], nameof(Any_async_answers_over_empty_and_non_empty));
         Assert.True(await db.Entities.AnyAsync());
         Assert.False(await db.Entities.AnyAsync(e => e.Value > 1));
     }
@@ -358,7 +353,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.UseLoggerFactory(loggerFactory).EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         Assert.True(db.Entities.Any(e => e.Value > 1));
@@ -376,14 +370,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void All_over_empty_is_true()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(All_over_empty_is_true));
+        using var db = CreateContext([], nameof(All_over_empty_is_true));
         Assert.True(db.Entities.All(e => e.Value > 0)); // vacuously true over an empty set — succeeds under NativeOnly
     }
 
     [Fact]
     public void All_with_failing_element_is_false()
     {
-        using var db = CreateContext([1, -1, 2], MongoQueryProvider.NativeOnly, nameof(All_with_failing_element_is_false));
+        using var db = CreateContext([1, -1, 2], nameof(All_with_failing_element_is_false));
         Assert.False(db.Entities.All(e => e.Value > 0)); // -1 fails the predicate => All is false
     }
 
@@ -391,7 +385,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void All_over_bare_bool_goes_native()
     {
         // A bare-bool predicate has no comparison to negate.
-        using var active = CreateBoolContext([true, true], MongoQueryProvider.NativeOnly, nameof(All_over_bare_bool_goes_native));
+        using var active = CreateBoolContext([true, true], nameof(All_over_bare_bool_goes_native));
         Assert.True(active.Entities.All(e => e.IsActive));
     }
 
@@ -402,7 +396,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         TSeed[] seed, Func<TSeed, ValueEntity> project, Func<IQueryable<ValueEntity>, bool> query,
         [CallerMemberName] string testName = "")
     {
-        using var nativeOnly = CreateContext(seed, project, MongoQueryProvider.NativeOnly, testName + "native");
+        using var nativeOnly = CreateContext(seed, project, testName + "native");
         var nativeResult = query(nativeOnly.Entities); // succeeds only if the aggregate went native
 
         Assert.Equal(query(seed.Select(project).AsQueryable()), nativeResult);
@@ -479,7 +473,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Min_on_empty_nonnullable_throws()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Min_on_empty_nonnullable_throws));
+        using var db = CreateContext([], nameof(Min_on_empty_nonnullable_throws));
         var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.Min(e => e.Value));
         Assert.Contains("no elements", ex.Message);
     }
@@ -487,7 +481,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Max_and_average_go_native()
     {
-        using var db = CreateContext([2, 4, 6], MongoQueryProvider.NativeOnly, nameof(Max_and_average_go_native));
+        using var db = CreateContext([2, 4, 6], nameof(Max_and_average_go_native));
         Assert.Equal(6, db.Entities.Max(e => e.Value));
         Assert.Equal(4.0, db.Entities.Average(e => e.Value));
     }
@@ -495,21 +489,21 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Computed_selector_sum_goes_native()
     {
-        using var db = CreateContext([1, 2], MongoQueryProvider.NativeOnly, nameof(Computed_selector_sum_goes_native));
+        using var db = CreateContext([1, 2], nameof(Computed_selector_sum_goes_native));
         Assert.Equal(6, db.Entities.Sum(e => e.Value * 2));
     }
 
     [Fact]
     public void Sum_over_decimal_goes_native()
     {
-        using var db = CreateDecimalContext([1.5m, 2.25m, 3.0m], MongoQueryProvider.NativeOnly, nameof(Sum_over_decimal_goes_native));
+        using var db = CreateDecimalContext([1.5m, 2.25m, 3.0m], nameof(Sum_over_decimal_goes_native));
         Assert.Equal(6.75m, db.Entities.Sum(e => e.DecimalValue)); // succeeds under NativeOnly => went native
     }
 
     [Fact]
     public void Average_over_decimal_goes_native()
     {
-        using var db = CreateDecimalContext([1.0m, 2.0m, 3.0m], MongoQueryProvider.NativeOnly, nameof(Average_over_decimal_goes_native));
+        using var db = CreateDecimalContext([1.0m, 2.0m, 3.0m], nameof(Average_over_decimal_goes_native));
         Assert.Equal(2.0m, db.Entities.Average(e => e.DecimalValue));
     }
 
@@ -518,16 +512,15 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
 
     private static readonly float[] FloatSeed = [1.6f, 1.7f];
 
-    private SingleEntityDbContext<ValueEntity> CreateFloatContext(float?[] seed, MongoQueryProvider mode, string name)
+    private SingleEntityDbContext<ValueEntity> CreateFloatContext(float?[] seed, string name)
         => CreateContext(
             seed,
-            v => new ValueEntity { Id = ObjectId.GenerateNewId(), FloatValue = v ?? 0f, NullableFloatValue = v, Name = "g" },
-            mode, name);
+            v => new ValueEntity { Id = ObjectId.GenerateNewId(), FloatValue = v ?? 0f, NullableFloatValue = v, Name = "g" }, name);
 
     [Fact]
     public void Average_over_float_goes_native_and_matches_linq_to_objects()
     {
-        using var db = CreateFloatContext([1.6f, 1.7f], MongoQueryProvider.NativeOnly, nameof(Average_over_float_goes_native_and_matches_linq_to_objects));
+        using var db = CreateFloatContext([1.6f, 1.7f], nameof(Average_over_float_goes_native_and_matches_linq_to_objects));
         var expected = FloatSeed.Average();
         Assert.Equal(1.6500001f, expected);
         Assert.Equal(expected, db.Entities.Average(e => e.FloatValue));
@@ -536,21 +529,21 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Average_over_nullable_float_goes_native_and_matches_linq_to_objects()
     {
-        using var db = CreateFloatContext([1.6f, null, 1.7f], MongoQueryProvider.NativeOnly, nameof(Average_over_nullable_float_goes_native_and_matches_linq_to_objects));
+        using var db = CreateFloatContext([1.6f, null, 1.7f], nameof(Average_over_nullable_float_goes_native_and_matches_linq_to_objects));
         Assert.Equal(1.6500001f, db.Entities.Average(e => e.NullableFloatValue));
     }
 
     [Fact]
     public void Average_over_nullable_float_with_no_values_is_null()
     {
-        using var db = CreateFloatContext([null, null], MongoQueryProvider.NativeOnly, nameof(Average_over_nullable_float_with_no_values_is_null));
+        using var db = CreateFloatContext([null, null], nameof(Average_over_nullable_float_with_no_values_is_null));
         Assert.Null(db.Entities.Average(e => e.NullableFloatValue));
     }
 
     [Fact]
     public void Grouped_average_over_float_goes_native_and_matches_linq_to_objects()
     {
-        using var db = CreateFloatContext([1.6f, 1.7f], MongoQueryProvider.NativeOnly, nameof(Grouped_average_over_float_goes_native_and_matches_linq_to_objects));
+        using var db = CreateFloatContext([1.6f, 1.7f], nameof(Grouped_average_over_float_goes_native_and_matches_linq_to_objects));
         var result = db.Entities.GroupBy(e => e.Name).Select(g => new { g.Key, Avg = g.Average(x => x.FloatValue) }).ToList();
         var row = Assert.Single(result);
         Assert.Equal("g", row.Key);
@@ -562,8 +555,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     {
         using var db = CreateContext(
             new decimal?[] { 1.0m, null, 2.0m },
-            v => new ValueEntity { Id = ObjectId.GenerateNewId(), NullableDecimalValue = v },
-            MongoQueryProvider.NativeOnly, nameof(Average_over_nullable_decimal_goes_native));
+            v => new ValueEntity { Id = ObjectId.GenerateNewId(), NullableDecimalValue = v }, nameof(Average_over_nullable_decimal_goes_native));
         Assert.Equal(1.5m, db.Entities.Average(e => e.NullableDecimalValue));
     }
 
@@ -571,14 +563,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Average_over_nullable_int_ignores_nulls()
     {
         // Nulls are skipped, not counted as zero: (2 + 6) / 2 = 4, not 8 / 3.
-        using var db = CreateNullableContext([2, null, 6], MongoQueryProvider.NativeOnly, nameof(Average_over_nullable_int_ignores_nulls));
+        using var db = CreateNullableContext([2, null, 6], nameof(Average_over_nullable_int_ignores_nulls));
         Assert.Equal(4.0, db.Entities.Average(e => e.NullableValue));
     }
 
     [Fact]
     public void Min_max_average_over_nullable_on_empty_return_null()
     {
-        using var db = CreateNullableContext([], MongoQueryProvider.NativeOnly, nameof(Min_max_average_over_nullable_on_empty_return_null));
+        using var db = CreateNullableContext([], nameof(Min_max_average_over_nullable_on_empty_return_null));
         Assert.Null(db.Entities.Min(e => e.NullableValue));
         Assert.Null(db.Entities.Max(e => e.NullableValue));
         Assert.Null(db.Entities.Average(e => e.NullableValue));
@@ -587,7 +579,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Min_max_average_over_nullable_with_values_go_native()
     {
-        using var db = CreateNullableContext([2, 4, 6], MongoQueryProvider.NativeOnly, nameof(Min_max_average_over_nullable_with_values_go_native));
+        using var db = CreateNullableContext([2, 4, 6], nameof(Min_max_average_over_nullable_with_values_go_native));
         Assert.Equal(2, db.Entities.Min(e => e.NullableValue));
         Assert.Equal(6, db.Entities.Max(e => e.NullableValue));
         Assert.Equal(4.0, db.Entities.Average(e => e.NullableValue));
@@ -599,7 +591,6 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // Every NullableValue is null: $group yields one document with v: null (not the empty-input path).
         using var db = CreateNullableContext(
             [null, null, null],
-            MongoQueryProvider.NativeOnly,
             nameof(Min_max_average_over_nullable_all_null_rows_return_null));
 
         Assert.Null(db.Entities.Min(e => e.NullableValue));
@@ -616,14 +607,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
         // The first two rows are active and the third (excluded by Take(2)) isn't, so ignoring the Take would
         // answer false.
         using var db = CreateBoolContext(
-            [true, true, false], MongoQueryProvider.NativeOnly, nameof(All_after_Take_goes_native_and_is_correct));
+            [true, true, false], nameof(All_after_Take_goes_native_and_is_correct));
         Assert.True(db.Entities.Take(2).All(e => e.IsActive));
     }
 
     [Fact]
     public void Count_after_Take_stays_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Count_after_Take_stays_native));
+        using var db = CreateContext([1, 2, 3], nameof(Count_after_Take_stays_native));
         Assert.Equal(2, db.Entities.Take(2).Count()); // succeeds under NativeOnly => went native
     }
 
@@ -631,7 +622,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void All_bare_bool_with_failing_row_is_false_native()
     {
         using var db = CreateBoolContext(
-            [true, false], MongoQueryProvider.NativeOnly, nameof(All_bare_bool_with_failing_row_is_false_native));
+            [true, false], nameof(All_bare_bool_with_failing_row_is_false_native));
         Assert.False(db.Entities.All(e => e.IsActive));
     }
 
@@ -639,14 +630,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void All_bare_bool_all_true_is_true_native()
     {
         using var db = CreateBoolContext(
-            [true, true], MongoQueryProvider.NativeOnly, nameof(All_bare_bool_all_true_is_true_native));
+            [true, true], nameof(All_bare_bool_all_true_is_true_native));
         Assert.True(db.Entities.All(e => e.IsActive));
     }
 
     [Fact]
     public void Select_projection_First_goes_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Select_projection_First_goes_native));
+        using var db = CreateContext([1, 2, 3], nameof(Select_projection_First_goes_native));
         var first = db.Entities.OrderBy(e => e.Value).Select(e => new { e.Value }).First();
         Assert.Equal(1, first.Value); // succeeds under NativeOnly => went native
     }
@@ -654,7 +645,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Select_projection_FirstOrDefault_over_empty_is_null()
     {
-        using var db = CreateContext([], MongoQueryProvider.NativeOnly, nameof(Select_projection_FirstOrDefault_over_empty_is_null));
+        using var db = CreateContext([], nameof(Select_projection_FirstOrDefault_over_empty_is_null));
         var first = db.Entities.Select(e => new { e.Value }).FirstOrDefault();
         Assert.Null(first);
     }
@@ -665,14 +656,14 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     public void Select_bare_scalar_First_goes_native()
     {
         using var nativeOnly = CreateContext(
-            [1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Select_bare_scalar_First_goes_native));
+            [1, 2, 3], nameof(Select_bare_scalar_First_goes_native));
         Assert.Equal(1, nativeOnly.Entities.OrderBy(e => e.Value).Select(e => e.Value).First());
     }
 
     [Fact]
     public void Min_max_over_string_go_native()
     {
-        using var db = CreateStringContext(["banana", "apple", "cherry"], MongoQueryProvider.NativeOnly, nameof(Min_max_over_string_go_native));
+        using var db = CreateStringContext(["banana", "apple", "cherry"], nameof(Min_max_over_string_go_native));
         Assert.Equal("apple", db.Entities.Min(e => e.Name));
         Assert.Equal("cherry", db.Entities.Max(e => e.Name));
     }
@@ -680,7 +671,7 @@ public class NativeCardinalityTests(TemporaryDatabaseFixture database) : IClassF
     [Fact]
     public void Filtered_sum_and_count_go_native()
     {
-        using var db = CreateContext([1, 2, 3], MongoQueryProvider.NativeOnly, nameof(Filtered_sum_and_count_go_native));
+        using var db = CreateContext([1, 2, 3], nameof(Filtered_sum_and_count_go_native));
         Assert.Equal(5, db.Entities.Where(e => e.Value > 1).Sum(e => e.Value));
         Assert.Equal(2, db.Entities.Where(e => e.Value > 1).Count());
     }

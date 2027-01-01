@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -58,8 +57,7 @@ public class NativeStoredFormRefusalTests(TemporaryDatabaseFixture database) : I
 
     private ItemContext CreateContext()
         => new(new DbContextOptionsBuilder<ItemContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                b => b.UseQueryProvider(MongoQueryProvider.NativeOnly))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options);
 

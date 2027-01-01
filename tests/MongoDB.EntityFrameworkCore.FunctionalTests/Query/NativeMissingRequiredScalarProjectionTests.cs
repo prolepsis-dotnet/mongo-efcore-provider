@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -49,9 +48,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [1, 2, 0],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank).ToList();
                 },
                 [1, 2, 0]));
@@ -63,18 +62,18 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var collection = Seed(nameof(Anonymous_projection_of_a_missing_required_element_reads_default), nullRow: false);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new { x.Rank }).ToList()
                     .Select(a => a.Rank).ToList();
             },
             [1, 2, 0]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new { x.Title, x.Rank }).ToList()
                     .Select(a => $"{a.Title}:{a.Rank}").ToList();
             },
@@ -87,7 +86,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var collection = Seed(nameof(Bare_scalar_projection_of_an_explicit_null_still_throws), nullRow: true);
 
         // Only a MISSING element reads default.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.AsNoTracking().Where(x => x.Title == "d").Select(x => x.Rank).ToList());
         Assert.Contains("is null for required non-nullable property 'Rank'", ex.Message);
@@ -98,7 +97,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Whole_entity_read_of_a_missing_required_element_still_throws), nullRow: false);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.AsNoTracking().Where(x => x.Title == "c").ToList());
         Assert.Contains("missing for required non-nullable property", ex.Message);
@@ -119,7 +118,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Computed_projection_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() => RunComputed(db, shape, wellFormedOnly: false));
         NullableValueMessage.AssertIs(ex.Message);
     }
@@ -133,9 +132,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [-1, 2, -1],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunComputed(db, "cond", wellFormedOnly: false);
             }));
     }
@@ -150,9 +149,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [1, -1, 0],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return RunComputed(db, "condelse", wellFormedOnly: false);
                 },
                 [1, -1, 0]));
@@ -175,9 +174,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             expected,
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunComputed(db, shape, wellFormedOnly: true);
             }));
     }
@@ -190,18 +189,18 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title != "c")
                     .Select(x => x.Rank + 1).Distinct().AsEnumerable().Order().ToList();
             }));
 
         Assert.Equal(
             [5],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> { db.Entities.AsNoTracking().Where(x => x.Title != "c").Select(x => x.Rank + 1).Sum() };
             }));
     }
@@ -218,7 +217,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Distinct_over_a_computed_leaf_over_a_missing_required_element_throws) + shape, nullRow: false);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() => RunDistinct(db, shape, wellFormedOnly: false));
         NullableValueMessage.AssertIs(ex.Message);
     }
@@ -231,9 +230,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
 
         Assert.Equal(
             [2, 3],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return RunDistinct(db, shape, wellFormedOnly: true);
             }));
     }
@@ -300,7 +299,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         var perRow = new List<string>();
         foreach (var row in new[] { "a", "b", "c", "d" })
         {
-            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            using var db = CreateContext(collection);
             try
             {
                 perRow.Add(string.Join(",", run(db.Entities.AsNoTracking().Where(x => x.Title == row))));
@@ -321,7 +320,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(A_filter_after_the_projection_leaves_out_a_missing_or_null_required_element), nullRow: true);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var values = Text(db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => x.Rank > 1 ? -1 : x.Rank).Where(v => v < 100));
 
         Assert.Equal(["1", "-1"], values);
@@ -339,7 +338,7 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
     {
         var collection = Seed(nameof(Missing_required_element_under_an_operator_or_in_a_mixed_conditional_throws), nullRow: false);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var row = db.Entities.AsNoTracking().Where(x => x.Title == "c");
         NullableValueMessage.AssertIs(
             Assert.Throws<InvalidOperationException>(() => row.Select(x => x.Rank + 0).ToList()).Message);
@@ -361,9 +360,9 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         Assert.Equal(
             [2],
             NativeModeAssert.NativeAndExpected(
-                mode =>
+                () =>
                 {
-                    using var db = CreateContext(collection, mode);
+                    using var db = CreateContext(collection);
                     return new List<int>
                     {
                         db.Entities.AsNoTracking().Where(x => x.Title == "c" || x.Title == "d")
@@ -422,13 +421,12 @@ public class NativeMissingRequiredScalarProjectionTests(TemporaryDatabaseFixture
         return database.OpenCollection<Item>(raw.CollectionNamespace.CollectionName);
     }
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)

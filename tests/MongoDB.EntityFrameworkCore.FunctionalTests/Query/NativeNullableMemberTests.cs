@@ -24,15 +24,13 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// <c>Nullable&lt;T&gt;.Value</c> (peeled to the underlying field) and <c>Nullable&lt;T&gt;.HasValue</c> (same as
-/// <c>!= null</c>) in predicate, sort-key and projection position. Routing is proven by
-/// <see cref="MongoQueryProvider.NativeOnly"/>, not MQL shape.
+/// <c>!= null</c>) in predicate, sort-key and projection position.
 /// </summary>
 /// <remarks>
 /// Expected rows are written by hand rather than taken from in-memory LINQ, which throws for <c>x.Score.Value</c> on a
@@ -66,7 +64,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_predicate_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["r1_ten"],
@@ -111,7 +109,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_sort_key_goes_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(
             ["r2_null", "r3_missing", "r4_three", "r1_ten"],
@@ -124,7 +122,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Value_in_a_projection_goes_native));
 
-        using (var db = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(collection))
         {
             Assert.Equal(
                 ["r1_ten=10", "r4_three=3"],
@@ -142,7 +140,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         // silently return 0: the read goes through the `Score` property's binding and a narrowing Convert (.NET's
         // "Nullable object must have a value").
         {
-            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            using var db = CreateContext(collection);
             var ex = Assert.Throws<InvalidOperationException>(() =>
                 db.Entities.AsNoTracking().OrderBy(x => x.Title)
                     .Select(x => new {x.Title, V = x.Score!.Value}).ToList());
@@ -155,7 +153,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(HasValue_and_negated_HasValue_go_native));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         var withValue = db.Entities.AsNoTracking().Where(x => x.Score.HasValue)
             .OrderBy(x => x.Title).Select(x => x.Title).ToList();
@@ -182,7 +180,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Negated_HasValue_emits_not_over_ne_null));
 
-        using var db = CreateContextWithLogging(collection, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, out var spy);
 
         var titles = db.Entities.AsNoTracking().Where(x => !x.Score.HasValue)
             .OrderBy(x => x.Title).Select(x => x.Title).ToList();
@@ -221,7 +219,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         void AssertAsOverObjects<T>(Func<IQueryable<Item>, IQueryable<T>> query)
         {
-            using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+            using var db = CreateContext(collection);
             var expected = query(db.Entities.AsNoTracking().ToList().AsQueryable()).ToList();
 
             Assert.NotEmpty(expected);
@@ -251,7 +249,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     public void Nullable_bool_Value_as_a_condition(string name, Expression<Func<Item, bool>> condition, string[] expected)
     {
         var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition) + name.Replace(" ", ""));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         Assert.Equal(expected, db.Entities.AsNoTracking().Where(condition).OrderBy(x => x.Title).Select(x => x.Title).ToList());
         Assert.Equal(expected.Length, db.Entities.Count(condition));
@@ -263,7 +261,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     public void Nullable_bool_Value_as_a_condition_elsewhere()
     {
         var collection = SeedRagged(nameof(Nullable_bool_Value_as_a_condition_elsewhere));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var items = db.Entities.AsNoTracking();
 
         Assert.Equal([1, 0, 0, 0], items.OrderBy(x => x.Title).Select(x => x.Flag!.Value ? 1 : 0).ToList());
@@ -284,7 +282,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         var prefix = "r";
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         // Nullable leaves first: an alias miss there is silent (null), while a non-nullable leaf throws and would
         // abort the test before the silent case is observed.
@@ -324,7 +322,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         // `(int?)x.Score.Value` is a Convert that TranslateOperand unwraps to a bare MongoFieldExpression, which
         // NativeProjectionBinder's cast gate admits when the original leaf was a Convert. It's the same field
         // access as the un-cast leaf, and Score has default serialization, so there's no read-side hazard.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(
             ["r1_ten=10", "r2_null=<null>", "r3_missing=<null>", "r4_three=3"],
             db.Entities.AsNoTracking().OrderBy(x => x.Title)
@@ -339,7 +337,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         // HasValue is only handled in predicate position (TranslateNode), so as a projection leaf the client evaluates it.
         // A missing element answers False, as in C#.
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         Assert.Equal(["r1_ten=True", "r2_null=False", "r3_missing=False", "r4_three=True"],
             db.Entities.AsNoTracking().OrderBy(x => x.Title).Select(x => new {x.Title, H = x.Score.HasValue})
                 .ToList().Select(a => $"{a.Title}={a.H}"));
@@ -357,7 +355,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
         var collection = SeedConverted(
             nameof(Value_converted_nullable_Value_projection_leaf_goes_native_and_reads_through_the_converter));
 
-        using var db = CreateConvertedContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateConvertedContext(collection);
 
         Assert.Equal(
             [7, 2],
@@ -384,7 +382,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_null_or_missing_operand_throws) + shape);
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() => Run(db, shape));
         NullableValueMessage.AssertIs(ex.Message);
 
@@ -407,7 +405,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_inside_a_construction_over_null_operand_throws));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() =>
             db.Entities.AsNoTracking().OrderBy(x => x.Title)
                 .Select(x => new {x.Title, V = x.Score!.Value + 1}).ToList());
@@ -419,16 +417,16 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Non_nullable_computed_leaf_over_a_proven_or_coalesced_operand_is_unchanged));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var q = db.Entities.AsNoTracking().OrderBy(x => x.Title);
         Assert.Equal([11, 1, 1, 4], q.Select(x => (x.Score ?? 0) + 1).ToList());
         Assert.Equal([11, 4], q.Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).ToList());
 
         // The test proves Score non-null in the true branch, so the leaf stays a plain read.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().OrderBy(x => x.Title)
                     .Select(x => x.Score != null ? x.Score.Value + 1 : 0).ToList();
             },
@@ -444,14 +442,14 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [4, 11],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Rank <= 2)
                     .Select(x => x.Score!.Value + 1).Distinct().AsEnumerable().Order().ToList();
             }));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         var ex = Assert.Throws<InvalidOperationException>(() =>
             db.Entities.AsNoTracking().Select(x => x.Score!.Value + 1).Distinct().ToList());
         NullableValueMessage.AssertIs(ex.Message);
@@ -466,9 +464,9 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [10],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value).Max()};
             }));
     }
@@ -480,7 +478,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     {
         var collection = SeedRagged(nameof(Max_over_a_flagged_computed_leaf_goes_native));
 
-        using (var all = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var all = CreateContext(collection))
         {
             var exception = Assert.Throws<InvalidOperationException>(
                 () => all.Entities.Select(x => x.Score!.Value + 1).Max());
@@ -489,9 +487,9 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
 
         Assert.Equal(
             [11],
-            NativeModeAssert.NativeRows(mode =>
+            NativeModeAssert.NativeRows(() =>
             {
-                using var db = CreateContext(collection, mode);
+                using var db = CreateContext(collection);
                 return new List<int> {db.Entities.AsNoTracking().Where(x => x.Rank <= 2).Select(x => x.Score!.Value + 1).Max()};
             }));
     }
@@ -541,7 +539,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
     }
 
     private static SingleEntityDbContext<ConvertedItem> CreateConvertedContext(
-        TestCollection<ConvertedItem> collection, MongoQueryProvider mode)
+        TestCollection<ConvertedItem> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb => mb.Entity<ConvertedItem>()
@@ -550,21 +548,19 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
-    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Item> CreateContext(TestCollection<Item> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no TestMqlLoggerFactory/AssertMql, so MQL is captured through SpyLoggerProvider.
     private static SingleEntityDbContext<Item> CreateContextWithLogging(
-        TestCollection<Item> collection, MongoQueryProvider mode, out SpyLoggerProvider spyLogger)
+        TestCollection<Item> collection, out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
         spyLogger = provider;
@@ -576,7 +572,6 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 

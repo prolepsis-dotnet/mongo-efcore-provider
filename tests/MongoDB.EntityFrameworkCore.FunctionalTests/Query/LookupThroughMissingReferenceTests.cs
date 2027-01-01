@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -35,7 +34,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Select_reference_of_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, o.Customer!.Card }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Card?.Id)}"));
@@ -44,7 +43,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Select_value_of_reference_of_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Card = (int?)o.Customer!.Card!.Id }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Card)}"));
@@ -53,7 +52,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Include_reference_of_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:3:-"],
             db.Orders.Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Id)}:{Show(o.Customer?.Card?.Id)}"));
@@ -63,7 +62,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Include_reference_of_reference_no_tracking()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:3:-"],
             db.Orders.AsNoTracking().Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Id)}:{Show(o.Customer?.Card?.Id)}"));
@@ -72,7 +71,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Include_three_levels()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1:1", "2:-:-", "3:-:-", "4:-:-"],
             db.Orders.Include(o => o.Customer!.Card!.Chip).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Card?.Id)}:{Show(o.Customer?.Card?.Chip?.Id)}"));
@@ -81,7 +80,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Select_value_three_levels()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Chip = (int?)o.Customer!.Card!.Chip!.Id }).ToList()
                 .Select(x => $"{x.Id}:{Show(x.Chip)}"));
@@ -90,7 +89,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Filter_on_reference_of_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal([2, 3, 4],
             db.Orders.Where(o => o.Customer!.Card!.Number == null).OrderBy(o => o.Id).Select(o => o.Id).ToList());
         Assert.Empty(db.Orders.Where(o => o.Customer!.Card!.Number == "orphan").Select(o => o.Id).ToList());
@@ -99,7 +98,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Count_and_paging_after_the_join()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(3, db.Orders.Count(o => o.Customer!.Card!.Number == null));
         Assert.Equal(["2:-", "3:-"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Card = (int?)o.Customer!.Card!.Id }).Skip(1).Take(2).ToList()
@@ -112,7 +111,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void ThenInclude_collection_of_a_missing_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1,2", "2:none", "3:none", "4:"],
             db.Orders.Include(o => o.Customer!.Notes).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{(o.Customer == null ? "none" : string.Join(",", o.Customer.Notes.Select(n => n.Id).Order()))}"));
@@ -122,7 +121,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void ThenInclude_collection_and_reference_of_a_missing_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1:1,2", "2:-:none", "3:-:none", "4:-:"],
             db.Orders.Include(o => o.Customer!.Notes).Include(o => o.Customer!.Card).OrderBy(o => o.Id).ToList()
                 .Select(o => $"{o.Id}:{Show(o.Customer?.Card?.Id)}:"
@@ -132,7 +131,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Select_collection_of_a_missing_reference()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1,2", "2:", "3:", "4:"],
             db.Orders.OrderBy(o => o.Id).Select(o => new { o.Id, Notes = o.Customer!.Notes.ToList() }).ToList()
                 .Select(x => $"{x.Id}:{string.Join(",", x.Notes.Select(n => n.Id).Order())}"));
@@ -148,7 +147,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Shapes_that_are_refused()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         AssertRefused(() => db.Orders.SelectMany(o => o.Customer!.Notes, (o, n) => new { OrderId = o.Id, NoteId = n.Id }).ToList());
         AssertRefused(() => db.Orders.Select(o => new { o.Id, o.Customer, o.Customer!.Notes }).ToList());
         AssertRefused(() => db.Orders.Select(o => new { o.Id, Count = o.Customer!.Notes.Count() }).ToList());
@@ -159,7 +158,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Explicit_left_joins_on_a_key()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -173,7 +172,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Explicit_left_joins_on_a_composite_key()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
              join s in db.Sites on new { A = o.SiteA, B = o.SiteB } equals new { A = (int?)s.A, B = (int?)s.B } into ss
@@ -188,7 +187,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Explicit_left_joins_on_a_nullable_value_match_nothing_for_null()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:-"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -203,7 +202,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Explicit_left_joins_on_nullable_values_keep_matching_null_to_null()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1", "2:-", "3:-", "4:2", "4:3"],
             (from o in db.Orders
                    join c in db.Customers on o.CustomerId equals c.Id into cs
@@ -217,7 +216,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     [Fact]
     public void Join_of_the_root_on_a_nullable_value_matches_nothing_for_null()
     {
-        using var db = Setup(MongoQueryProvider.NativeOnly);
+        using var db = Setup();
         Assert.Equal(["1:1"],
             db.Customers.Join(db.Cards, c => c.Region, k => k.Region, (c, k) => new { c.Id, Card = k.Id }).ToList()
                 .OrderBy(x => x.Id).ThenBy(x => x.Card).Select(x => $"{x.Id}:{x.Card}"));
@@ -227,7 +226,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     public void The_lookup_through_a_missing_reference_uses_the_foreign_key_index()
     {
         var logs = new List<string>();
-        using var db = Setup(MongoQueryProvider.NativeOnly, logs.Add);
+        using var db = Setup(logs.Add);
         var cards = database.OpenCollection(db.CardsCollection);
         cards.Indexes.CreateOne(new Driver.CreateIndexModel<BsonDocument>(new BsonDocument("CustomerId", 1)));
 
@@ -265,10 +264,10 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     private static string Show(int? value)
         => value?.ToString() ?? "-";
 
-    private MissingReferenceContext Setup(MongoQueryProvider mode, Action<string>? log = null)
+    private MissingReferenceContext Setup(Action<string>? log = null)
     {
         var suffix = "_" + Guid.NewGuid().ToString("N")[..8];
-        var db = new MissingReferenceContext(database, suffix, mode, log);
+        var db = new MissingReferenceContext(database, suffix, log);
 
         // Order 2 has no customer, order 3's customer does not exist, and order 4's customer has nothing.
         Insert("Orders", """
@@ -370,7 +369,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
     }
 
     public class MissingReferenceContext(
-        TemporaryDatabaseFixture fixture, string suffix, MongoQueryProvider mode, Action<string>? log) : DbContext
+        TemporaryDatabaseFixture fixture, string suffix, Action<string>? log) : DbContext
     {
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
@@ -385,7 +384,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
         {
             optionsBuilder
                 .UseMongoDB(
-                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                    fixture.Client, fixture.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
 

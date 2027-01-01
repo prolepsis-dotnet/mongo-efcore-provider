@@ -18,9 +18,7 @@ using System;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Thrown by the native translator for an unsupported query shape; the compile-time gate falls back to driver-LINQ under
-/// <see cref="MongoDB.EntityFrameworkCore.Infrastructure.MongoQueryProvider.Native"/>, and it propagates under <c>NativeOnly</c>,
-/// with the query and the reason (<see cref="QueryRefusal"/>).
+/// Thrown by the native translator for an unsupported query shape. The caller gets it with the query and the reason (<see cref="QueryRefusal"/>).
 /// </summary>
 /// <remarks>
 /// An <see cref="InvalidOperationException"/>, as EF Core's own "could not be translated" is, so that a caller can catch it. The type

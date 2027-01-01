@@ -20,7 +20,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -73,7 +72,7 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
         public string Name { get; set; } = "";
     }
 
-    private ItemDbContext CreateContext(string name, out ObjectId owner, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+    private ItemDbContext CreateContext(string name, out ObjectId owner)
     {
         var suffix = Guid.NewGuid().ToString("N")[..8];
         var owners = TemporaryDatabaseFixtureBase.CreateCollectionName(name) + "O" + suffix;
@@ -96,7 +95,7 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
             seed.SaveChanges();
         }
 
-        return new ItemDbContext(database, owners, items, mode);
+        return new ItemDbContext(database, owners, items);
     }
 
     /// <summary>Both rows are tracked and changed; the selector reads the stored one, and tracks nothing further.</summary>
@@ -319,7 +318,7 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     [InlineData(false)]
     public void Owned_collection_operators_in_selector(bool tracked)
     {
-        using var db = CreateContext(nameof(Owned_collection_operators_in_selector) + tracked, out var owner, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(nameof(Owned_collection_operators_in_selector) + tracked, out var owner);
 
         var tattoo = db.Items.Single(i => i.OwnerId == owner && i.Rank == 2);
         tattoo.Pieces.Add(new Piece { Name = "p4" });
@@ -383,7 +382,7 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     [InlineData(false)]
     public void Owned_members_in_selector(bool tracked)
     {
-        using var db = CreateContext(nameof(Owned_members_in_selector) + tracked, out var owner, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(nameof(Owned_members_in_selector) + tracked, out var owner);
 
         var tattoo = db.Items.Single(i => i.OwnerId == owner && i.Rank == 2);
         tattoo.Detail.Label = "Unsaved label";
@@ -438,12 +437,11 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
         private readonly string _owners;
         private readonly string _items;
 
-        public ItemDbContext(TemporaryDatabaseFixture database, string owners, string items, MongoQueryProvider mode = MongoQueryProvider.NativeOnly)
+        public ItemDbContext(TemporaryDatabaseFixture database, string owners, string items)
             : base(
                 new DbContextOptionsBuilder<ItemDbContext>()
                     .UseMongoDB(
-                        database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                        b => b.UseQueryProvider(mode))
+                        database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                     .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                     .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                     .Options)

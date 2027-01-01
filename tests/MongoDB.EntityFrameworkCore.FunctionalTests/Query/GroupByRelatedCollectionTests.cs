@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -134,7 +133,7 @@ public class GroupByRelatedCollectionTests(TemporaryDatabaseFixture database) : 
     [Fact]
     public void FirstOrDefault_of_no_dates_is_the_default_date()
     {
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         var keys = db.Customers.GroupBy(c => c.Orders.OrderBy(o => o.Id).Select(o => o.PlacedAt).FirstOrDefault()).Select(g => new { g.Key, N = g.Count() }).ToList();
         Assert.Equal([default, new DateTime(2024, 1, 1), new DateTime(2024, 2, 1), new DateTime(2024, 3, 1)], keys.Select(k => k.Key).Order());
     }
@@ -168,7 +167,7 @@ public class GroupByRelatedCollectionTests(TemporaryDatabaseFixture database) : 
     public void A_largest_value_that_is_not_there_throws()
     {
         // Dee has no orders.
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         Assert.Throws<InvalidOperationException>(() => db.Customers.GroupBy(c => c.Orders.Max(o => o.Total)).Select(g => new { g.Key, N = g.Count() }).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Customers.GroupBy(c => c.Orders.Max(o => o.PlacedAt)).Select(g => new { g.Key.Month }).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Customers.GroupBy(c => c.Name).Select(g => new { g.Key, V = g.Max(c => c.Orders.Max(o => o.Total)) }).ToList());
@@ -179,7 +178,7 @@ public class GroupByRelatedCollectionTests(TemporaryDatabaseFixture database) : 
     private void Run(Action<CheckQuery> checks)
     {
         var failures = new List<string>();
-        using var db = CreateContext(MongoQueryProvider.NativeOnly);
+        using var db = CreateContext();
         checks((name, query) =>
         {
             var (customers, orders) = Data();
@@ -206,12 +205,11 @@ public class GroupByRelatedCollectionTests(TemporaryDatabaseFixture database) : 
             => string.Join(" ", rows.ToList().Select(r => JsonSerializer.Serialize(r)).Order(StringComparer.Ordinal));
     }
 
-    private Db CreateContext(MongoQueryProvider mode)
+    private Db CreateContext()
     {
         var options = new DbContextOptionsBuilder<Db>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(options).UseQueryProvider(mode);
 
         var db = new Db(options.Options);
         lock (SeedLock)

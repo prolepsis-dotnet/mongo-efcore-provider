@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -32,14 +31,13 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 [XUnitCollection("QueryTests")]
 public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
-    private DbContextOptions Options<TContext>(MongoQueryProvider mode) where TContext : DbContext
+    private DbContextOptions Options<TContext>() where TContext : DbContext
     {
         var builder = new DbContextOptionsBuilder<TContext>()
             .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-        new MongoDbContextOptionsBuilder(builder).UseQueryProvider(mode);
         return builder.Options;
     }
 
@@ -99,7 +97,7 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
 
     // Generic (A) Paris; Rex (D, Kennel 2/20, Age 3) Rome; Fido (D, Kennel 5/50, Age 7) Paris; Tom (C, vet Oslo) Rome.
     // Generic's document also holds a decoy `Kennel` (9/9): only Dogs map it.
-    private Func<MongoQueryProvider, List<string>> Zoo(Func<ZooContext, IEnumerable<string>> query,
+    private Func<List<string>> Zoo(Func<ZooContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Collection(name,
@@ -107,9 +105,9 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "_t", "D" }, { "Name", "Rex" }, { "Home", Addr("Rome", 2) }, { "Kennel", Geo(2, 20) }, { "Age", 3 } },
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "_t", "D" }, { "Name", "Fido" }, { "Home", Addr("Paris", 3) }, { "Kennel", Geo(5, 50) }, { "Age", 7 } },
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "_t", "C" }, { "Name", "Tom" }, { "Home", Addr("Rome", 4) }, { "vet", Addr("Oslo", 8) } });
-        return mode =>
+        return () =>
         {
-            using var db = new ZooContext(Options<ZooContext>(mode), collection);
+            using var db = new ZooContext(Options<ZooContext>(), collection);
             return query(db).ToList();
         };
     }
@@ -214,10 +212,10 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
                 { "Where", Addr("Paris", 9) }
             });
 
-        Func<MongoQueryProvider, List<string>> Run(Func<SharedContext, IEnumerable<string>> query)
-            => mode =>
+        Func<List<string>> Run(Func<SharedContext, IEnumerable<string>> query)
+            => () =>
             {
-                using var db = new SharedContext(Options<SharedContext>(mode), a, b);
+                using var db = new SharedContext(Options<SharedContext>(), a, b);
                 return query(db).ToList();
             };
 
@@ -281,7 +279,7 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
 
     // Ann: Garage Paris plate (P1, 1), lots [x (L1, 3), y (L2, 1)], Address Rome; Bob: Garage Rome plate (P2, 2), lots [z (L3, 2)],
     // Address Paris.
-    private Func<MongoQueryProvider, List<string>> Owners(Func<OwnerContext, IEnumerable<string>> query,
+    private Func<List<string>> Owners(Func<OwnerContext, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
         var collection = Collection(name,
@@ -299,9 +297,9 @@ public class ComplexTypeHierarchyCompositionTests(TemporaryDatabaseFixture datab
                 { "Lots", new BsonArray { new BsonDocument { { "Sku", "z" }, { "Plate", PlateDoc("L3", 2) } } } },
                 { "Address", Addr("Paris", 2) }
             });
-        return mode =>
+        return () =>
         {
-            using var db = new OwnerContext(Options<OwnerContext>(mode), collection);
+            using var db = new OwnerContext(Options<OwnerContext>(), collection);
             return query(db).ToList();
         };
     }

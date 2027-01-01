@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -61,11 +60,10 @@ public class NativeTphIncludeTests(TemporaryDatabaseFixture database) : IClassFi
     }
 
     private sealed class TphContext(
-        TemporaryDatabaseFixture database, string owners, string rows, MongoQueryProvider mode, bool convertedDiscriminator)
+        TemporaryDatabaseFixture database, string owners, string rows, bool convertedDiscriminator)
         : DbContext(new DbContextOptionsBuilder<TphContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, FreshModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -123,9 +121,9 @@ public class NativeTphIncludeTests(TemporaryDatabaseFixture database) : IClassFi
     {
         var (owners, rows) = Seed(converted);
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = new TphContext(database, owners, rows, mode, converted);
+                using var db = new TphContext(database, owners, rows, converted);
                 var owner = db.Owners.AsNoTracking().Include(o => o.Priority).Single();
                 return owner.Priority.Select(p => $"{p.Label}:{p.Level}").OrderBy(x => x).ToList();
             },

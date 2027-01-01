@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -83,37 +82,37 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
 
     [Fact]
     public void IndexOf_of_another_field_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.IndexOf(x.T!) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.IndexOf(x.T!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             [Throws, Throws, Throws, Throws, "ABC:1"]);
 
     [Fact]
     public void Nullable_IndexOf_of_another_field_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = (int?)x.S!.IndexOf(x.T!) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = (int?)x.S!.IndexOf(x.T!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "<null>:<null>", "ABC:<null>", "ABC:1"]);
 
     [Fact]
     public void Concatenation_with_a_case_mapped_field_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S + x.T!.ToLower() })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S + x.T!.ToLower() })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:", "<null>:", "<null>:b", "ABC:Abc", "ABC:Abcb"]);
 
     [Fact]
     public void Concat_method_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.T) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.T) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:", "<null>:", "<null>:b", "ABC:Abc", "ABC:Abcb"]);
 
     [Fact]
     public void Compare_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Compare(x.S, x.T) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Compare(x.S, x.T) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             ["<null>:0", "<null>:0", "<null>:-1", "ABC:1", "ABC:-1"]);
 
     [Fact]
     public void Replace_with_another_field_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.Replace("b", x.T) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.Replace("b", x.T) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "<null>:<null>", "ABC:Ac", "ABC:Abc"]);
 
@@ -121,35 +120,35 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     // whole documents in every mode.
     [Fact]
     public void StartsWith_another_field_read_from_whole_documents()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.StartsWith(x.T!) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.StartsWith(x.T!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.F + ":" + x.V),
             ["<null>:0:False", "<null>:0:False", "<null>:-1:False", "ABC:1:False", "ABC:-1:False"]);
 
     [Fact]
     public void Substring_at_another_fields_length_read_from_whole_documents()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.Substring(x.T!.Length) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.Substring(x.T!.Length) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.F + ":" + Show(x.V)),
             ["<null>:0:<null>", "<null>:0:<null>", "<null>:-1:<null>", "ABC:1:<null>", "ABC:-1:bc"]);
 
     [Fact]
     public void Math_Max_of_two_lengths_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = Math.Max(x.S!.Length, x.T!.Length) })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = Math.Max(x.S!.Length, x.T!.Length) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             [Throws, Throws, Throws, Throws, "ABC:3"]);
 
     [Fact]
     public void Equality_of_two_fields_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S == x.T })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S == x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             ["<null>:True", "<null>:True", "<null>:False", "ABC:False", "ABC:False"]);
 
     [Fact]
     public void Coalesce_and_conditional_over_two_fields_beside_a_case_mapping()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S ?? x.T })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S ?? x.T })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "<null>:b", "ABC:Abc", "ABC:Abc"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S == null ? x.T : x.S })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S == null ? x.T : x.S })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "<null>:b", "ABC:Abc", "ABC:Abc"]);
     }
@@ -158,45 +157,45 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Null_propagating_string_calls_beside_an_entity()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, V = x.S!.Trim() + x.T })
+        AssertRows(q => q.Select(x => new { R = x, V = x.S!.Trim() + x.T })
                 .AsEnumerable().Select(x => x.R.Label + ":" + Show(x.V)),
             ["missing:", "null:", "sNull:b", "tNull:Abc", "value:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, V = x.S!.Replace("b", "x") })
+        AssertRows(q => q.Select(x => new { R = x, V = x.S!.Replace("b", "x") })
                 .AsEnumerable().Select(x => x.R.Label + ":" + Show(x.V)),
             ["missing:<null>", "null:<null>", "sNull:<null>", "tNull:Axc", "value:Axc"]);
     }
 
     [Fact]
     public void KeyValuePair_of_a_case_mapping_and_a_computed_length()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new KeyValuePair<string, int>(x.S!.ToUpper(), x.S!.Length * 10 + x.T!.Length))
+        => AssertRows(q => q.Select(x => new KeyValuePair<string, int>(x.S!.ToUpper(), x.S!.Length * 10 + x.T!.Length))
                 .AsEnumerable().Select(x => Show(x.Key) + ":" + x.Value),
             [Throws, Throws, Throws, Throws, "ABC:31"]);
 
     [Fact]
     public void KeyValuePair_of_two_fields_beside_an_entity()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, K = new KeyValuePair<string?, string?>(x.S, x.T) })
+        => AssertRows(q => q.Select(x => new { R = x, K = new KeyValuePair<string?, string?>(x.S, x.T) })
                 .AsEnumerable().Select(x => x.R.Label + ":" + Show(x.K.Key) + "/" + Show(x.K.Value)),
             ["missing:<null>/<null>", "null:<null>/<null>", "sNull:<null>/b", "tNull:Abc/<null>", "value:Abc/b"]);
 
     [Fact]
     public void Nested_anonymous_member_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), N = new { V = string.Concat(x.S, x.T), I = x.S!.IndexOf(x.T!) } })
+        => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), N = new { V = string.Concat(x.S, x.T), I = x.S!.IndexOf(x.T!) } })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.N.V + ":" + x.N.I),
             [Throws, Throws, Throws, Throws, "ABC:Abcb:1"]);
 
     [Fact]
     public void Dto_member_init_beside_a_case_mapping()
-        => AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new Dto { U = x.S!.ToUpper(), I = x.S!.IndexOf(x.T!) })
+        => AssertRows(q => q.Select(x => new Dto { U = x.S!.ToUpper(), I = x.S!.IndexOf(x.T!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.I),
             [Throws, Throws, Throws, Throws, "ABC:1"]);
 
     [Fact]
     public void Entity_beside_a_multi_read_leaf()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, V = x.S!.IndexOf(x.T!) })
+        AssertRows(q => q.Select(x => new { R = x, V = x.S!.IndexOf(x.T!) })
                 .AsEnumerable().Select(x => x.R.Label + ":" + x.V),
             [Throws, Throws, Throws, Throws, "value:1"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, V = string.Concat(x.S, x.T) })
+        AssertRows(q => q.Select(x => new { R = x, V = string.Concat(x.S, x.T) })
                 .AsEnumerable().Select(x => x.R.Label + ":" + x.V),
             ["missing:", "null:", "sNull:b", "tNull:Abc", "value:Abcb"]);
     }
@@ -206,16 +205,16 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Owned_renamed_and_converted_operands_beside_a_case_mapping()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.O!.W) })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.O!.W) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             ["<null>:", "<null>:", "<null>:b", "ABC:Abc", "ABC:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.E) })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.E) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             ["<null>:", "<null>:", "<null>:b", "ABC:Abc", "ABC:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.C) })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = string.Concat(x.S, x.C) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V),
             ["<null>:", "<null>:", "<null>:b", "ABC:Abc", "ABC:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.IndexOf(x.O!.W!), W = x.S!.IndexOf(x.E!), Y = x.S!.IndexOf(x.C!) })
+        AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), V = x.S!.IndexOf(x.O!.W!), W = x.S!.IndexOf(x.E!), Y = x.S!.IndexOf(x.C!) })
                 .AsEnumerable().Select(x => Show(x.U) + ":" + x.V + ":" + x.W + ":" + x.Y),
             [Throws, Throws, Throws, Throws, "ABC:1:1:1"]);
     }
@@ -226,10 +225,10 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Constructor_argument_and_initializer_naming_the_same_member()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new CtorDto(x.S!.ToUpper(), string.Compare(x.S, x.T)) { Name = x.T })
+        AssertRows(q => q.Select(x => new CtorDto(x.S!.ToUpper(), string.Compare(x.S, x.T)) { Name = x.T })
                 .AsEnumerable().Select(x => x.Len + ":" + x.N + ":" + Show(x.Name)),
             ["-1:0:<null>", "-1:0:<null>", "-1:-1:b", "3:1:<null>", "3:-1:b"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, D = new CtorDto(x.S!.ToUpper(), string.Compare(x.S, x.T)) { Name = x.T } })
+        AssertRows(q => q.Select(x => new { R = x, D = new CtorDto(x.S!.ToUpper(), string.Compare(x.S, x.T)) { Name = x.T } })
                 .AsEnumerable().Select(x => x.D.Len + ":" + x.D.N + ":" + Show(x.D.Name)),
             ["-1:0:<null>", "-1:0:<null>", "-1:-1:b", "3:1:<null>", "3:-1:b"]);
     }
@@ -239,10 +238,10 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Same_typed_constructor_arguments_and_initializer_naming_the_same_member()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new NameDto(x.S!.ToUpper(), x.T!.ToUpper()) { Name = x.T })
+        AssertRows(q => q.Select(x => new NameDto(x.S!.ToUpper(), x.T!.ToUpper()) { Name = x.T })
                 .AsEnumerable().Select(x => Show(x.First) + ":" + Show(x.Name) + ":" + Show(x.Other)),
             ["<null>:<null>:<null>", "<null>:<null>:<null>", "<null>:b:B", "ABC:<null>:<null>", "ABC:b:B"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x, D = new NameDto(x.S!.ToUpper(), x.T!.ToUpper()) { Name = x.T } })
+        AssertRows(q => q.Select(x => new { R = x, D = new NameDto(x.S!.ToUpper(), x.T!.ToUpper()) { Name = x.T } })
                 .AsEnumerable().Select(x => Show(x.D.First) + ":" + Show(x.D.Name) + ":" + Show(x.D.Other)),
             ["<null>:<null>:<null>", "<null>:<null>:<null>", "<null>:b:B", "ABC:<null>:<null>", "ABC:b:B"]);
     }
@@ -251,19 +250,19 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Computed_leaf_beside_an_owned_reference_with_Distinct()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O }).Distinct()
+        AssertRows(q => q.Select(x => new { R = x.O }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W)),
             ["<null>", "<null>", "b", "<null>", "b"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S }).Distinct()
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:Abc", "b:Abc"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:bc", "b:bc"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S + x.T }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:", "<null>:", "b:b", "<null>:Abc", "b:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.I1 + x.I2 }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:<null>", "b:5"]);
     }
@@ -272,19 +271,19 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     [Fact]
     public void Computed_leaf_beside_an_owned_reference_with_Union()
     {
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S })
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S })
                 .Union(q.Select(x => new { R = x.O, V = x.S }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:Abc", "b:Abc"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) })
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S!.Substring(1) })
                 .Union(q.Select(x => new { R = x.O, V = x.S!.Substring(1) }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:bc", "b:bc"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.S + x.T })
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.S + x.T })
                 .Union(q.Select(x => new { R = x.O, V = x.S + x.T }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:", "<null>:", "b:b", "<null>:Abc", "b:Abcb"]);
-        AssertRows(nameof(MongoQueryProvider.NativeOnly), q => q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 })
+        AssertRows(q => q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 })
                 .Union(q.Select(x => new { R = x.O, V = x.I1 * 2 + x.I2 }))
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)),
             ["<null>:<null>", "<null>:<null>", "b:<null>", "<null>:<null>", "b:7"]);
@@ -292,21 +291,19 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
 
     // The server's $toUpper answers "" for a null S where C# answers null, and the projected document no longer holds the raw
     // value to re-apply the mapping to: refuse rather than answer "" (EF-469).
-    [Theory]
-    [InlineData(nameof(MongoQueryProvider.NativeOnly))]
-    public void Case_mapping_under_a_retained_pushed_down_Select_is_refused(string mode)
-        => AssertEveryRowRefused(mode, q => q.Select(x => new { R = x.O, V = x.S!.ToUpper() }).Distinct()
+    [Fact]
+    public void Case_mapping_under_a_retained_pushed_down_Select_is_refused()
+        => AssertEveryRowRefused(q => q.Select(x => new { R = x.O, V = x.S!.ToUpper() }).Distinct()
                 .AsEnumerable().Select(x => Show(x.R?.W) + ":" + Show(x.V)));
 
     private void AssertEveryRowRefused(
-        string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name + mode + Guid.NewGuid().ToString("N")[..4]);
+        var collection = Seed(name + Guid.NewGuid().ToString("N")[..4]);
         foreach (var label in new[] { "missing", "null", "sNull", "tNull", "value" })
         {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
+            using var db = CreateContext(collection);
             Assert.Throws<NativeTranslationNotSupportedException>(
                 () => query(db.Entities.AsNoTracking().Where(x => x.Label == label)).ToList());
         }
@@ -317,17 +314,16 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
     private static string Show(int? value) => value?.ToString() ?? "<null>";
 
     private void AssertRows(
-        string mode,
         Func<IQueryable<Row>, IEnumerable<string>> query,
         string[] expected,
         [System.Runtime.CompilerServices.CallerMemberName] string name = "")
     {
-        var collection = Seed(name + mode);
+        var collection = Seed(name);
         var labels = new[] { "missing", "null", "sNull", "tNull", "value" };
         var actual = new List<string>();
         foreach (var label in labels)
         {
-            using var db = CreateContext(collection, Enum.Parse<MongoQueryProvider>(mode));
+            using var db = CreateContext(collection);
             try
             {
                 actual.Add(string.Join(",", query(db.Entities.AsNoTracking().Where(x => x.Label == label)).ToList()));
@@ -371,7 +367,7 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
         return database.OpenCollection<Row>(collectionName);
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: mb =>
@@ -384,6 +380,5 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }

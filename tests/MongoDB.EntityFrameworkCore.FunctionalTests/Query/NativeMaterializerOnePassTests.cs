@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -72,7 +71,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
     }
 
     private static SingleEntityDbContext<T> CreateContext<T>(
-        TestCollection<T> collection, MongoQueryProvider mode, Action<ModelBuilder>? model = null)
+        TestCollection<T> collection, Action<ModelBuilder>? model = null)
         where T : class
         => SingleEntityDbContext.Create(
             collection,
@@ -80,7 +79,6 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     [Fact]
@@ -97,7 +95,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         collection.Seed(seeded);
 
         List<SimpleItem> native;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var ctx = CreateContext(collection))
         {
             native = ctx.Entities.AsNoTracking().OrderBy(e => e.Count).ToList();
         }
@@ -111,7 +109,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             Assert.Equal(d.Active, n.Active);
         }
 
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var ctx = CreateContext(collection))
         {
             Assert.Equal(25, ctx.Entities.AsNoTracking().ToList().Count);
         }
@@ -133,7 +131,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         }));
 
         ObjectId targetId;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var ctx = CreateContext(collection))
         {
             var loaded = ctx.Entities.OrderBy(e => e.Count).ToList();
             Assert.Equal(10, loaded.Count);
@@ -146,7 +144,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             ctx.SaveChanges();
         }
 
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var ctx = CreateContext(collection))
         {
             var reread = ctx.Entities.AsNoTracking().Single(e => e.Id == targetId);
             Assert.Equal("mutated", reread.Name);
@@ -171,7 +169,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         var id2 = ObjectId.GenerateNewId();
 
         // Seed via a DbContext so the owned nested shapes are written with the EF-configured element names.
-        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var seed = CreateContext(collection, model))
         {
             seed.Entities.AddRange(
                 new OrderRoot
@@ -215,12 +213,12 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             Assert.Equal(1, globex.Lines[0].Qty);
         }
 
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var ctx = CreateContext(collection, model))
         {
             AssertNesting(ctx.Entities.AsNoTracking().OrderBy(o => o.Customer).ToList(), id1);
         }
 
-        using (var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var nativeOnly = CreateContext(collection, model))
         {
             AssertNesting(nativeOnly.Entities.AsNoTracking().ToList(), id1);
         }
@@ -280,7 +278,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             }
         };
 
-        using (var seed = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var seed = CreateContext(collection, model))
         {
             seed.Entities.AddRange(rows);
             seed.SaveChanges();
@@ -306,7 +304,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         }
 
         List<WideEntity> native;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var ctx = CreateContext(collection, model))
         {
             native = ctx.Entities.AsNoTracking().OrderBy(e => e.StrVal).ToList();
         }
@@ -318,7 +316,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             AssertEqualRow(expected[i], native[i]);
         }
 
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly, model))
+        using (var ctx = CreateContext(collection, model))
         {
             Assert.Equal(2, ctx.Entities.AsNoTracking().ToList().Count);
         }
@@ -351,7 +349,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
         }));
 
         List<DisposableItem> native;
-        using (var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var ctx = CreateContext(collection))
         {
             native = ctx.Entities.AsNoTracking().OrderBy(e => e.Value).ToList();
         }
@@ -376,7 +374,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
             Value = i
         }));
 
-        using var ctx = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var ctx = CreateContext(collection);
         var tracked = ctx.Entities.OrderBy(e => e.Value).ToList();
 
         Assert.Equal(5, tracked.Count);
@@ -394,7 +392,7 @@ public class NativeMaterializerOnePassTests(TemporaryDatabaseFixture database)
 
         const string expected = "Document element is missing for required non-nullable property 'Score'.";
 
-        using (var native = CreateContext(collection, MongoQueryProvider.NativeOnly))
+        using (var native = CreateContext(collection))
         {
             var exception = Assert.Throws<InvalidOperationException>(() => native.Entities.AsNoTracking().ToList());
             Assert.Equal(expected, exception.Message);

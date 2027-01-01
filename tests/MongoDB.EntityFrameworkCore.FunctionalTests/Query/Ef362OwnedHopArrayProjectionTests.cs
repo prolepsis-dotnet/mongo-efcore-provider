@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -81,7 +80,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
         var collection = Seed(nameof(Owned_hop_array_leaf_reads_the_dotted_path_for_every_array_state) + shadowKey);
         var model = shadowKey ? ShadowKeyModel : KeyedModel;
 
-        using var db = CreateContext(collection, model, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, model);
 
         var rows = db.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Home.Notes})
@@ -107,7 +106,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var prefix = "a_";
 
-        using var db = CreateContext(collection, model, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, model);
 
         var rows = db.Entities.AsNoTracking().Where(b => b.Title.StartsWith(prefix)).OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Home.Notes})
@@ -123,7 +122,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(Owned_hop_array_leaf_emits_the_dotted_document_path_alias));
 
-        using var db = CreateContextWithLogging(collection, KeyedModel, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, KeyedModel, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => new {b.Title, b.Home.Notes}).ToList();
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -153,7 +152,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"a_populated=[n1|n2]", "b_empty=[]", "c_missing=[]", "d_null=[]"};
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         Assert.Equal(expected, Run(db));
 
     }
@@ -174,7 +173,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"NYC=[n1|n2]", "LA=[]", "SF=[]", "DC=[]"};
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         Assert.Equal(expected, Run(db));
     }
 
@@ -193,7 +192,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
 
         var expected = new[] {"NYC=[n1|n2]", "LA=[]", "SF=[]", "DC=[]"};
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         Assert.Equal(expected, Run(db));
     }
 
@@ -204,9 +203,9 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
         // `Home` and `Home.City` collide as $project paths, so only `Home` is projected and the scalar is read from it.
         var collection = Seed(nameof(Owned_hop_scalar_beside_the_whole_owned_reference_is_read_from_it));
 
-        List<string> Run(MongoQueryProvider mode)
+        List<string> Run()
         {
-            using var db = CreateContext(collection, KeyedModel, mode);
+            using var db = CreateContext(collection, KeyedModel);
             return db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new {b.Home, b.Home.City})
                 .ToList()
@@ -214,7 +213,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
                 .ToList();
         }
 
-        Assert.Equal(["NYC", "LA", "SF", "DC"], Run(MongoQueryProvider.NativeOnly));
+        Assert.Equal(["NYC", "LA", "SF", "DC"], Run());
     }
 
     [Fact]
@@ -222,7 +221,7 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
     {
         var collection = Seed(nameof(Owned_hop_array_leaf_composed_with_filter_sort_and_paging_goes_native));
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
 
         var rows = db.Entities.AsNoTracking()
             .Where(b => b.Title != "b_empty")
@@ -267,18 +266,17 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
         => new() {{"NoteId", noteId}, {"Text", text}};
 
     private static SingleEntityDbContext<NestedOwnerBlog> CreateContext(
-        TestCollection<NestedOwnerBlog> collection, Action<ModelBuilder> modelBuilderAction, MongoQueryProvider mode)
+        TestCollection<NestedOwnerBlog> collection, Action<ModelBuilder> modelBuilderAction)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: modelBuilderAction,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static SingleEntityDbContext<NestedOwnerBlog> CreateContextWithLogging(
-        TestCollection<NestedOwnerBlog> collection, Action<ModelBuilder> modelBuilderAction, MongoQueryProvider mode,
+        TestCollection<NestedOwnerBlog> collection, Action<ModelBuilder> modelBuilderAction,
         out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
@@ -292,7 +290,6 @@ public class Ef362OwnedHopArrayProjectionTests(TemporaryDatabaseFixture database
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 }

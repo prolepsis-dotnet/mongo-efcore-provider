@@ -23,7 +23,6 @@ using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -31,7 +30,6 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// An owned entity-collection leaf inside a terminal anonymous-type projection —
 /// <c>Select(b =&gt; new { b.Title, b.Posts })</c> — goes native as a server-side <c>$project</c> including the array.
-/// Routing is proven by <see cref="MongoQueryProvider.NativeOnly"/>, never by MQL shape.
 /// </summary>
 public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -198,7 +196,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedKeyed(nameof(Owned_array_leaf_in_an_anonymous_projection_goes_native));
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
 
         var results = db.Entities.AsNoTracking()
             .OrderBy(b => b.Title)
@@ -216,7 +214,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedKeyed(nameof(Owned_array_leaf_projection_emits_a_project_stage_and_no_longer_fetches_whole_documents));
 
-        using var db = CreateContextWithLogging(collection, KeyedModel, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, KeyedModel, out var spy);
         _ = db.Entities.AsNoTracking().Select(b => new {b.Title, b.Posts}).ToList();
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -241,7 +239,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var native = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var native = CreateContext(collection, KeyedModel);
 
         Assert.Equal([("a_empty", 0, ""), ("b_one", 1, "h1"), ("c_two", 2, "h2|h3")], Run(native));
     }
@@ -260,7 +258,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.P.Count))
                 .ToList();
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         Assert.Equal(new[] {0, 1, 2}, Run(db).Select(r => r.Count));
 
     }
@@ -280,7 +278,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Notes.Count, string.Join("|", r.Notes.Select(n => n.Text ?? "<null>"))))
                 .ToList();
 
-        using (var native = CreateNestedOwnerContext(collection, MongoQueryProvider.NativeOnly))
+        using (var native = CreateNestedOwnerContext(collection))
         {
             var actual = Run(native);
 
@@ -298,7 +296,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedShadow(nameof(Owned_array_leaf_with_a_shadow_key_element_goes_native));
 
-        using var db = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, ShadowKeyModel);
 
         var results = db.Set<Blog>().AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
@@ -313,7 +311,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedShadow(nameof(Owned_array_leaf_projection_emits_the_owner_key));
 
-        using var db = CreateContextWithLogging(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly, out var spy);
+        using var db = CreateContextWithLogging(collection, ShadowKeyModel, out var spy);
         _ = db.Set<Blog>().AsNoTracking().Select(b => new {b.Title, b.Posts}).ToList();
 
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery)!;
@@ -326,7 +324,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedNested(nameof(Element_with_its_own_owned_collection_goes_native_and_returns_correct_rows));
 
-        using var db = CreateContext(collection, NestedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, NestedModel);
 
         var elementNavigations = db.Model.FindEntityType(typeof(NestedBlog))!
             .FindNavigation(nameof(NestedBlog.Posts))!.TargetEntityType.GetNavigations().ToList();
@@ -367,7 +365,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         static List<string> Summarize(string title, IEnumerable<NestedPost> posts)
             => [title, .. posts.Select(p => $"{p.Heading}=[{string.Join("|", p.Comments.Select(c => c.Text))}]")];
 
-        using var oracleDb = CreateContext(collection, NestedModel, MongoQueryProvider.NativeOnly);
+        using var oracleDb = CreateContext(collection, NestedModel);
         var expected = oracleDb.Set<NestedBlog>().AsNoTracking().OrderBy(b => b.Title).ToList()
             .Select(b => Summarize(b.Title, b.Posts)).ToList();
 
@@ -375,7 +373,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             ["c_mixed", "comments_missing=[]", "comments_null=[]", "comments_empty=[]", "comments_two=[x|y]"],
             expected[2]);
 
-        using var db = CreateContext(collection, NestedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, NestedModel);
         var actual = db.Set<NestedBlog>().AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
             .ToList()
@@ -392,7 +390,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedOwnerRef(nameof(Array_leaf_whose_element_has_only_a_lazy_inverse_owner_navigation_goes_native));
 
-        using var db = CreateOwnerRefContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateOwnerRefContext(collection);
 
         var elementNavigations = db.Model.FindEntityType(typeof(OwnerRefBlog))!
             .FindNavigation(nameof(OwnerRefBlog.Posts))!.TargetEntityType.GetNavigations().ToList();
@@ -422,7 +420,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var native = CreateOwnerRefContext(collection, MongoQueryProvider.NativeOnly);
+        using var native = CreateOwnerRefContext(collection);
 
         Assert.Equal([("a_empty", 0, ""), ("b_one", 1, "h1"), ("c_two", 2, "h2|h3")], Run(native));
     }
@@ -432,7 +430,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedNested(nameof(Bare_array_projection_of_an_element_with_its_own_navigation_still_works));
 
-        using var db = CreateContext(collection, NestedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, NestedModel);
 
         var results = db.Set<NestedBlog>().AsNoTracking().OrderBy(b => b.Title)
             .Select(b => b.Posts)
@@ -453,7 +451,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
@@ -473,7 +471,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
@@ -496,7 +494,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.P.Count, string.Join("|", r.P.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         var actual = Run(db);
         Assert.Equal(new[] {0, 1, 2}, actual.Select(r => r.Count));
         Assert.Equal(new[] {"", "h1", "h2|h3"}, actual.Select(r => r.Headings));
@@ -517,7 +515,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                     string.Join("|", r.Drafts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateTwoArrayContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateTwoArrayContext(collection);
         var actual = Run(nativeOnly.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_mixed"}, actual.Select(r => r.Title));
@@ -538,7 +536,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.N, r.Posts.Count))
                 .ToList();
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
@@ -558,7 +556,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.X, r.Posts.Count))
                 .ToList();
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {2, 4, 6}, actual.Select(r => r.X));
@@ -578,7 +576,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Rank, r.Posts.Count))
                 .ToList();
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {2, 4, 6}, actual.Select(r => r.Rank));
@@ -590,7 +588,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedHashSet(nameof(HashSet_navigation_goes_native));
 
-        using var nativeOnly = CreateHashSetContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateHashSetContext(collection);
         var results = nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
             .ToList();
@@ -609,7 +607,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedKeyed(nameof(Tracking_query_with_an_array_leaf_throws_EF_Cores_owned_tracking_guard));
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
         var ex = Assert.Throws<InvalidOperationException>(
             () => db.Entities.Select(b => new {b.Title, b.Posts}).ToList());
         Assert.Contains("owned entities cannot be tracked without their owner", ex.Message);
@@ -627,7 +625,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join(",", r.Tags), r.Posts.Count))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"x", "y,z", ""}, actual.Select(r => r.Tags));
@@ -647,7 +645,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var native = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var native = CreateContext(collection, ShadowKeyModel);
 
         var nativeResult = Run(native);
 
@@ -665,7 +663,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedFiveStates(nameof(Native_array_projection_normalizes_missing_and_null_arrays_to_empty));
 
-        using var db = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, ShadowKeyModel);
 
         var results = db.Set<Blog>().AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
@@ -691,13 +689,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         static (string Title, int Count, string Headings) Summarize(string title, IEnumerable<Post> posts)
             => (title, posts.Count(), string.Join("|", posts.Select(p => p.Heading ?? "<null>")));
 
-        using var oracleDb = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var oracleDb = CreateContext(collection, ShadowKeyModel);
         var expected = oracleDb.Set<Blog>().AsNoTracking().OrderBy(b => b.Title)
             .ToList()
             .Select(b => Summarize(b.Title, b.Posts))
             .ToList();
 
-        using var db = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, ShadowKeyModel);
         var actual = db.Set<Blog>().AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
             .ToList()
@@ -724,7 +722,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         var (collection, expectedRefA, expectedRefB) =
             SeedConverters(nameof(Element_converters_round_trip_through_the_alias_read));
 
-        using var db = CreateConverterContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateConverterContext(collection);
 
         // ToList() before Single(): a server-side Single() would add a reducer Cardinality, an unrelated axis.
         var posts = db.Entities.AsNoTracking()
@@ -759,7 +757,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .OrderBy(r => r.Title)
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], Run(nativeOnly));
     }
 
@@ -780,7 +778,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         Assert.Equal([("same", "h1")], Run(nativeOnly));
     }
 
@@ -799,7 +797,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         Assert.Equal([("same", "h1"), ("same", "h1")], Run(nativeOnly));
     }
 
@@ -818,7 +816,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         static IQueryable<Blog> Right(SingleEntityDbContext<Blog> db)
             => db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 2);
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
 
         var intersect = Assert.Throws<InvalidOperationException>(
             () => Left(db).Select(b => new {b.Title, b.Posts})
@@ -850,7 +848,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .OrderBy(r => r.Title)
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, ShadowKeyModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, ShadowKeyModel);
         Assert.Equal([("b_one", "h1"), ("c_two", "h2,h3")], Run(nativeOnly));
     }
 
@@ -870,7 +868,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
         foreach (var model in new[] {KeyedModel, ShadowKeyModel})
         {
-            using var nativeOnly = CreateContext(collection, model, MongoQueryProvider.NativeOnly);
+            using var nativeOnly = CreateContext(collection, model);
             var actual = Run(nativeOnly);
             Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], actual);
         }
@@ -887,7 +885,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         var overlapping = SeedKeyedWithRank(
             nameof(Trailing_projection_after_a_union_dedups_whole_documents_and_never_compares_the_array));
 
-        using (var db = CreateContext(overlapping, KeyedModel, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(overlapping, KeyedModel))
         {
             // Rank <= 2 => {a_empty, b_one}; Rank == 2 => {b_one}. b_one is the same DOCUMENT on both sides.
             var rows = db.Set<Blog>().AsNoTracking().Where(b => b.Rank <= 2)
@@ -904,7 +902,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         var twins = SeedArrayStateTwins(
             nameof(Trailing_projection_after_a_union_dedups_whole_documents_and_never_compares_the_array));
 
-        using (var db = CreateContext(twins, KeyedModel, MongoQueryProvider.NativeOnly))
+        using (var db = CreateContext(twins, KeyedModel))
         {
             var rows = db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 1)
                 .Union(db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 1))
@@ -925,7 +923,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedKeyedWithRank(nameof(Array_leaf_in_a_trailing_projection_after_an_intersect_goes_native));
 
-        using var db = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection, KeyedModel);
 
         var rows = db.Set<Blog>().AsNoTracking().Where(b => b.Rank <= 2)
             .Intersect(db.Set<Blog>().AsNoTracking().Where(b => b.Rank == 2))
@@ -949,7 +947,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>")))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly);
         Assert.Equal(["", "h1", "h2|h3"], actual);
     }
@@ -967,7 +965,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             return (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>")));
         }
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly);
         Assert.Equal(("a_empty", ""), actual);
     }
@@ -985,7 +983,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection, KeyedModel);
         var actual = Run(nativeOnly);
         Assert.Equal([("b_one", "h1")], actual);
     }
@@ -1005,7 +1003,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count))
                 .ToList();
 
-        using (var probe = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly))
+        using (var probe = CreateContext(collection, KeyedModel))
         {
             var key = probe.Model.FindEntityType(typeof(Blog))!.FindPrimaryKey()!.Properties[0];
             Assert.Equal(nameof(Blog.Id), key.Name);
@@ -1014,7 +1012,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
         var expected = new List<(string, int)> {("a_empty", 0), ("b_one", 1), ("c_two", 2)};
 
-        using (var native = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly))
+        using (var native = CreateContext(collection, KeyedModel))
         {
             Assert.Equal(expected, Run(native));
         }
@@ -1034,26 +1032,25 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
         var expected = new List<(string, int)> {("a_empty", 1), ("b_one", 2), ("c_two", 3)};
 
-        using (var native = CreateContext(collection, KeyedModel, MongoQueryProvider.NativeOnly))
+        using (var native = CreateContext(collection, KeyedModel))
         {
             Assert.Equal(expected, Run(native));
         }
     }
 
     private static SingleEntityDbContext<Blog> CreateContext(
-        TestCollection<Blog> collection, Action<ModelBuilder> modelBuilderAction, MongoQueryProvider mode)
+        TestCollection<Blog> collection, Action<ModelBuilder> modelBuilderAction)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: modelBuilderAction,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // FunctionalTests has no AssertMql (that's in SpecificationTests), so MQL is captured via SpyLoggerProvider.
     private static SingleEntityDbContext<Blog> CreateContextWithLogging(
-        TestCollection<Blog> collection, Action<ModelBuilder> modelBuilderAction, MongoQueryProvider mode,
+        TestCollection<Blog> collection, Action<ModelBuilder> modelBuilderAction,
         out SpyLoggerProvider spyLogger)
     {
         var (loggerFactory, provider) = SpyLoggerProvider.Create();
@@ -1067,7 +1064,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
                 b.EnableSensitiveDataLogging();
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
     }
 
@@ -1103,14 +1099,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         => SeedKeyed(name);
 
     private static SingleEntityDbContext<NestedOwnerBlog> CreateNestedOwnerContext(
-        TestCollection<NestedOwnerBlog> collection, MongoQueryProvider mode)
+        TestCollection<NestedOwnerBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: NestedOwnerModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<NestedOwnerBlog> SeedNestedOwner(string name)
@@ -1137,14 +1132,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         => new() {{"NoteId", noteId}, {"Text", text}};
 
     private static SingleEntityDbContext<NestedBlog> CreateContext(
-        TestCollection<NestedBlog> collection, Action<ModelBuilder> modelBuilderAction, MongoQueryProvider mode)
+        TestCollection<NestedBlog> collection, Action<ModelBuilder> modelBuilderAction)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: modelBuilderAction,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<NestedBlog> SeedNested(string name)
@@ -1170,14 +1164,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         => new() {{"Heading", heading}, {"Comments", new BsonArray()}};
 
     private static SingleEntityDbContext<OwnerRefBlog> CreateOwnerRefContext(
-        TestCollection<OwnerRefBlog> collection, MongoQueryProvider mode)
+        TestCollection<OwnerRefBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: OwnerRefModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<OwnerRefBlog> SeedOwnerRef(string name)
@@ -1235,14 +1228,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     private static SingleEntityDbContext<TwoArrayBlog> CreateTwoArrayContext(
-        TestCollection<TwoArrayBlog> collection, MongoQueryProvider mode)
+        TestCollection<TwoArrayBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: TwoArrayModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static BsonDocument TwoArrayRow(string title, BsonDocument[]? posts = null, BsonDocument[]? drafts = null)
@@ -1266,14 +1258,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     private static SingleEntityDbContext<HashSetBlog> CreateHashSetContext(
-        TestCollection<HashSetBlog> collection, MongoQueryProvider mode)
+        TestCollection<HashSetBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: HashSetModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private TestCollection<HashSetBlog> SeedHashSet(string name)
@@ -1375,14 +1366,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     }
 
     private static SingleEntityDbContext<ConvBlog> CreateConverterContext(
-        TestCollection<ConvBlog> collection, MongoQueryProvider mode)
+        TestCollection<ConvBlog> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: ConverterModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     // One ConvBlog whose element Ref and Code are stored as BSON strings. The driver reads a string leniently
@@ -1464,13 +1454,12 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         return database.OpenCollection<ScalarRow>(coll.CollectionNamespace.CollectionName);
     }
 
-    private static SingleEntityDbContext<ScalarRow> CreateScalarContext(TestCollection<ScalarRow> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<ScalarRow> CreateScalarContext(TestCollection<ScalarRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private static string DescribeElement(object? element)
@@ -1481,9 +1470,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Scalar_array_container_goes_native_with_exact_values));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateScalarContext(collection, mode);
+            using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new[] { x.I, x.NullableI }).ToList()
                 .Select(row => string.Join(",", row.Select(e => e?.ToString() ?? "<null>")))
                 .ToList();
@@ -1497,9 +1486,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Boxed_object_array_container_keeps_each_elements_runtime_type));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateScalarContext(collection, mode);
+            using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x.I, x.S, x.L, x.D }).ToList()
                 .Select(row => string.Join(",", row.Select(DescribeElement)))
                 .ToList();
@@ -1519,7 +1508,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     public void Boxed_nullable_object_array_element_reads_null_and_keeps_runtime_types()
     {
         var collection = SeedScalarRows(nameof(Boxed_nullable_object_array_element_reads_null_and_keeps_runtime_types));
-        using var db = CreateScalarContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateScalarContext(collection);
 
         var results = db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x.I, x.NullableI, x.S, x.L }).ToList()
             .Select(row => string.Join(",", row.Select(DescribeElement)))
@@ -1541,7 +1530,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     public void Case_mapped_container_element_over_a_null_string_reads_null()
     {
         var collection = SeedScalarRows(nameof(Case_mapped_container_element_over_a_null_string_reads_null));
-        using var db = CreateScalarContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateScalarContext(collection);
 
         var results = db.Entities.OrderBy(x => x.Label).Select(x => new[] { x.S!.ToUpper(), x.Label }).ToList()
             .Select(row => string.Join(",", row.Select(DescribeElement)))
@@ -1557,7 +1546,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     public void String_sequence_container_element_matches_the_hand_oracle()
     {
         var collection = SeedScalarRows(nameof(String_sequence_container_element_matches_the_hand_oracle));
-        using var db = CreateScalarContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateScalarContext(collection);
 
         var row = Assert.Single(db.Entities.Where(x => x.Label == "a").Select(x => new object?[] { x.S!.ToList(), x.I }).ToList());
         Assert.Equal(['a', 'b', 'c'], Assert.IsType<List<char>>(row[0]));
@@ -1577,9 +1566,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Object_list_container_is_built_on_the_client));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateScalarContext(collection, mode);
+            using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new List<object?> { x.S }).ToList()
                 .Select(row => $"{row.Count}|{string.Join(",", row.Select(DescribeElement))}")
                 .ToList();
@@ -1595,7 +1584,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     public void Non_nullable_Length_container_element_throws_on_null_instead_of_reading_zero()
     {
         var collection = SeedScalarRows(nameof(Non_nullable_Length_container_element_throws_on_null_instead_of_reading_zero));
-        using var db = CreateScalarContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateScalarContext(collection);
 
         foreach (var label in new[] { "b", "c" })
         {
@@ -1645,7 +1634,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         var results = db.Entities.OrderBy(x => x.Code).Select(x => new KeyValuePair<CodedRow, string?>(x, x.City)).ToList();
@@ -1673,7 +1661,6 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
 
         Assert.Equal(["A:slo", "B:<null>"],
@@ -1690,9 +1677,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Container_with_a_client_call_on_the_whole_entity_goes_native));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateScalarContext(collection, mode);
+            using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { ClientDescribe(x), x.I }).ToList()
                 .Select(row => string.Join(",", row.Select(DescribeElement)))
                 .ToList();
@@ -1709,9 +1696,9 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Whole_entity_container_element_is_not_read_as_a_scalar));
 
-        var results = NativeModeAssert.NativeRows(mode =>
+        var results = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateScalarContext(collection, mode);
+            using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x, x.I, x.I + 10, x.S }).ToList()
                 .Select(row => $"{((ScalarRow)row[0]!).Label}|{string.Join(",", row.Skip(1).Select(DescribeElement))}")
                 .ToList();

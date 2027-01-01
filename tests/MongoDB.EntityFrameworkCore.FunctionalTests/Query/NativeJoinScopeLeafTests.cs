@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -73,9 +72,9 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
         ]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
+                using var db = Create(names);
                 return db.Set<Client>().Select(c => c.Company).AsEnumerable().Select(c => c?.Name ?? "-").OrderBy(n => n).ToList();
             },
             ["-", "-", "-", "Acme"]);
@@ -97,23 +96,23 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
 
         // E1 has no manager, E2's manager has none, E3 reaches E1, E4's manager dangles.
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
+                using var db = Create(names);
                 return db.Set<Employee>().Select(e => e.Manager!.Manager!.Name).AsEnumerable().Select(n => n ?? "-").OrderBy(n => n).ToList();
             },
             ["-", "-", "-", "E1"]);
 
         NativeModeAssert.NativeAndExpected(
-            mode =>
+            () =>
             {
-                using var db = Create(names, mode);
+                using var db = Create(names);
                 return db.Set<Employee>().Select(e => (int?)e.Manager!.Manager!.Rank).AsEnumerable().OrderBy(r => r).ToList();
             },
             [null, null, null, 7]);
 
         // A non-nullable value of a manager that isn't there throws (#244).
-        using var db = Create(names, MongoQueryProvider.NativeOnly);
+        using var db = Create(names);
         var exception = Assert.Throws<InvalidOperationException>(
             () => db.Set<Employee>().Select(e => e.Manager!.Manager!.Rank).ToList());
         NullableValueMessage.AssertIs(exception.Message);
@@ -130,12 +129,11 @@ public class NativeJoinScopeLeafTests(TemporaryDatabaseFixture database) : IClas
             TemporaryDatabaseFixtureBase.CreateCollectionName("jlEmployees") + suffix);
     }
 
-    private SingleContext Create(CollectionNames names, MongoQueryProvider mode)
+    private SingleContext Create(CollectionNames names)
     {
         var builder = new DbContextOptionsBuilder<SingleContext>()
             .UseMongoDB(
-                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(mode))
+                database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, UniqueModelCacheKeyFactory>()
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
         return new SingleContext(builder.Options, names);

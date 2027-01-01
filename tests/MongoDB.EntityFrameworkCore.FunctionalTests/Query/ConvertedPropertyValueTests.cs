@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -190,7 +189,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
         var (query, expected) = Cases[name];
         var collection = "Items" + Cases.Keys.ToList().IndexOf(name);
 
-        using var context = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var context = CreateContext(collection);
         Seed(context);
 
         Assert.Equal(expected, string.Join(",", query(context.Items.AsNoTracking()).AsEnumerable().Select(x => x.Id.Value).Order()));
@@ -199,7 +198,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_cast_to_the_stored_type_is_projected()
     {
-        using var context = CreateContext("CastProjection", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("CastProjection");
         Seed(context);
         var items = context.Items.AsNoTracking();
 
@@ -214,7 +213,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_cast_to_the_stored_type_is_sorted_and_aggregated()
     {
-        using var context = CreateContext("CastSort", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("CastSort");
         Seed(context);
         var items = context.Items.AsNoTracking();
 
@@ -239,7 +238,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void An_ordered_comparison_of_a_cast_is_refused()
     {
-        using var context = CreateContext("CastOrder", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("CastOrder");
         var ids = new List<int> { 1, 3 };
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => context.Items.Where(x => (int)x.Id < 3).ToList());
@@ -251,7 +250,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void Properties_that_are_stored_differently_are_not_compared()
     {
-        using var context = CreateContext("StoredDifferently", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("StoredDifferently");
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => context.Items.Where(x => x.Id == x.Text).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => context.Items.Where(x => x.Quantity == x.Box.Size).ToList());
@@ -262,7 +261,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     public void A_list_that_contains_a_cast_uses_the_query_operator()
     {
         var log = new List<string>();
-        using var context = CreateContext("CastInMql", MongoQueryProvider.NativeOnly, log.Add);
+        using var context = CreateContext("CastInMql", log.Add);
         Seed(context);
         var ids = new List<int> { 1, 3 };
 
@@ -275,7 +274,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     public void A_cast_to_the_stored_type_compares_the_field()
     {
         var log = new List<string>();
-        using var context = CreateContext("CastMql", MongoQueryProvider.NativeOnly, log.Add);
+        using var context = CreateContext("CastMql", log.Add);
         Seed(context);
 
         Assert.Single(context.Items.Where(x => (int)x.Text == 20).ToList());
@@ -287,7 +286,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_framework_conversion_to_the_stored_type_is_refused()
     {
-        using var context = CreateContext("Framework", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("Framework");
         var when = new DateTimeOffset(2020, 1, 1, 1, 0, 0, TimeSpan.FromHours(1));
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => context.Items.Where(x => (long)x.Price == 5L).ToList());
@@ -299,7 +298,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     {
         var byValue = EF.CompileQuery((ItemContext context, int value) => context.Items.Where(x => (int)x.Text == value).Select(x => x.Quantity));
         var byArray = EF.CompileQuery((ItemContext context, Key[] keys) => context.Items.Where(x => x.Id == keys[0]).Select(x => x.Quantity));
-        using var context = CreateContext("Compiled", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("Compiled");
         Seed(context);
 
         Assert.Equal([5], byValue(context, 10).ToList());
@@ -312,7 +311,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void ExecuteDelete_deletes_only_the_matching_rows()
     {
-        using var context = CreateContext("Delete", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("Delete");
         Seed(context);
 
         Assert.Equal(1, context.Items.Where(x => x.Quantity == 500m).ExecuteDelete());
@@ -324,7 +323,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void A_value_built_in_the_query_is_evaluated_for_each_execution()
     {
-        using var context = CreateContext("PerExecution", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("PerExecution");
         Seed(context);
 
         foreach (var number in new[] { 1, 2 })
@@ -339,7 +338,7 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
     [Fact]
     public void An_object_initializer_that_reads_the_row_is_refused()
     {
-        using var context = CreateContext("FromRow", MongoQueryProvider.NativeOnly);
+        using var context = CreateContext("FromRow");
 
         Assert.Throws<NativeTranslationNotSupportedException>(
             () => context.Items.Where(x => x.Text.Equals(new Key { Value = x.Id.Value })).ToList());
@@ -354,10 +353,10 @@ public class ConvertedPropertyValueTests(TemporaryDatabaseFixture database) : IC
         context.SaveChanges();
     }
 
-    private ItemContext CreateContext(string collection, MongoQueryProvider mode, Action<string>? log = null)
+    private ItemContext CreateContext(string collection, Action<string>? log = null)
         => new(
             new DbContextOptionsBuilder<ItemContext>()
-                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, o => o.UseQueryProvider(mode))
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
                 .EnableSensitiveDataLogging()

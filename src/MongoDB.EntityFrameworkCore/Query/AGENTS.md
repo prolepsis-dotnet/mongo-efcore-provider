@@ -11,8 +11,6 @@ Translates `IQueryable<T>` into aggregation pipelines with the provider's own tr
 provider's own query tree. A query that can't be represented is refused with an exception when it is compiled. There is no fallback, for queries or
 for bulk operations: the driver's LINQ provider is not used.
 
-`MongoQueryProvider`, `UseQueryProvider` and `WithQueryProvider` are still there, but every value does the same.
-
 The exact MQL and the exception type for an unsupported shape are not contract.
 
 ## Pipeline
@@ -131,7 +129,7 @@ Scope, joins, grouping:
   at commit (`PendingProjectionStaging.ProjectedCollections`), because the Include may be bound before the collection. A filtered Include throws instead (`AddLookup`).
   The whole root of a native projection is bound by its member, not by an index, so `RewriteCollectionIncludeForLookup` accepts both.
 - **A lookup read through a left-outer join must match nothing when that join did (#243).** Its local key is then missing, and `$lookup` matches a
-  missing local value to every document whose foreign key is null or missing: unrelated entities, and repeated rows. `LookupExpression.ParentGuard`
+  missing local value to every document whose foreign key is null or missing: unrelated entities, and repeated rows. `LookupExpression.KeyGuard`
   prevents it. A navigation's lookup gets one from `ReadLocalFieldThrough`, the only way to move its `LocalField` into a joined document (don't
   prefix the property by hand), and a raw-key join from `BuildRawKeyJoinLookup`. Every form a lookup renders in honors it. It is `{ <foreign key>: { $ne: null } }`,
   which can use the foreign key's index, unless the key can also be null in a joined document that is there (`join k on c.Region equals k.Region`). That still
@@ -691,7 +689,7 @@ Scope, joins, grouping:
   (`PriorRows`), not source1's alone. Numbers of different widths can be grouped and aggregated (`IsGrouped`). `g.First()` is an entity only where the rows
   are documents (`RootClrType`), not where a projection constructs the entity's class. After whole-entity operands the rows are documents, and `OfType` filters them in `TrailingOps`.
 - **A composite `$group` `_id` omits a missing sub-key**; `RenderCompositeKeyPart` `$ifNull`-normalizes every possibly-null
-  part once. Key-only accumulator conditions use `NullSafeKeyRead`.
+  part once.
 
 Rendering (null/missing/dialect semantics):
 
@@ -1383,8 +1381,7 @@ Shapers and projections:
 
 ## Testing
 
-- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode: no value of `MongoQueryProvider` and none of the environment
-  variables (`MONGODB_EF_QUERY_PROVIDER`, `MONGODB_EF_NATIVE_ONLY`) changes what runs.
+- A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
 - For result-affecting native shapes, write a `[Theory]` comparing native results to an in-memory LINQ oracle over
   ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`).
 - MQL baselines are regenerated (see SpecificationTests `AGENTS.md`). Tests: `tests/…UnitTests/Query/` (native in

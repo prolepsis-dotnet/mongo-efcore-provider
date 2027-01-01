@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -68,9 +67,9 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         public string Name { get; set; } = "";
     }
 
-    private class OwnerContext(TemporaryDatabaseFixture database, string suffix, MongoQueryProvider mode)
+    private class OwnerContext(TemporaryDatabaseFixture database, string suffix)
         : DbContext(new DbContextOptionsBuilder<OwnerContext>()
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName, b => b.UseQueryProvider(mode))
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
             .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
             .Options)
@@ -97,7 +96,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
     private string Seed()
     {
         var suffix = "_" + Guid.NewGuid().ToString("N")[..12];
-        using var db = new OwnerContext(database, suffix, MongoQueryProvider.NativeOnly);
+        using var db = new OwnerContext(database, suffix);
         db.AddRange(
             new Region { Id = 1, Name = "north" },
             new Region { Id = 2, Name = "south" },
@@ -132,7 +131,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         var suffix = Seed();
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
-            using var db = new OwnerContext(database, suffix, MongoQueryProvider.NativeOnly);
+            using var db = new OwnerContext(database, suffix);
             var rows = query(db).AsTracking(tracking).ToList().Select(Describe).ToArray();
             Assert.True(expected.SequenceEqual(rows), $"{tracking}:\n{string.Join("\n", rows)}");
         }
@@ -182,7 +181,7 @@ public class IncludeReferenceOnOwnedTypeTests(TemporaryDatabaseFixture database)
         var suffix = Seed();
         foreach (var tracking in new[] { QueryTrackingBehavior.TrackAll, QueryTrackingBehavior.NoTracking })
         {
-            using var db = new OwnerContext(database, suffix, MongoQueryProvider.NativeOnly);
+            using var db = new OwnerContext(database, suffix);
             Assert.ThrowsAny<InvalidOperationException>(
                 () => db.Owners.Include(o => o.Visits).ThenInclude(v => v.Place).OrderBy(o => o.Id).AsTracking(tracking).ToList());
         }

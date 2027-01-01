@@ -22,7 +22,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -126,14 +125,13 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
         row.OwnsMany(r => r.Tags);
     };
 
-    private static SingleEntityDbContext<WideRow> CreateContext(TestCollection<WideRow> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<WideRow> CreateContext(TestCollection<WideRow> collection)
         => SingleEntityDbContext.Create(
             collection,
             modelBuilderAction: WideModel,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 
     private string UniqueCollectionName(string name)
@@ -224,7 +222,7 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
     {
         var collection = Seed(nameof(Wide_entity_reads_every_property_whatever_the_element_order));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         AssertStreamingEligible(db);
 
         AssertRows(db.Entities.AsNoTracking().OrderBy(r => r.Name).ToList());
@@ -235,7 +233,7 @@ public class NativeWideEntityDispatchTests(TemporaryDatabaseFixture database)
     {
         var collection = Seed(nameof(Wide_entity_tracked_reads_every_property_whatever_the_element_order));
 
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
 
         AssertRows(db.Entities.OrderBy(r => r.Name).ToList());
     }

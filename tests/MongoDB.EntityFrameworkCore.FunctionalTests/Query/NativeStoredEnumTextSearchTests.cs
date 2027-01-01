@@ -22,7 +22,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -150,7 +149,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
 
         void AssertRefused(Expression<Func<Row, bool>> predicate)
         {
-            using var db = Create(collection, MongoQueryProvider.NativeOnly);
+            using var db = Create(collection);
             Assert.ThrowsAny<Exception>(() => db.Entities.Where(predicate).Select(r => r.Id).ToList());
         }
     }
@@ -190,7 +189,7 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
         Assert.Equal(query(Rows().AsQueryable()), query(db.Entities.AsNoTracking()));
     }
 
-    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection, MongoQueryProvider provider = MongoQueryProvider.NativeOnly)
+    private static SingleEntityDbContext<Row> Create(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             mb => mb.Entity<Row>(b =>
@@ -206,7 +205,6 @@ public class NativeStoredEnumTextSearchTests(TemporaryDatabaseFixture database) 
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(provider);
             });
 
     private TestCollection<Row> Seed()

@@ -23,7 +23,6 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
-using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -217,8 +216,7 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         var builder = new DbContextOptionsBuilder<OrderContext>()
             .EnableServiceProviderCaching(false)
             .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName,
-                o => o.UseQueryProvider(MongoQueryProvider.NativeOnly));
+            .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName);
         var db = new OrderContext(builder.Options, Guid.NewGuid().ToString("N")[..8]);
         db.AddRange(new Customer { Id = 1, Name = "a" }, new Customer { Id = 2, Name = null });
         db.AddRange(
@@ -282,7 +280,6 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(MongoQueryProvider.NativeOnly);
             });
     }
 
@@ -301,7 +298,7 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
 
         var oracle = rows.AsQueryable().All(predicate);
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().All(predicate);
         Assert.Equal(oracle, nativeOnlyResult);
     }
@@ -311,10 +308,10 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
     {
         var collection = Seed(rows);
 
-        using var oracleDb = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().AsQueryable().Where(predicate).Select(r => r.Id).ToList();
 
-        using var nativeOnly = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var nativeOnly = CreateContext(collection);
         var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
         Assert.Equal(oracle.OrderBy(x => x), nativeOnlyResult.OrderBy(x => x));
     }
@@ -327,13 +324,12 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }
 
@@ -409,9 +405,9 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void FirstOrDefault_Contains_over_projected_conditional_concat()
     {
         var collection = Seed(Rows());
-        var result = NativeModeAssert.NativeRows<string?>(mode =>
+        var result = NativeModeAssert.NativeRows<string?>(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return
             [
                 db.Entities.AsNoTracking().OrderBy(x => x.Id)
@@ -430,12 +426,12 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         var rows = Rows();
         var collection = Seed(rows);
 
-        var computed = Query(collection, MongoQueryProvider.NativeOnly, x => (x.S + x.S2).StartsWith("a"));
+        var computed = Query(collection, x => (x.S + x.S2).StartsWith("a"));
         Assert.Equal(Oracle(rows, x => (x.S + x.S2).StartsWith("a")), computed);
         Assert.Equal([rows[0].Id, rows[1].Id], computed); // "abc" and null + "ab"; both-null rows are excluded
 
         // The existing field-receiver behavior for a null field: no match, same as the computed receiver.
-        var field = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id], field);
     }
 
@@ -448,14 +444,14 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         var rows = Rows();
         var collection = Seed(rows);
 
-        var computed = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => (x.S ?? x.S2)!.StartsWith("a")));
-        var field = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => x.S!.StartsWith("a")));
+        var computed = NativeModeAssert.NativeRows(() => Query(collection, x => (x.S ?? x.S2)!.StartsWith("a")));
+        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id, rows[1].Id], computed);
         Assert.Equal([rows[0].Id], field);
 
         var negatedComputed = NativeModeAssert.NativeRows(
-            mode => Query(collection, mode, x => !(x.S ?? x.S2)!.StartsWith("a")));
-        var negatedField = NativeModeAssert.NativeRows(mode => Query(collection, mode, x => !x.S!.StartsWith("a")));
+            () => Query(collection, x => !(x.S ?? x.S2)!.StartsWith("a")));
+        var negatedField = NativeModeAssert.NativeRows(() => Query(collection, x => !x.S!.StartsWith("a")));
         Assert.Equal([rows[2].Id, rows[3].Id], negatedComputed);
         Assert.Equal([rows[1].Id, rows[2].Id, rows[3].Id], negatedField);
     }
@@ -467,7 +463,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         db.Entities.Add(new Row { UL = (ulong)long.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -481,7 +477,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         db.Entities.Add(new Row { U = (uint)int.MaxValue + 7 });
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
@@ -494,9 +490,9 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void Unsigned_ToString_at_the_storable_maximum()
     {
         var collection = Seed([new Row { U = int.MaxValue, UL = long.MaxValue }, new Row { U = 5, UL = 5 }]);
-        var result = NativeModeAssert.NativeRows(mode =>
+        var result = NativeModeAssert.NativeRows(() =>
         {
-            using var db = CreateContext(collection, mode);
+            using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
                 .Where(x => x.U.ToString().EndsWith("647") && x.UL.ToString().EndsWith("807"))
                 .Select(x => x.U).ToList();
@@ -508,7 +504,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var result = NativeModeAssert.NativeRows(mode => Query(collection, mode, predicate));
+        var result = NativeModeAssert.NativeRows(() => Query(collection, predicate));
         Assert.Equal(Oracle(rows, predicate), result);
     }
 
@@ -516,15 +512,15 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        Assert.Equal(Oracle(rows, predicate), Query(collection, MongoQueryProvider.NativeOnly, predicate));
+        Assert.Equal(Oracle(rows, predicate), Query(collection, predicate));
     }
 
     private static List<ObjectId> Oracle(Row[] rows, Expression<Func<Row, bool>> predicate)
         => rows.AsQueryable().Where(predicate).Select(r => r.Id).OrderBy(x => x).ToList();
 
-    private static List<ObjectId> Query(TestCollection<Row> collection, MongoQueryProvider mode, Expression<Func<Row, bool>> predicate)
+    private static List<ObjectId> Query(TestCollection<Row> collection, Expression<Func<Row, bool>> predicate)
     {
-        using var db = CreateContext(collection, mode);
+        using var db = CreateContext(collection);
         return db.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList().OrderBy(x => x).ToList();
     }
 
@@ -533,18 +529,17 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var collection = database.OpenCollection<Row>(
             TemporaryDatabaseFixtureBase.CreateCollectionName(Guid.NewGuid().ToString("N")[..8]));
-        using var db = CreateContext(collection, MongoQueryProvider.NativeOnly);
+        using var db = CreateContext(collection);
         db.Entities.AddRange(rows);
         db.SaveChanges();
         return collection;
     }
 
-    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection, MongoQueryProvider mode)
+    private static SingleEntityDbContext<Row> CreateContext(TestCollection<Row> collection)
         => SingleEntityDbContext.Create(
             collection,
             optionsBuilderAction: b =>
             {
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
-                new MongoDbContextOptionsBuilder(b).UseQueryProvider(mode);
             });
 }
