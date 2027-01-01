@@ -557,18 +557,19 @@ internal sealed class MongoSelectLowerer
         => operand.Grouping is { } grouping
            && projection.Expression switch
                {
-                   MongoElementRefExpression element => element,
+                   // One of a nullable type is read as null already.
+                   MongoElementRefExpression element when !element.Type.IsNullableType() => element,
+                   // With the marker, a required string or array is left out as well.
                    MongoConditionalExpression { IfFalse: MongoElementRefExpression element } when operand.IsDistinct => element,
                    _ => null
                } is { } key
-           && !key.Type.IsNullableType()
            && grouping.Key.FirstOrDefault(k => k.Name != null && key.Path == "_id." + k.Name) is { FieldRef: var value }
            && MongoAggregationExpressionRenderer.IsUnderParent(value, presentDocuments)
             ? projection with { Expression = new MongoElementRefExpression(key.Path, key.Type.MakeNullable()), RenderedAs = null }
             : projection;
 
     // The same for the members of an object that the key holds. They are compared inside of it, so they have to be null there already. One that C# reads as a
-    // non-nullable type stays missing, as in ComparedMissingAsNull.
+    // non-nullable type stays missing, as in ComparedMissingAsNull. Only fields get here: an object with a computed member is refused before.
     private static MongoGrouping WithNullsInKeyObjects(MongoGrouping grouping, IReadOnlyList<string> presentDocuments)
     {
         return grouping.Key.Any(part => part.FieldRef is MongoDocumentConstructionExpression)

@@ -53,6 +53,8 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         public Level Level { get; set; }
         public int? Score { get; set; }
         public bool? Maybe { get; set; }
+        public string Name { get; set; } = null!;
+        public byte[] Bytes { get; set; } = null!;
     }
 
     public class Order : Values
@@ -62,6 +64,20 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public Box? Box { get; set; }
+        public List<Item> Items { get; set; } = [];
+    }
+
+    public class Item
+    {
+        public int Number { get; set; }
+        public string Name { get; set; } = null!;
+        public Part? Part { get; set; }
+    }
+
+    public class Part
+    {
+        public int Number { get; set; }
+        public string Name { get; set; } = null!;
     }
 
     public class Customer : Values
@@ -124,6 +140,47 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         AssertOneNull(orders.Select(o => new { o.Group, V = (int?)o.Box!.Level }), new { Group = 1, V = (int?)1 }, new { Group = 1, V = (int?)0 }, new { Group = 1, V = (int?)null });
         AssertOneNull(orders.Select(o => new { o.Group, V = (bool?)o.Box!.Inner!.Active }), new { Group = 1, V = (bool?)true }, new { Group = 1, V = (bool?)null });
         AssertOneNull(orders.Select(o => new { o.Group, V = o.Box == null ? null : (int?)o.Box.Rank }), new { Group = 1, V = (int?)1 }, new { Group = 1, V = (int?)2 }, new { Group = 1, V = (int?)null });
+    }
+
+    // They aren't nullable in the model, but need no cast to be null without the object that they are in.
+    [Fact]
+    public void A_required_text_or_array()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders;
+
+        AssertOneNull(orders.Select(o => new { o.Group, V = o.Box!.Name }), new { Group = 1, V = "1" }, new { Group = 1, V = "2" }, new { Group = 1, V = (string)null! });
+        AssertOneNull(orders.Select(o => new { o.Group, V = o.Customer!.Name }), new { Group = 1, V = "1" }, new { Group = 1, V = "2" }, new { Group = 1, V = (string)null! });
+        AssertOneNull(orders.Select(o => new { o.Group, V = o.Box!.Inner!.Name }), new { Group = 1, V = "1" }, new { Group = 1, V = (string)null! });
+        AssertOneNull(orders.Select(o => o.Box!.Name).Where(n => n != "1"), "2", null!);
+
+        var bytes = orders.Select(o => new { o.Group, V = o.Box!.Bytes });
+        Assert.Equal(["", "1", "2"], bytes.Union(bytes.Distinct()).ToList().Select(r => r.V == null ? "" : r.V[0].ToString()).Order());
+        Assert.Empty(bytes.Except(bytes.Distinct()));
+    }
+
+    [Fact]
+    public void A_value_of_an_element()
+    {
+        using var db = fixture.CreateContext();
+        var items = db.Orders.SelectMany(o => o.Items);
+
+        // Every row has the item, but not every item has a part.
+        AssertOneNull(items.Select(i => new { V = (int?)i.Number, i.Name }), new { V = (int?)1, Name = "a" }, new { V = (int?)2, Name = "b" });
+        AssertOneNull(items.Select(i => new { i.Name, V = (int?)i.Part!.Number }), new { Name = "a", V = (int?)1 }, new { Name = "b", V = (int?)null });
+        AssertOneNull(items.Select(i => new { i.Name, V = i.Part!.Name }), new { Name = "a", V = "p" }, new { Name = "b", V = (string)null! });
+    }
+
+    [Fact]
+    public void A_nested_object_in_a_group_key()
+    {
+        using var db = fixture.CreateContext();
+        var rows = db.Orders.Select(o => new { o.Group, X = new { V = (int?)o.Customer!.Rank } });
+        var grouped = db.Orders.GroupBy(o => new { o.Group, X = new { V = (int?)o.Customer!.Rank } }).Select(g => new { g.Key.Group, g.Key.X });
+
+        Assert.Equal(["1:", "1:1", "1:2"], rows.Union(grouped).ToList().Select(r => $"{r.Group}:{r.X.V}").Order());
+        Assert.Equal(["1:", "1:1", "1:2"], rows.Distinct().Union(grouped).ToList().Select(r => $"{r.Group}:{r.X.V}").Order());
+        Assert.Empty(grouped.Except(rows));
     }
 
     // The null of the condition, and the one of the missing object.
@@ -224,7 +281,7 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         Assert.Throws<InvalidOperationException>(() => condition.Union(condition.Distinct()).ToList());
     }
 
-    // The rows have one with a null, which must be the same one to every operand.
+    // A null must be the same value to every operand.
     private static void AssertOneNull<T>(IQueryable<T> rows, params T[] expected)
     {
         var distinct = rows.Distinct();
@@ -235,6 +292,7 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
         AssertRows(expected, distinct.Union(rows));
         AssertRows(expected, distinct.Union(distinct));
         AssertRows(expected, rows.Concat(distinct).Distinct());
+        AssertRows(expected, rows.Union(rows.Union(distinct)));
         AssertRows(expected, rows.Intersect(distinct));
         AssertRows(expected, distinct.Intersect(rows));
         AssertRows([], rows.Except(distinct));
@@ -243,7 +301,7 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
     }
 
     private static void AssertRows<T>(IEnumerable<T> expected, IQueryable<T> query)
-        => Assert.Equal(expected.Select(r => r!.ToString()).Order(), query.ToList().Select(r => r!.ToString()).Order());
+        => Assert.Equal(expected.Select(r => r?.ToString()).Order(), query.ToList().Select(r => r?.ToString()).Order());
 
     private static Guid Code(int number)
         => new(number, 0, 0, new byte[8]);
@@ -273,6 +331,7 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
                 b.Property(o => o.Id).ValueGeneratedNever();
                 b.HasOne(o => o.Customer).WithMany(c => c.Orders).HasForeignKey(o => o.CustomerId);
                 b.OwnsOne(o => o.Box, x => x.OwnsOne(y => y.Inner));
+                b.OwnsMany(o => o.Items, i => i.OwnsOne(x => x.Part));
             });
         }
     }
@@ -291,7 +350,7 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
             db.AddRange(
                 Fill(new Order { Id = 1, Group = 1, CustomerId = 1, Box = Fill(new Box { Inner = Fill(new Inner(), 1) }, 1) }, 1),
                 Fill(new Order { Id = 2, Group = 1, CustomerId = 2, Box = Fill(new Box(), 2) }, 2),
-                Fill(new Order { Id = 3, Group = 1 }, 3),
+                Fill(new Order { Id = 3, Group = 1, Items = [new Item { Number = 1, Name = "a", Part = new Part { Number = 1, Name = "p" } }, new Item { Number = 2, Name = "b" }] }, 3),
                 Fill(new Order { Id = 4, Group = 1 }, 4),
                 Fill(new Order { Id = 5, Group = 1, CustomerId = 2 }, 5));
             await db.SaveChangesAsync();
@@ -309,6 +368,8 @@ public class MissingValueInSetOperationTests(MissingValueInSetOperationTests.Fix
             values.Moment = Day1.AddDays(number - 1);
             values.Code = Code(number);
             values.Level = number == 1 ? Level.High : Level.Low;
+            values.Name = number.ToString();
+            values.Bytes = [(byte)number];
             return values;
         }
 
