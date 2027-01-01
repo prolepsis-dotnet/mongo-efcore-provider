@@ -123,9 +123,12 @@ internal static class MissingBoolNegation
 
         protected override Expression VisitUnary(UnaryExpression node)
         {
-            if (node.NodeType == ExpressionType.Convert && node.Type == typeof(bool?) && TryGetNullableValue(node.Operand) is { } nullable)
+            // Boxed for a text, `"r" + !ti.Inner.Active`, it can be null too (#589).
+            if (node.NodeType == ExpressionType.Convert
+                && (node.Type == typeof(bool?) || node.Type == typeof(object))
+                && TryGetNullableValue(node.Operand) is { } nullable)
             {
-                return nullable;
+                return node.Type == typeof(bool?) ? nullable : Expression.Convert(nullable, node.Type);
             }
 
             // NativeJoinScopeProjectionBinder makes a value of `!ti.Inner.Active` null without the reference.

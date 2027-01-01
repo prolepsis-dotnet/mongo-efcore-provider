@@ -921,7 +921,8 @@ Rendering (null/missing/dialect semantics):
 - **`!o.Customer.Active` is null, not true, for a row without the reference** (#404), but a `$not` or `$ne: true` over the missing field is true.
   `MissingBoolNegation` rewrites the expression before a filter, a conditional's test, a sort key, a `Select` or an aggregate over the rows of a join, of a
   `SelectMany` or of a `Distinct` over the reference is translated, following C#'s lifted operators (`&&`, `||`, `&`, `|`, `^`, `==` between bools). A new
-  place that translates such a lambda must call it. `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. So is
+  place that translates such a lambda must call it. A boxed condition is null too, so `"r" + !o.Customer.Active` is `"r"` (#589); the client's evaluator answers the
+  `o.Customer == null` of the rewritten value by the key of the joined document (`NullPropagatingEvaluator.TryGetNullCheckedKey`). `!(o.Customer.Rank > 5)` is true there in C# too, so comparisons are left alone. So is
   `HasValue`, which is `!= null` (#561). Only a missing reference counts, not a missing owned object: `!o.Ship.Open` still matches an order without a
   `Ship`.
 - **A null parameter for a non-nullable property serializes as BSON null** (`BsonValueSerializer.SerializeNullAware`), so
