@@ -672,23 +672,39 @@ internal static class NativeJoinScopeProjectionBinder
                 AddConditions(guards.Test, guards.Is, conditions);
             }
 
-            // From the inside out. Comparisons go together, so that a long chain of `?:` doesn't nest too deeply. What can fail itself, or isn't a comparison, gets
-            // a `$cond` of its own, because `$and` may compute all its operands.
-            for (var i = 0; i < conditions.Count;)
+            conditions.Reverse();
+            return conditions switch
             {
-                var n = conditions.Skip(i).TakeWhile(c => c.Test is MongoBinaryExpression { IsArithmetic: false } && !MayFailOnServer(c.Test)).Count();
-                value = n > 1 ? new MongoConditionalExpression(All(i, n), value, otherwise)
-                    : conditions[i].Is ? new MongoConditionalExpression(conditions[i].Test, value, otherwise)
-                    : new MongoConditionalExpression(conditions[i].Test, otherwise, value);
-                i += Math.Max(n, 1);
+                [] => value,
+                [(var test, false)] => new MongoConditionalExpression(test, otherwise, value),
+                [(var test, true)] => new MongoConditionalExpression(test, value, otherwise),
+                _ => new MongoConditionalExpression(All(0, conditions.Count), value, otherwise)
+            };
+
+            // Whether all of them are as they have to be, in two halves, so that a long chain of `?:` doesn't nest too deeply for the server. `$and` may compute all its
+            // operands, so what can fail is only asked in a `$cond`, after those ahead of it.
+            MongoExpression All(int start, int count)
+            {
+                if (count == 1)
+                {
+                    var (test, isTrue) = conditions[start];
+                    return !IsSafeComparison(test) ? new MongoConditionalExpression(test, Constant(isTrue), Constant(!isTrue))
+                        : isTrue ? test
+                        : new MongoUnaryExpression(MongoUnaryOperator.Not, test, typeof(bool));
+                }
+
+                var first = All(start, count / 2);
+                var second = All(start + count / 2, count - count / 2);
+                return conditions.Skip(start).Take(count).All(c => IsSafeComparison(c.Test))
+                    ? new MongoBinaryExpression(MongoBinaryOperator.AndAlso, first, second)
+                    : new MongoConditionalExpression(first, second, Constant(false));
             }
 
-            return value;
+            static bool IsSafeComparison(MongoExpression test)
+                => test is MongoBinaryExpression { IsArithmetic: false } && !MayFailOnServer(test);
 
-            MongoExpression All(int start, int count)
-                => count > 1 ? new MongoBinaryExpression(MongoBinaryOperator.AndAlso, All(start + count / 2, count - count / 2), All(start, count / 2))
-                    : conditions[start].Is ? conditions[start].Test
-                    : new MongoUnaryExpression(MongoUnaryOperator.Not, conditions[start].Test, typeof(bool));
+            static MongoConstantExpression Constant(bool value)
+                => new(value, forSerialization: null);
         }
 
         // The last condition first. One that the client computes itself is left out: the server could answer it differently, and the client would read a null that isn't one.

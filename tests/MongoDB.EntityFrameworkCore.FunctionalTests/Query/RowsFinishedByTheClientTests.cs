@@ -88,17 +88,28 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     }
 
     // `o.Id == 1 ? new Dto { .. } : o.Id == 2 ? new Dto { .. } : ..`
-    [Fact]
-    public void A_long_chain_of_conditions_is_translated_in_time_and_not_nested_too_deeply()
+    [Theory]
+    [InlineData("comparison")]
+    [InlineData("division")]
+    [InlineData("text")]
+    [InlineData("reference")]
+    public void A_long_chain_of_conditions_is_translated_in_time_and_not_nested_too_deeply(string kind)
     {
         var order = Expression.Parameter(typeof(Order), "o");
         Expression<Func<Order, Row>> last = o => new Row { Name = o.Customer!.Name, R = null };
         Expression<Func<Order, Dto>> made = o => new Dto { Id = 1, N = ("abc" + o.Id).Substring(1) };
-        var id = Expression.Property(order, nameof(Order.Id));
+        Expression<Func<Order, int, bool>> test = kind switch
+        {
+            "comparison" => (o, i) => o.Id == i,
+            "division" => (o, i) => 1000 * o.Id / (o.Big - o.Big + 1000) == i,
+            "text" => (o, i) => o.Code.StartsWith("c" + i + "."),
+            _ => (o, i) => o.Customer != null && o.Customer.Id == i
+        };
         Expression chain = Expression.Constant(null, typeof(Dto));
         for (var i = 120; i > 0; i--)
         {
-            chain = Expression.Condition(Expression.Equal(id, Expression.Constant(i)), ReplacingExpressionVisitor.Replace(made.Parameters[0], order, made.Body), chain);
+            chain = Expression.Condition(
+                new ReplacingExpressionVisitor(test.Parameters, [order, Expression.Constant(i)]).Visit(test.Body), ReplacingExpressionVisitor.Replace(made.Parameters[0], order, made.Body), chain);
         }
 
         var row = (MemberInitExpression)ReplacingExpressionVisitor.Replace(last.Parameters[0], order, last.Body);
@@ -334,6 +345,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public int Qty { get; set; }
         public int? Given { get; set; }
         public string? Text { get; set; }
+        public string Code { get; set; } = "";
         public long Big { get; set; }
         public double Dbl { get; set; }
         public int? CustomerId { get; set; }
@@ -382,7 +394,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         private static Order New(int id, int qty, string? name, int rank, int? given, params int[] lines)
             => new()
             {
-                Id = id, Qty = qty, Given = given, Text = name == null ? null : new string(name[0], qty * qty / 5), Big = id == 2 ? long.MaxValue : id,
+                Id = id, Qty = qty, Code = $"c{id}.", Given = given, Text = name == null ? null : new string(name[0], qty * qty / 5), Big = id == 2 ? long.MaxValue : id,
                 Dbl = id == 3 ? double.PositiveInfinity : id, CustomerId = id, Customer = new() { Id = id, Name = name, Rank = rank, Active = id != 3 }, Lines = lines.Select(v => new Line { V = v }).ToList()
             };
 
