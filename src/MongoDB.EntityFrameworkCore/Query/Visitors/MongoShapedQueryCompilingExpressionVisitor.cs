@@ -486,6 +486,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
+        // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
+        // operator can return such an entity without its owned data. A Contains that the client finishes returns no entity, but a tracking query keeps them.
+        if ((mongoQueryExpression.Select.ClientContains is null || trackingBehavior == QueryTrackingBehavior.TrackAll)
+            && MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
+        }
+
         // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
         // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
         var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
@@ -500,6 +509,11 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         var shaperBody = new ClientObjectComparisonRefuser(((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression)
             .Visit(shapedQueryExpression.ShaperExpression);
+        if (trackingBehavior != QueryTrackingBehavior.NoTracking)
+        {
+            shaperBody = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+        }
+
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9

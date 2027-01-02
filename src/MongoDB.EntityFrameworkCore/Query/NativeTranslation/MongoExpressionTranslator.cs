@@ -1567,7 +1567,8 @@ internal sealed partial class MongoExpressionTranslator
                     // representation for cardinality lets !Any() fall out of the negator's inversion.
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.GreaterThanOrEqual,
-                        new MongoSizeExpression(arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup),
+                        new MongoSizeExpression(
+                            arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup, hasNumberedFields: HasNumberedFields(elementType)),
                         new MongoConstantExpression(1, forSerialization: null));
                 }
 
@@ -2788,7 +2789,8 @@ internal sealed partial class MongoExpressionTranslator
             && !countSourceIsOuter)
         {
             if (countPredicate is null)
-                return new MongoSizeExpression(arrayPath, node.Type, nullSafe: true, countSource: countLookup);
+                return new MongoSizeExpression(
+                    arrayPath, node.Type, nullSafe: true, countSource: countLookup, hasNumberedFields: HasNumberedFields(countElementType));
 
             // Filtered count: the predicate translates like a quantifier's, with the same correlated guard.
             if (!TryCreateElementPredicateTranslator(countPredicate, countElementType, out var countElementTranslator, out _)
@@ -3230,6 +3232,20 @@ internal sealed partial class MongoExpressionTranslator
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
 
+    /// <summary>
+    /// Whether a document of <paramref name="type"/> has a field whose name is a number. <c>{ "Els.1": { $exists: true } }</c> is true for an array with such a
+    /// document too, not only for one with an element at that position (#744).
+    /// </summary>
+    internal static bool HasNumberedFields(ITypeBase type)
+        => type.GetProperties().Any(p => IsNumber(p.GetElementName()))
+           || type.GetComplexProperties().Any(p => IsNumber(p.GetElementName()))
+           || type is IEntityType entityType
+           && (entityType.GetNavigations().Any(n => n.IsEmbedded() && IsNumber(n.TargetEntityType.GetContainingElementName()))
+               || entityType.GetDirectlyDerivedTypes().Any(HasNumberedFields));
+
+    private static bool IsNumber(string? name)
+        => name is { Length: > 0 } && name.All(char.IsAsciiDigit);
+
     // Any()/Any(pred)/All(pred) over a referenced collection.
     private bool IsReferencedQuantifier(
         MethodCallExpression call, out MongoQuantifierKind quantifier, out (string Path, ITypeBase ElementType, LookupExpression? Lookup) array,
@@ -3261,7 +3277,8 @@ internal sealed partial class MongoExpressionTranslator
         {
             return new MongoBinaryExpression(
                 MongoBinaryOperator.GreaterThanOrEqual,
-                new MongoSizeExpression(array.Path, typeof(int), nullSafe: true, countSource: array.Lookup),
+                new MongoSizeExpression(
+                    array.Path, typeof(int), nullSafe: true, countSource: array.Lookup, hasNumberedFields: HasNumberedFields(array.ElementType)),
                 new MongoConstantExpression(1, forSerialization: null));
         }
 
