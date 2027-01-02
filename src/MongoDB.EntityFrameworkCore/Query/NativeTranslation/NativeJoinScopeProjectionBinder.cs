@@ -625,6 +625,7 @@ internal static class NativeJoinScopeProjectionBinder
 
         var reads = new Dictionary<Expression, string>(ReferenceEqualityComparer.Instance);
         var projections = new List<MongoProjection>();
+        var unguarded = new Dictionary<string, MongoExpression>();
         if (!TryCollect(member))
         {
             return false;
@@ -634,44 +635,74 @@ internal static class NativeJoinScopeProjectionBinder
         clientMembers.Add((memberName, reads));
         return true;
 
-        // What the client may not read, because a condition ahead of it says no, mustn't fail on the server, which computes it for every row (#753).
-        bool TryCollect(Expression node, bool isGuarded = false)
+        // `guards` are the conditions ahead of a node. The server computes each read for every row, so what can fail there goes under them too (#753).
+        bool TryCollect(Expression node, Guard? guards = null)
             => node switch
             {
                 _ when NativeProjectionBinder.IsRowIndependentLeaf(node, rootParam) => true,
                 // The shaper throws for a null. Read as a value of its own, it would be the default of the type.
-                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable, isGuarded),
+                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable, guards),
                 ConditionalExpression conditional
-                    => (canEvaluate || isGuarded && MayFailOnServer(conditional.Test) ? TryCollect(conditional.Test, isGuarded) : TryRead(conditional.Test))
-                       && TryCollect(conditional.IfTrue, isGuarded: true) && TryCollect(conditional.IfFalse, isGuarded: true),
+                    => (canEvaluate ? TryCollect(conditional.Test, guards) : TryRead(conditional.Test, guards))
+                       && TryCollect(conditional.IfTrue, new(conditional.Test, true, guards)) && TryCollect(conditional.IfFalse, new(conditional.Test, false, guards)),
                 MemberInitExpression memberInit
-                    => TryCollect(memberInit.NewExpression, isGuarded)
-                       && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression, isGuarded)),
-                NewExpression construction => construction.Arguments.All(a => TryCollect(a, isGuarded)),
-                _ => isGuarded && MayFailOnServer(node) && TryCollectOperands(node, isGuarded) || TryRead(node) || canEvaluate && TryCollectOperands(node, isGuarded)
+                    => TryCollect(memberInit.NewExpression, guards)
+                       && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression, guards)),
+                NewExpression construction => construction.Arguments.All(a => TryCollect(a, guards)),
+                _ => TryRead(node, guards) || canEvaluate && TryCollectOperands(node, guards)
             };
 
-        bool TryCollectOperands(Expression node, bool isGuarded)
+        bool TryCollectOperands(Expression node, Guard? guards)
             => node is BinaryExpression { Conversion: null, NodeType: ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce } binary
-                ? TryCollect(binary.Left, isGuarded) && TryCollect(binary.Right, isGuarded: true)
-                : (canEvaluate || node is BinaryExpression { Conversion: null } or UnaryExpression || node is MethodCallExpression { Method.DeclaringType: var type } && type == typeof(Math))
-                  && TryGetClientOperands(node, out var operands) && operands.All(o => TryCollect(o, isGuarded));
+                ? TryCollect(binary.Left, guards)
+                  && TryCollect(
+                      binary.Right,
+                      binary.NodeType == ExpressionType.Coalesce
+                          ? new(Expression.Equal(binary.Left, Expression.Constant(null, binary.Left.Type)), true, guards)
+                          : new(binary.Left, binary.NodeType == ExpressionType.AndAlso, guards))
+                : TryGetClientOperands(node, out var operands) && operands.All(o => TryCollect(o, guards));
 
-        bool MayFailOnServer(Expression node)
-            => TryTranslateJoinedValue(mongoQ, rootParam, node, out var value)
-               && value.AnyNode(n => n is MongoBinaryExpression
-                                     {
-                                         Operator: MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide or MongoBinaryOperator.Modulo,
-                                         Right: not MongoConstantExpression
-                                     }
-                                     or MongoMathExpression
-                                     {
-                                         Function: MongoMathFunction.Sqrt or MongoMathFunction.Ln or MongoMathFunction.Log10 or MongoMathFunction.Log2 or MongoMathFunction.LogNewBase
-                                             or MongoMathFunction.Acos or MongoMathFunction.Acosh or MongoMathFunction.Asin or MongoMathFunction.Atanh or MongoMathFunction.Pow
-                                     });
-
-        bool TryRead(Expression node)
+        // The value where the guards let the client read it, and `otherwise` in the other rows. One `$cond` in the other, because `$and` may compute all its operands.
+        MongoExpression Guarded(MongoExpression value, Guard? guards, MongoExpression otherwise)
         {
+            for (; guards is not null; guards = guards.Outer)
+            {
+                value = Under(value, guards.Test, guards.Is, otherwise);
+            }
+
+            return value;
+        }
+
+        MongoExpression Under(MongoExpression value, Expression test, bool isTrue, MongoExpression otherwise)
+            => test is BinaryExpression { Conversion: null } binary && binary.NodeType == (isTrue ? ExpressionType.AndAlso : ExpressionType.OrElse)
+                ? Under(Under(value, binary.Right, isTrue, otherwise), binary.Left, isTrue, otherwise)
+                // A condition that only the client knows doesn't help the server.
+                : !TryTranslateJoinedValue(mongoQ, rootParam, test, out var condition) ? value
+                : isTrue ? new MongoConditionalExpression(condition, value, otherwise)
+                : new MongoConditionalExpression(condition, otherwise, value);
+
+        static bool MayFailOnServer(MongoExpression value)
+            => value.AnyNode(n => n is not (MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoConditionalExpression or MongoCoalesceExpression
+                                      or MongoUnaryExpression or MongoBinaryExpression)
+                                  || n is MongoBinaryExpression
+                                  {
+                                      Operator: MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide or MongoBinaryOperator.Modulo
+                                  });
+
+        bool TryRead(Expression node, Guard? guards)
+        {
+            // The same node can be in two places, each with its own conditions.
+            if (reads.TryGetValue(node, out var known))
+            {
+                var index = projections.FindIndex(p => p.Alias == known);
+                if (projections[index] is { RenderedAs: MongoConditionalExpression before } earlier && unguarded.TryGetValue(known, out var plain))
+                {
+                    projections[index] = earlier with { RenderedAs = guards is null ? plain : Guarded(plain, guards, before) };
+                }
+
+                return true;
+            }
+
             // What the server would write as other text than .NET is left to the shaper, with what it reads.
             if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true)
                 || MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, node)
@@ -694,11 +725,21 @@ internal static class NativeJoinScopeProjectionBinder
             }
 
             var alias = NativeProjectionBinder.ClientConditionalReadAliasPrefix + n;
-            projections.Add(CreateValueProjection(scope, alias, node, value, throwsOnNull: read == NonNullableValueRead.ThrowOnNull));
+            var projection = CreateValueProjection(scope, alias, node, value, throwsOnNull: read == NonNullableValueRead.ThrowOnNull);
+            if (guards is not null && MayFailOnServer(projection.ServerExpression))
+            {
+                unguarded.Add(alias, projection.ServerExpression);
+                projection = projection with { RenderedAs = Guarded(projection.ServerExpression, guards, new MongoConstantExpression(null, forSerialization: null)) };
+            }
+
+            projections.Add(projection);
             reads.Add(node, alias);
             return true;
         }
     }
+
+    // A condition ahead of an expression, which has to be `Is` for the client to evaluate that one, with those ahead of the condition.
+    private sealed record Guard(Expression Test, bool Is, Guard? Outer);
 
     /// <summary>Whether <paramref name="node"/> is <c>x.Score.Value</c> or <c>(int)x.Score</c>, which throws for a null.</summary>
     internal static bool ReadsValueOfNullable(Expression node)

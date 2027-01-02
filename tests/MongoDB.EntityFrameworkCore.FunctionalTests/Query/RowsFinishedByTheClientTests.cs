@@ -38,9 +38,20 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             .Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { Id = 0 } : 10 / o.Qty > 2 ? new Dto { Id = 1 } : new Dto { Id = 2 } }),
         ["Modulo"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { Id = 0 } : new Dto { Id = 10 % o.Qty } }),
         ["Division_of_doubles"] = q => q.OrderBy(o => o.Id)
-            .Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { V = 0 } : new Dto { V = 10.0 / o.Qty } }),
-        ["Square_root"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty < 0 ? new Dto { V = -1 } : new Dto { V = Math.Sqrt(o.Qty) } }),
-        ["Logarithm"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty <= 0 ? new Dto { V = -1 } : new Dto { V = Math.Log10(o.Qty) } }),
+            .Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { Id = 1, V = 0 } : new Dto { Id = 1, V = 10.0 / o.Qty } }),
+        ["Square_root"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty < 0 ? new Dto { Id = 1, V = -1 } : new Dto { Id = 1, V = Math.Sqrt(o.Qty) } }),
+        ["Logarithm"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty <= 0 ? new Dto { Id = 1, V = -1 } : new Dto { Id = 1, V = Math.Log10(o.Qty) } }),
+        ["Bool_of_a_reference_beside_a_division"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? null : new Dto { Id = 1, B = o.Customer.Active && 10 / o.Qty > 1 } }),
+        ["Bool_of_a_reference_or_a_division"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? null : new Dto { Id = 1, B = !o.Customer.Active || 10 / o.Qty > 1 } }),
+        ["Objects_in_both_branches"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { Id = 1, B = o.Customer.Active } : new Dto { Id = 2, B = o.Customer.Active && 10 / o.Qty > 1 } }),
+        ["Start_of_a_text"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Text == null || o.Text.Length < 2 ? null : new Dto { Id = 1, N = o.Text.Substring(0, o.Text.Length - 2) } }),
+        ["End_of_a_text"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Text == null || o.Text.Length < 3 ? null : new Dto { Id = 1, N = o.Text.Substring(o.Text.Length - 3) } }),
+        ["Cast_to_a_smaller_number"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Big > 1000 ? null : new Dto { Id = (int)o.Big } }),
+        ["Cosine"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Dbl > 1000 ? null : new Dto { Id = 1, V = Math.Round(Math.Cos(o.Dbl), 6) } }),
+        ["Two_guards_in_one_condition"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty != 0 && 10 / o.Qty > 2 ? new Dto { Id = 10 / o.Qty } : new Dto { Id = -1 } }),
+        ["Count_with_a_division"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Id == 1 || o.Id == 4 ? null : new Dto { Id = o.Lines.Count(l => 10 / l.V > 1) } }),
+        ["SelectMany_start_of_a_text"] = q => q.Where(o => o.Id < 4).OrderBy(o => o.Id)
+            .SelectMany(o => o.Lines, (o, l) => new { o.Id, R = o.Text!.Length < 2 ? null : new Dto { Id = l.V, N = o.Text.Substring(0, o.Text.Length - 2) } }),
         ["Division_by_a_joined_member"] = q => q.OrderBy(o => o.Id)
             .Select(o => new { o.Customer!.Name, R = o.Customer.Rank == 0 ? new Dto { Id = 0 } : new Dto { Id = 10 / o.Customer.Rank } }),
         ["Division_by_a_constant"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty == 0 ? new Dto { Id = 0 } : new Dto { Id = o.Qty / 2 } }),
@@ -65,7 +76,29 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     public void What_a_condition_guards_gives_what_LINQ_to_objects_gives(string name)
     {
         using var db = fixture.Create();
-        Assert.Equal(Guarded[name](Fixture.Orders.AsQueryable()).Select(r => r?.ToString()).ToList(), Guarded[name](db.Orders).Select(r => r?.ToString()).ToList());
+        Assert.Equal(Guarded[name](Fixture.Orders.AsQueryable()).Select(r => r?.ToString()).ToList(), Guarded[name](db.Orders.Where(o => o.Id < 5)).Select(r => r?.ToString()).ToList());
+    }
+
+    // Order 5 has no customer, no text and no given number. The server makes null of what is computed from them.
+    private static readonly Dictionary<string, (string Expected, Func<IQueryable<Order>, IEnumerable<object?>> Query)> Missing = new()
+    {
+        ["Divisor"] = ("null", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, NId = (int?)(10 / (o.Customer.Rank + 1)) } }).AsEnumerable().Select(r => (object?)r.R!.NId)),
+        ["Divisor_with_a_fallback"] = ("-1", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = (int?)(10 / (o.Customer.Rank + 1)) ?? -1 } }).AsEnumerable().Select(r => (object?)r.R!.Id)),
+        ["Dividend"] = ("null", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, NId = (int?)(o.Customer.Rank / (o.Qty + 100)) } }).AsEnumerable().Select(r => (object?)r.R!.NId)),
+        ["Comparison"] = ("False", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, B = 10 / (o.Customer.Rank + 1) > 2 } }).AsEnumerable().Select(r => (object?)r.R!.B)),
+        ["Comparison_with_it"] = ("False", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, B = 10 / (o.Qty + 100) > o.Customer.Rank } }).AsEnumerable().Select(r => (object?)r.R!.B)),
+        ["Length"] = ("null", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, NId = (int?)(o.Text!.Length / (o.Qty + 100)) } }).AsEnumerable().Select(r => (object?)r.R!.NId)),
+        ["Nullable"] = ("null", q => q.Select(o => new { o.Customer!.Name, R = o.Id == 99 ? null : new Dto { Id = 1, NId = (int?)(o.Given!.Value / (o.Qty + 100)) } }).AsEnumerable().Select(r => (object?)r.R!.NId))
+    };
+
+    public static TheoryData<string> MissingCases => [.. Missing.Keys];
+
+    [Theory, MemberData(nameof(MissingCases))]
+    public void A_missing_value_behind_a_condition_is_null_as_without_it(string name)
+    {
+        using var db = fixture.Create();
+        var (expected, query) = Missing[name];
+        Assert.Equal(expected, query(db.Orders.Where(o => o.Id == 5)).ToList().Single()?.ToString() ?? "null");
     }
 
     [Fact]
@@ -87,6 +120,12 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         ["Anonymous"] = (3, q => q.Select(c => new { N = c.Name!.ToUpper() }).Distinct()),
         ["Own_Equals_is_not_asked"] = (3, q => q.Select(c => new AlwaysEqual { N = c.Name!.ToUpper() }).Distinct()),
         ["Own_Equals_is_not_asked_by_the_server_either"] = (4, q => q.Select(c => new AlwaysEqual { N = c.Name }).Distinct()),
+        ["Internal_member"] = (4, q => q.Select(c => new WithInternal { N = c.Name!.ToUpper(), Hidden = c.Id }).Distinct()),
+        ["Member_without_a_getter"] = (4, q => q.Select(c => new WithoutGetter { N = c.Name!.ToUpper(), Hidden = c.Id }).Distinct()),
+        ["Computed_members_are_not_read"] = (3, q => q.Select(c => new WithComputed { N = c.Name!.ToUpper() }).Distinct()),
+        ["Record_with_computed_members"] = (3, q => q.Select(c => new RecordWithComputed { N = c.Name!.ToUpper() }).Distinct()),
+        ["Type_of_the_framework"] = (3, q => q.Select(c => new { N = c.Name!.ToUpper(), U = new Uri("rel", UriKind.Relative) }).Distinct()),
+        ["Inside_a_struct"] = (3, q => q.Select(c => new Holder { D = new Dto { N = c.Name!.ToUpper() } }).Distinct().AsEnumerable().Cast<object?>().AsQueryable()),
         ["Field"] = (3, q => q.Select(c => new WithField { N = c.Name!.ToUpper() }).Distinct())
     };
 
@@ -99,7 +138,10 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         var (count, query) = Distincts[name];
         var rows = query(db.Customers);
         Assert.Equal(count, rows.ToList().Count);
-        Assert.Equal(count, (await ((IQueryable<object?>)rows).ToListAsync(TestContext.Current.CancellationToken)).Count);
+        if (rows is IAsyncEnumerable<object?> queryable)
+        {
+            Assert.Equal(count, await queryable.CountAsync(TestContext.Current.CancellationToken));
+        }
     }
 
     [Theory]
@@ -177,9 +219,11 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public int Id { get; set; }
         public double V { get; set; }
         public string? N { get; set; }
+        public bool B { get; set; }
+        public int? NId { get; set; }
 
         public override string ToString()
-            => FormattableString.Invariant($"{Id} {V:R} {N}");
+            => FormattableString.Invariant($"{Id} {V:R} {N} {B} {NId}");
     }
 
     public class Outer
@@ -190,6 +234,41 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     public class WithField
     {
         public string? N;
+    }
+
+    public class WithInternal
+    {
+        public string? N { get; set; }
+        internal int Hidden { get; set; }
+    }
+
+    public class WithoutGetter
+    {
+        private int _hidden;
+        public string? N { get; set; }
+        public int Hidden { set => _hidden = value; }
+
+        public override string ToString()
+            => N + _hidden;
+    }
+
+    public class WithComputed
+    {
+        public string? N { get; set; }
+        public WithComputed Self => this;
+        public object Fresh => new();
+        public int Throws => throw new InvalidOperationException();
+    }
+
+    public record RecordWithComputed
+    {
+        public string? N { get; set; }
+        public List<char> Chars => [.. N ?? ""];
+    }
+
+    public struct Holder
+    {
+        public Dto? D { get; set; }
     }
 
     public class AlwaysEqual
@@ -208,6 +287,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public int Id { get; set; }
         public string? Name { get; set; }
         public int Rank { get; set; }
+        public bool Active { get; set; }
     }
 
     public class Order
@@ -215,7 +295,10 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public int Id { get; set; }
         public int Qty { get; set; }
         public int? Given { get; set; }
-        public int CustomerId { get; set; }
+        public string? Text { get; set; }
+        public long Big { get; set; }
+        public double Dbl { get; set; }
+        public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public List<Line> Lines { get; set; } = [];
     }
@@ -260,7 +343,8 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         private static Order New(int id, int qty, string? name, int rank, int? given, params int[] lines)
             => new()
             {
-                Id = id, Qty = qty, Given = given, CustomerId = id, Customer = new() { Id = id, Name = name, Rank = rank }, Lines = lines.Select(v => new Line { V = v }).ToList()
+                Id = id, Qty = qty, Given = given, Text = name == null ? null : new string(name[0], qty * qty / 5), Big = id == 2 ? long.MaxValue : id,
+                Dbl = id == 3 ? double.PositiveInfinity : id, CustomerId = id, Customer = new() { Id = id, Name = name, Rank = rank, Active = id != 3 }, Lines = lines.Select(v => new Line { V = v }).ToList()
             };
 
         public override async ValueTask InitializeAsync()
@@ -268,6 +352,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             await base.InitializeAsync();
             await using var db = Create();
             db.AddRange(Orders);
+            db.Add(new Order { Id = 5, Qty = 1, CustomerId = 99 });
             db.AddRange(new Employee { Id = 1 }, new Employee { Id = 2, ManagerId = 1 });
             await db.SaveChangesAsync();
         }

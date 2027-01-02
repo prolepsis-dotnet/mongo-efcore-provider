@@ -17,6 +17,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore.Query;
@@ -31,9 +32,9 @@ namespace MongoDB.EntityFrameworkCore.Query;
 internal static class MongoClientOperators
 {
     /// <summary>
-    /// The rows without repeats. Objects that the query makes, of <paramref name="madeTypes"/>, are compared by their members, as the server compares them (#752).
+    /// The rows without repeats. Objects that the query makes, of <paramref name="madeTypes"/>, are compared by the members that it sets, as the server compares them (#752).
     /// </summary>
-    public static ClientDistinctEnumerable<T> Distinct<T>(IEnumerable<T> source, IReadOnlySet<Type> madeTypes)
+    public static ClientDistinctEnumerable<T> Distinct<T>(IEnumerable<T> source, IReadOnlyDictionary<Type, IReadOnlyList<MemberInfo>> madeTypes)
         => new(source, new MadeObjectComparer<T>(madeTypes));
 
     /// <summary>One <see cref="bool"/>: whether the rows hold <paramref name="item"/> (evaluated at enumeration, as the query's parameters are).</summary>

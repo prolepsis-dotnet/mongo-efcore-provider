@@ -163,7 +163,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             finished = Expression.Call(
                 typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.Distinct))!.MakeGenericMethod(rowType),
                 finished,
-                Expression.Constant(MadeTypeFinder.Find(shapedQueryExpression.ShaperExpression, QueryCompilationContext.Model), typeof(IReadOnlySet<Type>)));
+                Expression.Constant(MadeTypeFinder.Find(shapedQueryExpression.ShaperExpression, QueryCompilationContext.Model), typeof(IReadOnlyDictionary<Type, IReadOnlyList<MemberInfo>>)));
         }
 
         if (select.ClientContains is { } contains)
@@ -195,24 +195,50 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         return Expression.Constant(Expression.Lambda(body, contextParameter).Compile(), typeof(Func<,>).MakeGenericType(typeof(QueryContext), valueType));
     }
 
-    // The classes of the objects that a selector makes, which have no identity of their own.
+    // The types of the objects that a selector makes, with the members that it sets. Without one that can't be read: equal members wouldn't say that the objects are.
     private sealed class MadeTypeFinder(IModel model) : System.Linq.Expressions.ExpressionVisitor
     {
-        private readonly HashSet<Type> _types = [];
+        private readonly Dictionary<Type, HashSet<MemberInfo>?> _members = [];
 
-        public static HashSet<Type> Find(Expression shaper, IModel model)
+        public static IReadOnlyDictionary<Type, IReadOnlyList<MemberInfo>> Find(Expression shaper, IModel model)
         {
             var finder = new MadeTypeFinder(model);
             finder.Visit(shaper);
-            return finder._types;
+            return finder._members.Where(t => t.Value is not null).ToDictionary(t => t.Key, IReadOnlyList<MemberInfo> (t) => t.Value!.ToList());
         }
 
         protected override Expression VisitNew(NewExpression node)
         {
-            if (!node.Type.IsValueType && !typeof(System.Collections.IEnumerable).IsAssignableFrom(node.Type) && ConstructedRowMembers.RowTypeFinder.IsRowType(node.Type, model))
-                _types.Add(node.Type);
-
+            Add(
+                node.Type,
+                node.Members ?? node.Constructor?.GetParameters().Select(p => ConstructedRowMembers.RowTypeFinder.MatchMember(node.Type, p)) ?? []);
             return base.VisitNew(node);
+        }
+
+        protected override Expression VisitMemberInit(MemberInitExpression node)
+        {
+            Add(node.Type, node.Bindings.Select(b => b is MemberAssignment ? b.Member : null));
+            return base.VisitMemberInit(node);
+        }
+
+        private void Add(Type type, IEnumerable<MemberInfo?> members)
+        {
+            if (typeof(System.Collections.IEnumerable).IsAssignableFrom(type) || !ConstructedRowMembers.RowTypeFinder.IsRowType(type, model))
+                return;
+
+            if (!_members.TryGetValue(type, out var known))
+                _members.Add(type, known = []);
+
+            foreach (var member in members)
+            {
+                if (member is not (FieldInfo or PropertyInfo { GetMethod: not null }))
+                {
+                    _members[type] = null;
+                    return;
+                }
+
+                known?.Add(member);
+            }
         }
 
         protected override Expression VisitExtension(Expression node)

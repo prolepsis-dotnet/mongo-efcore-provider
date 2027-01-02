@@ -14,7 +14,7 @@
  */
 
 using System;
-using System.Collections.Concurrent;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
@@ -22,13 +22,12 @@ using System.Reflection;
 namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
-/// Compares rows by value: an object of <paramref name="madeTypes"/>, which the query makes, by its public members, an array by its items, and anything else by
-/// its own <see cref="object.Equals(object)"/>. An <c>Equals</c> of such an object's class isn't asked, as the server doesn't know it.
+/// Compares rows by value: an object that the query makes by the members that the query sets (<paramref name="madeTypes"/>), an array or a list by its items,
+/// and anything else by its own <see cref="object.Equals(object)"/>. An <c>Equals</c> of a made object's class isn't asked, as the server doesn't know it, and no
+/// other member is read: it can be computed, and equal only to itself.
 /// </summary>
-internal sealed class MadeObjectComparer<T>(IReadOnlySet<Type> madeTypes) : IEqualityComparer<T>
+internal sealed class MadeObjectComparer<T>(IReadOnlyDictionary<Type, IReadOnlyList<MemberInfo>> madeTypes) : IEqualityComparer<T>
 {
-    private readonly ConcurrentDictionary<Type, Func<object, object?>[]> _members = new();
-
     public bool Equals(T? x, T? y)
         => AreEqual(x, y);
 
@@ -39,27 +38,18 @@ internal sealed class MadeObjectComparer<T>(IReadOnlySet<Type> madeTypes) : IEqu
     {
         if (ReferenceEquals(x, y))
             return true;
-        if (x is null || y is null)
+        if (x is null || y is null || x.GetType() != y.GetType())
             return false;
-        if (x is Array array1 && y is Array array2)
-            return array1.Length == array2.Length && array1.Cast<object?>().Zip(array2.Cast<object?>()).All(items => AreEqual(items.First, items.Second));
 
-        return x.GetType() is var type && madeTypes.Contains(type)
-            ? y.GetType() == type && MembersOf(type).All(member => AreEqual(member(x), member(y)))
-            : x.Equals(y);
+        return PartsOf(x) is { } parts ? HaveEqualParts(parts, PartsOf(y)!) : x.Equals(y);
     }
 
     private int HashOf(object? value)
     {
-        var parts = value switch
-        {
-            null => null,
-            Array array => array.Cast<object?>(),
-            _ when madeTypes.Contains(value.GetType()) => MembersOf(value.GetType()).Select(member => member(value)),
-            _ => null
-        };
-        if (parts is null)
-            return value?.GetHashCode() ?? 0;
+        if (value is null)
+            return 0;
+        if (PartsOf(value) is not { } parts)
+            return value.GetHashCode();
 
         var hash = new HashCode();
         foreach (var part in parts)
@@ -67,15 +57,21 @@ internal sealed class MadeObjectComparer<T>(IReadOnlySet<Type> madeTypes) : IEqu
         return hash.ToHashCode();
     }
 
-    private Func<object, object?>[] MembersOf(Type type)
-        => _members.GetOrAdd(
-            type, static t => t.GetMembers(BindingFlags.Public | BindingFlags.Instance)
-                .Select(m => m switch
-                {
-                    PropertyInfo { GetMethod.IsPublic: true } property when property.GetIndexParameters().Length == 0 => property.GetValue,
-                    FieldInfo field => field.GetValue,
-                    _ => (Func<object, object?>?)null
-                })
-                .OfType<Func<object, object?>>()
-                .ToArray());
+    private bool HaveEqualParts(IEnumerable<object?> xs, IEnumerable<object?> ys)
+    {
+        using var x = xs.GetEnumerator();
+        using var y = ys.GetEnumerator();
+        while (x.MoveNext())
+        {
+            if (!y.MoveNext() || !AreEqual(x.Current, y.Current))
+                return false;
+        }
+
+        return !y.MoveNext();
+    }
+
+    private IEnumerable<object?>? PartsOf(object value)
+        => value is Array || value.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(List<>)
+            ? ((IEnumerable)value).Cast<object?>()
+            : madeTypes.GetValueOrDefault(value.GetType())?.Select(m => m is PropertyInfo property ? property.GetValue(value) : ((FieldInfo)m).GetValue(value));
 }
