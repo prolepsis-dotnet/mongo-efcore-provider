@@ -320,7 +320,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         var (_, raw) = Seed(nameof(Ragged_seed_really_carries_all_four_array_states));
 
         var stored = raw.Find(FilterDefinition<BsonDocument>.Empty)
-            .SortBy(d => d["Title"]).ToList();
+            .Sort(new BsonDocument("Title", 1)).ToList();
 
         Assert.Equal(["p1_two", "p2_empty", "p3_missing", "p4_null", "p5_one"],
             stored.Select(d => d["Title"].AsString).ToArray());
@@ -726,7 +726,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // Hop-fixture self-check: absent and explicit-null Notes are only distinguishable in raw BSON.
         var (_, raw) = SeedHop(nameof(Ragged_HOP_seed_really_carries_all_four_array_states));
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).SortBy(d => d["Title"]).ToList();
+        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).Sort(new BsonDocument("Title", 1)).ToList();
 
         Assert.Equal(["h1_two", "h2_empty", "h3_missing", "h4_null", "h5_one"],
             stored.Select(d => d["Title"].AsString).ToArray());
