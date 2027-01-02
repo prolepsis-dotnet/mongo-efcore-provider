@@ -55,6 +55,7 @@ internal static class MongoFieldPrefixRewriter
             MongoFieldExpression f => new MongoFieldExpression(f.Property, prefix + "." + f.ElementName, f.NullSafe),
             MongoBinaryExpression b => new MongoBinaryExpression(
                 b.Operator, Rewrite(b.Left, prefix), Rewrite(b.Right, prefix)) { ComparesEntityKey = b.ComparesEntityKey },
+            MongoIndexHintExpression hint => new MongoIndexHintExpression((MongoBinaryExpression)Rewrite(hint.Test, prefix)),
             MongoUnaryExpression u => new MongoUnaryExpression(u.Operator, Rewrite(u.Operand, prefix)),
             MongoInExpression i => new MongoInExpression(
                 (MongoFieldExpression)Rewrite(i.Field, prefix), Rewrite(i.Values, prefix), i.Negated),

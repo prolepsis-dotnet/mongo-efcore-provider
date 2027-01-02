@@ -25,6 +25,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;           // QueryableMethods
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;        // GetDocumentPath(), IsEmbedded()
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Serializers;
@@ -859,7 +860,8 @@ internal sealed partial class MongoExpressionTranslator
             // anything computed from them was checked when the node was built.
             MongoInExpression or MongoComputedInExpression or MongoCompositeKeyInExpression or MongoValueListExpression
                 or MongoArrayContainsExpression or MongoArrayAnyExpression or MongoElemMatchExpression or MongoQuantifierExpression
-                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoFieldPresenceExpression
+                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoIndexHintExpression
+                or MongoFieldPresenceExpression
                 or MongoElementNullCheckExpression or MongoCurrentElementNullCheckExpression or MongoLookupNullCheckExpression
                 or MongoDictionaryContainsKeyExpression => true,
             // Checked, or read back through the property, where they are built.
@@ -3058,8 +3060,8 @@ internal sealed partial class MongoExpressionTranslator
 
     private static int _runtimeParameterSeed;
 
-    // The type of the parameter's value is known only per execution. A value of another type is read as null, which a non-nullable property of
-    // the row itself never is. A property of a nested value may be missing, which null would match, so it declines.
+    // The type of the parameter's value is known only per execution. Null or a value of another type is read as BsonMaxKey, which equals nothing that is
+    // stored. Null would match a document from before the property was added. A property of a nested value declines.
     private MongoBinaryExpression? TranslateEqualsBoxedParameter(Expression receiver, Expression argument)
     {
         if (argument.Type != typeof(object)
@@ -3073,13 +3075,20 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         var type = receiver.Type;
+        var field = new MongoFieldExpression(property, path);
+        Func<IReadOnlyDictionary<string, object?>, object?> read = values => values[name] is { } value && value.GetType() == type ? value : BsonMaxKey.Value;
+        if (IsStoredDateTimeOffset(property))
+        {
+            _comparesStoredInstant = true;
+            return CompareInstant(StoredOffset.Of(field), MongoBinaryOperator.Equal, read);
+        }
+
         return new MongoBinaryExpression(
             MongoBinaryOperator.Equal,
-            new MongoFieldExpression(property, path),
+            field,
             new MongoParameterExpression(
                 NativeQueryParameter.CreateSyntheticName("boxed", Interlocked.Increment(ref _runtimeParameterSeed)),
-                property, valueType: type,
-                runtimeEvaluator: values => values[name] is { } value && value.GetType() == type ? value : null));
+                property, valueType: type, runtimeEvaluator: read));
     }
 
     // Per-execution parameter (with a RuntimeEvaluator) for a closed subtree. Serialized like a query parameter: through forSerialization's

@@ -89,9 +89,8 @@ internal static partial class MongoAggregationExpressionRenderer
             // $and short-circuits, so a following $toX never sees a non-number.
             MongoNumericTypeBracketExpression bracket
                 => new BsonDocument("$isNumber", Render(bracket.Field, placeholders, elementVariable)),
-            // The range over a stored DateTimeOffset document is for the query dialect's index. The exact test beside it is the whole answer
-            // here, where a comparison with a document also orders nulls and missing values.
-            MongoBinaryExpression range when MongoExpressionTranslator.IsStoredInstantRange(range) => true,
+            // For the query dialect's index only. The exact test beside it is the whole answer.
+            MongoIndexHintExpression => true,
             MongoBinaryExpression binary => RenderBinary(binary, placeholders, elementVariable),
             MongoSizeExpression size => RenderSize(size, elementVariable),
             MongoFieldPresenceExpression presence => RenderFieldPresence(presence, elementVariable),
@@ -210,7 +209,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 => CanRenderArray(arrayItem.Array) && (arrayItem.Index is null || CanRender(arrayItem.Index)),
             MongoArrayAggregateExpression aggregate => CanRenderArray(aggregate.Array),
             MongoArrayAnyExpression any => CanRenderArrayAny(any),
-            MongoNumericTypeBracketExpression => true,
+            MongoNumericTypeBracketExpression or MongoIndexHintExpression => true,
             MongoConstantExpression or MongoParameterExpression => true,
             MongoBinaryExpression binary
                 => IsRenderableOperator(binary.Operator) && CanRender(binary.Left) && CanRender(binary.Right),
