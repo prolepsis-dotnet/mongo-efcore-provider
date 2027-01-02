@@ -28,7 +28,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -330,8 +329,10 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
                 : dateTimeKind != null
                     ? BsonSerializerFactory.CreateDateTimeSerializer(cardinality.ResultType, dateTimeKind.Value)
-                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
-                    : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads. The driver maps the others to another type (#736).
+                    : minMaxOperand != null
+                      && (MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                          || cardinality.ResultType.UnwrapNullableType() is var resultType && (resultType == typeof(DateOnly) || resultType == typeof(TimeOnly)))
                         ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)
                         : null;
             return Expression.Call(null,

@@ -870,6 +870,11 @@ internal static partial class NativeGroupByBinder
         // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped.
         if (!IsNonNullableValueType(elementType))
             operand = ReadNullSafe(operand);
+        // `(double)x.Big`: the cast would make a null of it.
+        else if (operand is MongoConvertExpression { Operand: MongoFieldExpression uncast } && MongoExpressionTranslator.IsLongToDouble(uncast.Type.UnwrapNullableType(), operand.Type))
+            operand = new MongoConditionalExpression(
+                new MongoFieldPresenceExpression(uncast.ElementName, MongoFieldPresence.Exists, pathMayBeArray: false), operand,
+                new MongoElementRefExpression(MongoElementRefExpression.RemoveSentinelPath, operand.Type));
 
         accumulator = new MongoGroupAccumulator(outputField, "$push", operand);
         flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType);

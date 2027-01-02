@@ -24,7 +24,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;  // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
-using MongoDB.Driver;                                // Mql.Field
 using MongoDB.EntityFrameworkCore.Extensions;        // IsEmbedded()
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
@@ -1086,7 +1085,10 @@ internal static class NativeProjectionBinder
 
         var from = cast.Operand.Type.UnwrapNullableType();
         var to = cast.Type.UnwrapNullableType();
-        return from == to || MongoExpressionTranslator.IsWideningNumericConvert(from, to);
+        return from == to
+               || MongoExpressionTranslator.IsWideningNumericConvert(from, to)
+               // An operator after the Select has to see which values the cast makes equal (#554). The server can't convert every stored form of a ulong.
+               && !(from == typeof(long) && to == typeof(double));
     }
 
     /// <summary>Translates a plain member read (<c>x.Name</c> or <c>EF.Property(x, "Name")</c>) to its field (<see cref="MongoExpressionTranslator.TryTranslateField"/> decides whether it is a real field); other node kinds decline without being offered to the translator.</summary>

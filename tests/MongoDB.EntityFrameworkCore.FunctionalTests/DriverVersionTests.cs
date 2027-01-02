@@ -1,5 +1,4 @@
 ﻿using System.Reflection;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests;
 

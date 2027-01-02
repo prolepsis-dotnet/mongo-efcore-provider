@@ -14,8 +14,6 @@
  */
 
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Core.Events;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
