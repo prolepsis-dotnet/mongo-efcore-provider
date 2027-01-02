@@ -87,6 +87,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
     // Only this derived type has owned data.
     public class Truck : Vehicle
     {
+        public string? Brand { get; set; }
         public Home? Cargo { get; set; }
     }
 
@@ -97,6 +98,15 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         public int Id { get; set; }
         public string Name { get; set; } = "";
         public Size Size { get; set; } = new();
+    }
+
+    // Owned data and a complex property.
+    public class Carton
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Size Size { get; set; } = new();
+        public Home? Home { get; set; }
     }
 
     public class Size
@@ -150,6 +160,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Vehicle> Vehicles { get; set; } = null!;
         public DbSet<Parcel> Parcels { get; set; } = null!;
+        public DbSet<Carton> Cartons { get; set; } = null!;
         public DbSet<Ignoring> Ignoring { get; set; } = null!;
         public DbSet<NotIncluding> NotIncluding { get; set; } = null!;
 
@@ -184,11 +195,18 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
                 b.OwnsOne(x => x.Home, h => h.Ignore(x => x.Geo));
                 b.Navigation(x => x.Home).AutoInclude(false);
             });
+            mb.Entity<Carton>(b =>
+            {
+                b.ToCollection(Collections[6]);
+                b.ComplexProperty(x => x.Size);
+                b.OwnsOne(x => x.Home, h => h.OwnsOne(x => x.Geo));
+            });
         }
     }
 
     private static readonly string[] Collections =
-        ["ownedInObjectPeople", "ownedInObjectOrders", "ownedInObjectVehicles", "ownedInObjectParcels", "ownedInObjectIgnoring", "ownedInObjectNotIncluding"];
+        ["ownedInObjectPeople", "ownedInObjectOrders", "ownedInObjectVehicles", "ownedInObjectParcels", "ownedInObjectIgnoring", "ownedInObjectNotIncluding",
+            "ownedInObjectCartons"];
 
     private static readonly string[][] Documents =
     [
@@ -201,10 +219,11 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             "{ _id: 3, Name: 'cat', Nick: null, Team: 'y', ManagerId: 1, Home: { City: 'Bonn', Geo: { Lat: 50 } }, Tags: [{ Name: 't4', At: { Lat: 4 } }] }"
         ],
         ["{ _id: 1, Name: 'o1', CustomerId: 1 }", "{ _id: 2, Name: 'o2', CustomerId: 1 }", "{ _id: 3, Name: 'o3', CustomerId: 2 }"],
-        ["{ _id: 1, _t: 'Truck', Name: 'v1', Cargo: { City: 'Kiel', Geo: { Lat: 54 } } }", "{ _id: 2, _t: 'Bike', Name: 'v2' }"],
+        ["{ _id: 1, _t: 'Truck', Name: 'v1', Brand: 'b1', Cargo: { City: 'Kiel', Geo: { Lat: 54 } } }", "{ _id: 2, _t: 'Bike', Name: 'v2' }"],
         ["{ _id: 1, Name: 'p1', Size: { Width: 7 } }", "{ _id: 2, Name: 'p2', Size: { Width: 8 } }"],
         ["{ _id: 1, Name: 'i1' }", "{ _id: 2, Name: 'i2' }"],
-        ["{ _id: 1, Name: 'n1', Home: { City: 'Oslo' } }", "{ _id: 2, Name: 'n2', Home: { City: 'Rome' } }"]
+        ["{ _id: 1, Name: 'n1', Home: { City: 'Oslo' } }", "{ _id: 2, Name: 'n2', Home: { City: 'Rome' } }"],
+        ["{ _id: 1, Name: 'c1', Size: { Width: 7 }, Home: { City: 'Graz', Geo: { Lat: 47 } } }"]
     ];
 
     private static readonly Dictionary<object, string> Complete = new()
@@ -213,6 +232,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         [(typeof(Person), 2)] = "Rome/41 t3/3",
         [(typeof(Person), 3)] = "Bonn/50 t4/4",
         [(typeof(Truck), 1)] = "Kiel/54",
+        [(typeof(Carton), 1)] = "Graz/47",
         [(typeof(Parcel), 1)] = "7",
         [(typeof(Parcel), 2)] = "8"
     };
@@ -277,7 +297,10 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
 
         ["derived type with owned data"] = Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Distinct()),
         ["set operation over a derived type with owned data"] =
-            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v })))
+            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v }))),
+
+        // The client compares the references: without tracking, the same person twice isn't equal, and with it the manager is tracked without owned data.
+        ["comparison of entities"] = Query(db => db.People.Select(p => new Labeled(p == p.Manager, p)))
     };
 
     // Refused for another reason. If one of them is answered, it must have the owned data.
@@ -334,6 +357,14 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         ["argument after a count of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Count, p)))),
         ["argument after values of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(string.Join(",", p.Tags.Select(t => t.Name)), p)))),
         ["argument after a null test of an owned object"] = (3, Query(db => db.People.Select(p => new Labeled(p.Home == null, p)))),
+        ["argument after a null test of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Select(t => t == null).ToList(), p)))),
+        ["argument after a null test and a value of owned objects"] =
+            (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Select(t => t == null ? "" : t.Name).ToList(), p)))),
+        ["argument after a type test of an owned object"] = (3, Query(db => db.People.Select(p => new Labeled(p.Home is Home, p)))),
+        ["argument after a type test"] = (2, Query(db => db.Vehicles.Select(v => new Tuple<bool, Vehicle>(v is Truck, v)))),
+        ["argument after a property of a derived type"] = (2, Query(db => db.Vehicles.Select(v => new Tuple<string?, Vehicle>((v as Truck)!.Brand, v)))),
+        ["argument after a complex property"] = (1, Query(db => db.Cartons.Select(c => new Tuple<Size, Carton>(c.Size, c)))),
+        ["argument after a member of a complex property"] = (1, Query(db => db.Cartons.Select(c => new Tuple<int, Carton>(c.Size.Width, c)))),
         ["Include"] = (3, Query(db => db.People.Include(p => p.Orders).Select(p => new Box<Person> { P = p }))),
         ["Include of a reference"] = (3, Query(db => db.Orders.Include(o => o.Customer).Select(o => new Box<Order> { P = o }))),
         ["reference"] = (3, Query(db => db.Orders.Select(o => new Box<Person> { P = o.Customer }))),
@@ -460,6 +491,8 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         Assert.Equal(1, Assert.Single(db.ChangeTracker.Entries<Person>()).Entity.Id);
 
         db.ChangeTracker.Clear();
+        Assert.All(db.Orders.Select(o => new Tuple<bool, string>(o.Customer is Person, o.Name)).ToList(), row => Assert.True(row.Item1));
+        Assert.Empty(db.ChangeTracker.Entries());
         Assert.Equal(["annie", "", ""], db.People.OrderBy(p => p.Id).Select(p => p["Nick"]).ToList().Select(n => $"{n}"));
         Assert.Empty(db.ChangeTracker.Entries());
     }
@@ -507,9 +540,11 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
 
         using (var db = CreateContext())
         {
-            var boxes = Boxes(db).AsEnumerable().DistinctBy(b => b.P).ToList();
+            var boxes = Boxes(db).AsEnumerable().DistinctBy(b => b.P.Id).ToList();
             Assert.Equal(3, boxes.Count);
             Assert.Equal(3, db.People.Distinct().ToList().Count);
+            Assert.Equal([false, false, false], db.People.Select(p => new Labeled(p.Id == p.ManagerId, p)).ToList().Select(l => l.Label));
+            Assert.Single(db.Vehicles.OfType<Bike>().Select(b => new Box<Bike> { P = b }).Distinct().ToList());
             foreach (var box in boxes)
                 box.P.Name = "new";
 
@@ -538,6 +573,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             Person p => (p.Id, $"{Describe(p.Home)} {string.Join(",", p.Tags.Select(t => t.At is null ? t.Name : $"{t.Name}/{t.At.Lat}"))}"),
             Truck t => (t.Id, Describe(t.Cargo)),
             Parcel p => (p.Id, p.Size.Width.ToString()),
+            Carton c => (c.Id, Describe(c.Home)),
             _ => (0, "")
         };
 
@@ -552,7 +588,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         => value switch
         {
             null or string or int => [],
-            Person or Order or Vehicle or Parcel or Ignoring or NotIncluding => [value],
+            Person or Order or Vehicle or Parcel or Carton or Ignoring or NotIncluding => [value],
             ITuple tuple => Enumerable.Range(0, tuple.Length).SelectMany(i => EntitiesIn(tuple[i])),
             IEnumerable items => items.Cast<object?>().SelectMany(EntitiesIn),
             _ => value.GetType().GetProperties().SelectMany(p => EntitiesIn(p.GetValue(value)))

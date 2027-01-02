@@ -1627,11 +1627,17 @@ foreach (var box in db.People.Select(p => new Box { Person = p }).Distinct())
 db.SaveChanges(); // also stored Home: null and Tags: []
 ```
 
-The same went for an entity from a reference or a join.
+A few other tracking queries did the same, such as a comparison of two entities in an argument of a constructor: `Select(o => new Row(o.Customer == o.Courier, o))`.
 
 #### New behavior
 
-The query throws `InvalidOperationException` ("could not be translated"), also if it isn't tracked. So does every other query that would return an entity without its owned types, such as `Concat`, `Union`, `Intersect` or `Except` over such objects. A navigation that is configured with `AutoInclude(false)` isn't checked.
+Every query that would read an entity without its owned types throws `InvalidOperationException` ("could not be translated"), also if it isn't tracked:
+
+- `Distinct`, `Concat`, `Union`, `Intersect` or `Except` over such objects. The model decides, not the rows: with an owned type on `Truck`, the query throws also if `Where(v => v is Bike)` leaves only other vehicles.
+- A tracking `Contains` over such objects.
+- A comparison of two entities in an argument of a constructor or a method. Without tracking it compared references, so that an entity wasn't equal to itself.
+
+A navigation that is configured with `AutoInclude(false)` isn't checked. An entity with one still loses that data when it is saved without loading it.
 
 #### Why
 
@@ -1640,7 +1646,9 @@ The previous result was missing data that is in the database, and could destroy 
 #### Mitigations
 
 - Select the entity itself: `db.People.Distinct()`.
-- Or apply the operator in memory: `Select(p => new Box { Person = p }).AsEnumerable().DistinctBy(b => b.Person)`.
+- Or apply the operator in memory: `Select(p => new Box { Person = p }).AsEnumerable().DistinctBy(b => b.Person.Id)`.
+- Use `OfType<Bike>()` instead of `Where(v => v is Bike)`.
+- Compare keys: `o.CustomerId == o.CourierId`.
 
 If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
 

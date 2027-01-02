@@ -30,8 +30,9 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// </summary>
 /// <remarks>
 /// It looks at the shaper and the model only, so it holds for every operator. A navigation that is ignored isn't in the model, and one with AutoInclude off
-/// isn't expected. An entity that the shaper makes only to read a property or to test it for null (<see cref="FindEntityOfValueRead"/>) has no Includes either, and is
-/// allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker.
+/// isn't expected. An entity that the shaper makes only to read a property, or to test its type or for null (<see cref="FindEntityOfValueRead"/>), has no Includes
+/// either, and is allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker. A comparison of two entities isn't such a read: the client
+/// compares the references, which is right only for tracked entities.
 /// </remarks>
 internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.ExpressionVisitor
 {
@@ -92,6 +93,9 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     protected override Expression VisitBinary(BinaryExpression node)
         => FindEntityOfValueRead(node) != null ? node : base.VisitBinary(node);
 
+    protected override Expression VisitTypeBinary(TypeBinaryExpression node)
+        => FindEntityOfValueRead(node) != null ? node : base.VisitTypeBinary(node);
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
         if (FindEntityOfValueRead(node) != null)
@@ -134,8 +138,8 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
             Visit(selector.Body);
             _included = [];
 
-            // A selector that reads only values of the element (`t => t.Name`) doesn't mention it: they are bindings by now.
-            if (source is CollectionShaperExpression && !ExpressionSearch.Contains(selector.Body, node => node == selector.Parameters[0]))
+            // A selector that reads only values of the element (`t => t.Name`) doesn't mention it, except in a null test: they are bindings by now.
+            if (source is CollectionShaperExpression && !ElementUse.IsIn(selector))
             {
                 return;
             }
@@ -149,7 +153,7 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         => entityType.GetNavigations().Concat(entityType.GetDerivedNavigations())
             .Where(navigation => navigation.IsEmbedded() && navigation.IsEagerLoaded);
 
-    // The type of the entity that the node only reads a property of, or tests for null. EF Core adds no Includes to an entity in these places
+    // The type of the entity that the node only reads a property of, or tests for null or for its type. EF Core adds no Includes to an entity in these places
     // (IncludeExpandingExpressionVisitor), because other providers read a column there.
     private static IEntityType? FindEntityOfValueRead(Expression node)
         => node switch
@@ -158,19 +162,54 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
                 => FindEntityType(entity) is { } entityType && HasProperty(entityType, member.Member.Name) ? entityType : null,
             MethodCallExpression { Method.Name: "get_Item", Object: { } entity, Arguments: [ConstantExpression { Value: string name }] }
                 => FindEntityType(entity) is { } entityType && HasProperty(entityType, name) ? entityType : null,
-            BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
-                => IsNull(test.Right) ? FindEntityType(test.Left) : IsNull(test.Left) ? FindEntityType(test.Right) : null,
+            BinaryExpression test when FindNullTested(test) is { } entity => FindEntityType(entity),
+            TypeBinaryExpression { NodeType: ExpressionType.TypeIs } test => FindEntityType(test.Expression),
             _ => null
         };
 
     private static bool HasProperty(IEntityType entityType, string name)
-        => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null);
+        => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null || type.FindComplexProperty(name) != null);
+
+    private static Expression? FindNullTested(BinaryExpression node)
+        => node.NodeType is not (ExpressionType.Equal or ExpressionType.NotEqual) ? null
+            : IsNull(node.Right) ? node.Left
+            : IsNull(node.Left) ? node.Right
+            : null;
 
     private static bool IsNull(Expression node)
         => node.RemoveConvert() is ConstantExpression { Value: null } or DefaultExpression;
 
     private static IEntityType? FindEntityType(Expression node)
-        => (node.RemoveConvert() as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+    {
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } cast)
+        {
+            node = cast.Operand;
+        }
+
+        return (node as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+    }
+
+    /// <summary>Looks for a use of a selector's element other than a null test.</summary>
+    private sealed class ElementUse(ParameterExpression element) : System.Linq.Expressions.ExpressionVisitor
+    {
+        private bool _found;
+
+        public static bool IsIn(LambdaExpression selector)
+        {
+            var use = new ElementUse(selector.Parameters[0]);
+            use.Visit(selector.Body);
+            return use._found;
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => FindNullTested(node)?.RemoveConvert() == element ? node : base.VisitBinary(node);
+
+        protected override Expression VisitParameter(ParameterExpression node)
+        {
+            _found |= node == element;
+            return node;
+        }
+    }
 
     private sealed class ValueReadUntracker : System.Linq.Expressions.ExpressionVisitor
     {
