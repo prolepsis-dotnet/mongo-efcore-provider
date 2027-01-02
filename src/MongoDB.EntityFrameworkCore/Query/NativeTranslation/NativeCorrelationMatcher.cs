@@ -875,7 +875,8 @@ internal static class NativeCorrelationMatcher
         // What the caller reads of the array (its use) is recorded by the caller at its commit point, not here: this lookup may be one an
         // earlier operator already registered, and a recognizer must not change it and then decline.
         lookupToStamp = stagedLookup;
-        result = new MongoSizeExpression(LookupExpression.GetLookupAlias(navigation), resultType, nullSafe: false, countSource: stagedLookup);
+        result = new MongoSizeExpression(LookupExpression.GetLookupAlias(navigation), resultType, nullSafe: false, countSource: stagedLookup,
+            hasNumberedFields: MongoExpressionTranslator.HasNumberedFields(navigation.TargetEntityType));
         return true;
     }
 
