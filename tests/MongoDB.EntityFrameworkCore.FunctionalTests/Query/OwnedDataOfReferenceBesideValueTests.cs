@@ -67,7 +67,7 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
     public OwnedDataOfReferenceBesideValueTests(TemporaryDatabaseFixture database)
         => _database = database;
 
-    private static readonly Dictionary<string, Func<IQueryable<Node>, IQueryable<Row>>> Queries = new()
+    private static readonly Dictionary<string, Func<IQueryable<Node>, IQueryable<object>>> Queries = new()
     {
         ["key, reference"] = q => q.Select(n => new Row(n.Id, n.Next)),
         ["foreign key, reference"] = q => q.Select(n => new Row(n.NextId, n.Next)),
@@ -79,8 +79,26 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
         ["null test of the reference, root"] = q => q.Select(n => new Row(n.Next == null, n)),
         ["type test, reference"] = q => q.Select(n => new Row(n is Node, n.Next)),
         ["join"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(a.Name, b)),
-        ["join, the other side"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(b.Name, a))
+        ["join, the other side"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(b.Name, a)),
+
+        // No entity is returned.
+        ["only a type test"] = q => q.Select(n => new Row(n is Node, null)),
+        ["only a null test"] = q => q.Select(n => new Row(n == null, null)),
+        ["only a name"] = q => q.Select(n => new Row(n.Name, null)),
+        ["only a null test of the reference"] = q => q.Select(n => new Row(n.Next == null, null)),
+        ["only a name of the reference"] = q => q.Select(n => new Row(n.Next!.Name, null)),
+        ["array of a type test"] = q => q.Select(n => new[] { n is Node }),
+        ["array of a null test"] = q => q.Select(n => new[] { n == null }),
+        ["method, name"] = q => q.Select(n => Describe(n.Name)),
+        ["method, type test"] = q => q.Select(n => Describe(n is Node)),
+        ["method, type test and name"] = q => q.Select(n => Describe(n is Node, n.Name)),
+        ["method, null test and name"] = q => q.Select(n => Describe(n == null, n!.Name)),
+        ["method, type test and entity"] = q => q.Select(n => new Row(Describe(n is Node, n.Name), n)),
+        ["method in an object"] = q => q.Select(n => new { V = Describe(n is Node, n.Name) })
     };
+
+    private static string Describe(params object?[] values)
+        => string.Join(" ", values);
 
     public static TheoryData<string, QueryTrackingBehavior, string> Cases
     {
@@ -120,7 +138,7 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
             var rows = Queries[name](db.Set<Node>()).ToList();
 
             Assert.Equal(3, rows.Count + (name.StartsWith("join", StringComparison.Ordinal) ? links.Count(l => l == 'n') : 0));
-            Assert.All(rows.Where(r => r.Node is not null), r => Assert.Equal($"t{r.Node!.Id}", r.Node.Home?.Town));
+            Assert.All(rows.OfType<Row>().Where(r => r.Node is not null), r => Assert.Equal($"t{r.Node!.Id}", r.Node.Home?.Town));
             Assert.All(db.ChangeTracker.Entries<Node>(), e => Assert.Equal($"t{e.Entity.Id}", e.Entity.Home?.Town));
             foreach (var entry in db.ChangeTracker.Entries<Node>().ToList())
                 entry.State = EntityState.Modified;
