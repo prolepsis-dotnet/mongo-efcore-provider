@@ -15,7 +15,6 @@
 
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using Xunit;

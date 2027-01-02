@@ -2,7 +2,6 @@ using BenchmarkDotNet.Attributes;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
-using MongoDB.Driver;
 using MongoDB.Driver.Linq;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 

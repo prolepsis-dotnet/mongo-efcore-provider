@@ -23,7 +23,6 @@ using System;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
