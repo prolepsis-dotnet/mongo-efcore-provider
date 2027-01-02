@@ -143,12 +143,14 @@ internal sealed class MongoSelectDefinition
     /// like <see cref="JoinInnerAccessConfirmed"/> but separate so <see cref="Route"/> can decline this shape alone.
     /// </summary>
     /// <remarks>
-    /// The <c>$lookup</c> is registered before it is known whether a <c>SelectMany</c> will attach, and that lowerer branch doesn't flush
-    /// <see cref="PostJoinOps"/> where this <c>$match</c> needs it, so <see cref="Route"/> declines the combination. A join is no obstacle: its <c>$lookup</c> is
+    /// <see cref="Route"/> declines it with a <c>SelectMany</c> that has a <c>$lookup</c> too: that can be of the counted collection, under the same alias, and after
+    /// paging it would be emitted twice. An owned collection has none (#682). A join is no obstacle: its <c>$lookup</c> is
     /// ahead of <see cref="PostJoinOps"/> too, or has a place among them (<see cref="AppendJoin"/>). A join onto the counted collection itself
     /// is declined when it is recorded, since both would have one alias.
     /// </remarks>
     internal bool ReferenceCollectionCountPredicateConfirmed => _referenceCollectionCountPredicateConfirmed;
+
+    private bool CountsBesideUnwoundLookup => _referenceCollectionCountPredicateConfirmed && _unwindSources.Exists(source => source.Lookup is not null);
 
     internal void MarkReferenceCollectionCountPredicateConfirmed() => _referenceCollectionCountPredicateConfirmed = true;
 
@@ -1442,8 +1444,8 @@ internal sealed class MongoSelectDefinition
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
-               : _referenceCollectionCountPredicateConfirmed && (Grouping != null || _unwindSources.Count > 0)
-                   ? "A filter on a collection navigation can't be combined with a GroupBy or SelectMany."
+               : CountsBesideUnwoundLookup
+                   ? "A filter on a collection navigation can't be combined with a SelectMany over a collection navigation, or with a join after a SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
                        : null);
@@ -1549,12 +1551,11 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
     /// vector search and <see cref="IsGroupByWithJoin"/> on top. <see cref="NativeRoute.NotTranslated"/> is forced by an unsupported operator, an
-    /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with an
-    /// unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
+    /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with a
+    /// SelectMany that has a <c>$lookup</c>.
     /// </summary>
     internal NativeRoute Route
-        => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
-            || _referenceCollectionCountPredicateConfirmed && _unwindSources.Count > 0
+        => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin || CountsBesideUnwoundLookup
             ? NativeRoute.NotTranslated
             // A GroupBy key was bound but no aggregate Select finalized it: refuse the query rather than emit an ungrouped scan.
             : PendingGroupKey != null && Grouping == null ? NativeRoute.NotTranslated

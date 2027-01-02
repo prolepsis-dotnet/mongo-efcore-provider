@@ -77,7 +77,7 @@ public class RetryOnFailureTests(TemporaryDatabaseFixture database)
     private static void CreateUniqueNameIndex(TestCollection<SimpleEntity> collection)
         => collection.Indexes.CreateOne(
             new CreateIndexModel<BsonDocument>(
-                Builders<BsonDocument>.IndexKeys.Ascending("name"),
+                new BsonDocument("name", 1),
                 new CreateIndexOptions { Unique = true }));
 
     [Fact]

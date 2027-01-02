@@ -862,7 +862,7 @@ public class IndexTests(AtlasTemporaryDatabaseFixture database)
     public async Task Indexes_sharing_one_options_instance_are_all_created(bool async)
     {
         var collection = database.NewCollection<SimpleEntity>(values: async);
-        var options = new CreateIndexOptions<BsonDocument> { Sparse = true };
+        var options = new CreateIndexOptions { Sparse = true };
         using var db = SingleEntityDbContext.Create(collection,
             mb => mb.Entity<SimpleEntity>(b =>
             {

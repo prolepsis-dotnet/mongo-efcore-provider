@@ -220,7 +220,7 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     {
         using var db = CreateContext();
         var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
-        plans.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("At"), new() { Name = "at" }));
+        plans.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(new BsonDocument("At", 1), new() { Name = "at" }));
         _ = db.Visits.Join(db.Plans, x => x.At, y => y.At, (x, y) => new { V = x.Id, P = y.Id }).ToList();
 
         var usage = plans.Aggregate<BsonDocument>(new[] { new BsonDocument("$indexStats", new BsonDocument()) }).ToList().Single(i => i["name"] == "at");
