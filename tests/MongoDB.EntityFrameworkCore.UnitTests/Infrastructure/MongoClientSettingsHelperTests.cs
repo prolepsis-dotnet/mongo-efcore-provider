@@ -14,7 +14,6 @@
 */
 
 using MongoDB.Bson;
-using MongoDB.Driver;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 

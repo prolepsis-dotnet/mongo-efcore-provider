@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using System.Diagnostics.Metrics;
 #endif
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Entities.Guides;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

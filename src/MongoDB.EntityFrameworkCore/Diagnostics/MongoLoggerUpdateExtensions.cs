@@ -18,7 +18,6 @@ using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.Diagnostics;
 

@@ -16,7 +16,6 @@
 using System.Collections;
 using System.Globalization;
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
