@@ -56,6 +56,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         public long OtherBig { get; set; }
         public double Ratio { get; set; }
         public double OtherRatio { get; set; }
+        public float Single { get; set; }
         public bool Flag { get; set; }
         public bool OtherFlag { get; set; }
         public bool? MaybeFlag { get; set; }
@@ -133,6 +134,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         ["long arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Big * 2).ToList(), null),
         ["double and another"] = (q => Ids(q.Where(x => x.Ratio < x.OtherRatio)), null),
         ["double Math"] = (q => Ids(q.Where(x => Math.Floor(x.Ratio) == 1)), null),
+        ["float arithmetic"] = (q => Ids(q.Where(x => x.Single + 1 > 2)), null),
+        ["float Sum"] = (q => q.Sum(x => x.Single), null),
         ["decimal and another"] = (q => Ids(q.Where(x => x.Price > x.OtherPrice)), null),
         ["decimal arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Price * 2).ToList(), null),
         ["decimal Sum"] = (q => q.Sum(x => x.Price), null),
@@ -357,6 +360,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             item.Property(x => x.MaybeCount).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.Big).HasBsonRepresentation(BsonType.Int64);
             item.Property(x => x.Ratio).HasBsonRepresentation(BsonType.Double);
+            item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
             item.Property(x => x.Flag).HasBsonRepresentation(BsonType.Boolean);
             item.Property(x => x.MaybeFlag).HasBsonRepresentation(BsonType.Boolean);
             item.Property(x => x.When).HasBsonRepresentation(BsonType.DateTime);
@@ -405,6 +409,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             { "_id", id }, { "Count", count }, { "OtherCount", otherCount },
             { "Big", count * 10_000_000_000L }, { "OtherBig", otherCount * 10_000_000_000L },
             { "Ratio", count / 4.0 }, { "OtherRatio", otherCount / 3.0 },
+            { "Single", count / 4.0 },
             { "Flag", id % 2 == 0 }, { "OtherFlag", id % 3 == 0 },
             { "When", day.AddDays(id) }, { "OtherWhen", day.AddDays(id % 3) },
             { "Price", new BsonDecimal128(count + 0.10m) }, { "OtherPrice", new BsonDecimal128(otherCount + 0.1m) },
