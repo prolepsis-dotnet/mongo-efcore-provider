@@ -15,12 +15,10 @@
 
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Query;
 
@@ -28,15 +26,11 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// Internal use only.
 /// A query ready to be executed as a native aggregation pipeline.
 /// </summary>
-/// <param name="Query">Not used: the query is its <see cref="NativePipeline"/>.</param>
 /// <param name="Cardinality">Whether many or a single result are expected (or enforced) as a <see cref="ResultCardinality"/>.</param>
-/// <param name="Provider">Not used, and <see langword="null"/>: the driver's LINQ provider doesn't execute the query.</param>
 /// <param name="CollectionNamespace">The <see cref="CollectionNamespace"/> this query will run against.</param>
 /// <param name="AdditionalState">Any additional state gathered by query translation for use later.</param>
 public record MongoExecutableQuery(
-    Expression Query,
     ResultCardinality Cardinality,
-    IMongoQueryProvider? Provider,
     CollectionNamespace CollectionNamespace,
     ReadOnlyDictionary<string, object> AdditionalState)
 {

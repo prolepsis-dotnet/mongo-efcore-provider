@@ -290,8 +290,8 @@ internal sealed class MongoPipelineFactory
     /// </summary>
     /// <remarks>
     /// Deferred because <c>exact</c>/<c>numCandidates</c> and the index depend on runtime <c>VectorQueryOptions</c>.
-    /// <see cref="VectorSearchStageBuilder.BuildStage"/> derives <c>numCandidates</c> from <c>limit</c> as the driver does.
-    /// The pre-filter is deep-cloned per execution because substitution rewrites sentinels in place.
+    /// <see cref="VectorSearchStageBuilder.BuildStage"/> derives <c>numCandidates</c> from <c>limit</c> if the options
+    /// don't have it. The pre-filter is deep-cloned per execution because substitution rewrites sentinels in place.
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
