@@ -239,7 +239,7 @@ internal sealed class MongoSelectDefinition
                 return;
             }
 
-            ops[^1] = new MongoSortOp([.. sort.Orderings, next]);
+            ops[^1] = new MongoSortOp([.. sort.Orderings.Select(o => o.BeforeAnotherKey()), next]);
         }
         else
         {
@@ -748,6 +748,13 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>The selector that <see cref="PendingGroupKey"/> was parsed from: what <c>g.Key</c> stands for inside an aggregate, and how it is constructed.</summary>
     internal LambdaExpression? PendingGroupKeySelector { get; set; }
+
+    /// <summary>
+    /// For a grouping of the rows of an earlier stage: its key selector with what the earlier <c>Select</c> made in the place of the members of the row, which don't
+    /// tell what was cast to <see cref="object"/>.
+    /// </summary>
+    /// <remarks>Not needed any more once a grouping of earlier rows is a nested query.</remarks>
+    internal LambdaExpression? GroupKeyOverEarlierRows { get; set; }
 
     /// <summary>
     /// Transient binder state: the related collections that the key and the aggregates read (<c>GroupBy(c =&gt; c.Orders.Count())</c>), registered on the query

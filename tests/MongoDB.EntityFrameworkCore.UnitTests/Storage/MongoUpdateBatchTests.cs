@@ -69,7 +69,7 @@ public class MongoUpdateBatchTests : IDisposable
 
     private MongoUpdate Update(object entity)
         => new(EntryFor(entity), new UpdateOneModel<BsonDocument>(
-            new BsonDocument(), new BsonDocumentUpdateDefinition<BsonDocument>(new BsonDocument("$set", new BsonDocument()))));
+            new BsonDocument(), new BsonDocument("$set", new BsonDocument())));
 
     private MongoUpdate Replace(object entity)
         => new(EntryFor(entity), new ReplaceOneModel<BsonDocument>(new BsonDocument(), new BsonDocument()));

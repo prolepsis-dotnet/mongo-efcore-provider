@@ -109,21 +109,31 @@ public class MongoQueryContext : QueryContext
     /// <summary>Ends the scope started by <see cref="BeginUntracked"/>.</summary>
     internal void EndUntracked() => _untrackedDepth--;
 
+    /// <summary>Closes the scopes that an exception in the previous row has left open.</summary>
+    internal void CloseUntracked() => _untrackedDepth = 0;
+
     /// <summary>
-    /// Wraps <paramref name="expression"/>, written over the query context parameter, in the untracked scope, ended however it exits. The expression
-    /// must do all its materializing inside itself (build a list, not hand back a lazy sequence).
+    /// Wraps <paramref name="expression"/>, written over the query context parameter, in the untracked scope. The expression must do all its
+    /// materializing inside itself (build a list, not hand back a lazy sequence).
     /// </summary>
+    /// <remarks>
+    /// There is no try block: an expression with one can't be the instance of a struct's member (`p.ManagerId.Value`). An exception leaves the scope open
+    /// until the enumerator moves to the next row (<see cref="CloseUntracked"/>).
+    /// </remarks>
     internal static System.Linq.Expressions.Expression RunUntracked(System.Linq.Expressions.Expression expression)
     {
         var queryContext = System.Linq.Expressions.Expression.Convert(QueryCompilationContext.QueryContextParameter, typeof(MongoQueryContext));
+        var result = System.Linq.Expressions.Expression.Variable(expression.Type, "untracked");
         return System.Linq.Expressions.Expression.Block(
-            expression.Type,
-            System.Linq.Expressions.Expression.Call(queryContext, typeof(MongoQueryContext).GetMethod(
-                nameof(BeginUntracked), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!),
-            System.Linq.Expressions.Expression.TryFinally(
-                expression,
-                System.Linq.Expressions.Expression.Call(queryContext, typeof(MongoQueryContext).GetMethod(
-                    nameof(EndUntracked), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!)));
+            [result],
+            Call(nameof(BeginUntracked)),
+            System.Linq.Expressions.Expression.Assign(result, expression),
+            Call(nameof(EndUntracked)),
+            result);
+
+        System.Linq.Expressions.Expression Call(string method)
+            => System.Linq.Expressions.Expression.Call(queryContext, typeof(MongoQueryContext).GetMethod(
+                method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!);
     }
 
     /// <summary>

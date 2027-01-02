@@ -98,7 +98,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static List<BsonValue?> Stored(IMongoCollection<BsonDocument> raw, string path)
-        => raw.Find(new BsonDocument()).Sort("{ _id: 1 }").ToList()
+        => raw.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"])
             .Select(d => path.Split('.').Aggregate<string, BsonValue?>(d, (value, name) => value?.AsBsonDocument.GetValue(name, null))).ToList();
 
     private static BsonValue ToBson(object? value)
@@ -208,7 +208,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
     public void A_copy_of_a_missing_number_is_null()
     {
         using var db = Seed(out var raw);
-        raw.UpdateMany("{ _id: 2 }", "{ $unset: { MaybeCount: 1, MaybeBig: 1 } }");
+        raw.UpdateMany(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $unset: { MaybeCount: 1, MaybeBig: 1 } }"));
 
         db.Entities.ExecuteUpdate(s => s
             .SetProperty(r => r.MaybeRatio, r => r.MaybeCount)
@@ -228,7 +228,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
         using var db = Seed(out var raw);
         if (missing)
         {
-            raw.UpdateMany("{ _id: 1 }", "{ $unset: { MaybeCount: 1 } }");
+            raw.UpdateMany(BsonDocument.Parse("{ _id: 1 }"), BsonDocument.Parse("{ $unset: { MaybeCount: 1 } }"));
         }
 
         var exception = Assert.ThrowsAny<MongoException>(

@@ -716,6 +716,10 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool IsWideningNumericConvert(Type from, Type to)
         => WideningNumericConversions.Contains((from, to));
 
+    /// <summary>Whether a cast makes longs that differ the same number, which a <c>$toDouble</c> does too.</summary>
+    internal static bool IsLongToDouble(Type from, Type to)
+        => to == typeof(double) && (from == typeof(long) || from == typeof(ulong));
+
     private static bool IsIntegerType(Type type)
     {
         var t = type.UnwrapNullableType();
@@ -1050,11 +1054,22 @@ internal sealed partial class MongoExpressionTranslator
                 when TryTranslateEntityEquality(eq, out var entityEquality):
                 return entityEquality;
 
-            // Constructed-tuple comparison; must precede ordinary comparison for the same reason. See
+            // Comparison of an object or a tuple that the query makes; must precede ordinary comparison for the same reason. See
             // MongoExpressionTranslator.TupleEquality.cs.
-            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } tupleEq
-                when TryTranslateTupleEquality(tupleEq, out var tupleEquality):
-                return tupleEquality;
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } objectEq
+                when TryTranslateObjectEquality(
+                    objectEq.Left, objectEq.Right, objectEq.NodeType == ExpressionType.NotEqual, out var objectEquality, objectEq.Method):
+                return objectEquality;
+
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: { } objectReceiver, Arguments: [var objectArgument] }
+                when ComparesByMembers(objectReceiver.RemoveObjectConvert().Type)
+                     && TryTranslateObjectEquality(objectReceiver, objectArgument, isNotEqual: false, out var objectEquals):
+                return objectEquals;
+
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: null, Arguments: [var firstObject, var secondObject] } objectEqualsCall
+                when objectEqualsCall.Method.DeclaringType == typeof(object) && ComparesByMembers(firstObject.RemoveObjectConvert().Type)
+                     && TryTranslateObjectEquality(firstObject, secondObject, isNotEqual: false, out var staticObjectEquals):
+                return staticObjectEquals;
 
             // `root.GetType() == typeof(T)` against a non-hierarchy root folds to a constant. See
             // MongoExpressionTranslator.EntityType.cs.
@@ -1350,7 +1365,7 @@ internal sealed partial class MongoExpressionTranslator
                 // MongoValueRenderer.RenderInValues); a constant haystack would go through BsonValue.Create,
                 // which cannot serialize a tuple.
                 if (IsTupleType(itemExpr.Type)
-                    && TryDecomposeTupleOperand(Unwrap(itemExpr), out var tupleElements)
+                    && TryTranslateTupleItems(Unwrap(itemExpr), out var tupleElements)
                     && new MongoTupleExpression(tupleElements) is var tupleNeedle
                     && AllFieldsDefaultSerialized(tupleNeedle)
                     && MongoAggregationExpressionRenderer.CanRender(tupleNeedle))
@@ -1556,7 +1571,8 @@ internal sealed partial class MongoExpressionTranslator
                     // representation for cardinality lets !Any() fall out of the negator's inversion.
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.GreaterThanOrEqual,
-                        new MongoSizeExpression(arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup),
+                        new MongoSizeExpression(
+                            arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup, hasNumberedFields: HasNumberedFields(elementType)),
                         new MongoConstantExpression(1, forSerialization: null));
                 }
 
@@ -2049,12 +2065,6 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoBinaryExpression(mongoOp.Value, rightField, valueExpr);
             }
         }
-
-        // Constructed anonymous-type/DTO NotEqual declines: EF's own lowering of it is buggy (dotnet/efcore#36412;
-        // see Where_compare_constructed_multi_value_not_equal), so native would reproduce the wrong answer.
-        if (nodeType == ExpressionType.NotEqual
-            && leftUnwrapped.TryGetProjectionMembers(out _) && rightUnwrapped.TryGetProjectionMembers(out _))
-            return null;
 
         // Field-to-field / arithmetic-operand shape: always routes to $expr.
         var generalOp = MapComparisonOperator(nodeType);
@@ -2594,9 +2604,11 @@ internal sealed partial class MongoExpressionTranslator
 
             var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
 
-            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy. Arithmetic with a double is
+            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy (#554). Arithmetic with a double is
             // that of doubles, and ExecuteUpdate has to store a double.
-            if (uncast is not null && HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float)))
+            if (uncast is not null
+                && (IsLongToDouble(fromType, toType)
+                    || HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float))))
                 return new MongoConvertExpression(uncast, typeof(double));
 
             return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character
@@ -2783,7 +2795,8 @@ internal sealed partial class MongoExpressionTranslator
             && !countSourceIsOuter)
         {
             if (countPredicate is null)
-                return new MongoSizeExpression(arrayPath, node.Type, nullSafe: true, countSource: countLookup);
+                return new MongoSizeExpression(
+                    arrayPath, node.Type, nullSafe: true, countSource: countLookup, hasNumberedFields: HasNumberedFields(countElementType));
 
             // Filtered count: the predicate translates like a quantifier's, with the same correlated guard.
             if (!TryCreateElementPredicateTranslator(countPredicate, countElementType, out var countElementTranslator, out _)
@@ -3225,6 +3238,20 @@ internal sealed partial class MongoExpressionTranslator
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
 
+    /// <summary>
+    /// Whether a document of <paramref name="type"/> has a field whose name is a number. <c>{ "Els.1": { $exists: true } }</c> is true for an array with such a
+    /// document too, not only for one with an element at that position (#744).
+    /// </summary>
+    internal static bool HasNumberedFields(ITypeBase type)
+        => type.GetProperties().Any(p => IsNumber(p.GetElementName()))
+           || type.GetComplexProperties().Any(p => IsNumber(p.GetElementName()))
+           || type is IEntityType entityType
+           && (entityType.GetNavigations().Any(n => n.IsEmbedded() && IsNumber(n.TargetEntityType.GetContainingElementName()))
+               || entityType.GetDirectlyDerivedTypes().Any(HasNumberedFields));
+
+    private static bool IsNumber(string? name)
+        => name is { Length: > 0 } && name.All(char.IsAsciiDigit);
+
     // Any()/Any(pred)/All(pred) over a referenced collection.
     private bool IsReferencedQuantifier(
         MethodCallExpression call, out MongoQuantifierKind quantifier, out (string Path, ITypeBase ElementType, LookupExpression? Lookup) array,
@@ -3256,7 +3283,8 @@ internal sealed partial class MongoExpressionTranslator
         {
             return new MongoBinaryExpression(
                 MongoBinaryOperator.GreaterThanOrEqual,
-                new MongoSizeExpression(array.Path, typeof(int), nullSafe: true, countSource: array.Lookup),
+                new MongoSizeExpression(
+                    array.Path, typeof(int), nullSafe: true, countSource: array.Lookup, hasNumberedFields: HasNumberedFields(array.ElementType)),
                 new MongoConstantExpression(1, forSerialization: null));
         }
 

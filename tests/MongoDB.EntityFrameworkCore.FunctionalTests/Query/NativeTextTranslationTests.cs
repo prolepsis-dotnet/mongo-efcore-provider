@@ -229,7 +229,7 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
         using var db = Seed(out var raw);
 
         string Out()
-            => raw.Find(Builders<BsonDocument>.Filter.Eq("Number", 1)).Single()["Out"].AsString;
+            => raw.Find(new BsonDocument("Number", 1)).Single()["Out"].AsString;
 
         var first = db.Entities.Where(i => i.Number == 1);
 
@@ -244,7 +244,7 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
 
         // A null number adds nothing, as in .NET.
         db.Entities.Where(i => i.Number == 2).ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Name + i.MaybeRatio));
-        Assert.Equal("apple", raw.Find(Builders<BsonDocument>.Filter.Eq("Number", 2)).Single()["Out"].AsString);
+        Assert.Equal("apple", raw.Find(new BsonDocument("Number", 2)).Single()["Out"].AsString);
     }
 
     [Fact]
@@ -259,7 +259,7 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
 
         db.Entities.Where(i => i.Number == 1).ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString()));
 
-        Assert.Equal(Key1, raw.Find(Builders<BsonDocument>.Filter.Eq("Number", 1)).Single()["Out"].AsString);
+        Assert.Equal(Key1, raw.Find(new BsonDocument("Number", 1)).Single()["Out"].AsString);
     }
 
     [Fact]
