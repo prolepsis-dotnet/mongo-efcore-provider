@@ -33,37 +33,31 @@ namespace MongoDB.EntityFrameworkCore.Query;
 public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 {
     private readonly LeftJoinedRowNullChecks _leftJoinedRows;
+    private readonly FormRewrites _forms;
 
     /// <inheritdoc />
     public MongoQueryTranslationPreprocessor(
         QueryTranslationPreprocessorDependencies dependencies,
         QueryCompilationContext queryCompilationContext)
         : base(dependencies, queryCompilationContext)
-        => _leftJoinedRows = new LeftJoinedRowNullChecks(queryCompilationContext.Model);
+    {
+        _leftJoinedRows = new LeftJoinedRowNullChecks(queryCompilationContext.Model);
+        _forms = new FormRewrites(queryCompilationContext);
+    }
 
     /// <inheritdoc />
+    /// <remarks>Called for the query, and for each query filter that navigation expansion adds, which isn't in the query before.</remarks>
     public override Expression NormalizeQueryableMethod(Expression expression)
-        // Navigation expansion gives the query filters here, which aren't in the query before.
-        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(KeepNullTests(expression)));
-
-    // EF Core changes what these tests mean. The second one has to see what the first one makes of `Equals(o.Lines, null)`.
-    private Expression KeepNullTests(Expression expression)
-        => new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext.Model).Visit(new EqualsNullRewriter().Visit(expression));
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(_forms.Apply(expression, hasParameters: true)));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
-#if EF8 || EF9
-        query = LambdaParameterRenamer.Rename(query);
-#endif
+        // Before everything else, and not only in NormalizeQueryableMethod: what follows, and the filter of a vector search, mustn't see the other forms.
+        query = _forms.Apply(query, hasParameters: false);
         query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
-        query = KeepNullTests(query);
-        query = new NullableConversionRewriter().Visit(query);
-        query = new InterfaceMemberRewriter().Visit(query);
-        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
-        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: false).Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);
@@ -116,14 +110,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
         if (hidesNullChecks)
             query = CapturedObjectNullCheck.Restore(query);
-        // Again, for the query filters that nav-expansion added.
-#if EF8 || EF9
-        query = LambdaParameterRenamer.Rename(query);
-#endif
-        query = new EqualsNullRewriter().Visit(query);
-        query = new InterfaceMemberRewriter().Visit(query);
-        query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);
-        query = new DowncastEqualityRewriter(QueryCompilationContext, hasParameters: true).Visit(query);
+        query = _forms.ApplyAfterExpansion(query);
         // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
         query = new ByteArrayLengthRewriter().Visit(query);
         query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
@@ -132,6 +119,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 #endif
         query = new OwnedDistinctRewriter(mongoContext).Visit(query);
         query = OwnedKeyRewritingVisitor.Rewrite(query, QueryCompilationContext);
+        _forms.CheckNothingIsLeft(query);
         query = VectorSearchReplacer.ReplaceVectorSearchCalls(query, removed);
 
         return query;
@@ -191,23 +179,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         => expression;
 
 #endif
-
-    /// <summary>
-    /// Rewrites <c>x.Rank as int?</c> to the conversion it is when <c>Rank</c> is an <c>int</c>, which every translator handles, and <c>(bool)x.Flag</c> to
-    /// <c>x.Flag.Value</c> when <c>Flag</c> is a <c>bool?</c>: the translators remove conversions, and a condition must know that this one was there.
-    /// </summary>
-    private sealed class NullableConversionRewriter : ExpressionVisitor
-    {
-        protected override Expression VisitUnary(UnaryExpression node)
-            => base.VisitUnary(node) switch
-            {
-                UnaryExpression { NodeType: ExpressionType.TypeAs } typeAs when Nullable.GetUnderlyingType(typeAs.Type) == typeAs.Operand.Type
-                    => Expression.Convert(typeAs.Operand, typeAs.Type),
-                UnaryExpression { NodeType: ExpressionType.Convert, Method: null } cast when cast.Type == typeof(bool) && cast.Operand.Type == typeof(bool?)
-                    => Expression.Property(cast.Operand, nameof(Nullable<bool>.Value)),
-                var visited => visited
-            };
-    }
 
     /// <summary>
     /// Rewrites <c>Count()</c>, <c>LongCount()</c> and <c>Any()</c> over a <c>byte[]</c> to its <c>Length</c>. It is stored as binary data, and
