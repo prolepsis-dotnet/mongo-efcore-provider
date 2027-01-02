@@ -104,6 +104,39 @@ public class OwnedCollectionNullTestSpellingTests(TemporaryDatabaseFixture datab
         Assert.Equal([4], db.Entities.Where(p => p.Work!.Notes != null).Select(p => p.Id).ToList());
     }
 
+    // The document has no field for it, so a test for a missing field would match every customer.
+    [Fact]
+    public void A_collection_that_is_not_owned_is_never_null()
+    {
+        Expression<Func<Customer, bool>>[] isNull = [c => c.Orders == null, c => Equals(c.Orders, null), c => ((UnmappedCustomer)c).Orders == null];
+        Expression<Func<Customer, bool>>[] isNotNull = [c => c.Orders != null, c => !Equals(c.Orders, null)];
+        foreach (var (filters, expected) in new[] { (isNull, Array.Empty<int>()), (isNotNull, new[] { 1, 2 }) })
+        {
+            foreach (var filter in filters)
+            {
+                Check(mb => { }, db => db.Entities.Where(filter), expected);
+                Check(mb => mb.Entity<Customer>().HasQueryFilter(filter), db => db.Entities, expected);
+            }
+        }
+
+        void Check(Action<ModelBuilder> model, Func<SingleEntityDbContext<Customer>, IQueryable<Customer>> query, int[] expected)
+        {
+            var collection = database.NewCollection<Customer>(prefix: Guid.NewGuid().ToString("N"));
+            collection.Raw.InsertMany([new BsonDocument("_id", 1), new BsonDocument("_id", 2)]);
+            using var db = Create(collection, mb =>
+            {
+                mb.Entity<Customer>().HasMany(c => c.Orders).WithOne().HasForeignKey(o => o.CustomerId);
+                model(mb);
+            });
+
+            Assert.Equal(expected, query(db).AsNoTracking().Select(c => c.Id).ToList().Order());
+#if !EF8
+            Assert.ThrowsAny<InvalidOperationException>(() => query(db).ExecuteDelete());
+            Assert.Equal(2, collection.Raw.CountDocuments(new BsonDocument()));
+#endif
+        }
+    }
+
     private void Check<T>(Action<ModelBuilder> model, Expression<Func<T, bool>>[] isNull, Expression<Func<T, bool>>[] isNotNull)
         where T : class, IHasLines
     {
@@ -165,6 +198,20 @@ public class OwnedCollectionNullTestSpellingTests(TemporaryDatabaseFixture datab
     }
 
     public class Derived : Unmapped, IHasLines;
+
+    public abstract class UnmappedCustomer
+    {
+        public int Id { get; set; }
+        public List<Order>? Orders { get; set; }
+    }
+
+    public class Customer : UnmappedCustomer;
+
+    public class Order
+    {
+        public int Id { get; set; }
+        public int CustomerId { get; set; }
+    }
 
     public class Person
     {

@@ -1558,6 +1558,8 @@ and in every query filter: `HasQueryFilter(o => o.Lines != null)` left nothing o
 
 The test finds the documents where the collection is null or missing, as `o.Lines == null` did before for a collection that is declared in the class of the entity.
 
+A collection of related entities that aren't owned (`c.Orders`) is never null, as before. `ExecuteDelete` and `ExecuteUpdate` with a null test of one throw now in these spellings too, as they did for `c.Orders == null`.
+
 #### Why
 
 The previous results were wrong.
