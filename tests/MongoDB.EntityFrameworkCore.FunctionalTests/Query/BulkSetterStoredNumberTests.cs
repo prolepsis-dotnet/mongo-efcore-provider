@@ -154,6 +154,8 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
         CheckRatio(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Ratio, r => Math.Abs((double)r.Count))), r => Math.Abs((double)r.Count));
         CheckRatio(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Ratio, r => Math.Pow(r.Count, 2))), r => Math.Pow(r.Count, 2));
         CheckRatio(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Ratio, r => r.Count % 4.0)), r => r.Count % 4.0);
+        CheckRatio(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Ratio, r => Math.Sign(r.Ratio))), r => Math.Sign(r.Ratio));
+        CheckPrice(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Price, r => Math.Sign(r.Price))), r => Math.Sign(r.Price));
     }
 
     [Fact]
@@ -274,7 +276,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
         db.Entities.ExecuteUpdate(s => s
             .SetProperty(r => r.Ratio, r => r.Ratio + 1)
             .SetProperty(r => r.MaybeRatio, r => r.Single)
-            .SetProperty(r => r.Price, r => r.Price * r.Count)
+            .SetProperty(r => r.Price, r => Math.Round(r.Price * r.Count, 2))
             .SetProperty(r => r.MaybePrice, r => (decimal)r.Ratio)
             .SetProperty(r => r.In.Ratio, r => r.Flag ? r.Count : r.Ratio)
             .SetProperty(r => r.In.Price, r => r.Count));
@@ -286,7 +288,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
                 {
                     "Ratio" : { "$add" : ["$Ratio", 1.0] },
                     "MaybeRatio" : "$Single",
-                    "Price" : { "$multiply" : ["$Price", "$Count"] },
+                    "Price" : { "$round" : [{ "$multiply" : ["$Price", "$Count"] }, 2] },
                     "MaybePrice" : { "$toDecimal" : "$Ratio" },
                     "In.Ratio" : { "$cond" : { "if" : "$Flag", "then" : { "$toDouble" : "$Count" }, "else" : "$Ratio" } },
                     "In.Price" : { "$toDecimal" : "$Count" }

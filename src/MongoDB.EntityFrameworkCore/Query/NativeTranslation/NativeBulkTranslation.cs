@@ -257,7 +257,7 @@ internal sealed class NativeBulkTranslation
         };
 
     // Whether the server has the value as a double, or as a decimal, if the fields are stored as their properties are. A wrong no only adds a
-    // conversion that does nothing: most functions, and the remainder, give a whole number for a whole number.
+    // conversion that does nothing.
     private static bool IsComputedAs(MongoExpression value, Type type) => value switch
     {
         MongoConstantExpression { Value: null } => true,
@@ -265,6 +265,12 @@ internal sealed class NativeBulkTranslation
         MongoFieldExpression or MongoConstantExpression or MongoConvertExpression => IsNumber(value.Type, type),
         MongoBinaryExpression { IsArithmetic: true, Operator: not MongoBinaryOperator.Modulo } arithmetic
             => IsComputedAs(arithmetic.Left, type) || IsComputedAs(arithmetic.Right, type),
+        // These give the type of their operand.
+        MongoMathExpression
+        {
+            Function: MongoMathFunction.Round or MongoMathFunction.RoundDigits or MongoMathFunction.Truncate or MongoMathFunction.Floor
+                or MongoMathFunction.Ceiling or MongoMathFunction.Abs
+        } math => IsComputedAs(math.Operands[0], type),
         _ => false
     };
 
