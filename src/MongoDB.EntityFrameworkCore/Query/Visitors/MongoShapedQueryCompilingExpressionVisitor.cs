@@ -496,6 +496,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
         }
 
+        if (mongoQueryExpression.DropsOwnedIncludes
+            && MissingOwnedDataFinder.FindOwnedValue(shapedQueryExpression.ShaperExpression, QueryCompilationContext.Model) is { } ownedValue)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.OwnedObjectOfGroupFirst(ownedValue));
+        }
+
         // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
         // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
         var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
