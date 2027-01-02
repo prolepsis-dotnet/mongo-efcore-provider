@@ -93,6 +93,22 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
         public Member? Next { get; set; }
     }
 
+    // The key is in an indexer of the application's.
+    public class Indexed
+    {
+        private readonly Dictionary<string, object?> _values = [];
+
+        public object? this[string name]
+        {
+            get => Home is null ? throw new InvalidOperationException("The key was read without the home.") : _values.GetValueOrDefault(name);
+            set => _values[name] = value;
+        }
+
+        public Home? Home { get; set; }
+        public int? NextId { get; set; }
+        public Indexed? Next { get; set; }
+    }
+
     public class Ghost(string town) : Being
     {
         public override string GetTown()
@@ -119,6 +135,14 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
                 b.HasOne(r => r.Leader).WithMany().HasForeignKey(r => r.LeaderId);
             });
             mb.Entity<Guest>().ToCollection("ownComparisonGuests");
+            mb.Entity<Indexed>(b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.IndexerProperty<int>("Id");
+                b.HasKey("Id");
+                b.OwnsOne(m => m.Home);
+                b.HasOne(m => m.Next).WithMany().HasForeignKey(m => m.NextId);
+            });
             mb.Entity<Member>(b =>
             {
                 b.ToCollection("ownComparisonMembers");
@@ -265,9 +289,12 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
             new[] { "{ _id: 1, NextId: 2, Home: { Town: 'Oslo' } }", "{ _id: 2, NextId: 1, Home: { Town: 'Rome' } }" }.Select(BsonDocument.Parse));
         using var db = CreateContext(QueryTrackingBehavior.NoTracking);
         Member two = new() { Id = 2, Home = new() };
+        Indexed second = new() { Home = new(), ["Id"] = 2 };
 
         Assert.Contains("without its owned data in 'Home'",
             Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Member>().Select(m => new Row(m.Next == two, null)).ToList()).Message);
+        Assert.Contains("without its owned data in 'Home'",
+            Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Indexed>().Select(m => new Row(m.Next == second, null)).ToList()).Message);
     }
 
     // By key, so this one needs no home: reading its town would throw.

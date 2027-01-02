@@ -197,11 +197,11 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     private static bool ReadsOnlyKeyOrNull(MethodCallExpression node)
         => node.Method == ClientEntityComparer.AreEqualMethod || node.Method == ClientEntityComparer.IsNullLikeMethod;
 
-    // Whether EF Core calls a getter of the application's for the key, because it knows no field. Such a getter can read the owned data.
+    // Whether EF Core calls a getter or an indexer of the application's for the key, because it knows no field. Such a getter can read the owned data.
     private static bool ComputesKey(IEntityType entityType)
-        => entityType.FindPrimaryKey()?.Properties.Any(
-            property => !property.IsShadowProperty() && !property.IsIndexerProperty()
-                        && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
+        => !entityType.IsPropertyBag
+           && entityType.FindPrimaryKey()?.Properties.Any(
+               property => !property.IsShadowProperty() && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
 
     private static bool HasProperty(IEntityType entityType, string name)
         => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null || type.FindComplexProperty(name) != null);
