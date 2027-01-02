@@ -15,6 +15,7 @@
 
 using System;
 using System.Linq.Expressions;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
@@ -47,6 +48,15 @@ internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool 
 
         return false;
     }
+
+    /// <summary>
+    /// This key with its cast to a <see cref="double"/>, if that makes different values the same, so that the next key decides their order. The last key
+    /// leaves the cast out, because an index can then serve the <c>$sort</c>.
+    /// </summary>
+    public MongoOrdering BeforeAnotherKey()
+        => MergesValues && KeySelector is MongoFieldExpression && MongoExpressionTranslator.IsLongToDouble(KeySelector.Type.UnwrapNullableType(), typeof(double))
+            ? new MongoOrdering(new MongoConvertExpression(KeySelector, typeof(double)), Ascending)
+            : this;
 
     /// <summary>
     /// Whether <paramref name="earlier"/> is the same element of the row, so that this key never changes the order and can't be in the <c>$sort</c> too.

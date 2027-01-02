@@ -716,6 +716,10 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool IsWideningNumericConvert(Type from, Type to)
         => WideningNumericConversions.Contains((from, to));
 
+    /// <summary>Whether a cast makes longs that differ the same number, which a <c>$toDouble</c> does too.</summary>
+    internal static bool IsLongToDouble(Type from, Type to)
+        => to == typeof(double) && (from == typeof(long) || from == typeof(ulong));
+
     private static bool IsIntegerType(Type type)
     {
         var t = type.UnwrapNullableType();
@@ -2594,9 +2598,11 @@ internal sealed partial class MongoExpressionTranslator
 
             var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
 
-            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy. Arithmetic with a double is
+            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy (#554). Arithmetic with a double is
             // that of doubles, and ExecuteUpdate has to store a double.
-            if (uncast is not null && HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float)))
+            if (uncast is not null
+                && (IsLongToDouble(fromType, toType)
+                    || HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float))))
                 return new MongoConvertExpression(uncast, typeof(double));
 
             return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character

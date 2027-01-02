@@ -731,7 +731,7 @@ internal static class NativeSlotPopulator
         // declines. A computed key is already default-serialized.
         if (translator.TryTranslateField(keySelector.Body, out var keyNode)
             && StoredOrdering.SortKeyPreservesClrOrdering(keyNode))
-            record(new MongoOrdering(keyNode, ascending));
+            record(new MongoOrdering(keyNode, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         else if (TryTranslateComputedSortKey(translator, keySelector.Body, out var computedKey))
             record(new MongoOrdering(computedKey, ascending));
         else if (mongoQ.Select.JoinScope is { Levels.Count: 1 } singleLevelScope
