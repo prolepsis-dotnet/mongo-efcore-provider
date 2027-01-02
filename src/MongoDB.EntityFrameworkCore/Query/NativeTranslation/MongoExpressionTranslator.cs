@@ -1114,7 +1114,7 @@ internal sealed partial class MongoExpressionTranslator
 
             // Instance Equals(T): e.Field.Equals(value) ≡ e.Field == value. Equals(object) is excluded: the boxed argument would be stripped by Unwrap, turning a mismatched-type
             // call such as ((int)21).Equals((object)(ulong)21) (false in C#) into a $eq MongoDB matches by numeric
-            // value. The mismatched-type case is folded to false below.
+            // value. The mismatched-type case is handled below.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1
@@ -1145,20 +1145,23 @@ internal sealed partial class MongoExpressionTranslator
                 when TranslateEqualsBoxedParameter(boxedEqualsCall.Object!, boxedEqualsCall.Arguments[0]) is { } boxedEquals:
                 return boxedEquals;
 
-            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): always false in C#; folds to a constant
-            // (ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch). Scoped to exact-equality primitives since
-            // an arbitrary Equals(object) override may legitimately compare across types.
+            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): true in C# only if both are null.
+            // Scoped to exact-equality primitives since an arbitrary Equals(object) override may legitimately compare across types.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1
                 } mismatchedEqualsCall
-                when ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch(
-                    mismatchedEqualsCall.Object!, mismatchedEqualsCall.Arguments[0]):
-                return new MongoConstantExpression(false, forSerialization: null);
+                when ExpressionExtensionMethods.AreMismatchedExactEqualityTypes(
+                    mismatchedEqualsCall.Object!.Type.UnwrapNullableType(),
+                    mismatchedEqualsCall.Arguments[0].RemoveObjectConvert().Type.UnwrapNullableType()):
+                // Equals can't be called on a string that is null, but it can on an empty nullable.
+                return mismatchedEqualsCall.Object.Type.IsNullableValueType()
+                    ? TranslateEqualsAcrossTypes(mismatchedEqualsCall.Object, mismatchedEqualsCall.Arguments[0].RemoveObjectConvert())
+                    : new MongoConstantExpression(false, forSerialization: null);
 
             // Static object.Equals(a, b): both arguments are always boxed. Peel exactly one Convert-to-object layer each (RemoveObjectConvert,
             // unlike Unwrap, leaves widenings intact) and require matching types; a mismatched exact-equality pair
-            // folds to false, anything else declines.
+            // is equal only if both are null, anything else declines.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: null, Arguments.Count: 2
@@ -1172,7 +1175,7 @@ internal sealed partial class MongoExpressionTranslator
                 if (leftUnderlying != rightUnderlying)
                 {
                     return ExpressionExtensionMethods.AreMismatchedExactEqualityTypes(leftUnderlying, rightUnderlying)
-                        ? new MongoConstantExpression(false, forSerialization: null)
+                        ? TranslateEqualsAcrossTypes(leftArg, rightArg)
                         : null;
                 }
 
@@ -3017,6 +3020,18 @@ internal sealed partial class MongoExpressionTranslator
 
         var underlying = type.UnwrapNullableType();
         return underlying == typeof(float) || underlying == typeof(double) || underlying == typeof(decimal);
+    }
+
+    // `Equals` of two values of different types, such as long? and int?: an empty nullable is boxed to null, so two of them are equal, and nothing else is.
+    private MongoExpression? TranslateEqualsAcrossTypes(Expression left, Expression right)
+    {
+        if (!left.Type.IsNullableType() || !right.Type.IsNullableType())
+            return new MongoConstantExpression(false, forSerialization: null);
+
+        return TranslateComparisonCore(left, Expression.Constant(null, left.Type), ExpressionType.Equal) is { } leftIsNull
+               && TranslateComparisonCore(right, Expression.Constant(null, right.Type), ExpressionType.Equal) is { } rightIsNull
+            ? new MongoBinaryExpression(MongoBinaryOperator.AndAlso, leftIsNull, rightIsNull)
+            : null;
     }
 
     private static MongoExpression? TranslateValue(Expression node, IProperty? forSerialization)

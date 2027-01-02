@@ -1037,6 +1037,22 @@ over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a m
 property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
 `ExecuteDelete` and `ExecuteUpdate`.
 
+### `Equals` of two nullable values of different types is true if both are null
+
+#### Old behavior
+
+```csharp
+// long? Total, int? Discount
+db.Orders.Where(o => o.Total.Equals(o.Discount));  // did not find an order without both
+db.Orders.Where(o => !o.Total.Equals(o.Discount)); // found it, so ExecuteDelete deleted it
+```
+
+The same was true of the static `Equals(o.Total, o.Discount)`, and of a captured variable that is null.
+
+#### New behavior
+
+Both give the answer of .NET: `Equals` of two values of different types is true if both are null, and false otherwise.
+
 ### `DateTimeOffset` values are compared by their instants
 
 #### Old behavior
