@@ -18,6 +18,7 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -208,7 +209,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             MongoConstantExpression => false,
             MongoParameterExpression => Nullable.GetUnderlyingType(flag.Type) is not null,
-            MongoFieldExpression { NullSafe: false } field => field.Property.IsNullable,
+            MongoFieldExpression { NullSafe: false } field => !IsInEveryRow(field.Property),
             _ => true
         };
 
@@ -218,6 +219,11 @@ internal sealed partial class MongoExpressionTranslator
             canBeNull ? new MongoCoalesceExpression(translatedFlag, new MongoConstantExpression(false, forSerialization: null)) : translatedFlag);
 
         return true;
+
+        // Only a required property of the row itself. An object, a joined document or the document of another type may not be there, and the rows of a Distinct have null for it.
+        bool IsInEveryRow(IProperty property)
+            => !property.IsNullable && _innerPrefix is null && DistinctAliasScope is null && ProjectedAliasScope is null
+               && property.DeclaringType is IEntityType declaringType && _scopeType is IEntityType rowType && declaringType.IsAssignableFrom(rowType);
 
         static Expression StripBoxing(Expression expression)
         {
