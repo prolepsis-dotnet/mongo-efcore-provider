@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -64,6 +63,8 @@ internal sealed class FormRewrites(QueryCompilationContext context)
         new(nameof(NamedPropertyTextRewriter), (c, _) => new NamedPropertyTextRewriter(c.Model), [], BeforeExpansion: true, AfterExpansion: true),
         // Makes query parameters from the values of a query filter. They have to come after the filter's own, which EF Core adds during navigation expansion, and
         // from one visitor for the query and all filters, which gives each its own name.
+        // Left for step 11 of the plan for #183, one matcher for comparisons: it can compare the downcast with the value itself. This entry goes away then, and
+        // with it `BeforeExpansion: false` and `hasParameters`.
         new(nameof(DowncastEqualityRewriter), (c, hasParameters) => new DowncastEqualityRewriter(c, hasParameters), [],
             BeforeExpansion: false, AfterExpansion: true)
     ];
