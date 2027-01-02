@@ -20,10 +20,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <summary>
 /// A single cross-collection join registered on a <see cref="MongoQueryExpression"/>.
 /// <para>
-/// One entry per join, not per target entity type — otherwise two joins onto the same entity type
-/// collapse into one and the flatten decision (<see cref="MongoQueryExpression.UsesDriverJoinFields"/>)
-/// never fires for the second join. This also lets a self-referencing chain (e.g.
-/// <c>Employee.Manager.Manager</c>) find the immediately-preceding hop by position rather than by
+/// One entry per join, not per target entity type, or two joins onto one entity type would collapse into one. This also lets a
+/// self-referencing chain (e.g. <c>Employee.Manager.Manager</c>) find the immediately-preceding hop by position rather than by
 /// <see cref="IEntityType"/>, which can't distinguish repeat hops against the same entity type.
 /// </para>
 /// </summary>

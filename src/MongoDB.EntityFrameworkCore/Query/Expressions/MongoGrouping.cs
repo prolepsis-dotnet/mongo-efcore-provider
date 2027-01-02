@@ -53,7 +53,7 @@ internal sealed class MongoGrouping(
 /// A named key part over a value that may be MISSING (<c>NonNullableValueRead.DefaultOnMalformedMissing</c>). The
 /// <c>$group</c> <c>_id</c> also carries <c>&lt;Name&gt;</c><see cref="MissingMarkerSuffix"/>
 /// (<c>{ $eq: [ { $type: value }, "missing" ] }</c>), since an <c>_id</c> whose only sub-key is MISSING answers
-/// <c>{ Name: null }</c>. With the marker a missing and a null value form two groups, as in driver-LINQ, and the
+/// <c>{ Name: null }</c>. With the marker a missing and a null value form two groups, and the
 /// flatten restores MISSING from it.
 /// </param>
 /// <param name="RowPath">Of a <c>Distinct</c>: <see cref="MongoProjection.RowPath"/> of the projection that the part comes from.</param>

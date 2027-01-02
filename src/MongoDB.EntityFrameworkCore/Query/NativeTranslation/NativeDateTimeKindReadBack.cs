@@ -71,8 +71,8 @@ internal static class NativeDateTimeKindReadBack
     /// calendar-unit add over it would be evaluated in UTC while the C# value is local.
     /// </summary>
     /// <remarks>
-    /// Context-free: walks only nodes that carry a <c>DateTime</c> through. The pass-through node set mirrors the bridge's LINQ-tree walker
-    /// <c>MongoEFToLinqTranslatingExpressionVisitor.FindLocalKindProperty</c>; change the two together.
+    /// Context-free: walks only nodes that carry a <c>DateTime</c> through. The pass-through node set mirrors the LINQ-tree walker
+    /// <see cref="QueryLimitations.FindLocalKindProperty"/>; change the two together.
     /// </remarks>
     internal static bool ReferencesKindSensitiveProperty(MongoExpression value)
         => value switch

@@ -24,7 +24,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <see cref="MongoExpressionTranslator"/> — <c>EF.Functions.Like(matchExpression, pattern)</c>.
 /// </summary>
 /// <remarks>
-/// Driver LINQ has no <c>Like</c> translation, so case-sensitivity is this provider's own choice (see
+/// Case-sensitivity is this provider's own choice (see
 /// <c>MongoQueryLanguageRenderer.RenderRegex</c>). A constant or captured <c>pattern</c> is handled. A constant
 /// <c>matchExpression</c> is folded in C# via the same converted pattern (<c>DbFunctionsExtensions.Like</c> always
 /// throws, so client evaluation can never succeed); a plain string field becomes a <see cref="MongoRegexExpression"/>

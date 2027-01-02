@@ -19,10 +19,9 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Binds a <c>VectorSearch</c> call into <see cref="MongoSelectDefinition.VectorSearch"/>, the native counterpart of the
-/// driver-LINQ bridge's <c>ProcessVectorSearch</c>. The gate treats a bound slot as both "native" and "has a
-/// <c>$vectorSearch</c> to emit", so native without the stage (rows in insertion order) is unreachable. Declines leave the
-/// query unmutated so the fallback still sees <c>VectorSearch</c>.
+/// Binds a <c>VectorSearch</c> call into <see cref="MongoSelectDefinition.VectorSearch"/>. The gate treats a bound slot as both
+/// "native" and "has a <c>$vectorSearch</c> to emit", and refuses a search without one, so a pipeline without the stage (rows in
+/// insertion order) is unreachable. Declines leave the query unmutated.
 /// </summary>
 internal static class NativeVectorSearchBinder
 {
@@ -48,7 +47,7 @@ internal static class NativeVectorSearchBinder
                 || NativeProjectionBinder.ReadsArrayValue(preFilter)
                 || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(preFilter))
             {
-                // The native predicate set is narrower than the bridge's; decline to driver-LINQ.
+                // Not a filter that $vectorSearch takes.
                 return false;
             }
         }
