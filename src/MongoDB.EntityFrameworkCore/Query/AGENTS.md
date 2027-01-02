@@ -1366,7 +1366,8 @@ Shapers and projections:
   - **The projection side binds such a leaf whole** (`NativeProjectionBinder.ReadsArrayValue` and the matching arm of
     `MongoProjectionBindingExpressionVisitor.Visit`): the element lambda has no client form over the projected value.
   - The vectorSearch pre-filter language has neither `$elemMatch` nor `$expr`, so `NativeVectorSearchBinder` declines a filter that reads an array value,
-    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`.
+    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`. It has no constant condition either: the binder leaves
+    those out, and a search whose whole pre-filter is false isn't sent (`MongoExecutableQuery.MatchesNothing`).
 - **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
   nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**

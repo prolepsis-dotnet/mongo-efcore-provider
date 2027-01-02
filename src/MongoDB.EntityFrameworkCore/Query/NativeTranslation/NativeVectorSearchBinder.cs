@@ -42,10 +42,20 @@ internal static class NativeVectorSearchBinder
         if (call.Arguments[2] is UnaryExpression)
         {
             var preFilterLambda = call.Arguments[2].UnwrapLambdaFromQuote();
-            if (!new MongoExpressionTranslator(entityType, preFilterLambda.Parameters[0]) { IsVectorSearchFilter = true }.TryTranslate(preFilterLambda.Body, out preFilter)
+            if (!new MongoExpressionTranslator(entityType, preFilterLambda.Parameters[0]) { IsVectorSearchFilter = true }.TryTranslate(preFilterLambda.Body, out preFilter))
+            {
+                return false;
+            }
+
+            preFilter = WithoutConstantConditions(preFilter);
+            if (preFilter is MongoConstantExpression { Value: true })
+            {
+                preFilter = null;
+            }
+            else if (!IsConditionWithoutDocument(preFilter)
                 // The filter language has neither $elemMatch, which a value read from an array needs, nor $expr, which a computed value needs.
-                || NativeProjectionBinder.ReadsArrayValue(preFilter)
-                || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(preFilter))
+                && (NativeProjectionBinder.ReadsArrayValue(preFilter)
+                    || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(preFilter)))
             {
                 // Not a filter that $vectorSearch takes.
                 return false;
@@ -70,6 +80,29 @@ internal static class NativeVectorSearchBinder
 
         return true;
     }
+
+    // $vectorSearch has no operator for a condition that is the same for every document. EF has replaced a captured bool beside && or || with
+    // its value, so such a condition is a constant here.
+    private static MongoExpression WithoutConstantConditions(MongoExpression filter)
+    {
+        if (filter is not MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } binary)
+        {
+            return filter;
+        }
+
+        var left = WithoutConstantConditions(binary.Left);
+        var right = WithoutConstantConditions(binary.Right);
+        var deciding = binary.Operator is MongoBinaryOperator.OrElse; // true decides an ||, and false an &&
+
+        return left is MongoConstantExpression { Value: bool leftValue } ? leftValue == deciding ? left : right
+            : right is MongoConstantExpression { Value: bool rightValue } ? rightValue == deciding ? right : left
+            : new MongoBinaryExpression(binary.Operator, left, right);
+    }
+
+    /// <summary>Whether the whole filter is one value, which <see cref="MongoPipelineFactory"/> reads per execution instead of sending it.</summary>
+    internal static bool IsConditionWithoutDocument(MongoExpression filter)
+        => filter is MongoConstantExpression { Value: bool }
+            or MongoParameterExpression { ForSerialization: null, RuntimeEvaluator: null };
 
     // An EF query parameter or a constant. Keep in lockstep with MongoPipelineFactory.ResolveVectorSearchArgument,
     // whose "anything else" arm is unreachable because of this check.

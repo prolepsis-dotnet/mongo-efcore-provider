@@ -297,7 +297,8 @@ internal sealed class MongoPipelineFactory
         MongoVectorSearch search,
         PlaceholderTable placeholders)
     {
-        var preFilterTemplate = search.PreFilter is null
+        var condition = search.PreFilter is { } filter && NativeVectorSearchBinder.IsConditionWithoutDocument(filter) ? filter : null;
+        var preFilterTemplate = search.PreFilter is null || condition is not null
             ? null
             : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
@@ -317,6 +318,15 @@ internal sealed class MongoPipelineFactory
             // Read back by QueryingEnumerable's zero-results diagnostic (VectorSearchReturnedZeroResults).
             context.AdditionalState[MongoExecutableQuery.VectorQueryProperty] = resolved.Member;
             context.AdditionalState[MongoExecutableQuery.VectorQueryIndexName] = resolved.Options.IndexName!;
+
+            var isFalse = condition switch
+            {
+                MongoConstantExpression constant => constant.Value is false,
+                MongoParameterExpression parameter => context.ParameterValues[parameter.Name] is false,
+                _ => false
+            };
+            if (isFalse)
+                context.AdditionalState[MongoExecutableQuery.MatchesNothingKey] = true;
 
             // The pre-filter is already rendered, so it goes into the stage verbatim, sentinels and all, for the
             // substitution pass; it is cloned because that pass rewrites them in place.

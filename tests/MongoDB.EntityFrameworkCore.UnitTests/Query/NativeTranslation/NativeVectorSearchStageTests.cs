@@ -331,6 +331,11 @@ public class NativeVectorSearchStageTests
                 nameof(No) => Expression.Constant(false),
                 _ => base.VisitMember(node)
             };
+
+        protected override Expression VisitUnary(UnaryExpression node)
+            => base.VisitUnary(node) is var visited && visited is UnaryExpression { NodeType: ExpressionType.Not, Operand: ConstantExpression { Value: bool value } }
+                ? Expression.Constant(!value)
+                : visited;
     }
 
     [Fact]
