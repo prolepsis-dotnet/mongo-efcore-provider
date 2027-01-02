@@ -2,7 +2,7 @@ namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
 public static class BenchmarkSeeder
 {
-    // Deterministic: same inputs → same documents, so DriverOnly and EF read identical data.
+    // Deterministic: same inputs → same documents, so the hand-written code and EF read identical data.
     public static void Seed(BenchmarkDbContext ctx, int flatCount, int productCount, int reviewCount)
     {
         ctx.Database.EnsureCreated();

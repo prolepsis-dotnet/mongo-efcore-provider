@@ -3,14 +3,13 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Whippet;
-using MongoDB.Whippet.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
 // Steady-state loop for attaching dotnet-trace / dotnet-counters, and for fixed-cost and scaling runs.
 //   --profile <shape> <config> [--seconds N] [--rows N] [--warmup N] [--minops N] [--nopool] [--connstr] [--print-commands]
 //                              [--threadsafety] [--alloc-types] [--alloc-top N]
-// shape: any QueryShapeBenchmarks.AllShapes name, or one of the extended shapes below. config: driver | native.
+// shape: any QueryShapeBenchmarks.AllShapes name, or one of the extended shapes below. config: handwritten | native.
 // EF's thread-safety checks are off unless --threadsafety is given. Prints one machine-readable PROFILE line.
 // rows applies to FlatItems and Reviews (products fixed at 100). Extended shapes use the headline-sized data
 // (orders 10,000, wides 5,000, accounts 200) unless --rows is given, in which case orders and wides = rows.
@@ -30,8 +29,8 @@ internal static class ProfileHarness
         var i = Array.IndexOf(args, "--profile");
         var shape = args[i + 1];
         var config = args[i + 2];
-        if (config is not ("driver" or "native"))
-            throw new ArgumentException($"unknown config {config}; use driver or native");
+        if (config is not ("handwritten" or "native"))
+            throw new ArgumentException($"unknown config {config}; use handwritten or native");
         var seconds = Int(args, "--seconds", 30);
         var rows = Int(args, "--rows", 10_000);
         var warmup = Int(args, "--warmup", 200);
@@ -79,52 +78,50 @@ internal static class ProfileHarness
             }
 
             var db = client.GetDatabase(dbName);
-            var flat = db.GetCollection<FlatItem>("FlatItems");
-            var reviews = db.GetCollection<Review>("Reviews");
-            var products = db.GetCollection<Product>("Products");
-            var orders = db.GetCollection<Order>("Orders");
-            var accounts = db.GetCollection<Account>("Accounts");
-            var wides = db.GetCollection<WideEntity>("Wides");
-            var mediums = db.GetCollection<MediumEntity>("Mediums");
+            var flat = db.GetCollection<BsonDocument>("FlatItems");
+            var reviews = db.GetCollection<BsonDocument>("Reviews");
+            var products = db.GetCollection<BsonDocument>("Products");
+            var orders = db.GetCollection<BsonDocument>("Orders");
+            var accounts = db.GetCollection<BsonDocument>("Accounts");
+            var wides = db.GetCollection<BsonDocument>("Wides");
+            var mediums = db.GetCollection<BsonDocument>("Mediums");
             var catalogCollections = new QueryShapeBenchmarks.Collections
             {
                 Flat = flat, Reviews = reviews, Products = products, Orders = orders, Accounts = accounts, Mediums = mediums,
-                Categories = db.GetCollection<Category>("Categories"),
-                Articles = db.GetCollection<Article>("Articles"),
-                Authors = db.GetCollection<Author>("Authors"),
+                Categories = db.GetCollection<BsonDocument>("Categories"),
+                Articles = db.GetCollection<BsonDocument>("Articles"),
+                Authors = db.GetCollection<BsonDocument>("Authors"),
             };
 
-            var firstId = flat.Find(FilterDefinition<FlatItem>.Empty).Skip(rows / 2).Limit(1).Project(f => f.Id).FirstOrDefault();
+            var firstId = ByHand.IdAt(flat, rows / 2);
             // Pooled like AddDbContextPool unless --nopool; disposing a pooled context returns it to the pool.
             var pool = args.Contains("--nopool") ? null : BenchmarkContexts.Pool(opts);
             BenchmarkDbContext NewContext() => pool?.CreateDbContext() ?? new BenchmarkDbContext(opts);
             Func<int>? sync = null;
             Func<Task<int>>? async = null;
+            var none = ByHand.Pipeline("{ $match: { Count: { $lt: 0 } } }");
             switch (config, shape)
             {
-                case ("driver", "WhereToList"): sync = () => flat.AsQueryable().Where(f => f.Active).ToList().Count; break;
-                case ("driver", "WhereNone"): sync = () => flat.AsQueryable().Where(f => f.Count < 0).ToList().Count; break;
-                case ("driver", "WholeEntityToList"):
-                case ("driver", "WholeEntityTracked"): sync = () => flat.AsQueryable().ToList().Count; break;
-                case ("driver", "Take1"): sync = () => flat.AsQueryable().Take(1).ToList().Count; break;
-                case ("driver", "OrderByTake"): sync = () => flat.AsQueryable().OrderBy(f => f.Count).Take(100).ToList().Count; break;
-                case ("driver", "ReferenceInclude"): sync = () => HeadlineBenchmarks.DriverReviewInclude(reviews, products); break;
-                case ("driver", "ComplexQuery"): sync = () => ExtendedBenchmarks.DriverComplexQuery(orders); break;
-                case ("driver", "WideWholeEntity"): sync = () => wides.AsQueryable().ToList().Count; break;
-                case ("driver", "MediumWholeEntity"): sync = () => mediums.AsQueryable().ToList().Count; break;
-                case ("driver", "NestedWholeEntity"): sync = () => orders.AsQueryable().ToList().Count; break;
-                case ("driver", "FirstById"): sync = () => flat.AsQueryable().First(f => f.Id == firstId).Count; break;
-                case ("driver", "SingleById"): sync = () => flat.AsQueryable().Single(f => f.Id == firstId).Count; break;
-                case ("driver", "FirstOrDefaultWhere"): sync = () => flat.AsQueryable().Where(f => f.Active).FirstOrDefault()!.Count; break;
-                case ("driver", "ProjectScalar"): sync = () => flat.AsQueryable().Select(f => f.Count).ToList().Count; break;
-                case ("driver", "ProjectPair"): sync = () => flat.AsQueryable().Select(f => new { f.Id, f.Name }).ToList().Count; break;
-                case ("driver", "ProjectDto"): sync = () => flat.AsQueryable().Select(f => new QueryShapeBenchmarks.FlatDto { Id = f.Id, Name = f.Name, Rate = f.Rate }).ToList().Count; break;
-                case ("driver", "ProjectComputed"): sync = () => flat.AsQueryable().Select(f => new { f.Id, Score = f.Count * 2L + f.Big, f.Name.Length }).ToList().Count; break;
-                case ("driver", "NavigationProject"): sync = () => HeadlineBenchmarks.DriverReviewInclude(reviews, products); break;
-                case ("driver", "IncludeFiltered"): sync = () => orders.Aggregate().Match(o => o.Shipping.Address.Zip < 10500)
-                    .Lookup<Order, Account, QueryShapeBenchmarks.OrderWithAccounts>(accounts, o => o.AccountId, a => a.Id, o => o.Accounts).ToList().Count(o => o.Accounts.Count > 0); break;
-                case ("driver", "WhereToListAsync"): async = async () => (await MongoQueryable.ToListAsync(flat.AsQueryable().Where(f => f.Active))).Count; break;
-                case ("driver", "WholeEntityToListAsync"): async = async () => (await MongoQueryable.ToListAsync(flat.AsQueryable())).Count; break;
+                case ("handwritten", "WhereToList"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.Active).Count; break;
+                case ("handwritten", "WhereNone"): sync = () => flat.ToList(ByHand.FlatItem, none).Count; break;
+                case ("handwritten", "WholeEntityToList"):
+                case ("handwritten", "WholeEntityTracked"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.All).Count; break;
+                case ("handwritten", "Take1"): sync = () => flat.ToList(ByHand.FlatItem, new BsonDocument("$limit", 1)).Count; break;
+                case ("handwritten", "OrderByTake"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.OrderByTake).Count; break;
+                case ("handwritten", "ReferenceInclude"): sync = () => reviews.ToList(ByHand.ReviewWithProduct, ByHand.ReviewsWithProduct).Count; break;
+                case ("handwritten", "ComplexQuery"): sync = () => orders.ToList(ByHand.OrderWithAccount, ByHand.ComplexQuery).Count; break;
+                case ("handwritten", "WideWholeEntity"): sync = () => wides.ToList(WideEntity.Read, ByHand.All).Count; break;
+                case ("handwritten", "MediumWholeEntity"): sync = () => mediums.ToList(MediumEntity.Read, ByHand.All).Count; break;
+                case ("handwritten", "NestedWholeEntity"): sync = () => orders.ToList(ByHand.Order, ByHand.All).Count; break;
+                case ("handwritten", "FirstById"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.ById(firstId, 1)).Single().Count; break;
+                case ("handwritten", "SingleById"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.ById(firstId, 2)).Single().Count; break;
+                case ("handwritten", "FirstOrDefaultWhere"): sync = () => flat.ToList(ByHand.FlatItem, ByHand.FirstActive)[0].Count; break;
+                case ("handwritten", "WhereToListAsync"): async = async () => (await flat.ToListAsync(ByHand.FlatItem, ByHand.Active)).Count; break;
+                case ("handwritten", "WholeEntityToListAsync"): async = async () => (await flat.ToListAsync(ByHand.FlatItem, ByHand.All)).Count; break;
+                case ("handwritten", "ReferenceIncludeAsync"): async = async () => (await reviews.ToListAsync(ByHand.ReviewWithProduct, ByHand.ReviewsWithProduct)).Count; break;
+                // The projections and IncludeFiltered are catalogue shapes too, with the same query.
+                case ("handwritten", _) when QueryShapeBenchmarks.AllShapes.FirstOrDefault(x => x.Name == shape) is { } catalogued:
+                    sync = () => catalogued.HandWritten(catalogCollections); break;
 
                 case (_, "FirstById"): sync = () => { using var c = NewContext(); return c.FlatItems.AsNoTracking().First(f => f.Id == firstId).Count; }; break;
                 case (_, "FirstByIdTracked"): sync = () => { using var c = NewContext(); return c.FlatItems.First(f => f.Id == firstId).Count; }; break;
@@ -151,7 +148,6 @@ internal static class ProfileHarness
                 case (_, "WhereToListAsync"): async = async () => { using var c = NewContext(); return (await EntityFrameworkQueryableExtensions.ToListAsync(c.FlatItems.AsNoTracking().Where(f => f.Active))).Count; }; break;
                 case (_, "WholeEntityToListAsync"): async = async () => { using var c = NewContext(); return (await EntityFrameworkQueryableExtensions.ToListAsync(c.FlatItems.AsNoTracking())).Count; }; break;
                 case (_, "ReferenceIncludeAsync"): async = async () => { using var c = NewContext(); return (await EntityFrameworkQueryableExtensions.ToListAsync(c.Reviews.AsNoTracking().Include(r => r.Product))).Count; }; break;
-                case ("driver", _) when catalogShape?.Driver != null: sync = () => catalogShape.Driver(catalogCollections); break;
                 case (_, _) when catalogShape != null: sync = () => { using var c = NewContext(); return catalogShape.Ef(c); }; break;
                 default: throw new ArgumentException($"unknown shape/config {shape}/{config}; shapes: {string.Join(", ", Shapes)}, or any name in QueryShapeBenchmarks.AllShapes");
             }

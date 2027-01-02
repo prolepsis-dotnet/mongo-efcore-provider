@@ -22,7 +22,6 @@ using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
-using static MongoDB.Whippet.Linq.DateTimeExtensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -929,7 +928,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Owners.SelectMany(o => o.Items).Select(i => i.When.Truncate(MongoDB.Whippet.Linq.DateTimeUnit.Month)).ToList());
+            () => db.Owners.SelectMany(o => o.Items).Select(i => Mql.Constant(i.When, BsonType.DateTime)).ToList());
     }
 
     [Fact]

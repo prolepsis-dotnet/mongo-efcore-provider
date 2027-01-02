@@ -91,4 +91,49 @@ public class MediumEntity
         Prop040 = "p040-" + i;
         return this;
     }
+
+    public static MediumEntity Read(BsonDocument d) => new()
+    {
+        Id = d["_id"].AsObjectId,
+        Prop001 = d["Prop001"].AsInt32,
+        Prop002 = d["Prop002"].AsInt64,
+        Prop003 = d["Prop003"].AsDouble,
+        Prop004 = d["Prop004"].AsBoolean,
+        Prop005 = d["Prop005"].AsString,
+        Prop006 = d["Prop006"].AsInt32,
+        Prop007 = d["Prop007"].AsInt64,
+        Prop008 = d["Prop008"].AsDouble,
+        Prop009 = d["Prop009"].AsBoolean,
+        Prop010 = d["Prop010"].AsString,
+        Prop011 = d["Prop011"].AsInt32,
+        Prop012 = d["Prop012"].AsInt64,
+        Prop013 = d["Prop013"].AsDouble,
+        Prop014 = d["Prop014"].AsBoolean,
+        Prop015 = d["Prop015"].AsString,
+        Prop016 = d["Prop016"].AsInt32,
+        Prop017 = d["Prop017"].AsInt64,
+        Prop018 = d["Prop018"].AsDouble,
+        Prop019 = d["Prop019"].AsBoolean,
+        Prop020 = d["Prop020"].AsString,
+        Prop021 = d["Prop021"].AsInt32,
+        Prop022 = d["Prop022"].AsInt64,
+        Prop023 = d["Prop023"].AsDouble,
+        Prop024 = d["Prop024"].AsBoolean,
+        Prop025 = d["Prop025"].AsString,
+        Prop026 = d["Prop026"].AsInt32,
+        Prop027 = d["Prop027"].AsInt64,
+        Prop028 = d["Prop028"].AsDouble,
+        Prop029 = d["Prop029"].AsBoolean,
+        Prop030 = d["Prop030"].AsString,
+        Prop031 = d["Prop031"].AsInt32,
+        Prop032 = d["Prop032"].AsInt64,
+        Prop033 = d["Prop033"].AsDouble,
+        Prop034 = d["Prop034"].AsBoolean,
+        Prop035 = d["Prop035"].AsString,
+        Prop036 = d["Prop036"].AsInt32,
+        Prop037 = d["Prop037"].AsInt64,
+        Prop038 = d["Prop038"].AsDouble,
+        Prop039 = d["Prop039"].AsBoolean,
+        Prop040 = d["Prop040"].AsString
+    };
 }

@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Whippet;
-using MongoDB.Whippet.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -387,9 +386,9 @@ public class CompiledQueryParameterMemberTests(TemporaryDatabaseFixture database
         var like = EF.CompileQuery((ShopContext c, Filter f) => c.Customers.Where(x => EF.Functions.Like(f.Name!, "a%")));
         Assert.Throws<NativeTranslationNotSupportedException>(() => like(db, new Filter { Name = "ann" }).ToList());
 
-        var truncated = EF.CompileQuery(
-            (ShopContext c, DateTime d) => c.Customers.Where(x => x.Address.Since > d.Truncate(DateTimeUnit.Year)));
-        Assert.Throws<NativeTranslationNotSupportedException>(() => truncated(db, Day).ToList());
+        var constant = EF.CompileQuery(
+            (ShopContext c, DateTime d) => c.Customers.Where(x => x.Address.Since > Mql.Constant(d, BsonType.DateTime)));
+        Assert.Throws<NativeTranslationNotSupportedException>(() => constant(db, Day).ToList());
     }
 
     [Fact]
