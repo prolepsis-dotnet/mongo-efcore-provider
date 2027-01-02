@@ -59,6 +59,12 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         public string Text { get; set; } = "";
 
         public int? Size { get; set; }
+        public Ink? Ink { get; set; }
+    }
+
+    public class Ink
+    {
+        public string Color { get; set; } = "";
     }
 
     public class Line
@@ -79,7 +85,11 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
                 b.ToCollection(collection);
                 b.Property(x => x.Rank).HasElementName("level");
                 b.Property(x => x.Price).HasConversion<string>();
-                b.OwnsOne(x => x.Label, l => l.Property(x => x.Text).HasElementName("txt"));
+                b.OwnsOne(x => x.Label, l =>
+                {
+                    l.Property(x => x.Text).HasElementName("txt");
+                    l.OwnsOne(x => x.Ink);
+                });
                 b.OwnsMany(x => x.Lines);
                 b.Navigation(x => x.Label).AutoInclude(autoInclude);
                 b.Navigation(x => x.Lines).AutoInclude(autoInclude);
@@ -135,6 +145,7 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         // One box has no label.
         Assert.Equal([null, "Oslo", "Rome"], First(db).Select(b => b.Label!.Text).AsEnumerable().Order());
         Assert.Equal([null, "Bonn", "Paris"], Last(db).Select(b => b.Label!.Text).AsEnumerable().Order());
+        Assert.Equal([null, null, "red"], First(db).Select(b => b.Label!.Ink!.Color).AsEnumerable().Order());
         Assert.Equal(8, First(db).Max(b => b.Label!.Size));
         Assert.Equal(3, Last(db).Max(b => b.Label!.Size));
     }
@@ -188,6 +199,7 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
             AssertOwnedRefused(() => rows.Where(b => b.Rank > 0).Select(b => b.Label).ToList());
             Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => b.Label).Distinct().ToList());
             Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => new { b.Label }).Distinct().ToList());
+            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => new { b.Label, b.Id }).Distinct().ToList());
             AssertOwnedRefused(() => rows.Select(b => b.Label).First());
             Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => b.Lines).ToList());
             Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => new { b.Lines }).ToList());
@@ -326,7 +338,7 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
             new[]
             {
-                "{ _id: 1, _t: 'Box', Kind: 'k', level: 1, Price: '10', Label: { txt: 'Oslo', Size: 5 }, Lines: [{ Quantity: 1 }, { Quantity: 2 }] }",
+                "{ _id: 1, _t: 'Box', Kind: 'k', level: 1, Price: '10', Label: { txt: 'Oslo', Size: 5, Ink: { Color: 'red' } }, Lines: [{ Quantity: 1 }, { Quantity: 2 }] }",
                 "{ _id: 2, _t: 'CrownedBox', Kind: 'k', level: 9, Price: '7', Label: { txt: 'Bonn', Size: null }, Lines: [], Crown: { Metal: 'gold' } }",
                 "{ _id: 3, _t: 'Box', Kind: 'm', level: 3, Price: '55', Lines: [{ Quantity: 7 }] }",
                 "{ _id: 4, _t: 'CrownedBox', Kind: 'n', level: 2, Price: '300', Label: { txt: 'Rome', Size: 8 }, Lines: [], Crown: { Metal: 'tin' } }",

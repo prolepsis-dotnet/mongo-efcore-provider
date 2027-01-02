@@ -1047,7 +1047,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     }
 
                     _includedNavigations.Push(includableNavigation);
-                    var newIncludeExpression = base.VisitExtension(includeExpression);
+                    // No entity to include into: an owned object of a group's first entity, which has no shaper.
+                    var includingEntity = Visit(includeExpression.EntityExpression)
+                                          ?? throw (QueryExpression.DropsOwnedIncludes
+                                              ? new NativeTranslationNotSupportedException(
+                                                  QueryLimitations.OwnedObjectOfGroupFirst(includableNavigation.DeclaringEntityType))
+                                              : CreateTranslationFailedException(includeExpression));
+                    var newIncludeExpression = includeExpression.Update(includingEntity, Visit(includeExpression.NavigationExpression)!);
                     _includedNavigations.Pop();
                     return newIncludeExpression;
                 }
