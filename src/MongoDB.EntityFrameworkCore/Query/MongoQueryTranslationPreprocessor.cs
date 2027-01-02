@@ -110,8 +110,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         if (hidesNullChecks)
             query = CapturedObjectNullCheck.Restore(query);
         query = _forms.ApplyAfterExpansion(query);
-        // After the base implementation, which turns `x.Bytes.Length > 0` into `x.Bytes.Any()`.
-        query = new ByteArrayLengthRewriter().Visit(query);
         query = new DerivedNavigationSubqueryRootRestorer().Visit(query);
 #if EF8 || EF9
         query = new ComplexMemberIncludeRemover().Visit(query);
@@ -178,34 +176,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         => expression;
 
 #endif
-
-    /// <summary>
-    /// Rewrites <c>Count()</c>, <c>LongCount()</c> and <c>Any()</c> over a <c>byte[]</c> to its <c>Length</c>. It is stored as binary data, and
-    /// not as an array, so the length is the only one of these that a query can read (#297).
-    /// </summary>
-    private sealed class ByteArrayLengthRewriter : ExpressionVisitor
-    {
-        protected override Expression VisitMethodCall(MethodCallExpression node)
-        {
-            var visited = base.VisitMethodCall(node);
-            if (visited is not MethodCallExpression { Arguments: [var argument] } call
-                || call.Method.DeclaringType != typeof(Enumerable) && call.Method.DeclaringType != typeof(Queryable)
-                || MongoExpressionTranslator.UnwrapAsQueryable(argument) is not { } bytes
-                || bytes.Type != typeof(byte[]))
-            {
-                return visited;
-            }
-
-            var length = Expression.ArrayLength(bytes);
-            return call.Method.Name switch
-            {
-                nameof(Enumerable.Count) => length,
-                nameof(Enumerable.LongCount) => Expression.Convert(length, typeof(long)),
-                nameof(Enumerable.Any) => Expression.GreaterThan(length, Expression.Constant(0)),
-                _ => call
-            };
-        }
-    }
 
 #if EF8 || EF9
 

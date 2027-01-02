@@ -61,6 +61,8 @@ internal sealed class FormRewrites(QueryCompilationContext context)
         // Navigation expansion makes a `(bool)` of its own when it moves a member into a subquery, which is right as it is.
         new(nameof(NullableConversionRewriter), (_, _) => new NullableConversionRewriter(), [], BeforeExpansion: true, AfterExpansion: false),
         new(nameof(NamedPropertyTextRewriter), (c, _) => new NamedPropertyTextRewriter(c.Model), [], BeforeExpansion: true, AfterExpansion: true),
+        // Navigation expansion makes `x.Bytes.Any()` of `x.Bytes.Length > 0`, so a run before it would be undone.
+        new(nameof(ByteArrayLengthRewriter), (_, _) => new ByteArrayLengthRewriter(), [], BeforeExpansion: false, AfterExpansion: true),
         // Makes query parameters from the values of a query filter. They have to come after the filter's own, which EF Core adds during navigation expansion, and
         // from one visitor for the query and all filters, which gives each its own name.
         // Left for step 11 of the plan for #183, one matcher for comparisons: it can compare the downcast with the value itself. This entry goes away then, and

@@ -42,6 +42,7 @@ public class FormRewritesTests
         { nameof(EntityFrameworkDetourExpressionVisitor), a => a.Toys == null },
         { nameof(NullableConversionRewriter), a => (bool)a.Tame! },
         { nameof(NamedPropertyTextRewriter), a => "r" + EF.Property<object>(a, "Rank") == "r2" },
+        { nameof(ByteArrayLengthRewriter), a => a.Photo.Any() },
         { nameof(DowncastEqualityRewriter), a => a as Dog == new Dog { Id = 1 } }
     };
 
@@ -125,6 +126,7 @@ public class FormRewritesTests
         public string? Name { get; set; }
         public bool? Tame { get; set; }
         public int Rank { get; set; }
+        public byte[] Photo { get; set; } = [];
         public List<Toy>? Toys { get; set; }
     }
 
