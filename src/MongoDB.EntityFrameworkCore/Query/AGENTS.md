@@ -602,7 +602,9 @@ Scope, joins, grouping:
   in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
 - **The rows of `GroupBy(k).Select(g => g.First())` are documents** (`GroupsToWholeDocument`), and the `$project` of a `Select` after it is written just before the
   terminal stage. So a `Distinct` and a `Contains` compute the value from the documents, the `Distinct` with the earlier group as `PriorStage`; only an aggregate
-  without a selector reads the alias (#669). Without a `Select` in between, a selector, a predicate and a sort key read the entity. Refused: a `GroupBy` after the `Select` or that `Distinct`, and the `Distinct` if there is a `PriorStage` already.
+  without a selector reads the alias (#669). Without a `Select` in between, a selector, a predicate and a sort key read the entity.
+  If it has owned data, EF Core adds a `Select` with its Includes ahead of the `First`. `WithoutOwnedIncludes` drops it, but not an Include that the user wrote (`AutoInclude(false)`): values can be read, and
+  `MissingOwnedDataFinder` refuses the entity itself and a whole owned object of it (`DropsOwnedIncludes`), which would be read without its mapping. Refused: a `GroupBy` after the `Select` or that `Distinct`, and the `Distinct` if there is a `PriorStage` already.
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
   isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
   An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
