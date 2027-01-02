@@ -132,6 +132,8 @@ public class ConvertedPropertyFunctionTests(TemporaryDatabaseFixture database) :
     {
         ["Where_ToString_StartsWith"] = q => q.Where(x => x.Color.ToString().StartsWith("R")).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         // The test of a choice compares a converted bool with what is stored for true.
+        ["Where_conditional_of_conditions"] = q => q.Where(x => x.Flag ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
+        ["Where_conditional_compared_nullable"] = q => q.Where(x => x.NFlag == true ? x.Seq > 1 : x.Seq > 2).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Where_conditional_value"] = q => q.Where(x => (x.Flag ? 1 : 0) == 0).Select(x => x.Seq).ToList(),
         ["Count_conditional_value"] = q => q.Count(x => (x.Flag ? 1 : 0) == 1),
         ["Where_stored_list_Contains_alike"] = q => q.Where(x => x.Scores.Contains(x.Seq)).Select(x => x.Seq).ToList(),
