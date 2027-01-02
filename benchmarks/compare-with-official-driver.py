@@ -1,6 +1,6 @@
 """Compares EF and hand-written code on Whippet with the official MongoDB.Driver, shape by shape, in turns.
 
-    python compare-with-official-driver.py [--shapes FilterRange,GroupByCount] [--rounds 10] [--max-load 15]
+    python compare-with-official-driver.py [--shapes FilterRange,GroupByCount] [--rounds 10] [--max-load 40]
     python compare-with-official-driver.py --join <folder>      write comparison.benchmark-results.md again from the JSON files
 
 Build both programs first:
@@ -13,8 +13,8 @@ it. Before a shape is measured, the hashes of the data of all its arms must be t
 The server's profiler is on while the data is hashed, and off while anything is measured. It shows the stages that each arm sends, and how many documents and
 index keys the server reads for them. Where these differ, a difference in time is not only the client's.
 
-Bytes are steady on a busy machine, and times are not. The load of the machine is recorded before and after every turn, and times are shown only
-from turns where it was at most --max-load percent.
+Bytes are steady on a busy machine, and times are not. The load of the whole machine is measured during every turn, and times are shown
+only from turns where it was at most --max-load percent. The default is a guess: a median of about 18% did no harm, and near 100% times are useless.
 
 Results go to official-results/, which git ignores. They are figures: don't commit them, and don't put them in issues or pull requests.
 Starts one mongod container and removes it. Needs Docker and Python 3.9+.
@@ -40,8 +40,8 @@ def sh(*a, check=True, timeout=120):
     return r.stdout.strip()
 
 
-def load():
-    """Percent of CPU in use on the whole machine, or None if it can't be read."""
+def cpu_times():
+    """Idle and total CPU time of the whole machine since it started, or None if they can't be read."""
     def windows():
         # Idle, kernel (which includes idle) and user time.
         t = [ctypes.c_ulonglong() for _ in range(3)]
@@ -53,11 +53,15 @@ def load():
         return t[3] + t[4], sum(t)
 
     try:
-        read = windows if os.name == "nt" else linux
-        idle, total = read(); time.sleep(0.5); idle2, total2 = read()
-        return round(100 * (1 - (idle2 - idle) / (total2 - total)))
-    except (OSError, ZeroDivisionError):
+        return windows() if os.name == "nt" else linux()
+    except OSError:
         return None
+
+
+def load(before, after):
+    """Percent of the machine's CPU in use between two readings, the benchmark's own part included. None if it isn't known."""
+    if before is None or after is None or after[1] == before[1]: return None
+    return round(100 * (1 - (after[0] - before[0]) / (after[1] - before[1])))
 
 
 class Program:
@@ -149,12 +153,10 @@ def measure(o):
         for s, why in refused.items(): print(f"REFUSED {s}: {why}", flush=True)
         for round_ in range(o.rounds):
             for s in (s for s in shapes if s not in refused):
-                before = load()
                 for n, arm in random.sample(ARMS, len(ARMS)):
+                    before = cpu_times()
                     turn = programs[n].ask("measure", s, arm, o.batches, o.batch_ms)
-                    after = load()
-                    results[n]["shapes"][s][arm]["turns"].append({"round": round_, "loadBefore": before, "loadAfter": after, **turn})
-                    before = after
+                    results[n]["shapes"][s][arm]["turns"].append({"round": round_, "load": load(before, cpu_times()), **turn})
             print(f"round {round_ + 1} of {o.rounds}", flush=True)
     finally:
         for p in programs.values(): p.stop()
@@ -182,8 +184,7 @@ def join(folder, max_load):
     folder = Path(folder)
     results = {n: json.loads((folder / f"{n}.benchmark-results.json").read_text(encoding="utf-8")) for n in PROGRAMS}
     refused = refusals(results)
-    loads = lambda turn: [turn["loadBefore"], turn["loadAfter"]]
-    quiet = lambda turn: None not in loads(turn) and max(loads(turn)) <= max_load
+    quiet = lambda turn: turn["load"] is not None and turn["load"] <= max_load
     middle = lambda turns, what: st.median(st.median(t[what]) for t in turns)
     lines = ["# EF on Whippet and the official driver", "", f"Started {results['ef']['started']}; {results['ef']['image']}, {' '.join(results['ef']['limits'])}.",
              *(f"{n}: {r['driver']}, .NET {r['runtime']}." for n, r in results.items()), "",
@@ -205,9 +206,9 @@ def join(folder, max_load):
             kb, base = middle(turns[arm], "bytes") / 1024, middle(turns["Official"], "bytes") / 1024
             t = [f"{middle(calm[arm], 'us'):,.0f}", percent(middle(calm[arm], "us"), middle(calm["Official"], "us")), f"{middle(calm[arm], 'cpuUs'):,.0f}"] if timed else ["too few turns" if short else "load too high", "", ""]
             lines.append(f"| {s} | {arm} | {kb:,.1f} | {percent(kb, base)} | {' | '.join(t)} | {len(calm[arm])} of {len(turns[arm])} | {read(s, arm)} |")
-    seen = [x for r in results.values() for shape in r["shapes"].values() for arm in shape.values() for t in arm["turns"] for x in loads(t)]
+    seen = [t["load"] for r in results.values() for shape in r["shapes"].values() for arm in shape.values() for t in arm["turns"]]
     known = [x for x in seen if x is not None]
-    lines += ["", f"Machine load between the turns: median {st.median(known):.0f}%, highest {max(known)}%; quiet means at most {max_load}%." if known
+    lines += ["", f"Machine load during the turns: median {st.median(known):.0f}%, highest {max(known)}%; quiet means at most {max_load}%." if known
               else "The machine load is not known, so no times are shown."]
     if noisy: lines += ["**The machine was too busy for times.** Only the bytes can be used."]
     lines += ["", "## The server's work", "", "Shapes for which the server reads other documents or keys, or gets other stages. A difference in time there is not only the client's.", ""]
@@ -228,7 +229,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shapes", help="default: all that the official driver's program has")
     ap.add_argument("--rounds", type=int, default=10); ap.add_argument("--batches", type=int, default=4); ap.add_argument("--batch-ms", type=int, default=500)
-    ap.add_argument("--max-load", type=int, default=15, help="highest machine load, in percent, for times (default 15)")
+    ap.add_argument("--max-load", type=int, default=40, help="highest machine load during a turn, in percent, for times (default 40)")
     ap.add_argument("--out", help="default: official-results/<time>, which git ignores"); ap.add_argument("--join", metavar="FOLDER")
     o = ap.parse_args()
     sys.exit(join(o.join or measure(o), o.max_load))
