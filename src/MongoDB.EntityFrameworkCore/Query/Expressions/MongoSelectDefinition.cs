@@ -239,7 +239,7 @@ internal sealed class MongoSelectDefinition
                 return;
             }
 
-            ops[^1] = new MongoSortOp([.. sort.Orderings, next]);
+            ops[^1] = new MongoSortOp([.. sort.Orderings.Select(o => o.BeforeAnotherKey()), next]);
         }
         else
         {
