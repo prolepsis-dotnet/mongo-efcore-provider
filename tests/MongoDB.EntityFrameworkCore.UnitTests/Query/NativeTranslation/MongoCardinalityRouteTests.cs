@@ -59,7 +59,7 @@ public class MongoCardinalityRouteTests
                 emptyValue: 0, typeof(int), presenceOnly: false, presentValue: null)
         };
         select.MarkNotNativelyRepresentable("test");
-        Assert.Equal(NativeRoute.Fallback, select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, select.Route);
     }
 
     [Fact]

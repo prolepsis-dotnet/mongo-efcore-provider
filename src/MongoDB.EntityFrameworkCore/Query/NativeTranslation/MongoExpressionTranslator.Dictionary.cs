@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// checked, so a converter or a future option declines instead of mis-rendering), so an entry is the sub-field
 /// <c>&lt;dictionary path&gt;.&lt;key&gt;</c>. Only a constant key that a dotted path can address is admitted (not empty,
 /// not starting with <c>$</c>, no <c>.</c>, no NUL). A missing key reads as null here, where C# throws
-/// <c>KeyNotFoundException</c>: the same as driver-LINQ, so no parity difference.
+/// <c>KeyNotFoundException</c>, as in the released versions.
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator
 {

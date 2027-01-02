@@ -66,7 +66,7 @@ internal sealed class ConstructedRowMembers : ExpressionVisitor
     /// <param name="query">The query.</param>
     /// <param name="model">The model.</param>
     /// <param name="followsSetOperation">Whether a selector or a join reads the rows of a set operation. Some such queries can be translated only without the
-    /// members, by the driver: <c>rows.Concat(others).Select(r => r.Year).Max()</c>.</param>
+    /// members: <c>rows.Concat(others).Select(r => r.Year).Max()</c>.</param>
     public static Expression Add(Expression query, IReadOnlyModel model, out bool followsSetOperation)
     {
         var finder = new RowTypeFinder(model);

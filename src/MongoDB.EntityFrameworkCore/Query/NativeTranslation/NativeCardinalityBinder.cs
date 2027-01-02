@@ -323,7 +323,7 @@ internal static class NativeCardinalityBinder
             return true;
         }
 
-        // An aggregate after a finalized GroupBy(key).Select(anon) must otherwise fall back: Cardinality would flip Route to ScalarAggregate while
+        // An aggregate after a finalized GroupBy(key).Select(anon) must otherwise decline: Cardinality would flip Route to ScalarAggregate while
         // the lowerer still emits [$group, $project] with no terminal stage (scalar shaper throws KeyNotFoundException). Set-op-only terminal exempt.
         // Carve-out: after a projected Distinct the lowerer emits PostGroupOps then the terminal stage, so Count/LongCount/Any/All are safe, as is a
         // selector-bearing Sum/Min/Max/Average (resolved via DistinctAliasScope). The selector-less form is TryBindDistinctTerminalAggregate's case;
@@ -499,7 +499,7 @@ internal static class NativeCardinalityBinder
                              mongoQ, selector.Parameters[0], selector.Body, out operand, out referencedLookups, out referencedStamps, out referencedUses))
                 {
                     // Neither a stored field nor an aggregate over a cross-document collection (`c.Orders.Sum(o => o.Id)`): a correlated
-                    // method call or another shape the translator has no arm for — fall back.
+                    // method call or another shape the translator has no arm for.
                     return false;
                 }
             }
@@ -586,7 +586,7 @@ internal static class NativeCardinalityBinder
                     && !((isPostGroupTerminalAggregate || isPostSetOpAggregate)
                          && NativeGroupByBinder.TryNegateGroupComparison(predicateNode, out negatedNode))
                     && !MongoExpressionNegator.TryNegateInMatch(predicateNode, out negatedNode))
-                    return false; // no exact complement — decline, so the query falls back to driver-LINQ
+                    return false; // no exact complement
 
                 select.AddPredicateAfterDeferredPaging(negatedNode);
             }
@@ -602,7 +602,7 @@ internal static class NativeCardinalityBinder
 
         // A presence-only aggregate after a join chain has no Select between the joins and the aggregate (nav-expansion adds one only when row shape
         // is needed), so TranslateSelect's confirming arms never run; confirm here. Placed just before success so a later decline can't leave
-        // HasConfirmedJoinLookup set on a query that falls back.
+        // HasConfirmedJoinLookup set on a query that is refused.
         if (!select.HasConfirmedJoinLookup
             && NativeJoinScopeGate.TryAdmitSingleEligibleNativeJoinScope(mongoQ, out _))
         {

@@ -171,7 +171,7 @@ internal static class MongoValueRenderer
 
     // Coerces to the property's CLR type before serializing so the serializer's hard cast succeeds (the factory
     // coerces to the serializer's ValueType, which differs for value-converted properties). Serializer failures
-    // become NativeTranslationNotSupportedException so the query falls back rather than crashing on a raw cast.
+    // become NativeTranslationNotSupportedException so the query is refused rather than crashing on a raw cast.
     private static BsonValue ToBsonValue(IProperty property, object? value)
     {
         var info = BsonSerializerFactory.GetPropertySerializationInfo(property);

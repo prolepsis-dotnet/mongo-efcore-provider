@@ -143,7 +143,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoDateAddExpression dateAdd => RenderDateAdd(dateAdd, placeholders, elementVariable),
             MongoConstructedDateExpression constructed => RenderConstructedDate(constructed, placeholders, elementVariable),
             MongoStringIndexOfExpression indexOf => RenderIndexOf(indexOf, placeholders, elementVariable),
-            // Code points, not UTF-16 code units (a surrogate pair counts as 1), same as driver-LINQ; see
+            // Code points, not UTF-16 code units (a surrogate pair counts as 1); see
             // MongoExpressionTranslator.TryMatchStringLength.
             MongoStringLengthExpression length
                 => RenderLength(length, placeholders, elementVariable),
@@ -151,8 +151,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoTrimExpression trim => RenderTrim(trim, placeholders, elementVariable),
             MongoSubstringExpression substring => RenderSubstring(substring, placeholders, elementVariable),
             // $cmp orders missing below null, where string.Compare(null, null) is 0, so a stored field compared with
-            // an operand that may be null reads missing as null. Unlike $eq/$ne this applies inside element scopes too
-            // (that exception only agrees with driver-LINQ's element-scope equality).
+            // an operand that may be null reads missing as null. Unlike $eq/$ne this applies inside element scopes too.
             MongoStringCompareExpression cmp
                 => new BsonDocument("$cmp", new BsonArray
                 {
@@ -194,10 +193,9 @@ internal static partial class MongoAggregationExpressionRenderer
     /// Whether <see cref="Render"/> would render <paramref name="node"/> without throwing; change both together.
     /// </summary>
     /// <remarks>
-    /// Only consult it where a render-time throw has no fallback (e.g. <c>NativeSlotPopulator.TryTranslateComputedSortKey</c>).
-    /// The filtered-count branch of <see cref="MongoExpressionTranslator"/> deliberately doesn't: its render-time throw
-    /// is caught by <c>TryBuildPipeline</c> and falls back to driver-LINQ, whereas a translate-time decline hard-fails
-    /// in every mode.
+    /// The pipeline build refuses a query with a node that can't be rendered. Consult this where the translation has to decline
+    /// instead (e.g. <c>NativeSlotPopulator.TryTranslateComputedSortKey</c>). The filtered-count branch of
+    /// <see cref="MongoExpressionTranslator"/> doesn't.
     /// </remarks>
     public static bool CanRender(MongoExpression node)
         => node switch
@@ -1043,8 +1041,8 @@ internal static partial class MongoAggregationExpressionRenderer
         return new BsonDocument(op, map);
     }
 
-    // Constant/parameter terms render as $regexMatch (RenderLiteralRegexAsExpr). Other terms mirror the driver's
-    // StartsWithContainsOrEndsWithMethodToAggregationExpressionTranslator.CreateAst, plus a null guard (#408).
+    // Constant/parameter terms render as $regexMatch (RenderLiteralRegexAsExpr). Other terms render as $indexOfCP
+    // comparisons, with a null guard (#408).
     private static BsonValue RenderRegexAsExpr(MongoRegexExpression regex, PlaceholderTable placeholders, string? elementVariable)
     {
         var field = RenderOperand(regex.Field, placeholders, elementVariable);
@@ -1480,10 +1478,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// only known at execution).
     /// </summary>
     /// <remarks>
-    /// KEEP IN STEP: an arm that is STRUCTURAL (true over a <c>NullSafe</c> complex-element operand that its CLR type alone
-    /// would not flag) makes the native path null-guard a relational comparison the driver-LINQ fallback does not, so the
-    /// null-element refusal scanner (<c>ComplexElementNullGuardRefusal</c>) must refuse that shape. <c>ComplexElementNullGuardRefusalTests</c>
-    /// discovers the structural arms and fails for one without a paired scanner example.
+    /// Some arms are STRUCTURAL: true over a <c>NullSafe</c> complex-element operand that the CLR type alone would not flag. A relational comparison
+    /// over such a node is null-guarded (<c>Nodes_over_a_null_safe_operand_may_be_null</c> lists them).
     /// </remarks>
     internal static bool MayBeNull(MongoExpression node)
         => node switch
@@ -1550,8 +1546,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// projection leaf throws or declines (see <see cref="ClassifyNonNullableValueRead"/>).
     /// </summary>
     /// <remarks>
-    /// Counts a date operator over a nullable date: a group key has no throw-on-null read, so that declines to the
-    /// fallback rather than reading the null as <c>0</c> (EF-461). Unlike <see cref="ClassifyNonNullableValueRead"/>, an
+    /// Counts a date operator over a nullable date: a group key has no throw-on-null read, so that declines
+    /// rather than reading the null as <c>0</c> (EF-461). Unlike <see cref="ClassifyNonNullableValueRead"/>, an
     /// operator over a nullable stored value (<c>x.Score.Value + 1</c>) is still not counted.
     /// </remarks>
     internal static bool MayBeNullBehindNonNullableType(MongoExpression node)
@@ -1877,7 +1873,7 @@ internal static partial class MongoAggregationExpressionRenderer
             return NonNullableValueRead.Plain;
 
         // Where the leaf selects the omitted field itself (`x.Rank > 1 ? -1 : x.Rank`), the server answers MISSING
-        // rather than null, which driver-LINQ's deserializer read as default.
+        // rather than null, which reads as default.
         return MayAnswerMissing(readType, node) == MissingAnswer.Missing
             ? NonNullableValueRead.DefaultOnMalformedMissing
             : NonNullableValueRead.ThrowOnMalformedNull;
@@ -1889,8 +1885,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// <see cref="NonNullableValueRead.Plain"/> for a bare field, but a Distinct key is read from the <c>$group</c>
     /// output, where a lone key turns MISSING into null.
     /// <see cref="NonNullableValueRead.DefaultOnMalformedMissing"/> when read as the field's own type (including identity
-    /// casts the driver drops); <see cref="NonNullableValueRead.ThrowOnMalformedNull"/> under a widening the translator
-    /// dropped (<c>(long)x.Rank</c>), which the driver renders as <c>$toLong</c>;
+    /// casts); <see cref="NonNullableValueRead.ThrowOnMalformedNull"/> under a widening the translator
+    /// dropped (<c>(long)x.Rank</c>), for which the released versions answer null;
     /// <see cref="NonNullableValueRead.Plain"/> for a nullable read, a <c>bool</c> (<see cref="DriverReadsNullAsDefault"/>),
     /// the primary key and anything that isn't a bare field. A value-converted field is marked too when read as its own
     /// type (the flatten is read through the property, so the converter applies); under a dropped widening it stays
@@ -1928,8 +1924,8 @@ internal static partial class MongoAggregationExpressionRenderer
            && field.Property.ClrType == readType;
 
     /// <summary>
-    /// Whether driver-LINQ's deserializer reads an explicit BSON null as <c>default</c> rather than throwing: only the
-    /// driver's <c>BooleanSerializer</c> does (every other value serializer throws <c>FormatException</c>).
+    /// Whether an explicit BSON null reads as <c>default</c> rather than throwing: only the
+    /// driver's <c>BooleanSerializer</c> does that (every other value serializer throws <c>FormatException</c>).
     /// </summary>
     internal static bool DriverReadsNullAsDefault(Type readType)
         => readType == typeof(bool);
@@ -1939,7 +1935,7 @@ internal static partial class MongoAggregationExpressionRenderer
     /// stored scalar of a non-nullable property read as its own type (<c>o.Customer!.Rank</c>), which the Projection
     /// route reads through that property like a root bare leaf (D-F10): a MISSING element (a document
     /// omitting the field; an unmatched optional reference is null instead, see <c>MongoProjection.ThrowsWhenUnmatched</c>)
-    /// reads <c>default</c> as driver-LINQ did; an explicit null throws,
+    /// reads <c>default</c>, as in the released versions; an explicit null throws,
     /// except a <c>bool</c> (<see cref="DriverReadsNullAsDefault"/>). A property of any type that isn't stored as its type's default BSON is always
     /// read through the property, which has the converter. The single predicate behind
     /// <c>MongoProjectionBindingRemovingExpressionVisitor.TryCreateJoinScopeBareScalarRead</c>.
@@ -1953,8 +1949,8 @@ internal static partial class MongoAggregationExpressionRenderer
     /// <summary>
     /// <paramref name="classified"/> (for a projected Distinct key of type <paramref name="classifiedType"/>) when
     /// read back as <paramref name="readType"/>. Read as a wider type (<c>(long)(c ? -1 : x.Rank)</c>, whose widening the
-    /// translator unwrapped where driver-LINQ renders <c>$toLong</c>), a
-    /// <see cref="NonNullableValueRead.DefaultOnMalformedMissing"/> MISSING is driver-LINQ's null, so it reads strictly.
+    /// translator unwrapped), a <see cref="NonNullableValueRead.DefaultOnMalformedMissing"/> MISSING is null in the released
+    /// versions, so it reads strictly.
     /// </summary>
     internal static NonNullableValueRead ReclassifyMalformedReadAs(NonNullableValueRead classified, Type classifiedType, Type readType)
         => classified == NonNullableValueRead.DefaultOnMalformedMissing
@@ -1965,7 +1961,7 @@ internal static partial class MongoAggregationExpressionRenderer
 
     /// <summary>
     /// Whether <paramref name="node"/>, read back as <paramref name="readType"/>, may be MISSING on the server where
-    /// driver-LINQ's rendering is null (a field under a dropped widening; see <see cref="MayAnswerMissing"/>).
+    /// the released versions answer null (a field under a dropped widening; see <see cref="MayAnswerMissing"/>).
     /// </summary>
     internal static bool MayAnswerUnfaithfulMissing(Type readType, MongoExpression node)
         => !IsRootPrimaryKey(node) && MayAnswerMissing(readType.UnwrapNullableType(), node) == MissingAnswer.Unfaithful;
@@ -1978,17 +1974,17 @@ internal static partial class MongoAggregationExpressionRenderer
         // An operator or $toX over the field answers null instead.
         Never,
 
-        // MISSING exactly where driver-LINQ's rendering of the same leaf is.
+        // MISSING exactly where the released versions' rendering of the same leaf is.
         Missing,
 
-        // MISSING natively where driver-LINQ answers null: under a widening cast the translator unwrapped
-        // (TryTranslateValue) but the driver renders as $toX.
+        // MISSING where the released versions answer null: under a widening cast the translator unwrapped
+        // (TryTranslateValue) and they render as $toX.
         Unfaithful
     }
 
     // A stored field reached through the value positions of $cond (either branch) and $ifNull (the fallback) may be
     // MISSING; any other operator answers null for a missing operand. A field whose type isn't the read type sits under
-    // a widening the translator dropped, which driver-LINQ renders as $toX (answering null), so its native MISSING must
+    // a widening the translator dropped, for which the released versions answer null ($toX), so its MISSING must
     // not read as default. One unfaithful position makes the whole leaf strict: the read can't tell which branch ran.
     private static MissingAnswer MayAnswerMissing(Type readType, MongoExpression node)
         => node switch
@@ -1996,7 +1992,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoConditionalExpression conditional
                 => Combine(MayAnswerMissing(readType, conditional.IfTrue), MayAnswerMissing(readType, conditional.IfFalse)),
             MongoCoalesceExpression coalesce => MayAnswerMissing(readType, coalesce.Right),
-            // An enum read as its underlying type is a bare relabel, which the driver doesn't render as $toX either.
+            // An enum read as its underlying type is a bare relabel, which has no $toX.
             MongoFieldExpression or MongoOuterFieldExpression
                 => node.Type.UnwrapNullableType() == readType
                    || MongoExpressionTranslator.IsEnumUnderlyingRelabel(node.Type, readType)
@@ -2038,7 +2034,7 @@ internal enum NonNullableValueRead
 
     /// <summary>
     /// As <see cref="ThrowOnMalformedNull"/>, but the leaf may select the omitted field itself (a <c>$cond</c> branch or
-    /// <c>$ifNull</c> fallback), for which the server answers MISSING rather than null, as driver-LINQ's rendering does.
+    /// <c>$ifNull</c> fallback), for which the server answers MISSING rather than null.
     /// The read side reads MISSING as <c>default(T)</c> and throws on null. Emit-side callers treat it as <see cref="Plain"/>.
     /// </summary>
     DefaultOnMalformedMissing

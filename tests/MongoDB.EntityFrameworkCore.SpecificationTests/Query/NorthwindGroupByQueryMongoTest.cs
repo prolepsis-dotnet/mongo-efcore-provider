@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Bson;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 #if !EF11
 using Xunit.Abstractions;
@@ -1533,7 +1532,7 @@ Orders.{ "$group" : { "_id" : "$CustomerID", "_orderAgg0" : { "$sum" : 1 }, "__a
     public override async Task Join_GroupBy_Aggregate_in_subquery(bool async)
     {
         // Declines: the inner subquery joins a grouped source; the wrong-data verdict is propagated from the
-        // intermediate query (MongoSelectDefinition.PropagateFallbackWrongDataFrom).
+        // intermediate query (MongoSelectDefinition.InheritHardDeclineFrom).
         await AssertTranslationFailed(() => base.Join_GroupBy_Aggregate_in_subquery(async));
 
         AssertMql();
