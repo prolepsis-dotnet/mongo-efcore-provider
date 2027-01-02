@@ -1091,6 +1091,12 @@ internal sealed class MongoPipelineFactory
         for (var i = 0; i < doc.ElementCount; i++)
         {
             var element = doc.GetElement(i);
+
+            // A filter with a condition that is false in this execution matches nothing, whatever stands beside it. Servers before 8.3 don't use
+            // an index for an $or with a constant $expr in it, but do with this filter.
+            if (element.Name == "$expr" && ParameterCondition(element.Value, parameterValues) == false)
+                return MongoQueryLanguageRenderer.AlwaysFalseFilter();
+
             var newValue = SubstituteValue(element.Value, parameterValues);
             if (ReferenceEquals(newValue, element.Value))
                 continue;
@@ -1108,6 +1114,14 @@ internal sealed class MongoPipelineFactory
 
         return doc;
     }
+
+    // The value in this execution of an expression that is a bool parameter or a negated one; null if it is anything else. A bool that isn't a
+    // parameter can be data: `x.Flags == EF.Constant(flags)` with a key "$expr" in the dictionary.
+    private bool? ParameterCondition(BsonValue expression, IReadOnlyDictionary<string, object?> parameterValues)
+        => PlaceholderTable.TryGetPlaceholderIndex(expression, out _) ? (SubstituteValue(expression, parameterValues) as BsonBoolean)?.Value
+            : expression is BsonDocument { ElementCount: 1 } not && not.TryGetValue("$not", out var operand) && operand is BsonArray { Count: 1 } operands
+                ? !ParameterCondition(operands[0], parameterValues)
+                : null;
 
     /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
     /// <remarks>

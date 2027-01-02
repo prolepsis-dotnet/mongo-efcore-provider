@@ -149,7 +149,7 @@ ComplexFilter.{ "$match" : { "$and" : [{ "IsEnabled" : { "$eq" : true } }, { "$e
 """,
             //
             """
-ComplexFilter.{ "$match" : { "$and" : [{ "IsEnabled" : { "$eq" : true } }, { "$expr" : false }] } }
+ComplexFilter.{ "$match" : { "$and" : [{ "IsEnabled" : { "$eq" : true } }, { "_id" : { "$type" : -1 } }] } }
 """);
     }
 
@@ -159,11 +159,11 @@ ComplexFilter.{ "$match" : { "$and" : [{ "IsEnabled" : { "$eq" : true } }, { "$e
 
         AssertMql(
             """
-ShortCircuitFilter.{ "$match" : { "$and" : [{ "IsDeleted" : { "$ne" : true } }, { "$or" : [{ "$expr" : false }, { "IsModerated" : { "$eq" : true } }] }] } }
+ShortCircuitFilter.{ "$match" : { "$and" : [{ "IsDeleted" : { "$ne" : true } }, { "$or" : [{ "_id" : { "$type" : -1 } }, { "IsModerated" : { "$eq" : true } }] }] } }
 """,
             //
             """
-ShortCircuitFilter.{ "$match" : { "$and" : [{ "IsDeleted" : { "$ne" : true } }, { "$or" : [{ "$expr" : false }, { "IsModerated" : { "$eq" : false } }] }] } }
+ShortCircuitFilter.{ "$match" : { "$and" : [{ "IsDeleted" : { "$ne" : true } }, { "$or" : [{ "_id" : { "$type" : -1 } }, { "IsModerated" : { "$eq" : false } }] }] } }
 """,
             //
             """
