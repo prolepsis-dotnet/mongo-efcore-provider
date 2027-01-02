@@ -747,7 +747,8 @@ internal sealed partial class MongoExpressionTranslator
                 => new MongoParameterExpression(
                     parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: type,
                     runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: CharAsString),
-            MongoConstantExpression { Value: null or string } or MongoStringFirstOrLastExpression => value,
+            MongoConstantExpression { Value: null or string } or MongoStringFirstOrLastExpression
+                or MongoElementRefExpression { CharForm: MongoCharForm.Text } => value,
             MongoParameterExpression parameter when ReferenceEquals(parameter.ExplicitSerializer, CharAsString) => value,
             MongoConditionalExpression conditional
                 when AsCharString(conditional.IfTrue) is { } ifTrue && AsCharString(conditional.IfFalse) is { } ifFalse
@@ -780,6 +781,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             MongoConditionalExpression conditional => Mixes(conditional.IfTrue, conditional.IfFalse),
             MongoCoalesceExpression coalesce => Mixes(coalesce.Left, coalesce.Right),
+            MongoElementRefExpression { CharForm: MongoCharForm.Mixed } => true,
             _ => false
         };
 
@@ -796,6 +798,31 @@ internal sealed partial class MongoExpressionTranslator
                 MongoParameterExpression parameter => ReferenceEquals(parameter.ExplicitSerializer, CharAsString),
                 _ => IsCharAsString(value)
             };
+    }
+
+    /// <summary>The form of <paramref name="value"/> in an element that a stage writes it to.</summary>
+    internal static MongoCharForm CharFormOf(MongoExpression value)
+        => MixesCharForms(value) ? MongoCharForm.Mixed
+            : IsCharAsString(value) && value is not MongoConvertExpression ? MongoCharForm.Text
+            : MongoCharForm.Default;
+
+    /// <summary>
+    /// Brings two chars that are compared to text if one of them is a character of a text. <c>Equals</c> has no cast to int in the tree, and a captured
+    /// char would be sent as a number, which never equals a text. False if one is a stored char, which is a number too.
+    /// </summary>
+    private static bool TryCompareCharsAlike(Type leftType, Type rightType, ref MongoExpression left, ref MongoExpression right)
+    {
+        if (leftType.UnwrapNullableType() != typeof(char) && rightType.UnwrapNullableType() != typeof(char)
+            || !IsCharAsString(left) && !IsCharAsString(right))
+        {
+            return true;
+        }
+
+        if (AsCharString(left) is not { } leftText || AsCharString(right) is not { } rightText)
+            return false;
+
+        (left, right) = (leftText, rightText);
+        return true;
     }
 
     /// <summary>

@@ -590,7 +590,7 @@ internal sealed partial class MongoExpressionTranslator
             // GroupBy-key / accumulator declines.
             fieldRef = new MongoElementRefExpression(
                 computedKeyPart.Name!, node.Type, throwsOnNull: computedKeyPart.ThrowsOnNull,
-                computedTime: MongoDatePartExpression.ComputedTimeOf(computedKeyPart.FieldRef));
+                computedTime: MongoDatePartExpression.ComputedTimeOf(computedKeyPart.FieldRef)) { CharForm = CharFormOf(computedKeyPart.FieldRef) };
             return true;
         }
 
@@ -603,7 +603,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             fieldRef = new MongoElementRefExpression(
                 part.Name!, part.FieldRef.Type, throwsOnNull: part.ThrowsOnNull,
-                computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
+                computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef)) { CharForm = CharFormOf(part.FieldRef) };
             return true;
         }
 
@@ -621,7 +621,7 @@ internal sealed partial class MongoExpressionTranslator
                     acc.OutputField, me.Type,
                     computedTime: acc is { Operator: "$min" or "$max" or "$first", Operand: { } accumulated }
                         ? MongoDatePartExpression.ComputedTimeOf(accumulated)
-                        : MongoComputedTime.None);
+                        : MongoComputedTime.None) { CharForm = acc.Operand is { } reduced ? CharFormOf(reduced) : MongoCharForm.Default };
                 return true;
             }
         }
@@ -723,7 +723,7 @@ internal sealed partial class MongoExpressionTranslator
             },
             // A second GroupBy reads the value for the first one, so it has to throw for its null. After a set operation there is none (HasValueInEveryRow).
             throwsOnNull: scope is { IsGrouped: true, IsSetOperation: false } && projection.ThrowsOnNull,
-            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
+            computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)) { CharForm = CharFormOf(projection.Expression) };
         return true;
     }
 

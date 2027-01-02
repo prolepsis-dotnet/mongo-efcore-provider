@@ -120,7 +120,7 @@ internal static class MongoFieldPrefixRewriter
             // Carry NullSafe: dropping it removes the $ifNull, so a missing element stops comparing equal to null
             // and `d.Ship == null` in a prefixed scope loses rows.
             MongoElementRefExpression er => new MongoElementRefExpression(
-                prefix + "." + er.Path, er.Type, er.NullSafe, er.ValueProperty, er.ThrowsOnNull, computedTime: er.ComputedTime),
+                prefix + "." + er.Path, er.Type, er.NullSafe, er.ValueProperty, er.ThrowsOnNull, computedTime: er.ComputedTime) { CharForm = er.CharForm },
             MongoElementNullCheckExpression nc => new MongoElementNullCheckExpression(prefix + "." + nc.Path, nc.IsNotNull),
             // Root-anchored by definition, so prefixing would be wrong.
             MongoOuterFieldExpression => expr,

@@ -1047,7 +1047,7 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool IsCharAsString(MongoExpression value)
         => value switch
         {
-            MongoStringFirstOrLastExpression => true,
+            MongoStringFirstOrLastExpression or MongoElementRefExpression { CharForm: not MongoCharForm.Default } => true,
             MongoConvertExpression convert => IsCharAsString(convert.Operand),
             MongoConditionalExpression conditional => IsCharAsString(conditional.IfTrue) || IsCharAsString(conditional.IfFalse),
             MongoCoalesceExpression coalesce => IsCharAsString(coalesce.Left) || IsCharAsString(coalesce.Right),

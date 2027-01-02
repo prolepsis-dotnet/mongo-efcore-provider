@@ -119,7 +119,8 @@ internal sealed partial class MongoExpressionTranslator
 
                 (leftElements[i], rightElements[i]) = (leftNested, rightNested);
             }
-            else if (TranslateMember(leftMembers[i].Value) is { } leftElement && TranslateMember(rightMembers[i].Value) is { } rightElement)
+            else if (TranslateMember(leftMembers[i].Value) is { } leftElement && TranslateMember(rightMembers[i].Value) is { } rightElement
+                     && TryCompareCharsAlike(leftValue.Type, rightValue.Type, ref leftElement, ref rightElement))
             {
                 (leftElements[i], rightElements[i]) = (leftElement, rightElement);
             }
@@ -273,7 +274,7 @@ internal sealed partial class MongoExpressionTranslator
         {
             // The tuple serializer writes the others, except for the last item of a longer one, which it puts in an array of its own.
             var types = ItemTypes(item.Type);
-            if (types.Count < 8 && !types.Exists(HasDate))
+            if (types.Count < 8 && !types.Exists(t => HasDate(t) || t.UnwrapNullableType() == typeof(char)))
                 return false;
 
             members = [.. types.Select((t, i) => (t, (Func<object, object?>)(tuple => ((ITuple)tuple)[i])))];
@@ -350,7 +351,12 @@ internal sealed partial class MongoExpressionTranslator
                 }
                 else
                 {
-                    var serializer = BsonSerializerFactory.CreateTypeSerializer(type);
+                    // A character of a text, so the chars of the list are sent as text too.
+                    var isText = IsCharAsString(row[i]);
+                    if (isText && AsCharString(row[i]) is null || HoldsCharText(row[i]))
+                        return null;
+
+                    var serializer = isText ? CharAsString : BsonSerializerFactory.CreateTypeSerializer(type);
                     sent[i] = row[i];
                     writers[i] = listed => BsonValueSerializer.SerializeNullAware(serializer, read(listed));
                 }
@@ -416,6 +422,11 @@ internal sealed partial class MongoExpressionTranslator
                     runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: element.Serializer),
             _ => null
         };
+
+    // Within an object or a tuple, where the other side would send its chars as numbers.
+    private static bool HoldsCharText(MongoExpression value)
+        => value is MongoTupleExpression or MongoDocumentConstructionExpression
+           && value.Children.Any(member => IsCharAsString(member) || HoldsCharText(member));
 
     private static bool IsTupleType(Type type)
         => typeof(ITuple).IsAssignableFrom(type);

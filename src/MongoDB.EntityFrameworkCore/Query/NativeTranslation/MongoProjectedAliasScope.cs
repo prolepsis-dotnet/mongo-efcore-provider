@@ -181,7 +181,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
         return partName is not null && operand.Grouping?.Key.FirstOrDefault(part => part.Name == partName) is { } key
             ? new MongoElementRefExpression(
                 "_id." + partName, type ?? key.FieldRef.Type, valueProperty: NativeGroupByBinder.ValuePropertyOf(key.FieldRef, type ?? key.FieldRef.Type),
-                throwsOnNull: key.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(key.FieldRef))
+                throwsOnNull: key.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(key.FieldRef)) { CharForm = MongoExpressionTranslator.CharFormOf(key.FieldRef) }
             : null;
     }
 

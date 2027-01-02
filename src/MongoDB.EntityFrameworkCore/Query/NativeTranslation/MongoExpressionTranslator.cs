@@ -1375,6 +1375,9 @@ internal sealed partial class MongoExpressionTranslator
                     && AllFieldsDefaultSerialized(tupleNeedle)
                     && MongoAggregationExpressionRenderer.CanRender(tupleNeedle))
                 {
+                    if (HoldsCharText(tupleNeedle))
+                        return null;
+
                     return TranslateInValuesRaw(collectionExpr, itemExpr.Type) is MongoParameterExpression tupleValues
                         ? new MongoComputedInExpression(tupleNeedle, tupleValues, negated: false)
                         : null;
@@ -2123,16 +2126,9 @@ internal sealed partial class MongoExpressionTranslator
             rightOperand = rightFirstOrLast;
             leftOperand = new MongoConstantExpression(CharCodeAsFirstOrLastValue(leftCharCode), forSerialization: null);
         }
-        // `x.Name.FirstOrDefault().Equals(c)` has no cast to int. The character is text on the server, and a captured one would be sent as a number,
-        // which never equals it. A stored char is a number as well.
-        else if ((leftUnwrapped.Type.UnwrapNullableType() == typeof(char) || rightUnwrapped.Type.UnwrapNullableType() == typeof(char))
-                 && (IsCharAsString(leftOperand) || IsCharAsString(rightOperand)))
+        else if (!TryCompareCharsAlike(leftUnwrapped.Type, rightUnwrapped.Type, ref leftOperand, ref rightOperand))
         {
-            if (AsCharString(leftOperand) is not { } leftText || AsCharString(rightOperand) is not { } rightText)
-                return null;
-
-            leftOperand = leftText;
-            rightOperand = rightText;
+            return null;
         }
 
         // Two numbers that are stored alike compare as they are stored.

@@ -103,12 +103,28 @@ internal sealed class MongoElementRefExpression(
     public bool IsTimeOfDay
         => ComputedTime == MongoComputedTime.TimeOfDay;
 
+    /// <summary>How the element holds a <see cref="char"/> that an earlier stage made. A stored one is a number, and a character of a text is text (#794).</summary>
+    public MongoCharForm CharForm { get; init; }
+
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
         => [];
 
     /// <inheritdoc />
     public override Type Type { get; } = clrType;
+}
+
+/// <summary>The form of a <see cref="char"/> on the server.</summary>
+internal enum MongoCharForm
+{
+    /// <summary>A number, or not a <see cref="char"/>.</summary>
+    Default,
+
+    /// <summary>A text of one character.</summary>
+    Text,
+
+    /// <summary>Text in some rows and a number in others, so nothing can be compared with it.</summary>
+    Mixed
 }
 
 /// <summary>What a <see cref="MongoElementRefExpression"/> to a whole owned object, or a list of them, holds. A group key can be a complex value too.</summary>
