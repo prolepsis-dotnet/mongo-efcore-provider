@@ -141,7 +141,7 @@ public class DateTimeOffsetInConditionTests(TemporaryDatabaseFixture database) :
     public void A_missing_member_equals_null()
     {
         var collection = Seed();
-        collection.Raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 4), Builders<BsonDocument>.Update.Unset("Place.Maybe"));
+        collection.Raw.UpdateOne(new BsonDocument("_id", 4), new BsonDocument("$unset", new BsonDocument("Place.Maybe", 1)));
         var withNull = new Place { At = At, City = "Oslo" };
         using var db = CreateContext(collection);
 
@@ -155,7 +155,7 @@ public class DateTimeOffsetInConditionTests(TemporaryDatabaseFixture database) :
     public void Equals_with_a_boxed_value_never_matches_a_document_without_the_property()
     {
         var collection = Seed();
-        collection.Raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 1), Builders<BsonDocument>.Update.Unset("Sent").Unset("Mark"));
+        collection.Raw.UpdateOne(new BsonDocument("_id", 1), new BsonDocument("$unset", new BsonDocument { { "Sent", 1 }, { "Mark", 1 } }));
         using var db = CreateContext(collection);
 
         foreach (var boxed in new object?[] { "text", null })
@@ -176,8 +176,12 @@ public class DateTimeOffsetInConditionTests(TemporaryDatabaseFixture database) :
         foreach (var (id, maybe) in new (int, BsonValue)[] { (1, new BsonDateTime(At.UtcDateTime)), (4, new BsonArray { At.Ticks, 0 }) })
         {
             collection.Raw.UpdateOne(
-                Builders<BsonDocument>.Filter.Eq("_id", id),
-                Builders<BsonDocument>.Update.Set("Place.Maybe", maybe).Set("Other.Maybe", new BsonDateTime(Later.UtcDateTime.AddDays(1))));
+                new BsonDocument("_id", id),
+                new BsonDocument("$set", new BsonDocument
+                {
+                    { "Place.Maybe", maybe },
+                    { "Other.Maybe", new BsonDateTime(Later.UtcDateTime.AddDays(1)) }
+                }));
         }
 
         var withNull = new Place { At = At, City = "Oslo" };
@@ -300,7 +304,7 @@ public class DateTimeOffsetInConditionTests(TemporaryDatabaseFixture database) :
             new Tour { Id = 3, Stops = [new() { At = At, Place = new() { At = At, City = "Rome", Maybe = At } }] },
             new Tour { Id = 4, Stops = [] });
         db.SaveChanges();
-        collection.Raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 3), Builders<BsonDocument>.Update.Push("Stops", BsonNull.Value));
+        collection.Raw.UpdateOne(new BsonDocument("_id", 3), new BsonDocument("$push", new BsonDocument("Stops", BsonNull.Value)));
         var stop = new Stop { At = at, Place = place };
 
         Assert.Equal([1], Ids(db.Entities.Where(t => t.Stops.Contains(stop))));

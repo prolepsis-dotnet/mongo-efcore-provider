@@ -860,7 +860,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         }
 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(Builders<BsonDocument>.Filter.Eq("Seq", 1)).Single();
+            .Find(new BsonDocument("Seq", 1)).Single();
         Assert.Equal("pfx-abcdef", raw["Name"].AsString);
         Assert.Equal(BsonType.String, raw["When"].BsonType);
         Assert.Equal(BsonType.String, raw["Dur"].BsonType);
