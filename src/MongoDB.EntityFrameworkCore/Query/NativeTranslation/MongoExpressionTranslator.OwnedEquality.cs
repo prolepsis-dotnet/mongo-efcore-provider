@@ -87,10 +87,13 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
 
                 var name = GetPropertyFieldPath(property);
-                return new MongoBinaryExpression(
-                    isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
-                    new MongoFieldExpression(property, prefix.Length == 0 ? name : prefix + "." + name, ReadsMissingAsNull),
-                    value);
+                var field = new MongoFieldExpression(property, prefix.Length == 0 ? name : prefix + "." + name, ReadsMissingAsNull);
+                var comparison = isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal;
+                if (!IsStoredDateTimeOffset(property))
+                    return new MongoBinaryExpression(comparison, field, value);
+
+                _comparesStoredInstant = true;
+                return CompareInstant(StoredOffset.Of(field), comparison, ReadKnownValue(value)!);
             },
             combineWithAnd: !isNotEqual);
 
@@ -122,7 +125,8 @@ internal sealed partial class MongoExpressionTranslator
 
     /// <summary>
     /// <c>ownedCollection.Contains(value)</c> as <c>{ path: { $elemMatch: &lt;per-property equality&gt; } }</c>
-    /// (<c>$not</c> of it via the negator). The source arrives as <c>Enumerable.Contains</c>, <c>Queryable.Contains</c>
+    /// (<c>$not</c> of it via the negator). An instant is compared in <c>$expr</c>, which <c>$elemMatch</c> can't hold, so then the
+    /// <c>$elemMatch</c> has the rest, for an index, and the whole equality is tested beside it. The source arrives as <c>Enumerable.Contains</c>, <c>Queryable.Contains</c>
     /// over <c>AsQueryable(nav)</c>, or the instance <c>List.Contains</c>.
     /// </summary>
     private bool TryTranslateOwnedCollectionContains(MethodCallExpression call, [NotNullWhen(true)] out MongoExpression? result)
@@ -153,13 +157,35 @@ internal sealed partial class MongoExpressionTranslator
 
         var element = Expression.Parameter(elementType.ClrType, "e");
         var elementTranslator = new MongoExpressionTranslator(elementType) { ElementParam = element };
-        if (!elementTranslator.TryTranslateOwnedEntityEquality(element, item, isNotEqual: false, out var predicate)
-            || !MongoQueryLanguageRenderer.IsQueryDialectRenderable(predicate))
-        {
+        if (!elementTranslator.TryTranslateOwnedEntityEquality(element, item, isNotEqual: false, out var predicate))
             return false;
+
+        if (elementTranslator._comparesStoredInstant)
+        {
+            if (!MongoAggregationExpressionRenderer.CanRender(predicate))
+                return false;
+
+            _comparesStoredInstant = true;
+            result = And(
+                new MongoElemMatchExpression(arrayPath, InQueryDialect(predicate)!, negated: false),
+                new MongoQuantifierExpression(new MongoElementRefExpression(arrayPath, source.Type), predicate, MongoQuantifierKind.Any));
+            return true;
         }
+
+        if (!MongoQueryLanguageRenderer.IsQueryDialectRenderable(predicate))
+            return false;
 
         result = new MongoElemMatchExpression(arrayPath, predicate, negated: false);
         return true;
+
+        // The conjuncts that $elemMatch can hold, which the range of each instant is among.
+        static MongoExpression? InQueryDialect(MongoExpression node)
+            => node is MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } and
+                ? (InQueryDialect(and.Left), InQueryDialect(and.Right)) switch
+                {
+                    ({ } left, { } right) => And(left, right),
+                    var (left, right) => left ?? right
+                }
+                : MongoQueryLanguageRenderer.IsQueryDialectRenderable(node) ? node : null;
     }
 }
