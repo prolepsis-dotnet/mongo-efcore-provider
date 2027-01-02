@@ -748,6 +748,9 @@ Rendering (null/missing/dialect semantics):
     - An enum stored as another number is converted where the server needs the number: a cast to its underlying type, and a branch of `??` or `?:` (`AsNumberOfEnum`).
       A final `Select` leaves both to the client (`ConvertsStoredEnum`), which reads a null of a required enum as its default.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
+  - A `decimal` or `double` can have several texts (`10.0` and `10`, `StoredValueConversion.HasSeveralTexts`, #738). A `Distinct`, a set operation or a distinct count
+    compares the numbers and keeps the first text (`EqualityKeys`, as for a `DateTimeOffset`), also inside an owned object that is compared whole. That text stands for the
+    others, so equality over the rows of an earlier stage compares the number too (`MayStandForOtherText`). Text that is no number is a server error, as it is in a `GroupBy`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
   - Don't store such a value: `ExecuteUpdate` declines a computed value for a property that isn't stored as its CLR value (`NativeBulkTranslation`).
@@ -1336,7 +1339,7 @@ Shapers and projections:
     never recognize a hint by its shape, because a comparison that is left out selects every document.
   - **A count against a constant is `{ "Els.1": { $exists: true } }`**, which an index can serve. It is wrong if an element has a field named `1`, so `MongoSizeExpression.HasNumberedFields`
     turns it off where the model has such a name (#744). A field that the model doesn't know would still be counted as a position.
-  - **What a row reads from a group key has to be looked through** (`InstantKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
+  - **What a row reads from a group key has to be looked through** (`EqualityKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
@@ -1344,7 +1347,7 @@ Shapers and projections:
     comparison has to be admitted by `NativeProjectionBinder.IsArrayFreeComputedSubtree`, or a `Select` is refused where a filter works.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
-    As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
+    As a key (`EqualityKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
     nothing that reads a key has to know; the set operations keep the first row, and a `$lookup` tests the range of the millisecond, which can use an index, before the exact instant (`ComparesInstants`; not for an `Include`, because
     EF Core compares the offsets of keys when it connects entities). A value that isn't stored as the document counts as it is stored (`RenderInstantKeyAt`): old data, or a converted property whose
     converter isn't known after an earlier stage.

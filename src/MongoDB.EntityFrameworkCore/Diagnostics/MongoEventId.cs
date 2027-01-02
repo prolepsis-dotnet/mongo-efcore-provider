@@ -62,6 +62,7 @@ public static class MongoEventId
         BulkUpdateFailed,
         TransactionCommitRetrying,
         RelationshipToEmbeddedTypeIgnored,
+        OwnedNavigationNotAutoIncluded,
     }
 
     private static EventId MakeDatabaseCommandId(Id id)
@@ -239,6 +240,21 @@ public static class MongoEventId
     ///     <para>This event uses the <see cref="NavigationEventData" /> payload when used with a <see cref="DiagnosticSource" />.</para>
     /// </remarks>
     public static readonly EventId RelationshipToEmbeddedTypeIgnored = MakeValidationId(Id.RelationshipToEmbeddedTypeIgnored);
+
+    /// <summary>
+    /// An owned navigation is configured with <c>AutoInclude(false)</c>, so entities are loaded without it. Saving an entity that was
+    /// loaded without it and then changed erases the data that is stored for it, and adding to a collection that was not loaded replaces
+    /// the stored items.
+    /// </summary>
+    /// <remarks>
+    ///     <para>This event throws by default. Remove <c>AutoInclude(false)</c>, and in queries that should not read the owned data, select
+    ///     only the members that are needed. If the model is only used to read, turn the event off by passing it to
+    ///     <see cref="WarningsConfigurationBuilder.Ignore(EventId[])" /> in <c>ConfigureWarnings</c>.
+    ///     <see cref="WarningsConfigurationBuilder.Default" /> does not change it.</para>
+    ///     <para>This event is in the <see cref="DbLoggerCategory.Model.Validation" /> category. It is raised once for each navigation.</para>
+    ///     <para>This event uses the <see cref="NavigationEventData" /> payload when used with a <see cref="DiagnosticSource" />.</para>
+    /// </remarks>
+    public static readonly EventId OwnedNavigationNotAutoIncluded = MakeValidationId(Id.OwnedNavigationNotAutoIncluded);
 
     private static EventId MakeModelId(Id id)
         => new((int)id, DbLoggerCategory.Model.Name + "." + id);

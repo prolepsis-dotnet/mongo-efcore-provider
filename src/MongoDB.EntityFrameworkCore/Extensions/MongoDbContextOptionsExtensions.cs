@@ -286,7 +286,8 @@ public static class MongoDbContextOptionsExtensions
         coreOptionsExtension = coreOptionsExtension.WithWarningsConfiguration(
             coreOptionsExtension.WarningsConfiguration
                 .TryWithExplicit(MongoEventId.ColumnAttributeWithTypeUsed, WarningBehavior.Throw)
-                .TryWithExplicit(MongoEventId.VectorSearchNeedsIndex, WarningBehavior.Throw));
+                .TryWithExplicit(MongoEventId.VectorSearchNeedsIndex, WarningBehavior.Throw)
+                .TryWithExplicit(MongoEventId.OwnedNavigationNotAutoIncluded, WarningBehavior.Throw));
 
         ((IDbContextOptionsBuilderInfrastructure)optionsBuilder).AddOrUpdateExtension(coreOptionsExtension);
     }
