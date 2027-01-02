@@ -128,6 +128,36 @@ public class IncludeBesideFirstMemberTests(IncludeBesideFirstMemberTests.Fixture
                 .Select(r => $"{Describe(r.c)}, {r.Last}"));
     }
 
+    // Two first elements and a plain read of the same collection, without an Include and with one.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Two_first_members_and_the_whole_collection(bool include)
+    {
+        using var db = fixture.CreateContext();
+        var customers = db.Customers.AsNoTracking();
+        customers = (include ? customers.Include(c => c.Sales) : customers).OrderBy(c => c.Id);
+
+        Assert.Equal(
+            ["five, nine, 2", "one, one, 1", ", , 0"],
+            customers.Select(c => new
+                {
+                    First = c.Sales.OrderBy(s => s.Total).FirstOrDefault()!.Tag,
+                    Last = c.Sales.OrderByDescending(s => s.Total).FirstOrDefault()!.Tag,
+                    Count = c.Sales.Count()
+                }).ToList()
+                .Select(r => $"{r.First}, {r.Last}, {r.Count}"));
+        Assert.Equal(
+            ["five, nine, 1 2", "one, one, 3", ", , "],
+            customers.Select(c => new
+                {
+                    First = c.Sales.OrderBy(s => s.Total).FirstOrDefault()!.Tag,
+                    Last = c.Sales.OrderByDescending(s => s.Total).FirstOrDefault()!.Tag,
+                    All = c.Sales.ToList()
+                }).ToList()
+                .Select(r => $"{r.First}, {r.Last}, {string.Join(" ", r.All.Select(s => s.Id).Order())}"));
+    }
+
     // Its lookup has a stage of its own, which narrows it to the type.
     [Fact]
     public void A_collection_of_a_derived_type()
