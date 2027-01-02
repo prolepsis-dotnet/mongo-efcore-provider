@@ -486,6 +486,14 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
+        // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
+        // operator can return such an entity without its owned data.
+        if (MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
+        }
+
         // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
         // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
         var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;

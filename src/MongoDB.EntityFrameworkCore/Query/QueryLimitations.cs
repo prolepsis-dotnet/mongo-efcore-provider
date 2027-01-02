@@ -77,6 +77,11 @@ internal static class QueryLimitations
            + "HasDateTimeKind(DateTimeKind.Local) is not supported; use a Utc-kind property or evaluate the date part on the client, "
            + "for example after AsEnumerable().";
 
+    public static string EntityWithoutOwnedData(IReadOnlyNavigation navigation)
+        => $"The query would return '{navigation.DeclaringEntityType.DisplayName()}' without its owned data in '{navigation.Name}', and saving it would "
+           + "then remove that data from the database. This happens when an entity is put into an object and an operator such as 'Distinct', 'Concat' or "
+           + "'Union' follows. Select the entity itself, or apply the operator after 'AsEnumerable()'.";
+
     public static string OtherDbSetInLambda(string entityType)
         => $"The query reads 'DbSet<{entityType}>' inside a lambda, which is only supported in some shapes. Use a navigation "
            + "property, or run that query first and use its result.";

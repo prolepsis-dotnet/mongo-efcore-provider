@@ -1592,6 +1592,36 @@ The previous results were wrong.
 
 After `AsEnumerable()`, call `Distinct` in a tracking query, or `DistinctBy` with the key in any query.
 
+### `Distinct` throws after an entity with owned types is put into an object
+
+#### Old behavior
+
+`Distinct` after a `Select` that puts an entity into an object returned the entity without its owned types. The owned navigations were `null` or empty, and changing and saving the entity removed the stored owned data:
+
+```csharp
+// Person has OwnsOne(p => p.Home) and OwnsMany(p => p.Tags)
+foreach (var box in db.People.Select(p => new Box { Person = p }).Distinct())
+    box.Person.Name = "new";
+db.SaveChanges(); // also stored Home: null and Tags: []
+```
+
+The same went for an entity from a reference or a join.
+
+#### New behavior
+
+The query throws `InvalidOperationException` ("could not be translated"), also if it isn't tracked. So does every other query that would return an entity without its owned types, such as `Concat`, `Union`, `Intersect` or `Except` over such objects. A navigation that is configured with `AutoInclude(false)` isn't checked.
+
+#### Why
+
+The previous result was missing data that is in the database, and could destroy it.
+
+#### Mitigations
+
+- Select the entity itself: `db.People.Distinct()`.
+- Or apply the operator in memory: `Select(p => new Box { Person = p }).AsEnumerable().DistinctBy(b => b.Person)`.
+
+If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
+
 ### The current date and time in a query comes from the server
 
 #### Old behavior
