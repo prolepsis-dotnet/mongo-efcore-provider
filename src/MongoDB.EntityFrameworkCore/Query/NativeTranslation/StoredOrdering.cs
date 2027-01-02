@@ -70,8 +70,7 @@ internal static class StoredOrdering
 
     /// <summary><see cref="PreservesClrOrdering"/> without a model declaration (<see cref="IsDeclaredOrderPreserving"/>).</summary>
     internal static bool PreservesClrOrderingByConstruction(IProperty property)
-        => (StoredSerialization.HasDefaultKeySerialization(property) && !IsStoredAsTimeSpanText(property))
-           || IsIdentityRepresentation(property)
+        => ((StoredSerialization.HasDefaultKeySerialization(property) || IsIdentityRepresentation(property)) && !IsStoredAsTimeSpanText(property))
            || IsExactlyOrderedRepresentation(property)
            || ClassifyNumericConversion(property) == NumericConversion.Widening;
 

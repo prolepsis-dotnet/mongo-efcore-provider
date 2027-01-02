@@ -28,6 +28,12 @@ check that keeps a query safe answers "unsafe" for a node it doesn't know. A ren
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
 it after; re-check if you reorder the preprocessor.
 
+In test runs `MongoSelectLoweringCheck` checks each lowering: the lowerer comes past every part of every select (the query, operands, `PriorStage`, the inner side of a join, but not
+of one after a `SelectMany`) exactly once, and no `$match`, sort or `$lookup` comes before a `$lookup` that it reads. It doesn't check whether the stages are right, or any other order.
+A violation throws a `QueryCheckFailedException` that names the select and the part.
+It is off in production; `tests/LoweringCheckInitialization.cs` switches it on for every test project. Where the lowerer writes a part, it reports it with
+`_check?.Wrote(..)`, after the stage. A new field of `MongoSelectDefinition` goes in `Parts`, `ClientFacts` or `NotParts` of the check, or a unit test fails.
+
 ## Invariants
 
 Breaking these usually yields **silently wrong rows**, not a failure.
@@ -123,8 +129,9 @@ Scope, joins, grouping:
   EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
   the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
   An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
-  either: it is allowed, and made untracked (`UntrackValueReads`). So are the entities of `p == p.Manager`, which is compared by
-  key: `ClientObjectComparisonRewriter` has to run before the check. An entity in a `Contains` or another method call has its Includes.
+  either: it is allowed, and made untracked (`UntrackValueReads`). Such a row isn't read in one pass, whose reader tracks every entity of the row (#785).
+  So are the entities of `p == p.Manager`, which is compared by key: `ClientObjectComparisonRewriter` has to run before the check. An entity in a `Contains` or
+  another method call has its Includes.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -898,6 +905,8 @@ Rendering (null/missing/dialect semantics):
   All rows of a set operation are read through the first operand's expression: where another operand boxes another type, the server must give the values of all operands as the types that they have in C#, and they are then read from
   that (`TryReadObjectsAlike`, `IsStoredAsItsType`). Otherwise a query that reads the value is refused (not one that counts the rows: `UnreadableObjects`), as is a `?:` or `??` whose branches have such types. What compares the rows (`Distinct`, `GroupBy` and all set
   operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
+- **A `BsonRepresentation` that is the type's default changes nothing** (#740), so ask `StoredSerialization.HasDefaultRepresentation`, not whether there is one.
+  It says no for a `Guid`, which the driver can't write with `Binary`, for a number that may be truncated or overflow, and for types that are wrong or refused more often without one: dates (`DateTimeOffset` too), `TimeOnly`, `float`, `byte[]` (#608) and an enum of `uint` or `ulong`.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.

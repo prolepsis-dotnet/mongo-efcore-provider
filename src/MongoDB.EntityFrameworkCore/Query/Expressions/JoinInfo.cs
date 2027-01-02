@@ -61,6 +61,11 @@ internal sealed class JoinInfo(IEntityType innerEntityType, bool isLeftOuter)
     public LookupExpression? Lookup { get; set; }
 
     /// <summary>
+    /// The query of the inner side. Its <c>$lookup</c> can carry nothing of it but a filter, which <c>MongoSelectLoweringCheck</c> checks.
+    /// </summary>
+    public MongoQueryExpression? InnerQuery { get; set; }
+
+    /// <summary>
     /// Whether this join alone satisfies the native join-scope requirements; a chain is eligible only when every join is.
     /// </summary>
     public bool IsNativelyEligible { get; set; }
