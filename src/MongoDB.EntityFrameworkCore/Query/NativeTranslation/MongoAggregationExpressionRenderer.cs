@@ -89,9 +89,8 @@ internal static partial class MongoAggregationExpressionRenderer
             // $and short-circuits, so a following $toX never sees a non-number.
             MongoNumericTypeBracketExpression bracket
                 => new BsonDocument("$isNumber", Render(bracket.Field, placeholders, elementVariable)),
-            // The range over a stored DateTimeOffset document is for the query dialect's index. The exact test beside it is the whole answer
-            // here, where a comparison with a document also orders nulls and missing values.
-            MongoBinaryExpression range when MongoExpressionTranslator.IsStoredInstantRange(range) => true,
+            // For the query dialect's index only. The exact test beside it is the whole answer.
+            MongoIndexHintExpression => true,
             MongoBinaryExpression binary => RenderBinary(binary, placeholders, elementVariable),
             MongoSizeExpression size => RenderSize(size, elementVariable),
             MongoFieldPresenceExpression presence => RenderFieldPresence(presence, elementVariable),
@@ -210,7 +209,7 @@ internal static partial class MongoAggregationExpressionRenderer
                 => CanRenderArray(arrayItem.Array) && (arrayItem.Index is null || CanRender(arrayItem.Index)),
             MongoArrayAggregateExpression aggregate => CanRenderArray(aggregate.Array),
             MongoArrayAnyExpression any => CanRenderArrayAny(any),
-            MongoNumericTypeBracketExpression => true,
+            MongoNumericTypeBracketExpression or MongoIndexHintExpression => true,
             MongoConstantExpression or MongoParameterExpression => true,
             MongoBinaryExpression binary
                 => IsRenderableOperator(binary.Operator) && CanRender(binary.Left) && CanRender(binary.Right),
@@ -1440,6 +1439,7 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoElementRefExpression elementRef => elementRef.Path != MongoElementRefExpression.WholeRootDocumentPath,
             MongoBinaryExpression { IsArithmetic: true } arithmetic
                 => MayReadMissing(arithmetic.Left) || MayReadMissing(arithmetic.Right),
+            MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } complement => MayReadMissing(complement.Operand),
             MongoConvertExpression convert => MayReadMissing(convert.Operand),
             MongoMathExpression math => math.Operands.Any(MayReadMissing),
             MongoDatePartExpression datePart => MayReadMissing(datePart.Operand),
@@ -1491,6 +1491,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoParameterExpression => true,
             MongoBinaryExpression { IsArithmetic: true } arithmetic
                 => IsNullableClrType(arithmetic.Type) || MayBeNull(arithmetic.Left) || MayBeNull(arithmetic.Right),
+            MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } complement
+                => IsNullableClrType(complement.Type) || MayBeNull(complement.Operand),
             // `$toInt` of a missing element is null, which would be less than any number; the query dialect leaves such a document out.
             MongoConvertExpression convert
                 => IsNullableClrType(convert.Type) || MongoExpressionTranslator.IsStoredNumberRead(convert) || MayBeNull(convert.Operand),
@@ -1603,6 +1605,8 @@ internal static partial class MongoAggregationExpressionRenderer
             MongoBinaryExpression { IsArithmetic: true } arithmetic
                 => WalkNullBehindNonNullableType(arithmetic.Left, nonNull, counts)
                    | WalkNullBehindNonNullableType(arithmetic.Right, nonNull, counts),
+            MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } complement
+                => WalkNullBehindNonNullableType(complement.Operand, nonNull, counts),
             MongoConvertExpression convert => WalkNullBehindNonNullableType(convert.Operand, nonNull, counts),
             // Date operators answer null for a null date, which a non-nullable read would take as 0 / DateTime.MinValue
             // where EF throws. $dateAdd is also null for a null amount; a DateTimeOffset's local reconstruction is a
