@@ -1,0 +1,462 @@
+/* Copyright 2023-present MongoDB Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+using System.Collections;
+using System.Runtime.CompilerServices;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Extensions;
+using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+
+namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
+
+/// <summary>
+/// An entity that a query returns in an object has its owned data, or the query is refused (#717). Without the data, saving the tracked entity removes it from
+/// the document.
+/// </summary>
+[XUnitCollection("QueryTests")]
+public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFixture>
+{
+    public class Person
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public string Team { get; set; } = "";
+        public Home? Home { get; set; }
+        public List<Tag> Tags { get; set; } = [];
+        public int? ManagerId { get; set; }
+        public Person? Manager { get; set; }
+        public List<Order> Orders { get; set; } = [];
+    }
+
+    public class Home
+    {
+        public string City { get; set; } = "";
+        public Geo? Geo { get; set; }
+    }
+
+    public class Tag
+    {
+        public string Name { get; set; } = "";
+        public Geo? At { get; set; }
+    }
+
+    public class Geo
+    {
+        public int Lat { get; set; }
+    }
+
+    public class Order
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public int CustomerId { get; set; }
+        public Person Customer { get; set; } = null!;
+    }
+
+    public class Vehicle
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+    }
+
+    // Only this derived type has owned data.
+    public class Truck : Vehicle
+    {
+        public Home? Cargo { get; set; }
+    }
+
+    public class Bike : Vehicle;
+
+    public class Parcel
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Size Size { get; set; } = new();
+    }
+
+    public class Size
+    {
+        public int Width { get; set; }
+    }
+
+    // An owned navigation that isn't in the model, and one that the application loads itself.
+    public class Ignoring
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Home? Home { get; set; }
+    }
+
+    public class NotIncluding
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Home? Home { get; set; }
+    }
+
+    public class Box<T>
+    {
+        public int N { get; set; }
+        public T P { get; set; } = default!;
+    }
+
+    public class Outer<T>
+    {
+        public Box<T> In { get; set; } = null!;
+    }
+
+    public class CtorBox<T>(T p)
+    {
+        public T P { get; } = p;
+    }
+
+    public record RecordBox<T>(int N, T P);
+
+    public class Ctx(DbContextOptions<Ctx> options) : DbContext(options)
+    {
+        public DbSet<Person> People { get; set; } = null!;
+        public DbSet<Order> Orders { get; set; } = null!;
+        public DbSet<Vehicle> Vehicles { get; set; } = null!;
+        public DbSet<Parcel> Parcels { get; set; } = null!;
+        public DbSet<Ignoring> Ignoring { get; set; } = null!;
+        public DbSet<NotIncluding> NotIncluding { get; set; } = null!;
+
+        protected override void OnModelCreating(ModelBuilder mb)
+        {
+            mb.Entity<Person>(b =>
+            {
+                b.ToCollection(Collections[0]);
+                b.OwnsOne(p => p.Home, h => h.OwnsOne(x => x.Geo));
+                b.OwnsMany(p => p.Tags, t => t.OwnsOne(x => x.At));
+                b.HasOne(p => p.Manager).WithMany().HasForeignKey(p => p.ManagerId);
+                b.HasMany(p => p.Orders).WithOne(o => o.Customer).HasForeignKey(o => o.CustomerId);
+            });
+            mb.Entity<Order>().ToCollection(Collections[1]);
+            mb.Entity<Vehicle>().ToCollection(Collections[2]);
+            mb.Entity<Truck>().OwnsOne(t => t.Cargo, c => c.OwnsOne(x => x.Geo));
+            mb.Entity<Bike>();
+            mb.Entity<Parcel>(b =>
+            {
+                b.ToCollection(Collections[3]);
+                b.ComplexProperty(p => p.Size);
+            });
+            mb.Entity<Ignoring>(b =>
+            {
+                b.ToCollection(Collections[4]);
+                b.Ignore(x => x.Home);
+            });
+            mb.Entity<NotIncluding>(b =>
+            {
+                b.ToCollection(Collections[5]);
+                b.OwnsOne(x => x.Home, h => h.Ignore(x => x.Geo));
+                b.Navigation(x => x.Home).AutoInclude(false);
+            });
+        }
+    }
+
+    private static readonly string[] Collections =
+        ["ownedInObjectPeople", "ownedInObjectOrders", "ownedInObjectVehicles", "ownedInObjectParcels", "ownedInObjectIgnoring", "ownedInObjectNotIncluding"];
+
+    private static readonly string[][] Documents =
+    [
+        [
+            """
+            { _id: 1, Name: 'ann', Team: 'x', ManagerId: null, Home: { City: 'Oslo', Geo: { Lat: 59 } },
+              Tags: [{ Name: 't1', At: null }, { Name: 't2', At: { Lat: 2 } }] }
+            """,
+            "{ _id: 2, Name: 'bob', Team: 'x', ManagerId: 1, Home: { City: 'Rome', Geo: { Lat: 41 } }, Tags: [{ Name: 't3', At: { Lat: 3 } }] }",
+            "{ _id: 3, Name: 'cat', Team: 'y', ManagerId: 1, Home: { City: 'Bonn', Geo: { Lat: 50 } }, Tags: [{ Name: 't4', At: { Lat: 4 } }] }"
+        ],
+        ["{ _id: 1, Name: 'o1', CustomerId: 1 }", "{ _id: 2, Name: 'o2', CustomerId: 1 }", "{ _id: 3, Name: 'o3', CustomerId: 2 }"],
+        ["{ _id: 1, _t: 'Truck', Name: 'v1', Cargo: { City: 'Kiel', Geo: { Lat: 54 } } }", "{ _id: 2, _t: 'Bike', Name: 'v2' }"],
+        ["{ _id: 1, Name: 'p1', Size: { Width: 7 } }", "{ _id: 2, Name: 'p2', Size: { Width: 8 } }"],
+        ["{ _id: 1, Name: 'i1' }", "{ _id: 2, Name: 'i2' }"],
+        ["{ _id: 1, Name: 'n1', Home: { City: 'Oslo' } }", "{ _id: 2, Name: 'n2', Home: { City: 'Rome' } }"]
+    ];
+
+    private static readonly Dictionary<object, string> Complete = new()
+    {
+        [(typeof(Person), 1)] = "Oslo/59 t1,t2/2",
+        [(typeof(Person), 2)] = "Rome/41 t3/3",
+        [(typeof(Person), 3)] = "Bonn/50 t4/4",
+        [(typeof(Truck), 1)] = "Kiel/54",
+        [(typeof(Parcel), 1)] = "7",
+        [(typeof(Parcel), 2)] = "8"
+    };
+
+    private readonly TemporaryDatabaseFixture _database;
+
+    public OwnedDataOfEntityInObjectTests(TemporaryDatabaseFixture database)
+    {
+        _database = database;
+        foreach (var (name, documents) in Collections.Zip(Documents))
+        {
+            var collection = database.MongoDatabase.GetCollection<BsonDocument>(name);
+            collection.DeleteMany(FilterDefinition<BsonDocument>.Empty);
+            collection.InsertMany(documents.Select(BsonDocument.Parse));
+        }
+    }
+
+    private Ctx CreateContext()
+        => new(new DbContextOptionsBuilder<Ctx>()
+            .UseMongoDB(_database.Client, _database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            .ConfigureWarnings(w => w.Ignore(
+                CoreEventId.ManyServiceProvidersCreatedWarning,
+                CoreEventId.RowLimitingOperationWithoutOrderByWarning,
+                CoreEventId.FirstWithoutOrderByAndFilterWarning))
+            .Options);
+
+    private static IQueryable<Box<Person>> Boxes(Ctx db)
+        => db.People.Select(p => new Box<Person> { N = p.Id, P = p });
+
+    private static string NameOf(Person person)
+        => person.Name;
+
+    private static Func<Ctx, IEnumerable<object?>> Query<T>(Func<Ctx, IQueryable<T>> query)
+        => db => query(db).AsEnumerable().Select(row => (object?)row);
+
+    private static readonly Dictionary<string, Func<Ctx, IEnumerable<object?>>> Refused = new()
+    {
+        ["Distinct"] = Query(db => Boxes(db).Distinct()),
+        ["Concat"] = Query(db => Boxes(db).Concat(Boxes(db))),
+        ["Union"] = Query(db => Boxes(db).Union(Boxes(db))),
+        ["Intersect"] = Query(db => Boxes(db).Intersect(Boxes(db))),
+        ["Except"] = Query(db => Boxes(db).Except(Boxes(db).Where(b => b.N > 2))),
+        ["Union, then Concat"] = Query(db => Boxes(db).Union(Boxes(db)).Concat(Boxes(db))),
+        ["Concat, then a page"] = Query(db => Boxes(db).Concat(Boxes(db)).Skip(1).Take(2)),
+        ["a page, then Distinct"] = Query(db => Boxes(db).Take(2).Distinct()),
+        ["Distinct, then a sort"] = Query(db => Boxes(db).Distinct().OrderBy(b => b.N)),
+        ["Distinct, then First"] = db => [Boxes(db).Distinct().First()],
+        ["Distinct, then Single"] = db => [Boxes(db).Where(b => b.N == 1).Distinct().Single()],
+        ["whole entities, then an object"] = Query(db => db.People.Distinct().Select(p => new Box<Person> { P = p }).Distinct()),
+        ["Include"] = Query(db => db.People.Include(p => p.Orders).Select(p => new Box<Person> { P = p }).Distinct()),
+
+        ["constructor argument"] = Query(db => db.People.Select(p => new CtorBox<Person>(p)).Distinct()),
+        ["record"] = Query(db => db.People.Select(p => new RecordBox<Person>(1, p)).Distinct()),
+        ["tuple"] = Query(db => db.People.Select(p => Tuple.Create(1, p)).Distinct()),
+        ["value tuple"] = Query(db => db.People.Select(p => new ValueTuple<int, Person>(1, p)).Distinct()),
+        ["array"] = Query(db => db.People.Select(p => new object[] { p }).Distinct()),
+        ["list"] = Query(db => db.People.Select(p => new List<Person> { p }).Distinct()),
+        ["as object in an object"] = Query(db => db.People.Select(p => new Box<object> { P = p }).Concat(db.People.Select(p => new Box<object> { P = p }))),
+        ["nested object"] = Query(db => db.People.Select(p => new Outer<Person> { In = new Box<Person> { P = p } }).Distinct()),
+        ["constructor argument in an object"] = Query(db => db.People.Select(p => new Box<CtorBox<Person>> { P = new CtorBox<Person>(p) })
+            .Union(db.People.Select(p => new Box<CtorBox<Person>> { P = new CtorBox<Person>(p) }))),
+
+        ["reference"] = Query(db => db.Orders.Select(o => new Box<Person> { P = o.Customer }).Distinct()),
+        ["reference in a nested object"] = Query(db => db.Orders.Select(o => new Outer<Person> { In = new Box<Person> { P = o.Customer } }).Distinct()),
+        ["reference to the same type"] = Query(db => db.People.Select(p => new Box<Person?> { P = p.Manager }).Distinct()),
+        ["outer side of a join"] = Query(db => db.People.Join(db.Orders, p => p.Id, o => o.CustomerId, (p, o) => new Box<Person> { P = p }).Distinct()),
+        ["inner side of a join"] = Query(db => db.Orders.Join(db.People, o => o.CustomerId, p => p.Id, (o, p) => new Box<Person> { P = p }).Distinct()),
+
+        ["derived type with owned data"] = Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Distinct()),
+        ["set operation over a derived type with owned data"] =
+            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v }))),
+
+        // The client reads the name from a tracked entity without its owned data.
+        ["method of the application"] = Query(db => db.People.Select(p => NameOf(p)).Distinct())
+    };
+
+    // Refused for another reason. If one of them is answered, it must have the owned data.
+    private static readonly Dictionary<string, Func<Ctx, IEnumerable<object?>>> RefusedEarlier = new()
+    {
+        ["anonymous object, Distinct"] = Query(db => db.People.Select(p => new { P = p }).Distinct()),
+        ["anonymous object, Concat"] = Query(db => db.People.Select(p => new { P = p }).Concat(db.People.Select(p => new { P = p }))),
+        ["Distinct, then the entity"] = Query(db => Boxes(db).Distinct().Select(b => b.P)),
+        ["Concat, then the entity"] = Query(db => Boxes(db).Concat(Boxes(db)).Select(b => b.P)),
+        ["Distinct, then a group"] = Query(db => Boxes(db).Distinct().GroupBy(b => b.N).Select(g => g.First())),
+        ["Concat of a join"] = Query(db => db.Orders.Join(db.People, o => o.CustomerId, p => p.Id, (o, p) => new Box<Person> { P = p }).Concat(Boxes(db))),
+        ["Union of a reference"] = Query(db => db.Orders.Select(o => new Box<Person> { P = o.Customer }).Union(Boxes(db))),
+        ["first row of a group"] = Query(db => db.People.GroupBy(p => p.Team).Select(g => g.OrderBy(p => p.Id).First())),
+        ["first row of a group in an object"] = Query(db => db.People.GroupBy(p => p.Team).Select(g => new Box<Person> { P = g.First() })),
+        ["first row of a group in an object, Distinct"] = Query(db => db.People.GroupBy(p => p.Team).Select(g => new Box<Person> { P = g.First() }).Distinct()),
+
+        // #254
+        ["reference, Union"] = Query(db => db.Orders.Select(o => o.Customer).Union(db.People)),
+        ["reference, Union the other way around"] = Query(db => db.People.Union(db.Orders.Select(o => o.Customer))),
+        ["reference as object, Distinct"] = Query(db => db.Orders.Select(o => (object)o.Customer).Distinct()),
+        ["joined entity as object, Distinct"] = Query(db => db.People.Join(db.Orders, p => p.Id, o => o.CustomerId, (p, o) => (object)p).Distinct()),
+        ["reference as object, Concat"] = Query(db => db.Orders.Select(o => (object)o.Customer).Concat(db.Orders.Select(o => (object)o.Customer))),
+        ["reference as object, Union"] = Query(db => db.Orders.Select(o => (object)o.Customer).Union(db.People.Select(p => (object)p)))
+    };
+
+    private static readonly Dictionary<string, (int Entities, Func<Ctx, IEnumerable<object?>> Query)> Answered = new()
+    {
+        ["entity"] = (3, Query(db => db.People)),
+        ["entity, Distinct"] = (3, Query(db => db.People.Distinct())),
+        ["entity, Concat"] = (6, Query(db => db.People.Concat(db.People))),
+        ["object"] = (3, Query(Boxes)),
+        ["page of objects"] = (2, Query(db => Boxes(db).Skip(1).Take(2))),
+        ["first object"] = (1, db => [Boxes(db).OrderBy(b => b.N).First()]),
+        ["anonymous object"] = (3, Query(db => db.People.Select(p => new { P = p }))),
+        ["constructor argument"] = (3, Query(db => db.People.Select(p => new CtorBox<Person>(p)))),
+        ["nested object"] = (3, Query(db => db.People.Select(p => new Outer<Person> { In = new Box<Person> { P = p } }))),
+        ["array"] = (3, Query(db => db.People.Select(p => new object[] { p }))),
+        ["entity and its members"] = (3, Query(db => db.People.Select(p => new { p.Name, p.Home!.City, P = p }))),
+        ["entity and its collection"] = (6, Query(db => db.People.Select(p => new { P = p, Orders = p.Orders.ToList() }))),
+        ["Include"] = (3, Query(db => db.People.Include(p => p.Orders).Select(p => new Box<Person> { P = p }))),
+        ["Include of a reference"] = (3, Query(db => db.Orders.Include(o => o.Customer).Select(o => new Box<Order> { P = o }))),
+        ["reference"] = (3, Query(db => db.Orders.Select(o => new Box<Person> { P = o.Customer }))),
+        ["reference, Distinct"] = (2, Query(db => db.Orders.Select(o => o.Customer).Distinct())),
+        ["both sides of a join"] = (6, Query(db => db.Orders.Join(db.People, o => o.CustomerId, p => p.Id, (o, p) => new { o, p }))),
+        ["derived type with owned data"] = (2, Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }))),
+        ["without owned data, Distinct"] = (3, Query(db => db.Orders.Select(o => new Box<Order> { P = o }).Distinct())),
+        ["derived type without owned data, Distinct"] = (1, Query(db => db.Vehicles.OfType<Bike>().Distinct())),
+        ["complex property, Distinct"] = (2, Query(db => db.Parcels.Select(p => new Box<Parcel> { P = p }).Distinct())),
+        ["complex property, Concat"] = (4, Query(db => db.Parcels.Select(p => new Box<Parcel> { P = p }).Concat(db.Parcels.Select(p => new Box<Parcel> { P = p })))),
+        ["ignored navigation, Distinct"] = (2, Query(db => db.Ignoring.Select(p => new Box<Ignoring> { P = p }).Distinct()))
+    };
+
+    public static TheoryData<string, QueryTrackingBehavior> RefusedQueries => Names(Refused.Keys);
+
+    public static TheoryData<string, QueryTrackingBehavior> QueriesRefusedEarlier => Names(RefusedEarlier.Keys);
+
+    public static TheoryData<string, QueryTrackingBehavior> AnsweredQueries => Names(Answered.Keys);
+
+    private static TheoryData<string, QueryTrackingBehavior> Names(IEnumerable<string> names)
+    {
+        var data = new TheoryData<string, QueryTrackingBehavior>();
+        foreach (var name in names)
+        {
+            data.Add(name, QueryTrackingBehavior.TrackAll);
+            data.Add(name, QueryTrackingBehavior.NoTracking);
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(RefusedQueries))]
+    public void Query_that_cannot_read_the_owned_data_is_refused(string name, QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+
+        var message = Assert.Throws<NativeTranslationNotSupportedException>(() => Refused[name](db).ToList()).Message;
+
+        Assert.Contains("without its owned data in '", message);
+        Assert.Contains("Select the entity itself, or apply the operator after 'AsEnumerable()'", message);
+    }
+
+    [Theory]
+    [MemberData(nameof(QueriesRefusedEarlier))]
+    public void Query_with_another_limitation_is_refused(string name, QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+
+        Assert.Contains("could not be translated", Assert.ThrowsAny<InvalidOperationException>(() => RefusedEarlier[name](db).ToList()).Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(AnsweredQueries))]
+    public void Entity_has_its_owned_data_and_keeps_it_when_it_is_saved(string name, QueryTrackingBehavior tracking)
+    {
+        var expected = Stored();
+        using (var db = CreateContext())
+        {
+            db.ChangeTracker.QueryTrackingBehavior = tracking;
+            var (count, query) = Answered[name];
+            var entities = query(db).SelectMany(EntitiesIn).ToList();
+
+            Assert.Equal(count, entities.Count);
+            Assert.All(entities, AssertComplete);
+
+            var tracked = db.ChangeTracker.Entries().Where(e => !e.Metadata.IsOwned()).ToList();
+            Assert.Equal(tracking == QueryTrackingBehavior.TrackAll, tracked.Count > 0);
+            foreach (var entry in tracked)
+            {
+                AssertComplete(entry.Entity);
+                entry.Property("Name").CurrentValue = "new";
+                expected[(entry.Metadata.GetRootType().GetCollectionName(), (int)entry.Property("Id").CurrentValue!)]["Name"] = "new";
+            }
+
+            db.SaveChanges();
+        }
+
+        Assert.Equal(expected.Select(d => d.Value.ToJson()), Stored().Select(d => d.Value.ToJson()));
+    }
+
+    // The application has chosen to load the owned data itself.
+    [Fact]
+    public void Owned_navigation_without_automatic_include_is_not_expected()
+    {
+        using var db = CreateContext();
+        Assert.Equal(2, db.NotIncluding.AsNoTracking().Select(p => new Box<NotIncluding> { P = p }).Distinct().ToList().Count);
+    }
+
+    [Fact]
+    public void What_the_message_says_to_write_instead_works()
+    {
+        var expected = Stored();
+        foreach (var person in expected.Where(d => d.Key.Collection == Collections[0]))
+            person.Value["Name"] = "new";
+
+        using (var db = CreateContext())
+        {
+            var boxes = Boxes(db).AsEnumerable().DistinctBy(b => b.P).ToList();
+            Assert.Equal(3, boxes.Count);
+            Assert.Equal(3, db.People.Distinct().ToList().Count);
+            foreach (var box in boxes)
+                box.P.Name = "new";
+
+            db.SaveChanges();
+        }
+
+        Assert.Equal(expected.Select(d => d.Value.ToJson()), Stored().Select(d => d.Value.ToJson()));
+    }
+
+    private SortedDictionary<(string Collection, int Id), BsonDocument> Stored()
+    {
+        var stored = new SortedDictionary<(string, int), BsonDocument>();
+        foreach (var name in Collections)
+        {
+            foreach (var document in _database.MongoDatabase.GetCollection<BsonDocument>(name).Find(FilterDefinition<BsonDocument>.Empty).ToList())
+                stored.Add((name, document["_id"].AsInt32), document);
+        }
+
+        return stored;
+    }
+
+    private static void AssertComplete(object entity)
+    {
+        var (id, text) = entity switch
+        {
+            Person p => (p.Id, $"{Describe(p.Home)} {string.Join(",", p.Tags.Select(t => t.At is null ? t.Name : $"{t.Name}/{t.At.Lat}"))}"),
+            Truck t => (t.Id, Describe(t.Cargo)),
+            Parcel p => (p.Id, p.Size.Width.ToString()),
+            _ => (0, "")
+        };
+
+        if (id != 0)
+            Assert.Equal(Complete[(entity.GetType(), id)], text);
+
+        static string Describe(Home? home)
+            => $"{home?.City}/{home?.Geo?.Lat}";
+    }
+
+    private static IEnumerable<object> EntitiesIn(object? value)
+        => value switch
+        {
+            null or string or int => [],
+            Person or Order or Vehicle or Parcel or Ignoring or NotIncluding => [value],
+            ITuple tuple => Enumerable.Range(0, tuple.Length).SelectMany(i => EntitiesIn(tuple[i])),
+            IEnumerable items => items.Cast<object?>().SelectMany(EntitiesIn),
+            _ => value.GetType().GetProperties().SelectMany(p => EntitiesIn(p.GetValue(value)))
+        };
+}
