@@ -163,6 +163,7 @@ internal static class MongoBulkPlanBuilder
 
     // Serializers and value converters quote the value that they can't write, and an exception message is often logged or shown. So, as for the
     // logged command, such a message is only kept with sensitive-data logging on. What the provider itself throws names types and members, never values.
+    // Native AOT doesn't say which method threw (TargetSite is null), and the message is hidden then.
     private static InvalidOperationException TranslationFailedFrom(MongoNonQueryExpression nonQuery, Exception exception, QueryContext queryContext)
     {
         var expression = ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression);
