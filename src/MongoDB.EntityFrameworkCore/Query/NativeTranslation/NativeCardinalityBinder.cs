@@ -344,6 +344,9 @@ internal static class NativeCardinalityBinder
         var isPostGroupBySelectAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false } && select.Cardinality == null
             && IsPostGroupAggregateShape(op, selector);
 
+        // `GroupBy(..).Select(g => g.First()).Sum(o => o.Rank)`: the rows are the group's documents, so a selector or predicate reads the entity.
+        var isOverGroupedDocuments = isPostGroupBySelectAggregate && select is { GroupsToWholeDocument: true, Projection.Count: 0 };
+
         // A selector-less aggregate over the single scalar a preceding GroupBy(key).Select(aggregate) projected. The Distinct variant is
         // TryBindDistinctTerminalAggregate.
         var isPostGroupBySelectlessAggregate = select is { IsFlattenedKeyedGroupOutput: true, IsProjectedSetOpOutput: false }
@@ -376,13 +379,14 @@ internal static class NativeCardinalityBinder
         // IsFinalizedKeyedGroupOutput holds; over a set op it would run on other rows. Predicate-free and selector-only forms are unaffected: the
         // terminal stage follows every op.
         if (isPostGroupBySelectAggregate && (op is MongoAggregateOperator.All || predicate != null)
-            && !select.IsFinalizedKeyedGroupOutput)
+            && !select.IsFinalizedKeyedGroupOutput && !isOverGroupedDocuments)
             return false;
 
         // A lambda inside a selector may read the row too: Sum(x => ints.Count(i => i > x.Rank)). After a grouping or set operation the parameter is
         // not the entity.
         var rowParameter = predicate?.Parameters[0]
-                           ?? (isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
+                           ?? (isOverGroupedDocuments
+                               || isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
                                || !isPostGroupTerminalAggregate && !isPostSetOpAggregate
                                    ? selector?.Parameters[0]
                                    : null);
@@ -393,7 +397,7 @@ internal static class NativeCardinalityBinder
         // a different value, so only the projection is consulted (ProjectedAliasScope). With neither predicate nor selector the translator is unused.
         if (isPostDistinctAggregate)
             translator.DistinctAliasScope = select.Grouping;
-        else if ((isPostGroupBySelectAggregate || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
+        else if ((isPostGroupBySelectAggregate && !isOverGroupedDocuments || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
             translator.ProjectedAliasScope = MongoProjectedAliasScope.For(aliasParameter, select);
 
         // The rows of a Distinct over the inner entity of a join: the translator above would take their members for the root's.
