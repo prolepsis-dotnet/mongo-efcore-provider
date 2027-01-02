@@ -95,6 +95,23 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         Assert.DoesNotContain(logs, l => l.Contains("$toDouble"));
     }
 
+    // A value that isn't there is left out of the list, as without the cast.
+    [Fact]
+    public void A_list_of_a_group_leaves_out_what_is_missing()
+    {
+        using var db = fixture.Create();
+        fixture.MongoDatabase.GetCollection<BsonDocument>("Partials").InsertMany(
+        [
+            new() { { "_id", 1 }, { "G", "a" }, { "Own", new BsonDocument("Large", 9007199254740993) } },
+            new() { { "_id", 2 }, { "G", "a" } },
+            new() { { "_id", 3 }, { "G", "a" }, { "Own", new BsonDocument() } }
+        ]);
+
+        Assert.Equal([9007199254740992.0], db.Partials.GroupBy(x => x.G).Select(g => g.Select(x => (double)x.Own!.Large).ToList()).Single());
+        Assert.Empty(db.Partials.Where(x => x.Id == 2).GroupBy(x => x.G).Select(g => g.Select(x => (double)x.Own!.Large).ToList()).Single());
+        Assert.Empty(db.Partials.Where(x => x.Id == 3).GroupBy(x => x.G).Select(g => g.Select(x => (double)x.Own!.Large).ToList()).Single());
+    }
+
     [Fact]
     public void Contains_leaves_the_cast_out_as_a_filter_does()
     {
@@ -138,6 +155,13 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         public long Large { get; set; }
     }
 
+    public class Partial
+    {
+        public int Id { get; set; }
+        public string G { get; set; } = "";
+        public Kid? Own { get; set; }
+    }
+
     public class Parent
     {
         public int Id { get; set; }
@@ -147,9 +171,12 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
     public class Db(DbContextOptions<Db> options) : DbContext(options)
     {
         public DbSet<Row> Rows { get; set; } = null!;
+        public DbSet<Partial> Partials { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
-            => modelBuilder.Entity<Row>(b =>
+        {
+            modelBuilder.Entity<Partial>().OwnsOne(x => x.Own);
+            modelBuilder.Entity<Row>(b =>
             {
                 b.Property(x => x.AsText).HasConversion<string>();
                 b.Property(x => x.UnsignedText).HasBsonRepresentation(BsonType.String);
@@ -157,6 +184,7 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
                 b.HasOne(x => x.Parent).WithMany().HasForeignKey(x => x.ParentId);
                 b.Property(x => x.AsDecimal).HasBsonRepresentation(BsonType.Decimal128);
             });
+        }
     }
 
     public class Fixture : TemporaryDatabaseFixture
