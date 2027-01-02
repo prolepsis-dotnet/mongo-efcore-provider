@@ -164,7 +164,10 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         ["Own_Equals_is_not_asked"] = (3, q => q.Select(c => new AlwaysEqual { N = c.Name!.ToUpper() }).Distinct()),
         ["Own_Equals_is_not_asked_by_the_server_either"] = (4, q => q.Select(c => new AlwaysEqual { N = c.Name }).Distinct()),
         ["Internal_member"] = (4, q => q.Select(c => new WithInternal { N = c.Name!.ToUpper(), Hidden = c.Id }).Distinct()),
-        ["Member_without_a_getter"] = (4, q => q.Select(c => new WithoutGetter { N = c.Name!.ToUpper(), Hidden = c.Id }).Distinct()),
+        ["Inherited_member_set_by_the_constructor"] = (3, q => q.Select(c => new Derived(c.Name!.ToUpper())).Distinct()),
+        ["Inherited_member_set_by_the_query"] = (3, q => q.Select(c => new Derived { N = c.Name!.ToUpper() }).Distinct()),
+        ["Owned_type"] = (3, q => q.Select(c => new Home { City = c.Name!.ToUpper() }).Distinct()),
+        ["Own_Equals_where_a_parameter_has_another_name"] = (1, q => q.Select(c => new AlwaysEqual(c.Name!.ToUpper())).Distinct()),
         ["Computed_members_are_not_read"] = (3, q => q.Select(c => new WithComputed { N = c.Name!.ToUpper() }).Distinct()),
         ["Record_with_computed_members"] = (3, q => q.Select(c => new RecordWithComputed { N = c.Name!.ToUpper() }).Distinct()),
         ["Type_of_the_framework"] = (3, q => q.Select(c => new { N = c.Name!.ToUpper(), U = new Uri("rel", UriKind.Relative) }).Distinct()),
@@ -185,6 +188,27 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         {
             Assert.Equal(count, await queryable.CountAsync(TestContext.Current.CancellationToken));
         }
+    }
+
+    // Compared by reference, equal ones would be repeated.
+    private static readonly Dictionary<string, Func<IQueryable<Customer>, IEnumerable<object?>>> Incomparable = new()
+    {
+        ["Parameter_with_another_name"] = q => q.Select(c => new OtherName(c.Name!.ToUpper())).Distinct(),
+        ["Parameter_with_another_name_inside_an_object"] = q => q.Select(c => new { O = new OtherName(c.Name!.ToUpper()) }).Distinct(),
+        ["Member_without_a_getter"] = q => q.Select(c => new WithoutGetter { N = c.Name!.ToUpper(), Hidden = 1 }).Distinct(),
+        ["Made_and_stored_object_of_one_type"] = q => q.Select(c => new { H = new Home { City = c.Name!.ToUpper() }, c.Home }).Distinct()
+    };
+
+    public static TheoryData<string> IncomparableCases => [.. Incomparable.Keys];
+
+    [Theory, MemberData(nameof(IncomparableCases))]
+    public void Distinct_of_objects_that_cannot_be_compared_is_refused(string name)
+    {
+        using var db = fixture.Create();
+        var exception = Assert.ThrowsAny<InvalidOperationException>(() => Incomparable[name](db.Customers).ToList());
+        Assert.Contains("could not be translated", exception.Message);
+        if (name == "Parameter_with_another_name")
+            Assert.Contains("'Distinct' can't compare the objects of type 'OtherName'", exception.Message);
     }
 
     [Theory]
@@ -249,7 +273,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     }
 
     private static IEnumerable<string> Tracked(DbContext db)
-        => db.ChangeTracker.Entries().Select(e => e.Metadata.ClrType.Name + " " + e.Property("Id").CurrentValue).Order();
+        => db.ChangeTracker.Entries().Where(e => !e.Metadata.IsOwned()).Select(e => e.Metadata.ClrType.Name + " " + e.Property("Id").CurrentValue).Order();
 
     private static bool IsLarge(int value)
         => value > 3;
@@ -301,6 +325,31 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             => N + _hidden;
     }
 
+    public class OtherName(string? name)
+    {
+        public string? N { get; } = name;
+    }
+
+    public class Base
+    {
+        public string? N { get; set; }
+    }
+
+    public class Derived : Base
+    {
+        public Derived()
+        {
+        }
+
+        public Derived(string? n)
+            => N = n;
+    }
+
+    public class Home
+    {
+        public string? City { get; set; }
+    }
+
     public class WithComputed
     {
         public string? N { get; set; }
@@ -322,6 +371,13 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
 
     public class AlwaysEqual
     {
+        public AlwaysEqual()
+        {
+        }
+
+        public AlwaysEqual(string? name)
+            => N = name;
+
         public string? N { get; set; }
 
         public override bool Equals(object? obj)
@@ -337,6 +393,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public string? Name { get; set; }
         public int Rank { get; set; }
         public bool Active { get; set; }
+        public Home? Home { get; set; }
     }
 
     public class Order
@@ -375,6 +432,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
+            modelBuilder.Entity<Customer>().OwnsOne(c => c.Home);
             modelBuilder.Entity<Order>(b =>
             {
                 b.OwnsMany(o => o.Lines);
@@ -395,7 +453,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             => new()
             {
                 Id = id, Qty = qty, Code = $"c{id}.", Given = given, Text = name == null ? null : new string(name[0], qty * qty / 5), Big = id == 2 ? long.MaxValue : id,
-                Dbl = id == 3 ? double.PositiveInfinity : id, CustomerId = id, Customer = new() { Id = id, Name = name, Rank = rank, Active = id != 3 }, Lines = lines.Select(v => new Line { V = v }).ToList()
+                Dbl = id == 3 ? double.PositiveInfinity : id, CustomerId = id, Customer = new() { Id = id, Name = name, Rank = rank, Active = id != 3, Home = new() { City = "c" } }, Lines = lines.Select(v => new Line { V = v }).ToList()
             };
 
         public override async ValueTask InitializeAsync()

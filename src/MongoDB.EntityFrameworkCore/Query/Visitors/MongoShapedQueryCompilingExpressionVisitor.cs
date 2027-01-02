@@ -195,23 +195,33 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         return Expression.Constant(Expression.Lambda(body, contextParameter).Compile(), typeof(Func<,>).MakeGenericType(typeof(QueryContext), valueType));
     }
 
-    // The types of the objects that a selector makes, with the members that it sets. Without one that can't be read: equal members wouldn't say that the objects are.
+    // The types of the objects that a selector makes, with the members that it sets. An object that can't be compared by those, nor by an `Equals` of its own, is
+    // refused: a comparison of the references would keep every row (#752).
     private sealed class MadeTypeFinder(IModel model) : System.Linq.Expressions.ExpressionVisitor
     {
-        private readonly Dictionary<Type, HashSet<MemberInfo>?> _members = [];
+        private readonly Dictionary<Type, HashSet<MemberInfo>> _members = [];
+        private readonly HashSet<Type> _unknown = [];
+        private readonly HashSet<Type> _stored = [];
 
         public static IReadOnlyDictionary<Type, IReadOnlyList<MemberInfo>> Find(Expression shaper, IModel model)
         {
             var finder = new MadeTypeFinder(model);
             finder.Visit(shaper);
-            return finder._members.Where(t => t.Value is not null).ToDictionary(t => t.Key, IReadOnlyList<MemberInfo> (t) => t.Value!.ToList());
+            // A stored object has more than the members that the query sets for one that it makes.
+            finder._unknown.UnionWith(finder._members.Keys.Where(finder._stored.Contains));
+            if (finder._unknown.FirstOrDefault(t => t.GetMethod(nameof(Equals), [typeof(object)])!.DeclaringType == typeof(object)) is { } type)
+            {
+                throw new NativeTranslationNotSupportedException(
+                    $"'Distinct' can't compare the objects of type '{type.ShortDisplayName()}' that the query makes. Give each constructor parameter the name and the type of "
+                    + "a readable member, set only members that can be read, or override 'Equals'.");
+            }
+
+            return finder._members.Where(t => !finder._unknown.Contains(t.Key)).ToDictionary(t => t.Key, IReadOnlyList<MemberInfo> (t) => t.Value.ToList());
         }
 
         protected override Expression VisitNew(NewExpression node)
         {
-            Add(
-                node.Type,
-                node.Members ?? node.Constructor?.GetParameters().Select(p => ConstructedRowMembers.RowTypeFinder.MatchMember(node.Type, p)) ?? []);
+            Add(node.Type, node.Members ?? node.Constructor?.GetParameters().Select(p => MatchMember(node.Type, p)) ?? []);
             return base.VisitNew(node);
         }
 
@@ -221,28 +231,50 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             return base.VisitMemberInit(node);
         }
 
+        // Also a member of a base class, which the constructor can set.
+        private static MemberInfo? MatchMember(Type type, ParameterInfo parameter)
+        {
+            for (var declaring = type; declaring is not null; declaring = declaring.BaseType)
+            {
+                if (ConstructedRowMembers.RowTypeFinder.MatchMember(declaring, parameter) is { } member)
+                    return member;
+            }
+
+            return null;
+        }
+
         private void Add(Type type, IEnumerable<MemberInfo?> members)
         {
-            if (typeof(System.Collections.IEnumerable).IsAssignableFrom(type) || !ConstructedRowMembers.RowTypeFinder.IsRowType(type, model))
+            // Compared by its items.
+            if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
                 return;
+
+            if (typeof(System.Collections.IEnumerable).IsAssignableFrom(type)
+                || !ConstructedRowMembers.RowTypeFinder.IsRowType(type, model) && !model.FindEntityTypes(type).Any())
+            {
+                _unknown.Add(type);
+                return;
+            }
 
             if (!_members.TryGetValue(type, out var known))
                 _members.Add(type, known = []);
 
             foreach (var member in members)
             {
-                if (member is not (FieldInfo or PropertyInfo { GetMethod: not null }))
-                {
-                    _members[type] = null;
-                    return;
-                }
-
-                known?.Add(member);
+                if (member is FieldInfo or PropertyInfo { GetMethod: not null })
+                    known.Add(member);
+                else
+                    _unknown.Add(type);
             }
         }
 
         protected override Expression VisitExtension(Expression node)
-            => node is ProjectionBindingExpression ? node : base.VisitExtension(node);
+        {
+            if (node is StructuralTypeShaperExpression)
+                _stored.Add(node.Type);
+
+            return node is ProjectionBindingExpression ? node : base.VisitExtension(node);
+        }
     }
 
     private sealed class ParameterReplacer(ParameterExpression search, ParameterExpression replacement) : System.Linq.Expressions.ExpressionVisitor

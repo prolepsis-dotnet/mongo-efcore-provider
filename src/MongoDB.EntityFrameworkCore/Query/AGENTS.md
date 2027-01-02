@@ -816,7 +816,8 @@ Rendering (null/missing/dialect semantics):
   the set operations (`HoldsClientValuesForSetOperation`): a change of case, a method of the application or an object made of the entity, a string as a new list or array, a whole
   complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat` takes a list of characters, and all set operations
   take `AsEnumerable()`, which is the string itself. `Distinct` refuses that too, because a `GroupBy` by it afterwards can't be read, and keeps a change of case (`ClientDistinct`).
-  The client then compares objects that the query makes by the members that it sets, as the server does, and reads no others (`MadeObjectComparer`, #752).
+  The client then compares objects that the query makes by the members that it sets, as the server does, and reads no others (`MadeObjectComparer`, #752). An object that it can't
+  compare so is refused (`MadeTypeFinder`), unless its class has an `Equals`: comparing references keeps every row.
   `IsEntityOperand` and `TryBindContains` ask something else, whether the rows are the entities, and `VisitMethodCall` and `TryGetBareServerValueProjection` decide for the operators that
   read one value.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
