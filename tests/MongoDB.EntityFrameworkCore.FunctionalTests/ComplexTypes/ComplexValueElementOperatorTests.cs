@@ -54,7 +54,7 @@ public class ComplexValueElementOperatorTests(TemporaryDatabaseFixture database)
             "Rome/3/-/2", "Oslo/1/-/3", "<null>", "<null>");
 
     [Fact]
-    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused_in_every_mode()
+    public void DefaultIfEmpty_after_a_whole_complex_value_is_refused()
     {
         var outcome = Throws<NotSupportedException>("A projected whole complex value cannot be the operand of 'DefaultIfEmpty'");
         Fails(

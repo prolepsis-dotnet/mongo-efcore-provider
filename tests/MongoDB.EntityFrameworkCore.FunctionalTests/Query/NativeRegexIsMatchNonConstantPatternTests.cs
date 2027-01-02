@@ -216,9 +216,9 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
             () => db.Entities.AsNoTracking().Where(r => Regex.IsMatch(r.Foo!, r.Bar!)).ToList());
     }
 
-    // A non-constant RegexOptions can't be mapped to the constant $regexMatch options string: NativeOnly declines.
+    // A non-constant RegexOptions can't be mapped to the constant $regexMatch options string, so the query is refused.
     [Fact]
-    public void Non_constant_options_decline_under_NativeOnly()
+    public void Non_constant_options_decline()
     {
         var collection = Seed(ValidRows);
         var options = RegexOptions.IgnoreCase;
@@ -257,9 +257,9 @@ public class NativeRegexIsMatchNonConstantPatternTests(TemporaryDatabaseFixture 
         Assert.NotEmpty(oracle);
         Assert.NotEqual(rows.Length, oracle.Count); // the predicate must discriminate
 
-        using var nativeOnly = CreateContext(collection, out var spy);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
-        Assert.Equal(oracle.OrderBy(x => x), nativeOnlyResult.OrderBy(x => x));
+        using var db = CreateContext(collection, out var spy);
+        var result = db.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
+        Assert.Equal(oracle.OrderBy(x => x), result.OrderBy(x => x));
         var mql = spy.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
         if (expectQueryDialect)
         {

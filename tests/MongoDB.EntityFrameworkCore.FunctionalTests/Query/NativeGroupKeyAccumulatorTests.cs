@@ -42,7 +42,7 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     public void Max_over_a_string_key_yields_the_key_and_null_for_the_null_group()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -58,7 +58,7 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     public void Sum_and_Min_over_an_int_key_use_the_key_per_row()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -74,7 +74,7 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     public void A_composite_key_member_accumulates_through_its_part()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -90,7 +90,7 @@ public class NativeGroupKeyAccumulatorTests(TemporaryDatabaseFixture database) :
     public void Ordering_and_paging_over_the_grouped_result_sort_by_the_output_alias()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

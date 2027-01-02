@@ -117,7 +117,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         SeedOrders(orders, customers, regions, employees);
 
         // EF C# null semantics: orders 4 and 5 have no Customer, so both sides are null and null == null holds.
-        NativeModeAssert.NativeAndExpected(() =>
+        NativeQueryAssert.NativeRowsEqual(() =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return db.Set<Order>().Where(o => o.Customer!.Name == o.Customer!.Region!.Name)
@@ -159,10 +159,9 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
         var (orders, customers, regions, employees) = CreateCollectionNames(testName);
         SeedOrders(orders, customers, regions, employees);
 
-        // NativeOnly proves it went native; the explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side: a server-side scalar
-        // Select over a chained scope is a different (still depth-1-only) arm, and would decline regardless of the
-        // filter under test. Sorted client-side so the comparison doesn't depend on pipeline order.
-        return NativeModeAssert.NativeRows(() =>
+        // The explicit expected rows (in the caller) prove it's correct. Whole entities are materialized and projected client-side,
+        // so only the filter is under test. Sorted client-side so the comparison doesn't depend on pipeline order.
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return query(db.Set<Order>()).AsEnumerable().Select(o => o.OrderNo).OrderBy(n => n).ToList();
@@ -183,7 +182,7 @@ public class NativeChainedReferenceNavigationFilterTests(TemporaryDatabaseFixtur
             seed.SaveChanges();
         }
 
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = new ChainDbContext(database, orders, customers, regions, employees);
             return query(db.Set<Employee>()).AsEnumerable().Select(e => e.Name).OrderBy(n => n, StringComparer.Ordinal).ToList();

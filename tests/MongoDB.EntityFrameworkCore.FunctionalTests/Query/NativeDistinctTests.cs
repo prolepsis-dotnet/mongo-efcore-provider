@@ -168,7 +168,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         var result = db.Entities.Select(o => new { o.Country }).Distinct()
             .AsEnumerable().OrderBy(r => r.Country).ToList();
 
-        Assert.Equal(new[] { "FR", "UK", "US" }, result.Select(r => r.Country).ToArray()); // deduped, went native
+        Assert.Equal(new[] { "FR", "UK", "US" }, result.Select(r => r.Country).ToArray()); // deduped
     }
 
     [Fact]
@@ -206,7 +206,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     private List<T> RunDistinct<T>(string name, Func<SingleEntityDbContext<Order>, List<T>> query)
     {
         var seed = SeedOrders();
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(seed, name);
             return query(db);
@@ -605,7 +605,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     private void AssertStoredOrderingRefusal<T>(
         string name, Func<IQueryable<ConvertedOrder>, List<T>> query, List<T> expected)
     {
-        NativeModeAssert.Refused(ConvertedRunner(name, query));
+        NativeQueryAssert.Refused(ConvertedRunner(name, query));
 
         Assert.Equal(expected, ConvertedRunner(name + "_objects", q => query(q.ToList().AsQueryable()))());
     }
@@ -620,7 +620,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_enum_Distinct_materializes_converted_values()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_enum_Distinct_materializes_converted_values),
             q => q.Select(o => o.Status).Distinct().ToList().OrderBy(v => v).ToList()));
 
@@ -630,7 +630,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Where_on_bare_parameter_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_on_bare_parameter_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v == OrderStatus.Shipped).ToList()));
 
@@ -640,7 +640,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Where_not_equal_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_not_equal_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v != OrderStatus.Shipped).ToList()
                 .OrderBy(v => v).ToList()));
@@ -652,7 +652,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     public void Bare_scalar_value_converted_Distinct_then_Where_on_captured_parameter_goes_native()
     {
         var status = OrderStatus.Cancelled;
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_value_converted_Distinct_then_Where_on_captured_parameter_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v == status).ToList()));
 
@@ -695,7 +695,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
                 mb.Entity<ConvertedOrder>().Property(o => o.Year).HasConversion<long>();
             });
 
-        var result = NativeModeAssert.NativeRows(run);
+        var result = NativeQueryAssert.NativeRows(run);
 
         Assert.Equal([999, 2020, 2021], result[0]);
         Assert.Equal([2021, 2020], result[1]);
@@ -704,7 +704,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_value_converted_Distinct_then_Count_and_Any_go_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner<int>(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner<int>(
             nameof(Bare_scalar_value_converted_Distinct_then_Count_and_Any_go_native),
             q =>
             {
@@ -725,7 +725,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_int_to_string_converted_Distinct_materializes_and_compares_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner<int[]>(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner<int[]>(
             nameof(Bare_scalar_int_to_string_converted_Distinct_materializes_and_compares_goes_native),
             q =>
             {
@@ -756,7 +756,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_bool_to_string_converted_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_bool_to_string_converted_Distinct_goes_native),
             q => q.Select(o => o.Paid).Distinct().ToList().OrderBy(v => v).ToList()));
 
@@ -846,7 +846,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void One_member_anonymous_value_converted_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(One_member_anonymous_value_converted_Distinct_goes_native),
             q => q.Select(o => new { o.Status }).Distinct().ToList().Select(r => r.Status).OrderBy(v => v).ToList()));
 
@@ -856,7 +856,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Bare_scalar_bson_represented_Distinct_goes_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_scalar_bson_represented_Distinct_goes_native),
             q => q.Select(o => o.Status).Distinct().Where(v => v != OrderStatus.New).ToList().OrderBy(v => v).ToList(),
             mb => mb.Entity<ConvertedOrder>().Property(o => o.Status).HasBsonRepresentation(BsonType.String)));
@@ -935,7 +935,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Converted_Distinct_set_ops_over_the_same_property_go_native()
     {
-        var result = NativeModeAssert.NativeRows(ConvertedRunner<OrderStatus[]>(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner<OrderStatus[]>(
             nameof(Converted_Distinct_set_ops_over_the_same_property_go_native),
             q =>
             [
@@ -946,7 +946,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Assert.Equal([OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], result[0]);
         Assert.Equal([OrderStatus.New, OrderStatus.New, OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], result[1]);
 
-        var years = NativeModeAssert.NativeRows(ConvertedRunner(
+        var years = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Converted_Distinct_set_ops_over_the_same_property_go_native) + "Y",
             q => q.Select(o => o.Year).Distinct().Union(q.Where(o => o.Status == OrderStatus.New).Select(o => o.Year).Distinct())
                 .ToList().OrderBy(v => v).ToList()));
@@ -976,11 +976,11 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // Status.Distinct() against PlainStatus (no converter, stored as an int): the aliases differ, and the stored
         // forms can't be deduplicated against each other.
-        NativeModeAssert.Refused(ConvertedRunner(
+        NativeQueryAssert.Refused(ConvertedRunner(
             nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_is_refused),
             q => Sorted(q.Select(o => o.Status).Distinct().Union(q.Select(o => o.PlainStatus)))));
 
-        NativeModeAssert.Refused(ConvertedRunner(
+        NativeQueryAssert.Refused(ConvertedRunner(
             nameof(Converted_Distinct_set_op_with_a_differently_named_plain_operand_is_refused) + "R",
             q => Sorted(q.Select(o => o.PlainStatus).Distinct().Union(q.Select(o => o.Status).Distinct()))));
     }
@@ -990,7 +990,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // Base hazard (not Distinct-specific): new { S = o.Status } (stored "New") and new { S = o.PlainStatus }
         // (stored 0) share the alias S, so one converter would have to read both forms.
-        NativeModeAssert.Refused(ConvertedRunner(
+        NativeQueryAssert.Refused(ConvertedRunner(
             nameof(Wrapped_set_op_mixing_converted_and_plain_properties_under_one_alias_is_refused),
             q => q.Select(o => new { S = o.Status }).Concat(q.Select(o => new { S = o.PlainStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
@@ -1001,7 +1001,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // AltStatus ("cancelled") and UpperStatus ("CANCELLED") are both ValueConverter<OrderStatus, string> with the
         // same provider type; only the conversion expressions differ, so this pins the expression comparison.
-        NativeModeAssert.Refused(ConvertedRunner(
+        NativeQueryAssert.Refused(ConvertedRunner(
             nameof(Wrapped_set_op_mixing_different_converters_of_one_converter_type_is_refused),
             q => q.Select(o => new { S = o.AltStatus }).Union(q.Select(o => new { S = o.UpperStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
@@ -1012,7 +1012,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // Status and PrevStatus both HasConversion<string>(): different properties, equivalent converters (same type,
         // structurally equal conversions), so dedup over the stored strings is right.
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Wrapped_set_op_over_two_properties_with_equivalent_converters_goes_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList()));
@@ -1025,7 +1025,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     {
         // The same property on both sides is always compatible, including a BsonRepresentation (which the converter
         // equivalence doesn't cover).
-        var result = NativeModeAssert.NativeRows(ConvertedRunner(
+        var result = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Bare_set_op_over_the_same_bson_represented_property_goes_native),
             q => Sorted(q.Select(o => o.Status).Union(q.Where(o => o.Year == 2020).Select(o => o.Status))),
             mb => mb.Entity<ConvertedOrder>().Property(o => o.Status).HasBsonRepresentation(BsonType.String)));
@@ -1048,7 +1048,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
     [Fact]
     public void Union_over_two_properties_with_the_same_bson_representation_goes_native()
     {
-        var wrapped = NativeModeAssert.NativeRows(ConvertedRunner(
+        var wrapped = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Union_over_two_properties_with_the_same_bson_representation_goes_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1056,7 +1056,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
 
         Assert.Equal([OrderStatus.New, OrderStatus.Shipped, OrderStatus.Cancelled], wrapped);
 
-        var concat = NativeModeAssert.NativeRows(ConvertedRunner(
+        var concat = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Union_over_two_properties_with_the_same_bson_representation_goes_native) + "C",
             q => q.Select(o => new { S = o.Status }).Concat(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1104,7 +1104,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.PrevStatus).HasConversion(new EnumToStringConverter<OrderStatus>());
         };
 
-        var union = NativeModeAssert.NativeRows(ConvertedRunner(
+        var union = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Set_ops_over_provider_type_conversion_and_an_explicit_equivalent_converter_go_native),
             q => q.Select(o => new { S = o.Status }).Union(q.Select(o => new { S = o.PrevStatus }))
                 .ToList().Select(r => r.S).OrderBy(v => v).ToList(),
@@ -1198,7 +1198,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             mb.Entity<ConvertedOrder>().Property(o => o.CodeB).HasConversion(v => "c" + v, v => int.Parse(v.Substring(1)));
         };
 
-        var union = NativeModeAssert.NativeRows(ConvertedRunner(
+        var union = NativeQueryAssert.NativeRows(ConvertedRunner(
             nameof(Set_ops_over_two_properties_with_identical_non_capturing_lambda_converters_go_native),
             q => q.Select(o => new { C = o.CodeA }).Union(q.Select(o => new { C = o.CodeB }))
                 .ToList().Select(r => r.C).OrderBy(v => v).ToList(),
@@ -1223,7 +1223,7 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         Func<IQueryable<ConvertedOrder>, List<string>> concat,
         Func<IQueryable<ConvertedOrder>, object> intersect)
     {
-        NativeModeAssert.Refused(ConvertedRunner(name, concat, configure));
+        NativeQueryAssert.Refused(ConvertedRunner(name, concat, configure));
 
         var intersectRun = ConvertedRunner(name + "I", q => new List<object> { intersect(q) }, configure);
         Assert.Throws<InvalidOperationException>(() => intersectRun());
@@ -1416,14 +1416,14 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
         // ToUpper() == constant is a native regex; it must address the projected City under its "Country" alias, not
         // the entity's real Country field (never "NYC").
         var seed = SeedOrders();
-        using var nativeOnlyDb = CreateContext(seed,
+        using var nativeDb = CreateContext(seed,
             nameof(Distinct_then_Where_with_ToUpper_on_renamed_member_resolves_against_the_distinct_alias) + "N");
 
         string[] Run(SingleEntityDbContext<Order> db) =>
             db.Entities.Select(o => new { Country = o.City }).Distinct().Where(r => r.Country.ToUpper() == "NYC")
                 .AsEnumerable().Select(r => r.Country).ToArray();
 
-        var native = Run(nativeOnlyDb);
+        var native = Run(nativeDb);
         Assert.Equal(["NYC"], native);
     }
 
@@ -1453,8 +1453,8 @@ public class NativeDistinctTests(TemporaryDatabaseFixture database) : IClassFixt
             seedDb.SaveChanges();
         }
 
-        using var nativeOnlyDb = Make(collection, configure);
-        var result = nativeOnlyDb.Entities.Select(o => new { o.Status }).Distinct()
+        using var db = Make(collection, configure);
+        var result = db.Entities.Select(o => new { o.Status }).Distinct()
             .AsEnumerable().OrderBy(r => r.Status).ToList();
 
         Assert.Equal([OrderStatus.New, OrderStatus.Shipped], result.Select(r => r.Status));

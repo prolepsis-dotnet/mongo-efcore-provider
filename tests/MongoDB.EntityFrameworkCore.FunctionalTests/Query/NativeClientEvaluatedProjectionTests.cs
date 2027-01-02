@@ -323,7 +323,7 @@ public class NativeClientEvaluatedProjectionTests(TemporaryDatabaseFixture datab
         Assert.Equal([51], soldiers.Select(s => s.Id.ToString().Length + s.Squad.Name.ToString().Length * 10).ToList());
     }
 
-    // What the driver's join reads stays as it was: it applies the call to the value it reads.
+    // Beside an owned object too, the call is applied to the value that was read.
     [Fact]
     public void ToString_of_a_referenced_value_beside_an_owned_object()
     {

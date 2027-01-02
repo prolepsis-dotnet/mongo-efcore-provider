@@ -56,7 +56,7 @@ public class NativePrimitiveCollectionTests(TemporaryDatabaseFixture database) :
     public void Primitive_collection_size_goes_native_and_matches_linq(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

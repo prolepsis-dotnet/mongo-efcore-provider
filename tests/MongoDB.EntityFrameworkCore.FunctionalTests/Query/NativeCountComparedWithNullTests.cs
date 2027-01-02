@@ -25,8 +25,8 @@ using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// A count compared with a value that can be null (#371, #365). C# answers false, and true under <c>!</c>. The driver's LINQ provider
-/// orders null below every number, so each of these has to be answered natively.
+/// A count compared with a value that can be null (#371, #365). C# answers false, and true under <c>!</c>. The server
+/// orders null below every number, so a plain comparison would answer otherwise.
 /// </summary>
 public class NativeCountComparedWithNullTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {

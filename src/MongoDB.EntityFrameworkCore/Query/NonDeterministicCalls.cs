@@ -23,8 +23,7 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// Recognizes calls whose value differs per invocation (<c>Random.Next*</c>, <c>Guid.NewGuid</c>). A query pipeline is
 /// built once, so evaluating such a call while translating would bake a single value into every row.
 /// <c>DateTime.Now</c>/<c>UtcNow</c> are deliberately not included: EF's evaluatable-expression filter leaves them in
-/// the tree too, but the native translator declines them and the driver-LINQ bridge, which folds them, runs on every
-/// execution, so each execution sees the current time.
+/// the tree too, and the translator reads them from the server's clock (<see cref="RuntimeClock"/>).
 /// </summary>
 internal static class NonDeterministicCalls
 {
@@ -70,7 +69,7 @@ internal static class NonDeterministicCalls
 
     /// <summary>
     /// Throws for the first non-deterministic call anywhere in <paramref name="tree"/>. Run once per query, before the
-    /// native/fallback decision, so every mode refuses alike: the translator runs speculatively under several binders
+    /// gate decides: the translator runs speculatively under several binders
     /// and would otherwise see the call only on whichever path it reaches.
     /// </summary>
     public static void ThrowIfAnyNonDeterministic(Expression? tree)

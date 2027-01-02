@@ -126,7 +126,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var query = tracked ? db.Articles.AsTracking() : db.Articles.AsNoTracking();
@@ -185,7 +185,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
         var suffix = Seed();
 
         // Skip(1).Take(2) pages over all seven documents (2 and 3), and document 3 then has no category.
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Articles.AsNoTracking().Include(a => a.Category).Include(a => a.Author).OrderBy(a => a.Id).Skip(1).Take(2)
@@ -201,7 +201,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
         var suffix = Seed();
         var (loggerFactory, spy) = SpyLoggerProvider.Create();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix, loggerFactory);
             return db.Articles.AsNoTracking().Include(a => a.Category).OrderBy(a => a.Category.Name).ThenBy(a => a.Id)
@@ -344,7 +344,7 @@ public class NativeClientFilteredReferenceIncludeTests(TemporaryDatabaseFixture 
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id).Include(a => a.Category).ToList()

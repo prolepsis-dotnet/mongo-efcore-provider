@@ -182,7 +182,7 @@ internal sealed class QueryingEnumerable<TSource, TTarget> : IAsyncEnumerable<TT
 
                 // Initialize the state manager before creating the cursor: on the one-pass streaming path the
                 // driver constructs the first batch during Execute and may consult it (a null key part), so a
-                // tracked query would otherwise NRE. Harmless for the DOM / driver-LINQ paths, which materialize later.
+                // tracked query would otherwise NRE. Harmless for the DOM path, which materializes later.
                 _queryContext.InitializeStateManager(_standAloneStateManager);
 
                 try

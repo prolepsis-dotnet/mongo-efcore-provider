@@ -75,7 +75,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Select_leaf_beside_the_whole_array_reads_through_the_owned_serializer()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -87,7 +87,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Select_leaf_before_the_whole_array_shares_it()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -99,7 +99,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
 
     [Fact]
     public void Select_leaf_alone_goes_native_and_reads_every_row()
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(Seed());
@@ -113,7 +113,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Tracked_scalar_select_reads_stored_values_and_tracks_nothing_new()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateWithUnsavedChange(collection);
@@ -193,7 +193,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Untracked_scalar_select_reads_stored_values()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateWithUnsavedChange(collection);
@@ -242,7 +242,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Declined_scalar_selector_reads_stored_values()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateWithUnsavedChange(collection);
@@ -378,7 +378,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Unread_missing_scalar_does_not_throw()
     {
         var collection = SeedWithElementMissingW();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -392,7 +392,7 @@ public class NativeOwnedArraySelectLeafTests(TemporaryDatabaseFixture database) 
     public void Converted_member_reads_clr_value()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateWithUnsavedChange(collection);

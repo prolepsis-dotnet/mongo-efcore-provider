@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Bson;
-using MongoDB.Whippet.Linq;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 #if !EF11
 using Xunit.Abstractions;
@@ -774,8 +773,8 @@ Customers.{ "$sort" : { "ContactName" : 1 } }, { "$match" : { "City" : { "$eq" :
     {
         await base.Select_All(async);
 
-        // Top-level `All` negates its predicate via MongoExpressionNegator and goes native; the $match matches the
-        // fallback's, minus its trailing `$project: {_id: 0, _v: null}` (presence-only aggregates need no projection).
+        // Top-level `All` negates its predicate via MongoExpressionNegator, so the $match finds
+        // the rows that break it.
         AssertMql(
             """
 Orders.{ "$match" : { "CustomerID" : { "$ne" : "ALFKI" } } }, { "$limit" : 1 }, { "$project" : { "_v" : { "$literal" : null }, "_id" : 0 } }
@@ -891,7 +890,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Sum_on_float_column(bool async)
     {
-        // Native $sum avoids the fallback's truncation (EF-228), so the result is correct.
+        // The server sums the stored values, so the result isn't truncated (EF-228).
         await base.Sum_on_float_column(async);
 
         AssertMql(
@@ -1005,7 +1004,7 @@ Customers.{ "$lookup" : { "from" : "Orders", "localField" : "_id", "foreignField
 
     public override async Task Average_on_float_column(bool async)
     {
-        // Native $avg avoids the fallback's truncation (EF-228), so the result is correct.
+        // The server averages the stored values, so the result isn't truncated (EF-228).
         await base.Average_on_float_column(async);
 
         AssertMql(
@@ -2021,8 +2020,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         // Fails: Subquery selection EF-X001
         await AssertTranslationFailed(() => base.Contains_over_entityType_should_materialize_when_composite(async));
 
-        // Driver-LINQ logs the collection before rejecting the subquery; the native-only path rejects the
-        // query before anything is logged.
+        // The query is refused before anything is logged.
         AssertMql();
     }
 
@@ -2031,8 +2029,7 @@ Orders.{ "$match" : { "CustomerID" : { "$eq" : "VINET" }, "_id" : { "$eq" : null
         // Fails: Subquery selection EF-X001
         await AssertTranslationFailed(() => base.Contains_over_entityType_should_materialize_when_composite2(async));
 
-        // Driver-LINQ logs the collection before rejecting the subquery; the native-only path rejects the
-        // query before anything is logged.
+        // The query is refused before anything is logged.
         AssertMql();
     }
 

@@ -80,7 +80,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
         return database.OpenCollection<Blog>(coll.CollectionNamespace.CollectionName);
     }
 
-    private List<string> AssertNativeOnlyMatches(
+    private List<string> AssertMatches(
         TestCollection<Blog> collection, Func<IQueryable<Blog>, IQueryable<Blog>> query)
     {
         using var db = CreateContext(collection, BlogModel);
@@ -94,7 +94,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("match", 1), ("x", 2)]),
             ("other", [("x", 1), ("y", 2)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.Count(p => p.Title == b.Title) > 0));
 
         Assert.Equal(new[] { "match" }, titles);
@@ -107,7 +107,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("match", 1), ("x", 2)]),
             ("other", [("x", 1), ("y", 2)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.Any(p => p.Title == b.Title)));
 
         Assert.Equal(new[] { "match" }, titles);
@@ -124,7 +124,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("École", 1)]),
             ("other", [("Portland", 1)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
                 p => p.Title.Equals("éCOLE", StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0)));
@@ -143,7 +143,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("École", 1)]),
             ("other", [("Portland", 1)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
                 p => p.Title.StartsWith(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0)));
@@ -159,7 +159,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             nameof(Correlated_Any_with_Equals_OrdinalIgnoreCase_parameterized_term_goes_native),
             ("match", [("École", 1)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
                 p => p.Title.Equals(term, StringComparison.OrdinalIgnoreCase) && b.Title.Length > 0)));
@@ -177,7 +177,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("match", [("apple", 1)]),
             ("other", [("Seattle", 1)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection,
             q => q.Where(b => b.Posts.Any(
                 p => !Regex.IsMatch(p.Title, "^S", RegexOptions.IgnoreCase) && b.Title.Length > 0)));
@@ -192,7 +192,7 @@ public class NativeOwnedCollectionCorrelatedTests(TemporaryDatabaseFixture datab
             ("same", [("same", 1), ("same", 2)]),
             ("mixed", [("mixed", 1), ("other", 2)]));
 
-        var titles = AssertNativeOnlyMatches(
+        var titles = AssertMatches(
             collection, q => q.Where(b => b.Posts.All(p => p.Title == b.Title)));
 
         Assert.Equal(new[] { "same" }, titles);

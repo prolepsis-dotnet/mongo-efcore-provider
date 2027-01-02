@@ -60,7 +60,6 @@ public class AverageOfComputedValueTests(TemporaryDatabaseFixture database) : IC
         ["length in a SelectMany"] = q => q.SelectMany(i => i.Parts).Average(p => p.Text!.Length)
     };
 
-    // Driver LINQ answers these.
     private static readonly Dictionary<string, Func<IQueryable<Item>, object>> Refused = new()
     {
         // The Max or the Average of the group has skipped the null.

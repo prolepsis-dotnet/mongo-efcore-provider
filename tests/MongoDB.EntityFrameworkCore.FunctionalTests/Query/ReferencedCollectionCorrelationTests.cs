@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>$lookup</c> ONLY when its predicate is exactly the foreign-key correlation of that navigation. Binding any other
 /// predicate to the navigation silently answers with the foreign-key rows.
 /// <para>
-/// Hand-computed expectations over raw seeds. The wrong-rows cases accept a loud refusal in any mode (a shape the provider
+/// Hand-computed expectations over raw seeds. The wrong-rows cases accept a loud refusal (a shape the provider
 /// does not support must fail, never answer with the wrong rows); the controls must answer correctly.
 /// </para>
 /// </summary>

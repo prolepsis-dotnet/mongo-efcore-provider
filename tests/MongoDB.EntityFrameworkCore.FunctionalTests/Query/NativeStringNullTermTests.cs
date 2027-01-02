@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A null term to StartsWith/EndsWith/Contains matches no rows, as EF relational does (the negation matches every
 /// row, including rows whose field is null or missing). A parameter is resolved per execution, after translation, so
-/// it can't fall back and used to throw from regex escaping; a literal null is folded at translation time, where it
+/// it used to throw from regex escaping; a literal null is folded at translation time, where it
 /// used to reach the server as a null <c>$indexOfCP</c> operand.
 /// </summary>
 public class NativeStringNullTermTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

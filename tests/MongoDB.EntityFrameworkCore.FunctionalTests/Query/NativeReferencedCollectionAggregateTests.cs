@@ -187,7 +187,7 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
     {
         var names = Seed();
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => SumTimes(db, (int)v!), 2, ["A1:1260", "A2:1400", "B1:60", "C0:0"], 3, ["A1:1890", "A2:2100", "B1:90", "C0:0"]);
     }
 
@@ -212,7 +212,7 @@ public class NativeReferencedCollectionAggregateTests(TemporaryDatabaseFixture d
         // One context and one lambda shape: the second run hits the compiled-query cache, so a baked value would repeat
         // the first run's rows.
         using var db = Create(names);
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v => CountAbove(db, (int)v!), 15, ["A1:2", "A2:1", "B1:1", "C0:0"], 650, ["A1:0", "A2:1", "B1:0", "C0:0"]);
     }
 

@@ -52,7 +52,7 @@ public class NativeFieldPresenceTests(TemporaryDatabaseFixture database) : IClas
     public void Presence_tests_match_the_stored_state(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

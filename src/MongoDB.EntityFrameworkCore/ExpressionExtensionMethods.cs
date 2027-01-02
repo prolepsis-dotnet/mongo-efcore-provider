@@ -140,8 +140,7 @@ internal static class ExpressionExtensionMethods
     /// Only for the plain-<c>Select</c> callers that bind every element by index; kept separate from
     /// <paramref name="allowPositionalConstructorArguments"/> because widening that flag would widen the GroupBy/SelectMany gates.
     /// <para>
-    /// A <see cref="ListInitExpression"/> is not admitted: the driver cannot push a list initializer down, so DriverLinq
-    /// or a late fallback would read the synthetic aliases off whole documents and fail.
+    /// A <see cref="ListInitExpression"/> is not admitted.
     /// </para>
     /// </param>
     internal static bool TryGetProjectionMembers(
@@ -383,8 +382,7 @@ internal static class ExpressionExtensionMethods
         => type is { IsGenericType: true }
            && type.Name.StartsWith("TransparentIdentifier", StringComparison.Ordinal);
 
-    // Types whose Equals(object) requires an exact runtime-type match. Both the driver-LINQ bridge and the native
-    // translator fold a mismatched-type Equals(...) to `false` using this set, so they agree.
+    // Types whose Equals(object) requires an exact runtime-type match, so that an Equals(...) of two different ones is `false`.
     private static readonly HashSet<Type> ExactTypeEqualityTypes =
     [
         typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort),

@@ -124,7 +124,7 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     }
 
     private void AssertRows(Func<DbContext, IEnumerable<string>> query, params string[] expected)
-        => NativeModeAssert.NativeAndExpected(
+        => NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = fixture.CreateContext();
@@ -275,7 +275,7 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
     public void Where_Sum_reads_a_parameter_per_execution()
     {
         using var db = fixture.CreateContext();
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             v =>
             {
                 var least = (int)v!;
@@ -413,7 +413,7 @@ public class NativeDerivedCollectionNavigationTests(NativeDerivedCollectionNavig
             db.SaveChanges();
         }
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create();

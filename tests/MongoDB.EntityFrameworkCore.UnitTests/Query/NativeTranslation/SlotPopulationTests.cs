@@ -205,12 +205,12 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoMatchOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
         Assert.NotNull(mongoQ.CapturedExpression);
     }
 
-    // PipelineOps are emitted in arrival order. These assert op ordering / Route only; QueryProviderGateTests has
-    // the end-to-end NativeOnly proof.
+    // PipelineOps are emitted in arrival order. These assert op ordering / Route only; NativeBasicQueryTests has
+    // the end-to-end tests.
 
     [Fact]
     public void Take_before_Skip_is_native_representable()
@@ -220,7 +220,7 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoSkipOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     [Fact]
@@ -231,7 +231,7 @@ public class SlotPopulationTests
         Assert.Collection(mongoQ.Select.PipelineOps,
             o => Assert.IsType<MongoSkipOp>(o),
             o => Assert.IsType<MongoMatchOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     [Fact]
@@ -243,7 +243,7 @@ public class SlotPopulationTests
             o => Assert.IsType<MongoSkipOp>(o),
             o => Assert.IsType<MongoLimitOp>(o),
             o => Assert.IsType<MongoSkipOp>(o));
-        Assert.False(mongoQ.Select.Route == NativeRoute.Fallback);
+        Assert.False(mongoQ.Select.Route == NativeRoute.NotTranslated);
     }
 
     // Uses a narrowing cast with no MQL conversion operator ($toShort doesn't exist; see
@@ -384,8 +384,8 @@ public class SlotPopulationTests
     }
 
     // Renamed-alias: `new { Addr = c.Address, c.Age }` stages the owned element under its own name ("Address") and maps
-    // the member to it with a DocumentPath alias override, so the alias-addressed shaper and a whole-document late
-    // fallback read the same element.
+    // the member to it with a DocumentPath alias override, so the shaper reads the element under the name that it has in
+    // the document.
     [Fact]
     public void Renamed_owned_reference_entity_leaf_is_staged_under_the_element_name()
     {
@@ -403,7 +403,7 @@ public class SlotPopulationTests
     // for data not in the document. The gate keys on !nav.IsEmbedded() (not IsOwned()), like other owned-nav
     // gates (MongoExpressionTranslator.Members.cs, MongoSelectLowerer.cs). Must decline to Fallback.
     [Fact]
-    public void Non_embedded_owned_reference_entity_leaf_declines_to_fallback()
+    public void Non_embedded_owned_reference_entity_leaf_declines()
     {
         var mongoQuery = TranslateToMongoQuery<ProbeCustomer>(
             q => q.Select(c => new { c.Address, c.Age }),
@@ -419,7 +419,7 @@ public class SlotPopulationTests
         Assert.True(navigation.TargetEntityType.IsOwned());
         Assert.True(navigation.TargetEntityType.IsDocumentRoot());
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, mongoQuery.Select.Route);
         Assert.Empty(mongoQuery.Select.Projection);
     }
 
@@ -517,13 +517,13 @@ public class SlotPopulationTests
     }
 
     [Fact]
-    public void GroupBy_without_terminal_Select_falls_back_without_throwing()
+    public void GroupBy_without_terminal_Select_declines_without_throwing()
     {
         // A bare GroupBy(key) (no aggregate Select) binds the key but never finalizes the grouping projection,
-        // so no accumulator is produced; the query must still translate and fall back rather than hard-throw.
+        // so no accumulator is produced; this must mark the query as not translated (Route = Fallback) rather than throw.
         var mongoQuery = TranslateToMongoQuery<Customer>(q => q.GroupBy(c => c.Age));
 
-        Assert.Equal(NativeRoute.Fallback, mongoQuery.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, mongoQuery.Select.Route);
         Assert.NotNull(mongoQuery.CapturedExpression);
     }
 
@@ -578,7 +578,7 @@ public class SlotPopulationTests
 
         Assert.True(mongoQuery.Select.HasArrayProjectionLeaf);
         // IsPlainProjectedSelect gates on that flag, so SetOperation stays unset and the query is marked
-        // non-native (Union/Concat's graceful fallback; see TryTranslateSetOperation).
+        // non-native (see TryTranslateSetOperation).
         Assert.Null(mongoQuery.Select.SetOperation);
     }
 

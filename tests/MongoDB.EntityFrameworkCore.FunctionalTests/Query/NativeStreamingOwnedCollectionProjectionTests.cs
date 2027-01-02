@@ -146,7 +146,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -172,7 +172,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -190,7 +190,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var lists = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => o.Lines).AsEnumerable().Select(Describe).ToList();
@@ -215,7 +215,7 @@ public class NativeStreamingOwnedCollectionProjectionTests(TemporaryDatabaseFixt
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().Where(o => o.Id > 1).OrderByDescending(o => o.Id)

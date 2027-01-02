@@ -202,7 +202,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var query = tracked ? db.Lines.AsTracking() : db.Lines.AsNoTracking();
@@ -223,7 +223,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var query = tracked ? db.Orders.AsTracking() : db.Orders.AsNoTracking();
@@ -244,7 +244,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var query = tracked ? db.Tickets.AsTracking() : db.Tickets.AsNoTracking();
@@ -265,7 +265,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var query = tracked ? db.Shipments.AsTracking() : db.Shipments.AsNoTracking();
@@ -284,7 +284,7 @@ public class NativeThenIncludeStreamingTests(TemporaryDatabaseFixture database)
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var lines = db.Lines.AsTracking().Include(l => l.Order).ThenInclude(o => o!.Customer).OrderBy(l => l.Id).ToList();

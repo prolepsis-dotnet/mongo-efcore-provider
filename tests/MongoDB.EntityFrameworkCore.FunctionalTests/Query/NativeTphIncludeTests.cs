@@ -120,7 +120,7 @@ public class NativeTphIncludeTests(TemporaryDatabaseFixture database) : IClassFi
     public void Include_of_a_derived_target_excludes_the_sibling_type(bool converted)
     {
         var (owners, rows) = Seed(converted);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = new TphContext(database, owners, rows, converted);

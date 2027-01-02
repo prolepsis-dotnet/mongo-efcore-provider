@@ -86,15 +86,14 @@ internal static class NativeProjectionBinder
         private bool _hasArrayLeaf;
         // An owned single-reference navigation entity leaf (`new { b.Address, b.Title }`) shares the array leaf's hazard (drags the owner's shadow key into the document); OR'd with hasArrayLeaf.
         private bool _hasOwnedNavEntityLeaf;
-        // A string-to-char-sequence call (`e.City.AsEnumerable()`/ToList/ToArray); committed to HasStringSequenceProjectionLeaf, which keeps the projection away from the
-        // driver's LINQ v3 push-down (MongoShapedQueryCompilingExpressionVisitor.VisitProjectedQuery). Derived syntactically: only TryTranslateLeaf's string-sequence arm admits it.
+        // A string-to-char-sequence call (`e.City.AsEnumerable()`/ToList/ToArray); committed to HasStringSequenceProjectionLeaf.
+        // Derived syntactically: only TryTranslateLeaf's string-sequence arm admits it.
         private bool _hasComputedLeafBesideDocument;
         private bool _hasStringSequenceLeaf;
         private bool _hasCaseMappingLeaf;
         // A row-independent leaf evaluated client-side instead of projected (IsRowIndependentLeaf); committed to HasClientEvaluatedProjectionLeaf.
         private bool _hasClientEvaluatedLeaf;
         private string? _bareProjectionAlias;
-        private ProjectionAliasTier _bareProjectionTier = ProjectionAliasTier.DocumentPath;
         // (memberName, alias) overrides for wrapped-body leaves whose alias differs from the member name, plus owned-nav-entity leaves.
         private readonly List<(string MemberName, string Alias)> _namedAliasOverrides = [];
 
@@ -219,7 +218,7 @@ internal static class NativeProjectionBinder
 
                 if (!TryStageLeaf(alias, leaf, memberValue, throwsOnNull, isArrayLeaf, isOwnedNavEntityLeaf, rowPath))
                     return false;
-                // The nav-entity leaf always registers a DocumentPath override, even though its alias equals the member name: the late-fallback strip it triggers supplies the retained _id.
+                // The nav-entity leaf always registers a DocumentPath override, even though its alias equals the member name.
                 if (alias != memberName || isOwnedNavEntityLeaf)
                     _namedAliasOverrides.Add((memberName, alias));
                 else
@@ -262,9 +261,9 @@ internal static class NativeProjectionBinder
                 var alias = DeriveWrappedLeafAlias(_mongoQ, _selector.Parameters[0], memberValue, memberName);
                 if (!TryTranslateLeaf(_mongoQ, _translator, _selector.Parameters[0], memberValue, alias, _staged, out var leaf, out var isArrayLeaf, out var isOwnedNavEntityLeaf, out var throwsOnNull, allowWholeRootEntityLeaf: true))
                     return false;
-                // An owned-reference argument (`new Pair(x.Home, x.Work)`) can't be read by the index-based positional shaper:
-                // the driver reads the argument through the entity serializer, which does not deserialize. Decline, so the
-                // late fallback reads it off the whole document like any other owned entity argument.
+                // An owned-reference argument (`new Pair(x.Home, x.Work)`) can't be read by the index-based positional shaper,
+                // which reads an argument through the entity serializer, and that does not deserialize. Decline: the client may
+                // evaluate the projection over the whole document instead.
                 if (isOwnedNavEntityLeaf)
                     return false;
                 if (!TryStageLeaf(alias, leaf, memberValue, throwsOnNull, isArrayLeaf, isOwnedNavEntityLeaf))
@@ -321,11 +320,8 @@ internal static class NativeProjectionBinder
         }
 
         // Bare body (`b => b.Title`, `b => b.Posts.Count`): with no member name the alias is derived from the translated leaf and registered as an override
-        // (AddProjectionAliasOverride), in two tiers. Tier 1 (TryDeriveDocumentPathAlias): the leaf has a root-relative document path used as the alias, so alias-addressed
-        // and document-path reads coincide and a late fallback can strip the projection (ShouldStripBareProjectionOnFallback). Tier 2 (TryDeriveSyntheticAlias): a
-        // computed leaf under the driver's own bare alias `_v`, so an un-stripped fallback writes what the shaper reads; admits a size/filtered-size top node
-        // (IsFallbackSafeBareSizeLeaf) or an arithmetic/numeric-cast over an array-free subtree (IsArrayFreeComputedSubtree). `b.Posts.Count * 2` declines: its fallback
-        // renders a bare $size that errors on a missing array.
+        // (AddProjectionAliasOverride), in two ways. TryDeriveDocumentPathAlias: the leaf has a root-relative document path, used as the alias.
+        // TryDeriveSyntheticAlias: a computed leaf under the alias `_v`.
         private bool TryBindBareBody()
         {
             // Declined when a prior Select already populated Projection: the single bare ProjectionMember names one alias and the override is write-once.
@@ -383,7 +379,7 @@ internal static class NativeProjectionBinder
             return true;
         }
 
-        // Shared by the bare-body and single-argument ctor-only arms; stages onto this session. Tier 1 (document path) before tier 2 (synthetic `_v`) so the late-fallback strip works.
+        // Shared by the bare-body and single-argument ctor-only arms; stages onto this session. Tier 1 (document path) before tier 2 (synthetic `_v`).
         private bool TryBindAsBareProjection(Expression bareLikeExpr, string provisionalAlias, bool allowWholeRootEntityLeafForThis, bool isRow = false)
         {
             var peeled = NativeCaseMapping.PeelCaseMapping(bareLikeExpr, includeDateTimeToString: true);
@@ -401,18 +397,15 @@ internal static class NativeProjectionBinder
             {
                 // Matched under its document path, which may be dotted.
                 derivedAlias = provisionalAlias;
-                _bareProjectionTier = ProjectionAliasTier.DocumentPath;
             }
             else if (TryDeriveDocumentPathAlias(bareLeaf, out var documentPathAlias))
             {
                 derivedAlias = documentPathAlias;
-                _bareProjectionTier = ProjectionAliasTier.DocumentPath;
             }
             else if (TryDeriveSyntheticAlias(
                          bareLeaf, _selector, _staged, _mongoQ.AllowsComputedLeafBesideDocument, out var syntheticAlias))
             {
                 derivedAlias = syntheticAlias;
-                _bareProjectionTier = ProjectionAliasTier.Synthetic;
             }
             else
             {
@@ -524,7 +517,7 @@ internal static class NativeProjectionBinder
         {
             // The row reads of client-evaluated ternaries: the read side binds each under the member path it walks (`X.Name`) and takes its alias from the _staged read
             // (TryGetClientConditionalReadAlias). A name the walk enters must be no other leaf's alias (a duplicate would be renamed by AddToProjection's de-dup) and no
-            // member with an alias override. Kept away from array/owned-nav leaves: their whole-document fallback and _id retention aren't reasoned for it.
+            // member with an alias override. Kept away from array/owned-nav leaves, whose _id retention isn't reasoned for it.
             if (_clientConditionalMembers.Count > 0)
             {
                 if (_hasArrayLeaf || _hasOwnedNavEntityLeaf)
@@ -553,11 +546,8 @@ internal static class NativeProjectionBinder
                 }
             }
 
-            // With an array or owned-nav-entity leaf present, a late fallback runs EF's client-side mixed shaper over whole un-projected documents (ProjectionAnalyzer.CanPushDown
-            // refuses entity-typed leaves), so every other leaf must read correctly off a whole document (a plain top-level field whose alias equals its element name). Renamed,
-            // dotted and computed leaves don't, so the projection declines; the array/nav-entity leaves are skipped (their alias == document path check proves them). A
-            // whole-root-entity leaf (`new { r, Ws = r.Kids.Select(..).ToList() }`) is read there as the document itself, through the same predicate
-            // (MongoElementRefExpression.IsWholeRootDocument, MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias).
+            // Beside an array or owned-nav-entity leaf, a leaf is a plain top-level field (IsWholeDocumentReadableLeaf), the whole root entity
+            // (MongoElementRefExpression.IsWholeRootDocument), a dotted field under its document path, or a value that the server computes, if the query allows one.
             if (_hasArrayLeaf || _hasOwnedNavEntityLeaf)
             {
                 for (var i = 0; i < _projections.Count; i++)
@@ -584,7 +574,7 @@ internal static class NativeProjectionBinder
                         continue;
                     }
 
-                    // A value that the server computes is read by its alias, which only the native pipeline returns. The root's key is needed under its own name.
+                    // A value that the server computes is read by its alias. The root's key is needed under its own name.
                     if (!_mongoQ.AllowsComputedLeafBesideDocument
                         || _projections[i].Expression is MongoFieldExpression
                         || string.Equals(_projections[i].Alias, "_id", StringComparison.OrdinalIgnoreCase))
@@ -685,14 +675,12 @@ internal static class NativeProjectionBinder
             // Registered after every `return false`, so a declined body leaves no override behind.
             if (_bareProjectionAlias != null)
             {
-                _mongoQ.Select.AddProjectionAliasOverride(
-                    MongoSelectDefinition.BareProjectionMemberKey, _bareProjectionAlias, _bareProjectionTier);
+                _mongoQ.Select.AddProjectionAliasOverride(MongoSelectDefinition.BareProjectionMemberKey, _bareProjectionAlias);
             }
 
-            // DocumentPath by construction: DeriveWrappedLeafAlias returns a non-member alias only when it is the document path; owned-nav-entity leaves register unconditionally.
             foreach (var (memberName, alias) in _namedAliasOverrides)
             {
-                _mongoQ.Select.AddProjectionAliasOverride(memberName, alias, ProjectionAliasTier.DocumentPath);
+                _mongoQ.Select.AddProjectionAliasOverride(memberName, alias);
             }
 
             // Provenance for IsPlainProjectedSelect's set-op decline (leaked owner _id); this and the flags below are set only on a successful commit.
@@ -1039,7 +1027,7 @@ internal static class NativeProjectionBinder
     /// <summary>
     /// A plain top-level scalar field read (<c>x.Name</c> or <c>EF.Property</c>) of any storage, since both readers go through the property's serializer: the member rule of a
     /// constructed sub-entity leaf (<see cref="TryGetDocumentConstructionLeaf"/>) and of a row read inside a client-evaluated ternary branch. It resolves off a whole document
-    /// by its property too, so a late fallback's mixed reader reads it correctly.
+    /// by its property too, so the mixed reader reads it correctly.
     /// </summary>
     private static bool IsPlainTopLevelFieldRead(
         MongoExpressionTranslator translator, Expression value, [NotNullWhen(true)] out MongoFieldExpression? field)
@@ -1269,8 +1257,8 @@ internal static class NativeProjectionBinder
 
     /// <summary>
     /// Matches a constructed sub-entity leaf (<c>new Book { Id = e.Id, Title = e.Title }</c>) and translates it to a nested sub-document (<see cref="MongoDocumentConstructionExpression"/>). Every member
-    /// must be a plain top-level, default-serialized scalar field; anything else declines the whole leaf, because a late fallback reads each member by its own undotted root path
-    /// (so it also needs no owner-key retention and is exempt from the sibling-readability sweep).
+    /// must be a plain top-level, default-serialized scalar field; anything else declines the whole leaf. It needs no owner-key retention and is exempt from
+    /// the sibling-readability sweep.
     /// </summary>
     private static bool TryGetDocumentConstructionLeaf(
         MongoExpressionTranslator translator,
@@ -1441,8 +1429,7 @@ internal static class NativeProjectionBinder
         }
 
         // Owned single-reference navigation entity leaf (`new { b.Address, b.Title }`, `b => b.Address`, `new { b.Address.Geo }`) projected by its document path. The alias must equal that path:
-        // the shaper reads an owned entity by its path from the root document, and a late fallback (explicit DriverLinq or a TryBuildNativeFactory decline) strips the projection and hands it
-        // whole documents.
+        // the shaper reads an owned entity by its path from the root document.
         if (TryGetOwnedReferenceNavigationLeaf(mongoQ, outerParameter, PeelEmbeddedIncludes(leafExpression), out var ownedNav, out var ownedNavPath)
             && alias == ownedNavPath)
         {
@@ -1508,7 +1495,7 @@ internal static class NativeProjectionBinder
         }
 
         // Reference-collection-nav First/FirstOrDefault reduced to a member (`a.IdentificationMethods.FirstOrDefault().Method`). Wrapped bodies only: a bare body's alias is derived from the leaf and a
-        // `_lookup_<Nav>.<Member>` path fits neither alias tier; the gate keeps a future tier widening from admitting a bare body whose late-fallback read is impossible.
+        // `_lookup_<Nav>.<Member>` path fits neither alias tier.
         if (allowWholeRootEntityLeaf
             && TryGetCorrelatedReducerLeaf(
                 mongoQ, outerParameter, leafExpression, alias, staged,
@@ -1536,7 +1523,7 @@ internal static class NativeProjectionBinder
             return true;
         }
 
-        // Projected reference-collection-nav list (`Orders = c.Orders.ToList()`): the read side comes from MongoProjectionBindingExpressionVisitor.TryBindProjectedCollectionNavigation in every mode; this arm
+        // Projected reference-collection-nav list (`Orders = c.Orders.ToList()`): the read side comes from MongoProjectionBindingExpressionVisitor.TryBindProjectedCollectionNavigation; this arm
         // only keeps Route native and retains the $lookup field under its alias. Wrapped bodies only. Reuses isArrayLeaf (shares the array leaf's hazards; _id retention is inert).
         if (allowWholeRootEntityLeaf
             && TryTranslateProjectedCollectionNavigationList(mongoQ, outerParameter, leafExpression, staged, expectedAlias: alias, out var listNavigation))
@@ -1628,7 +1615,7 @@ internal static class NativeProjectionBinder
         }
 
         // Casts over value-converted/non-default-represented fields never get here (TryTranslateValue's AllFieldsDefaultSerialized guard rejects them), except over a number stored as a string, which the server converts to the number first; the read side's raw-alias Convert bypass
-        // (MongoProjectionBindingRemovingExpressionVisitor) depends on that, so relaxing the guard breaks it silently (NativeCastTests.Cast_over_a_value_converted_property_declines_instead_of_reading_the_raw_stored_value).
+        // (MongoProjectionBindingRemovingExpressionVisitor) depends on that, so relaxing the guard breaks it silently (NativeCastTests.Cast_over_a_value_converted_property_casts_the_converted_value).
         // A widening cast (`(long)x.I`) translates to a bare MongoFieldExpression so it is detected from the original leafExpression; MongoDB operates on the raw numeric value regardless of CLR width.
         //
         // Bare constants/parameters (`Select(x => 8)`) are safe because RenderProject $literal-wraps them, but BsonValue.Create throws for a non-BSON-mappable value (captured anonymous type/POCO), so
@@ -1837,11 +1824,10 @@ internal static class NativeProjectionBinder
     /// to an alias while the shaper reads the document path, silently yielding an empty collection.
     /// </summary>
     /// <remarks>
-    /// Invariant: the alias-addressed read and the navigation's document-path read must coincide, because a late fallback (e.g. explicit <c>DriverLinq</c>) hands the same alias-addressed shaper a whole
-    /// un-projected document. That holds when the array is reachable from the root through single embedded references only (<see cref="TryGetRootRelativeArrayPath"/>; <c>Home.Notes</c> qualifies,
-    /// <c>Posts.Comments</c> does not) and the alias equals that path; without the alias check, <c>new { b.Title, P = b.Posts }</c> silently returns an empty collection under <c>DriverLinq</c>.
+    /// Invariant: the alias-addressed read and the navigation's document-path read coincide. That holds when the array is reachable from the root through single embedded
+    /// references only (<see cref="TryGetRootRelativeArrayPath"/>; <c>Home.Notes</c> qualifies, <c>Posts.Comments</c> does not) and the alias equals that path.
     /// The element type's eager-loaded navigations must all be embedded (recursively): EF's auto-include for one makes shaper build fail (a separate
-    /// defect; <c>NativeArrayProjectionTests.Element_with_its_own_navigation_is_declined_and_still_fails_identically_in_every_mode</c>). Lazy navigations such as a <c>WithOwner</c> back-reference are fine.
+    /// defect). Lazy navigations such as a <c>WithOwner</c> back-reference are fine.
     /// </remarks>
     /// <param name="navigation">The candidate navigation; <see langword="null"/> (e.g. a skip navigation) declines.</param>
     /// <param name="rootEntityType">The query root's entity type.</param>
@@ -2251,89 +2237,10 @@ internal static class NativeProjectionBinder
     }
 
     /// <summary>
-    /// Null-coalesces a pushed-down bare collection-navigation <c>Count</c> in <c>CapturedExpression</c> (<c>b.Posts.Count</c> becomes <c>(b.Posts ?? new List&lt;Post&gt;()).Count</c>) for a bare projection
-    /// committed under <see cref="ProjectionAliasTier.Synthetic"/>; <paramref name="captured"/> unchanged otherwise.
+    /// <see langword="true"/> when <paramref name="selector"/>'s body is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c>, rooted at its own
+    /// parameter, over a type that an empty collection can be made of.
     /// </summary>
-    /// <remarks>
-    /// A Synthetic bare leaf keeps the driver's <c>_v</c> push-down on fallback, but the driver renders a bare <c>{"$size": "$Posts"}</c>, a hard server error on a missing/null array (late decline and explicit
-    /// <c>DriverLinq</c> alike). The <c>??</c> spelling renders <c>$ifNull</c> as native does; <c>?:</c> renders <c>$cond</c> and still aborts (MongoDB evaluates the untaken branch). Applied where
-    /// <c>MongoQueryableMethodTranslatingExpressionVisitor.VisitMethodCall</c> assigns <c>CapturedExpression</c>, not in the commit block: that assignment follows every translated call and would overwrite a
-    /// write made from <see cref="TryPopulateNativeProjection"/>. Only the unfiltered owned-collection <c>Count</c> as the body of the bare <c>Select</c> itself is rewritten (filtered counts, arithmetic and casts
-    /// don't abort; reference-collection counts read a <c>$lookup</c> output that always exists). A primitive-collection bare count (<c>b.Tags.Count</c>) never gets here and still aborts on a ragged array
-    /// (<c>NativeComputedBareProjectionTests</c>). Mutually exclusive with <c>StripPushedDownSelect</c>, which never fires for a Synthetic bare leaf.
-    /// </remarks>
-    internal static Expression? NullCoalesceSyntheticBareCountBody(
-        Expression? captured, MongoSelectDefinition select)
-    {
-        if (captured is null || select.BareProjectionTier != ProjectionAliasTier.Synthetic)
-        {
-            return captured;
-        }
-
-        // Navigates the same two chain shapes as StripPushedDownSelect (Select outermost, or under a no-arg cardinality terminator), deliberately not a tree walk (which would reach wrapped or subquery counts).
-        // Matches `Select` by name to stay in lockstep with StripPushedDownSelect; move both to QueryableMethods together.
-        if (captured is not MethodCallExpression {Method.DeclaringType: var declaring} call
-            || declaring != typeof(Queryable))
-        {
-            return captured;
-        }
-
-        if (call.Method.Name == nameof(Queryable.Select) && call.Arguments.Count == 2)
-        {
-            return TryRewriteSelect(call, out var rewrittenSelect) ? rewrittenSelect : captured;
-        }
-
-        if (call.Method.IsGenericMethod
-            && call.Method.GetParameters().Length == 1
-            && call.Method.Name is nameof(Queryable.Single) or nameof(Queryable.SingleOrDefault)
-                or nameof(Queryable.First) or nameof(Queryable.FirstOrDefault)
-                or nameof(Queryable.Last) or nameof(Queryable.LastOrDefault)
-            && call.Arguments is [MethodCallExpression {Method: {Name: nameof(Queryable.Select), DeclaringType: var st}} innerSelect]
-            && st == typeof(Queryable)
-            && innerSelect.Arguments.Count == 2
-            && TryRewriteSelect(innerSelect, out var rewrittenInner))
-        {
-            // Unlike StripPushedDownSelect, the terminator keeps its generic argument: the Select stays and its body type is unchanged.
-            return call.Update(call.Object, [rewrittenInner]);
-        }
-
-        return captured;
-    }
-
-    /// <summary>Rewrites <paramref name="selectCall"/>'s selector body when it is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c> rooted at the selector's own parameter (EF lowers <c>Select(b =&gt; b.Posts.Count)</c> to <c>Queryable.Count(AsQueryable(EF.Property(b, "Posts")))</c>); a reference-collection count (an <c>EntityQueryRoot</c> subquery) needs no rewrite.</summary>
-    private static bool TryRewriteSelect(MethodCallExpression selectCall, out Expression rewritten)
-    {
-        rewritten = selectCall;
-
-        if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { } selector
-            || !TryMatchRewritableBareCountBody(selector, out var navigation, out var empty))
-        {
-            return false;
-        }
-
-        var countCall = (MethodCallExpression)selector.Body;
-        var asQueryableCall = (MethodCallExpression)countCall.Arguments[0];
-
-        var coalesced = Expression.Coalesce(navigation, empty);
-        var newBody = countCall.Update(null, [asQueryableCall.Update(null, [coalesced])]);
-
-        var newSelector = Expression.Lambda(selector.Type, newBody, selector.Parameters);
-        rewritten = selectCall.Update(
-            selectCall.Object,
-            [
-                selectCall.Arguments[0],
-                selectCall.Arguments[1] is UnaryExpression {NodeType: ExpressionType.Quote}
-                    ? Expression.Quote(newSelector)
-                    : newSelector
-            ]);
-        return true;
-    }
-
-    /// <summary>
-    /// <see langword="true"/> when <paramref name="selector"/>'s body is an unfiltered collection-navigation <c>Count</c>/<c>LongCount</c> that <see cref="NullCoalesceSyntheticBareCountBody"/> can null-coalesce.
-    /// The single definition shared by <see cref="TryRewriteSelect"/> and <see cref="IsFallbackSafeBareSizeLeaf"/>, which must agree; covers only the selector, not the captured-chain shape.
-    /// </summary>
-    private static bool TryMatchRewritableBareCountBody(
+    private static bool TryMatchBareCountBody(
         LambdaExpression selector,
         [NotNullWhen(true)] out Expression? navigation,
         [NotNullWhen(true)] out Expression? empty)
@@ -2410,15 +2317,9 @@ internal static class NativeProjectionBinder
         };
 
     /// <summary>
-    /// True when <paramref name="leaf"/> reads back correctly from a whole, un-projected document (EF's mixed shaper): only a plain
-    /// top-level property-backed field; its alias needn't match its element name (a projected key, alias <c>"Id"</c> vs. <c>"_id"</c>) since the mixed read side resolves it through its <see cref="IProperty"/>.
+    /// True when <paramref name="leaf"/> is a plain top-level property-backed field. Its alias needn't match its element name (a projected key, alias <c>"Id"</c> vs. <c>"_id"</c>).
     /// Dotted and computed leaves decline.
     /// </summary>
-    /// <remarks>
-    /// Also keeps a <c>$$ROOT</c> leaf away from the late-fallback strip: document-path alias overrides come only from array and owned-nav-entity leaves, whose presence forces this check over every sibling,
-    /// and a <c>$$ROOT</c> element ref is not a <see cref="MongoFieldExpression"/>, so the projection declines before the strip could hand the native shaper whole documents it would misread
-    /// (<c>Ef362ArrayLeafPathTests.A_whole_root_entity_leaf_beside_an_owned_hop_array_leaf_declines_the_whole_projection</c>).
-    /// </remarks>
     private static bool IsWholeDocumentReadableLeaf(MongoExpression leaf)
         => leaf is MongoFieldExpression field
            && !field.ElementName.Contains('.');
@@ -2428,12 +2329,11 @@ internal static class NativeProjectionBinder
 
     /// <summary>
     /// Derives a bare selector body's alias from its translated leaf, admitting only a leaf with a root-relative document path and taking that path as the alias. With alias == document path, reading element
-    /// &lt;alias&gt; and reading the leaf at its path are the same read, so one shaper works whether or not the <c>$project</c> is emitted (a late fallback strips it: <c>ShouldStripBareProjectionOnFallback</c>);
-    /// the same invariant as <see cref="IsNativeArrayProjectionLeaf"/>, but here the alias is chosen rather than checked.
+    /// &lt;alias&gt; and reading the leaf at its path are the same read: the same invariant as <see cref="IsNativeArrayProjectionLeaf"/>, but here the alias is chosen rather than checked.
     /// </summary>
     /// <remarks>
     /// Admits a <see cref="MongoFieldExpression"/> (scalar or primitive collection) or <see cref="MongoElementRefExpression"/> (owned array leaf, vector-search <c>__score</c>). Dotted paths decline: the shaper
-    /// looks a dotted alias up as a literal key while <c>$project</c> renders it nested. Computed leaves have no path and go to <see cref="TryDeriveSyntheticAlias"/>, whose correctness argument is the opposite.
+    /// looks a dotted alias up as a literal key while <c>$project</c> renders it nested. Computed leaves have no path and go to <see cref="TryDeriveSyntheticAlias"/>.
     /// </remarks>
     private static bool TryDeriveDocumentPathAlias(MongoExpression leaf, [NotNullWhen(true)] out string? alias)
     {
@@ -2454,9 +2354,8 @@ internal static class NativeProjectionBinder
     }
 
     /// <summary>
-    /// Reserved <c>$project</c> element name for a computed bare body, exactly what the driver's LINQ provider names a bare projection. A Synthetic alias names no document element, so stripping it on fallback
-    /// would fail (<c>Document element '_v' is missing but required</c>); the driver's un-stripped push-down writes <c>_v</c>, which the shaper already reads. A stored element named <c>_v</c> can't collide
-    /// (the <c>$project</c> replaces the whole document). If the driver-LINQ fallback ever goes away, this tier needs a different answer.
+    /// Reserved <c>$project</c> element name for a computed bare body. A Synthetic alias names no document element. A stored element named <c>_v</c> can't collide
+    /// (the <c>$project</c> replaces the whole document).
     /// </summary>
     internal const string SyntheticBareProjectionAlias = "_v";
 
@@ -2472,7 +2371,7 @@ internal static class NativeProjectionBinder
     /// </summary>
     /// <remarks>
     /// Match on <see cref="MongoBinaryExpression.Operator"/>, not <c>NodeType</c>: every <see cref="MongoExpression"/> reports <see cref="ExpressionType.Extension"/>. Size nodes are admitted only as the top node
-    /// (gate 1a), where <see cref="NullCoalesceSyntheticBareCountBody"/> rewrites the fallback into <c>$ifNull</c>; the rewrite never reaches a nested count, so every other arm requires
+    /// (gate 1a); every other arm requires
     /// <see cref="IsArrayFreeComputedSubtree"/> over the whole subtree (<c>$multiply</c> over <c>$size</c> declines).
     /// </remarks>
     private static bool TryDeriveSyntheticAlias(
@@ -2484,7 +2383,7 @@ internal static class NativeProjectionBinder
     {
         alias = null;
 
-        // The native pipeline reads a missing array as an empty one. The driver's fails.
+        // A size is only admitted where the query allows a computed value beside a document.
         bool IsSafeSubtree(MongoExpression expression)
             => IsArrayFreeComputedSubtree(expression, allowSizes: runsNatively)
                || !runsNatively
@@ -2494,12 +2393,12 @@ internal static class NativeProjectionBinder
 
         switch (leaf)
         {
-            // Gate 1a: a size node as the top node whose un-stripped fallback cannot abort (IsFallbackSafeBareSizeLeaf).
+            // Gate 1a: a size node as the top node (IsBareSizeLeafOfKnownArray, where the query doesn't allow every computed value).
             case MongoSizeExpression or MongoFilteredSizeExpression
-                when runsNatively || IsFallbackSafeBareSizeLeaf(leaf, selector, staged):
+                when runsNatively || IsBareSizeLeafOfKnownArray(leaf, selector, staged):
                 break;
 
-            // Gate 1a2: a comparison of a reference-collection size (a $lookup output, always an array, so the fallback's bare $size cannot abort) against a constant: `c.Orders.Count > 0`.
+            // Gate 1a2: a comparison of a reference-collection size (a $lookup output, always an array) against a constant: `c.Orders.Count > 0`.
             case MongoBinaryExpression
                 {
                     IsComparison: true, Left: MongoSizeExpression lookupCountSize, Right: MongoConstantExpression
@@ -2571,8 +2470,7 @@ internal static class NativeProjectionBinder
 
             // Gate 1f: a stored field at a dotted path (an owned-reference or complex-property hop: `b.Home.City`,
             // `c.Address.Location.Lat`; a composite-key component `_id.A`). TryDeriveDocumentPathAlias declines it (a
-            // dotted alias is read back as a literal key but rendered nested), but `_v` is exactly the driver's own bare
-            // alias, so an un-stripped fallback push-down writes the element the shaper reads. The shaper resolves the
+            // dotted alias is read back as a literal key but rendered nested), and `_v` is not dotted. The shaper resolves the
             // leaf to its IProperty (TryResolveFieldAccess walks the hops), so D-F10 and the serializer apply, including
             // a converter or a BsonRepresentation.
             case MongoFieldExpression field when field.ElementName.Contains('.'):
@@ -2622,16 +2520,10 @@ internal static class NativeProjectionBinder
         => operand is not (MongoBinaryExpression or MongoUnaryExpression) || IsProjectablePredicate(operand);
 
     /// <summary>
-    /// Whether a bare size leaf's un-stripped driver fallback cannot abort on a missing or null array (gate 1a's precondition). The unfiltered arm asks the rewrite's own matcher
-    /// (<see cref="TryMatchRewritableBareCountBody"/>) rather than restating it (restatements have drifted before), which covers navigation rooting (non-dotted path) and empty-collection constructibility
-    /// (an <c>ISet&lt;Post&gt;</c> navigation declines: <c>NativeComputedBareProjectionTests.Set_typed_collection_navigation_bare_count_reads_a_missing_array_as_empty</c>). The captured-chain shape can't be
-    /// checked at bind time, so read the result as "safe as far as the selector can tell".
+    /// Whether a bare size leaf is the count of a <c>$lookup</c> output, a filtered count at a path without dots, or the count of a collection
+    /// navigation that <see cref="TryMatchBareCountBody"/> recognizes. Only asked where the query doesn't allow every computed value.
     /// </summary>
-    /// <remarks>
-    /// Reference-collection counts read a <c>$lookup</c> output, always an array; filtered counts render <c>$sum</c>/<c>$map</c>, which tolerates a missing array (still held to non-dotted paths). A count under a
-    /// reducing operator (<c>.Distinct()</c>, <c>.Sum()</c>) escapes the rewrite but is coalesced by <c>MongoEFToLinqTranslatingExpressionVisitor.TryRewriteEmbeddedCollectionNavigationCount</c>. Every decline is fail-closed.
-    /// </remarks>
-    private static bool IsFallbackSafeBareSizeLeaf(
+    private static bool IsBareSizeLeafOfKnownArray(
         MongoExpression leaf, LambdaExpression selector, PendingProjectionStaging staged)
         => leaf switch
         {
@@ -2640,15 +2532,14 @@ internal static class NativeProjectionBinder
 
             MongoFilteredSizeExpression filtered => !filtered.ArrayPath.Contains('.'),
 
-            MongoSizeExpression => TryMatchRewritableBareCountBody(selector, out _, out _),
+            MongoSizeExpression => TryMatchBareCountBody(selector, out _, out _),
 
             _ => false
         };
 
     /// <summary>
-    /// Whether every node renders without touching an array. An allow-list, so unknown node kinds and the size kinds fail closed. Needed because a top-node gate isn't enough: <c>b.Posts.Count * 2</c> has an
-    /// arithmetic top node, but its un-stripped driver fallback renders a bare <c>$size</c> that aborts on a missing/null array, and <see cref="NullCoalesceSyntheticBareCountBody"/> only rewrites a body that is the count.
-    /// <paramref name="allowSizes"/> is for a query that runs natively, whose <c>$size</c> doesn't abort. <paramref name="allowMovedDates"/> is for a value that an
+    /// Whether every node renders without reading the size of an array. An allow-list, so unknown node kinds fail closed.
+    /// <paramref name="allowSizes"/> admits the sizes too. <paramref name="allowMovedDates"/> is for a value that an
     /// operator reads: in a final <c>Select</c> the client computes <c>x.When.AddDays(1)</c>.
     /// </summary>
     internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool allowMovedDates = false)
@@ -2666,7 +2557,7 @@ internal static class NativeProjectionBinder
                    || allowMovedDates
                    && IsMovedDateOfServer(moved)
                    && moved.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, allowMovedDates)),
-            // A regex Field can be a Distinct alias ref; an element ref is a plain path read (never $size), so it can't abort a fallback on a missing array.
+            // A regex Field can be a Distinct alias ref; an element ref is a plain path read (never $size).
             MongoElementRefExpression => true,
             MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoClockExpression => true,
             MongoNumericTypeBracketExpression => true,
@@ -2917,7 +2808,7 @@ internal static class NativeProjectionBinder
         if (!NativeReferencedElementMatcher.TryMatch(leafExpression, out var shape))
             return false;
 
-        // From here on the leaf is an element leaf, which has no driver-LINQ fallback: each decline records why, and the read side names
+        // From here on the leaf is an element leaf: each decline records why, and the read side names
         // it when it fails to bind the leaf (R7). Recording is diagnostic only; it stages nothing and changes no route.
         bool Decline(string reason)
         {
@@ -3089,7 +2980,7 @@ internal static class NativeProjectionBinder
     /// </summary>
     /// <remarks>
     /// Accepts a strict subset of the bind side, declining filtered-Include shapes. For a <c>List&lt;T&gt;</c>-declared navigation only <c>ToList()</c> reaches this shape; <c>ToArray()</c>/<c>ToHashSet()</c> lower to
-    /// <c>MaterializeCollectionNavigationExpression</c> and fall back (an <c>ICollection&lt;T&gt;</c>-declared navigation has no such gap).
+    /// <c>MaterializeCollectionNavigationExpression</c> and decline (an <c>ICollection&lt;T&gt;</c>-declared navigation has no such gap).
     /// </remarks>
     private static bool TryTranslateProjectedCollectionNavigationList(
         MongoQueryExpression mongoQ,
@@ -3170,7 +3061,7 @@ internal static class NativeProjectionBinder
     ///       predicate)],
     ///     e =&gt; e.Member))
     /// </code>
-    /// Emits <c>$match</c>, <c>$sort</c>, <c>$limit: 1</c> (filter-then-sort picks the same first row as the tree's order). There is no driver-LINQ oracle for this family, so each decline surfaces as EF's "could not be translated". Declines:
+    /// Emits <c>$match</c>, <c>$sort</c>, <c>$limit: 1</c> (filter-then-sort picks the same first row as the tree's order). Each decline surfaces as EF's "could not be translated". Declines:
     /// <list type="bullet">
     /// <item>A parameterized predicate: <see cref="LookupExpression.PipelineStages"/> is rendered once with no placeholder substitution, so a parameter would reach the server as a sentinel (<see cref="IsConstantOnlyPredicate"/>, and the <see cref="PlaceholderTable"/> must stay empty).</item>
     /// <item>Two-hop chains and non-scalar reduced members (they arrive with a <c>Queryable.Join</c>), owned collections (not an <see cref="EntityQueryRootExpression"/>), and whole-element reductions (no inner <c>Select</c>).</item>

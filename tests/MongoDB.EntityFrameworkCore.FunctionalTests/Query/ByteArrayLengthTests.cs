@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Whippet.Linq;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -159,7 +158,7 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.Equal([First + 2], db.Items.Where(x => x.Id > First).Select(x => x.Id).ToList());
     }
 
-    // The driver would answer a filter with no rows, or with all of them.
+    // The server's $binarySize of a text counts the bytes of the text, not those of the value.
     [Fact]
     public void The_length_of_a_value_that_is_stored_as_text_is_refused()
     {

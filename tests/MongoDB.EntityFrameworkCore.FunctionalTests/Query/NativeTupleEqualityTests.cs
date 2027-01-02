@@ -72,7 +72,7 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     private void Check(string name, Func<IQueryable<Doc>, IQueryable<Doc>> where, params string[] expected)
     {
         var collection = Seed(name);
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateContext(collection);
@@ -137,7 +137,7 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
     {
         var g = G1;
         var collection = Seed(nameof(Guid_element_against_computed_counterpart));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
@@ -153,7 +153,7 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
         var collection = Seed(nameof(Tuple_with_guid_equals_twice_with_different_values));
         using var db = CreateContext(collection);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             p =>
             {
                 var g = (Guid)p!;
@@ -170,7 +170,7 @@ public class NativeTupleEqualityTests(TemporaryDatabaseFixture database) : IClas
         var collection = Seed(nameof(Whole_tuple_parameter_twice_with_different_values));
         using var db = CreateContext(collection);
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             p =>
             {
                 var t = (Tuple<Guid, int>)p!;

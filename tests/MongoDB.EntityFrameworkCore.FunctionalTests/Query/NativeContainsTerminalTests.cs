@@ -63,7 +63,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     private List<bool> Run(string name, Func<SingleEntityDbContext<Row>, bool> query)
     {
         var collection = Seed(name);
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return new List<bool> { query(db) };
@@ -96,7 +96,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Entity_contains_goes_native()
     {
         var collection = Seed(nameof(Entity_contains_goes_native));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             var b = db.Entities.Single(r => r.Name == "b");
@@ -114,7 +114,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     public void Contains_over_computed_projection()
     {
         var collection = Seed(nameof(Contains_over_computed_projection));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return new List<bool> { db.Entities.Select(r => r.Name + "!").Contains("b!") };
@@ -129,7 +129,7 @@ public class NativeContainsTerminalTests(TemporaryDatabaseFixture database) : IC
     {
         var collection = Seed(nameof(Where_entity_equals_null_local_returns_no_rows_natively));
         Row? none = null;
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.Where(r => r == none).Select(r => r.Name).ToList();

@@ -242,8 +242,7 @@ public class ComplexTypeSameTypeReferenceTests(TemporaryDatabaseFixture database
     [Fact]
     public void Root_scalar_of_a_same_type_reference_beside_the_whole_root_entity()
     {
-        // The mixed reader's `_inner` arm (`shaper.StructuralType == _rootEntityType` declines it) and the field-access arm
-        // agree: the referrer's Name and Badge leaf are read off the joined document. NON-complex `R`: at
+        // The referrer's Name and Badge leaf are read off the joined document. NON-complex `R`: at
         // 5547cfa2 `new { p, R = p.Referrer!.Name }` answered the outer Name (`Dev|Dev ; Guest|Guest`).
         Native(NoTracking(Seed(db => [.. Referred(db).Select(p => new { p, R = p.Referrer!.Name, C = p.Referrer.Badge.Code }).ToList()
             .Select(x => $"{x.p.Name}|{x.p.Badge.Code}|{x.R}|{x.C}")])), "Dev|B-dev|Boss|B-boss", "Guest|B-guest|Boss|B-boss");

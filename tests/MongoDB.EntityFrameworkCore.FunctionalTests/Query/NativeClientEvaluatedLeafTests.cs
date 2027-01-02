@@ -81,7 +81,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(Closed_new_DateTime_leaf_beside_a_field_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -100,7 +100,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(All_client_closed_new_DateTime_keeps_one_row_per_document));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -121,7 +121,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // EF keeps the Convert over the unevaluated `new`; the read side must evaluate it rather than bind the Convert
         // to an alias the $project never emits.
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -156,7 +156,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         Assert.Equal(["a|7", "a|7", "b|7", "c|7"], RunBoxed());
 
-        var upcast = NativeModeAssert.NativeRows(() =>
+        var upcast = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -174,7 +174,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
     {
         var collection = Seed(nameof(Empty_anonymous_type_keeps_one_row_per_document));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -195,7 +195,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         foreach (var flag in new[] { false, true })
         {
             var closure = new { B = flag, S = "s" };
-            var results = NativeModeAssert.NativeRows(() =>
+            var results = NativeQueryAssert.NativeRows(() =>
             {
                 using var context = CreateContext(collection);
                 return context.Entities.AsNoTracking()
@@ -217,7 +217,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         foreach (var flag in new[] { false, true })
         {
             var closure = new { B = flag };
-            var results = NativeModeAssert.NativeRows(() =>
+            var results = NativeQueryAssert.NativeRows(() =>
             {
                 using var context = CreateContext(collection);
                 return context.Entities.AsNoTracking()
@@ -238,7 +238,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Captured_list_of_objects_is_evaluated_client_side));
         var items = new List<Item> { new() { X = 7 }, new() { X = 8 } };
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -280,7 +280,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Distinct_over_an_all_client_projection_returns_one_row));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -300,7 +300,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Distinct_over_a_client_leaf_beside_a_field_dedups_by_the_field));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -324,7 +324,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // The shaper would evaluate closureA on source2's rows too, and the dedup would compare Label only: native
         // would return 3 rows, all True, where the right answer is 6 (each Label once per closure).
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -344,7 +344,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var closureA = new { B = true };
         var closureB = new { B = false };
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -365,7 +365,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var closureA = new { B = true };
         var closureB = new { B = false };
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -388,7 +388,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Where_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { B = true };
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -410,7 +410,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(OrderBy_over_a_client_evaluated_leaf_uses_its_value));
         var closure = new { K = 5 };
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -436,7 +436,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(All_client_bare_closure_keeps_one_row_per_document));
         var ts = TimeSpan.FromHours(3);
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking().Select(x => ts).ToList();
@@ -453,7 +453,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
 
         // The Distinct's only key is the sentinel, so its terminal aggregate would reduce the constant (and fail to
         // read `true` as a TimeSpan) rather than the client value.
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return new List<TimeSpan> { context.Entities.AsNoTracking().Select(x => ts).Distinct().Max() };
@@ -466,7 +466,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Max_over_an_all_client_projection_declines));
         var ts = TimeSpan.FromHours(3);
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return new List<TimeSpan> { context.Entities.AsNoTracking().Select(x => ts).Max() };
@@ -480,7 +480,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var ts = TimeSpan.FromHours(3);
         var low = TimeSpan.FromHours(1);
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking().Select(x => ts).Distinct().Where(t => t > low).ToList();
@@ -493,7 +493,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(OrderBy_after_Distinct_over_a_client_leaf_declines));
         var closure = new { K = 5 };
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -513,7 +513,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Paging_and_First_over_a_client_leaf_stay_native));
         var closure = new { B = true };
 
-        var paged = NativeModeAssert.NativeRows(() =>
+        var paged = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             return context.Entities.AsNoTracking()
@@ -527,7 +527,7 @@ public class NativeClientEvaluatedLeafTests(TemporaryDatabaseFixture database) :
         });
         Assert.Equal(["b|True", "c|True"], paged);
 
-        var first = NativeModeAssert.NativeRows(() =>
+        var first = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection);
             var row = context.Entities.AsNoTracking()

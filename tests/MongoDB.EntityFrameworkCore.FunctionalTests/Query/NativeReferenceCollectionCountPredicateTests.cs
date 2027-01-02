@@ -35,10 +35,10 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     : IClassFixture<TemporaryDatabaseFixture>
 {
     [Fact]
-    public void Bare_Count_comparison_goes_native_under_NativeOnly()
+    public void Bare_Count_comparison_goes_native()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, nameof(Bare_Count_comparison_goes_native_under_NativeOnly));
+        using var db = CreateContext(seed, nameof(Bare_Count_comparison_goes_native));
 
         var result = db.Owners.Where(o => o.Orders.Count > 1).ToList();
 
@@ -47,10 +47,10 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void LongCount_comparison_goes_native_under_NativeOnly()
+    public void LongCount_comparison_goes_native()
     {
         var seed = SeedOwnersAndOrders();
-        using var db = CreateContext(seed, nameof(LongCount_comparison_goes_native_under_NativeOnly));
+        using var db = CreateContext(seed, nameof(LongCount_comparison_goes_native));
 
         var result = db.Owners.Where(o => o.Orders.LongCount() > 1).ToList();
 
@@ -59,11 +59,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Count_on_the_right_hand_side_of_the_comparison_goes_native_under_NativeOnly()
+    public void Count_on_the_right_hand_side_of_the_comparison_goes_native()
     {
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Count_on_the_right_hand_side_of_the_comparison_goes_native_under_NativeOnly));
+            nameof(Count_on_the_right_hand_side_of_the_comparison_goes_native));
 
         var result = db.Owners.Where(o => 1 < o.Orders.Count).ToList();
 
@@ -72,11 +72,11 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     [Fact]
-    public void Zero_related_rows_reads_as_zero_under_NativeOnly()
+    public void Zero_related_rows_reads_as_zero()
     {
         var ownerWithNoOrders = new Owner { Id = ObjectId.GenerateNewId(), Name = "Carol" };
         var seed = new Seed([ownerWithNoOrders], []);
-        using var db = CreateContext(seed, nameof(Zero_related_rows_reads_as_zero_under_NativeOnly));
+        using var db = CreateContext(seed, nameof(Zero_related_rows_reads_as_zero));
 
         var result = db.Owners.Where(o => o.Orders.Count == 0).ToList();
 
@@ -262,7 +262,7 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
         using var db = CreateContext(seed,
             nameof(Count_predicate_on_join_inner_side_declines_cleanly));
 
-        // Must decline in every mode, like the non-count control case (`o.Name != "Carol"`).
+        // Must be refused, never run without the filter.
         AssertDeclinesCleanly(() =>
             db.Orders.Join(
                     db.Owners.Where(o => o.Orders.Count > 1),
@@ -271,8 +271,8 @@ public class NativeReferenceCollectionCountPredicateTests(TemporaryDatabaseFixtu
     }
 
     // Correlated SelectMany after the count predicate: the predicate's $lookup could share a document path with
-    // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is unsupported in
-    // every mode, so Route declines when `_unwindSources.Count > 0`.
+    // the SelectMany's $lookup/$unwind, corrupting reads with a BSON type mismatch. This shape is
+    // unsupported, so Route declines when `_unwindSources.Count > 0`.
     [Fact]
     public void Count_predicate_before_correlated_SelectMany_declines_cleanly()
     {

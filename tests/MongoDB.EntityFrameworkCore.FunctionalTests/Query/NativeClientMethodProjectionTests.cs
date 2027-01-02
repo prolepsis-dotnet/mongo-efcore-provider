@@ -152,9 +152,9 @@ public class NativeClientMethodProjectionTests(TemporaryDatabaseFixture database
     // differs from the raw document, so server-side dedup would be wrong. HasClientWrappedWholeEntityShaper
     // declines it (see MongoSelectDefinition).
     [Fact]
-    public void Select_with_client_method_composed_with_union_still_declines_under_native_only()
+    public void Select_with_client_method_composed_with_union_still_declines()
     {
-        var collection = SeedCustomers(nameof(Select_with_client_method_composed_with_union_still_declines_under_native_only));
+        var collection = SeedCustomers(nameof(Select_with_client_method_composed_with_union_still_declines));
         using var db = CreateContext(collection);
 
         Assert.Throws<NativeTranslationNotSupportedException>(

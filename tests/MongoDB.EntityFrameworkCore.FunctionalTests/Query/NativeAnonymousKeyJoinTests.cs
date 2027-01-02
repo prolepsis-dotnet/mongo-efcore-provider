@@ -497,9 +497,9 @@ public class NativeAnonymousKeyJoinTests(TemporaryDatabaseFixture database) : IC
                 break;
         }
 
-        using (var nativeOnly = CreateContext(out _))
+        using (var context = CreateContext(out _))
         {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => Run(nativeOnly));
+            Assert.Throws<NativeTranslationNotSupportedException>(() => Run(context));
         }
     }
 

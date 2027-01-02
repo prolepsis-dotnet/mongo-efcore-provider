@@ -198,7 +198,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Id.Length + 5 }).ToList();
@@ -217,7 +217,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var nullCollection = database.NewCollection<StringKeyed>(nameof(Nullable_non_key_string_length_expression_projection_goes_native_and_throws_on_null) + "_null");
         nullCollection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = null }]);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return context.Entities.OrderBy(e => e.Id).Select(e => new { e.Id, L = e.Label!.Length + 5 }).ToList();
@@ -270,7 +270,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>(values: [shape]);
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeRows(() => RunNullableStringScalarShape(collection, shape));
+        var result = NativeQueryAssert.NativeRows(() => RunNullableStringScalarShape(collection, shape));
 
         Assert.Equal(expected, result);
     }
@@ -387,7 +387,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
         var collection = database.NewCollection<StringKeyed>();
         collection.Seed([new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abcde", Label = "yy" }]);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var context = CreateContext(collection, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
             return new List<int> { context.Entities.Select(e => e.Label!.Length).Sum() };
@@ -402,8 +402,8 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
             new StringKeyed { Id = "ab", Label = "x" }, new StringKeyed { Id = "abc", Label = null },
             new StringKeyed { Id = "abcde", Label = "yy" }
         ]);
-        using var nativeOnly = CreateContext(mixed, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
-        Assert.Equal(3, nativeOnly.Entities.Select(e => e.Label!.Length).Sum());
+        using var db = CreateContext(mixed, mb => mb.Entity<StringKeyed>().HasKey(e => e.Id));
+        Assert.Equal(3, db.Entities.Select(e => e.Label!.Length).Sum());
     }
 
     private static void AssertThrowsOnNull(Func<double> query)
@@ -620,7 +620,7 @@ public class NativeMaterializerNullabilityTests(TemporaryDatabaseFixture databas
                 .ToList();
         }
 
-        var result = NativeModeAssert.NativeRows(Run);
+        var result = NativeQueryAssert.NativeRows(Run);
         Assert.Equal([("A", 9), ("B", 10)], result);
 
         database.OpenCollection<JoinOwner>(owners).Seed(new JoinOwner { Id = "o3", Name = "C" });

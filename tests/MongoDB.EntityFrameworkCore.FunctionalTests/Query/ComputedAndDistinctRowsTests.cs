@@ -24,7 +24,7 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// #183: forms that only driver LINQ answered. Aggregates over a computed <c>Select</c>, a <c>GroupBy</c> of whole <c>Distinct</c> rows, a <c>Distinct</c> of
+/// #183: aggregates over a computed <c>Select</c>, a <c>GroupBy</c> of whole <c>Distinct</c> rows, a <c>Distinct</c> of
 /// groups in a set operation, elements sorted by a number that is stored as text, and a computed value as a nullable member. Every query is compared with LINQ to objects.
 /// </summary>
 [XUnitCollection(nameof(ComputedAndDistinctRowsTests))]

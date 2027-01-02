@@ -109,7 +109,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -137,7 +137,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var categories = tracked ? db.Categories.AsTracking() : db.Categories.AsNoTracking();
@@ -165,7 +165,7 @@ public class NativeCollectionJoinStreamingTests(TemporaryDatabaseFixture databas
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Categories.LeftJoin(db.Articles, c => c.Id, a => a.CategoryId, (c, a) => new { c, a })

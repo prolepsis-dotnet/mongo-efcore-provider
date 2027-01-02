@@ -1353,7 +1353,7 @@ public class MongoSelectLowererTests
     }
 
     // Last()/LastOrDefault() with no OrderBy has no sort to flip, but is native via
-    // $group{_id:null,_last:{$last:"$$ROOT"}} + $replaceRoot, as the driver-LINQ fallback does (see
+    // $group{_id:null,_last:{$last:"$$ROOT"}} + $replaceRoot (see
     // NorthwindIncludeQueryMongoTest.Include_collection_with_last_no_orderby).
     [Fact]
     public void Last_with_no_explicit_order_binds_natively_via_group_last_and_replace_root()

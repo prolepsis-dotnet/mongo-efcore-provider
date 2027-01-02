@@ -185,7 +185,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
         }
     }
 
-    public static readonly TheoryData<bool> Modes = new()
+    public static readonly TheoryData<bool> Tracking = new()
     {
         true, false
     };
@@ -255,7 +255,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Null_handling_of_a_navigation_is_that_of_the_root(bool tracked)
     {
         var one = 1;
@@ -367,7 +367,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_that_reads_a_navigation_is_read_per_context(bool tracked)
     {
         AssertKids("1 2 3", tracked, Filters.KidZone, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 1);
@@ -378,7 +378,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Named_query_filters_are_applied_unless_ignored(bool tracked)
     {
         AssertKids("3", tracked, Filters.NamedFilters, db => db.Owners.Include(o => o.Kids.OrderBy(k => k.Id)), minZone: 2);
@@ -391,7 +391,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Captured_value_is_read_on_every_execution(bool tracked)
     {
         using var db = new NavDbContext(database, SharedData());
@@ -403,7 +403,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Query_filter_of_the_referenced_type_is_applied(bool tracked)
     {
         // Region 2 is hidden, so kid 2 has none.
@@ -420,7 +420,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void ThenInclude_of_a_reference_with_a_query_filter_loads_only_what_it_lets_through(bool tracked)
     {
         AssertKids("1:north 2 3:south 4 5", tracked, Filters.RegionActive,
@@ -434,7 +434,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void ThenInclude_after_a_filter_that_reads_the_same_navigation(bool tracked)
     {
         AssertKids("2:? 3:south 4 5", tracked, Filters.Plain,
@@ -449,13 +449,13 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_through_a_required_navigation_drops_what_has_none(bool tracked)
         => AssertKids("2 3", tracked, Filters.RequiredRegion,
             db => db.Owners.Include(o => o.Kids.Where(k => k.Region!.Zone != 1).OrderBy(k => k.Id)));
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_runs_where_it_is_written_relative_to_ordering_and_paging(bool tracked)
     {
         // By age: 5 (1), 4 (3), 1 (5), 3 (7), 2 (9). The regions of 1 and 3 are active.
@@ -475,7 +475,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_through_other_kinds_of_reference(bool tracked)
     {
         // A self-reference.
@@ -503,7 +503,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Several_filters_that_read_one_navigation_are_all_applied(bool tracked)
     {
         AssertKids("1", tracked, Filters.Plain,
@@ -517,7 +517,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void ThenInclude_of_a_self_reference_applies_the_query_filter_to_it_too(bool tracked)
     {
         string Mentors(int minZone)
@@ -534,7 +534,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Filter_on_a_nested_collection_reads_a_navigation(bool tracked)
     {
         using var db = new NavDbContext(database, SharedData(), Filters.RegionActive);
@@ -551,7 +551,7 @@ public class CollectionIncludeNavigationFilterTests(TemporaryDatabaseFixture dat
     }
 
     [Theory]
-    [MemberData(nameof(Modes))]
+    [MemberData(nameof(Tracking))]
     public void Included_entities_keep_their_owned_types(bool tracked)
     {
         var suffix = Seed();

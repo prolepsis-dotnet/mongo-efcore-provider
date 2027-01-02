@@ -555,7 +555,7 @@ public class MongoAggregationExpressionRendererTests
     [InlineData(typeof(uint))]
     [InlineData(typeof(float))]
     public void A_cast_to_a_target_MQL_cannot_express_has_no_operator(Type target)
-        // MQL has no $toShort/$toUInt/$toFloat (driver-LINQ throws for these too). The translator asks this for a cast, so it declines.
+        // MQL has no $toShort/$toUInt/$toFloat. The translator asks this for a cast, so it declines.
         => Assert.Null(MongoConvertExpression.ToOperatorFor(target));
 
     private enum UIntEnum : uint { None }

@@ -121,9 +121,8 @@ public class CrossCollectionIncludeTests(TemporaryDatabaseFixture database)
     public void Include_optional_reference_preserves_principal_with_null_fk()
     {
         // A bare reference Include (Orders.Include(o => o.Customer)) is a LEFT-OUTER join: principals whose
-        // optional FK is null/absent must survive with a null navigation. This exercises the driver-native
-        // left-join pipeline (manual $project/$lookup/$unwind(preserveNullAndEmptyArrays:true)/$project) and
-        // guards against regressing it back to an inner join (which would silently drop the orphan order).
+        // optional FK is null/absent must survive with a null navigation. This guards against
+        // regressing it to an inner join (which would silently drop the orphan order).
         var (ordersCollection, customersCollection) = SetupOrdersAndCustomers();
 
         var orphanOrder = new BsonDocument

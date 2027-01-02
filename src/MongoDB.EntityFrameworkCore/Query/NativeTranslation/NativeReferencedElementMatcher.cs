@@ -123,7 +123,7 @@ internal enum ElementTerminal
 /// <summary>
 /// Why the native binder declined an element leaf that <see cref="NativeReferencedElementMatcher.TryMatch"/> recognized: the detail of
 /// <c>CoreStrings.TranslationFailedWithDetails</c>, recorded on <see cref="Expressions.MongoQueryExpression.ElementLeafDeclines"/> and thrown by the
-/// read side when it reaches the leaf. Element leaves have no driver-LINQ fallback, so the same reason is reported in every query mode.
+/// read side when it reaches the leaf.
 /// </summary>
 internal static class ElementLeafDeclineReasons
 {

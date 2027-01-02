@@ -189,7 +189,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         Assert.Equal(
             ["Local", "Local"],
-            NativeModeAssert.NativeRows(() =>
+            NativeQueryAssert.NativeRows(() =>
             {
                 using var db = CreateContext(collection);
                 return db.Entities.AsNoTracking().Where(x => x.Title == "a" || x.Title == "b")
@@ -304,7 +304,7 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var wrapped in new[] { false, true })
         {
-            Assert.Equal(["<null>", "x"], NativeModeAssert.NativeRows(() => Run(includeNull: false, wrapped)));
+            Assert.Equal(["<null>", "x"], NativeQueryAssert.NativeRows(() => Run(includeNull: false, wrapped)));
 
             // An explicit null throws natively (D-F10's explicit-null rule, as for the bare projection).
             var ex = Assert.Throws<InvalidOperationException>(() => Run(includeNull: true, wrapped));
@@ -355,9 +355,9 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
 
         foreach (var tags in new[] { false, true })
         {
-            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeModeAssert.NativeRows(() => Run(includeMissing: false, tags)));
+            Assert.Equal(tags ? ["a|b", "c"] : ["0102", "03"], NativeQueryAssert.NativeRows(() => Run(includeMissing: false, tags)));
             Assert.Equal(tags ? ["<null>", "a|b", "c"] : ["0102", "03", "<null>"],
-                NativeModeAssert.NativeRows(() => Run(includeMissing: true, tags)));
+                NativeQueryAssert.NativeRows(() => Run(includeMissing: true, tags)));
         }
     }
 
@@ -406,10 +406,10 @@ public class NativeMalformedAggregateAndDistinctTests(TemporaryDatabaseFixture d
         }
 
         // Explicit null and missing both read null and group together (one <null> row, the C# answer).
-        Assert.Equal(["01", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("blob"), ["01", "<null>"]));
-        Assert.Equal(["<null>", "a"], NativeModeAssert.NativeAndExpected(() => Run("tags"), ["<null>", "a"]));
-        Assert.Equal(["<null>", "c"], NativeModeAssert.NativeAndExpected(() => Run("codes"), ["<null>", "c"]));
-        Assert.Equal(["1|2", "<null>"], NativeModeAssert.NativeAndExpected(() => Run("numbers"), ["1|2", "<null>"]));
+        Assert.Equal(["01", "<null>"], NativeQueryAssert.NativeRowsEqual(() => Run("blob"), ["01", "<null>"]));
+        Assert.Equal(["<null>", "a"], NativeQueryAssert.NativeRowsEqual(() => Run("tags"), ["<null>", "a"]));
+        Assert.Equal(["<null>", "c"], NativeQueryAssert.NativeRowsEqual(() => Run("codes"), ["<null>", "c"]));
+        Assert.Equal(["1|2", "<null>"], NativeQueryAssert.NativeRowsEqual(() => Run("numbers"), ["1|2", "<null>"]));
     }
 
     private static List<string> RunPerRowSet(

@@ -223,7 +223,7 @@ public class ReloadInsideOwnedListItemTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void Key_without_a_position_is_refused()
     {
-        // The key of a maker has another name for each of its owners, and none of them is stored. The fallback to driver LINQ found nothing.
+        // The key of a maker has another name for each of its owners, and none of them is stored, so there is no field to compare.
         using var db = Create<int>(Seed(nameof(Key_without_a_position_is_refused)));
         var lines = db.Entities.SelectMany(o => o.Lines);
 
@@ -257,7 +257,7 @@ public class ReloadInsideOwnedListItemTests(TemporaryDatabaseFixture database) :
     [Fact]
     public void Member_of_a_key_below_an_item()
     {
-        // The second line has no product, so that product has no key. The fallback to driver LINQ would read a field that is never there.
+        // The second line has no product, so that product has no key. Reading the key as a field would find nothing, because it isn't stored.
         using var db = Create<int>(Seed(nameof(Member_of_a_key_below_an_item)));
         db.Entities.Single(o => o.Id == 1).Lines[1].Product = null;
         db.SaveChanges();

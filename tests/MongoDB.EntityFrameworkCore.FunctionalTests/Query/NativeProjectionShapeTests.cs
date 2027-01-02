@@ -46,7 +46,7 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     public void A_nested_construction_with_a_computed_member_is_flattened_and_reads_correctly()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -81,7 +81,7 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     public void Tuple_Create_goes_native_and_reads_each_item()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -98,7 +98,7 @@ public class NativeProjectionShapeTests(TemporaryDatabaseFixture database) : ICl
     public void Mql_Field_resolves_by_element_name_in_a_projection_and_a_predicate()
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

@@ -78,7 +78,7 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
 
         queryExpression.ApplyProjection();
 
@@ -91,26 +91,26 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "_v", ProjectionAliasTier.Synthetic);
+            MongoSelectDefinition.BareProjectionMemberKey, "_v");
 
         queryExpression.ApplyProjection();
 
-        // ApplyProjection reads the alias only; the tier matters for the late-fallback strip, not here.
+        // ApplyProjection reads the alias only; the tier doesn't matter here.
         Assert.Equal("_v", Assert.Single(queryExpression.Projection).Alias);
     }
 
     [Fact]
-    public void An_override_is_ignored_once_Route_left_Projection_via_Fallback()
+    public void An_override_is_ignored_once_Route_left_Projection_for_NotTranslated()
     {
         // The emit side registers an override, then a later operator marks the query non-native: the alias must
         // revert rather than name a $project that won't be emitted.
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
         queryExpression.Select.MarkNotNativelyRepresentable("test");
 
-        Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, queryExpression.Select.Route);
 
         queryExpression.ApplyProjection();
 
@@ -125,7 +125,7 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
         queryExpression.Select.ClearProjections();
         queryExpression.Select.Grouping = new MongoGrouping(
             [new MongoGroupingKeyPart(null, new MongoConstantExpression(1, forSerialization: null))], []);
@@ -142,7 +142,7 @@ public class MongoQueryExpressionApplyProjectionTests
     {
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
 
         Assert.Equal(NativeRoute.WholeEntity, queryExpression.Select.Route);
 
@@ -173,7 +173,7 @@ public class MongoQueryExpressionApplyProjectionTests
         MakeProjectionRoute(queryExpression);
         RemapToNamedMember(queryExpression, entityType);
         queryExpression.Select.AddProjectionAliasOverride(
-            nameof(Product.Name), "Home.Name", ProjectionAliasTier.DocumentPath);
+            nameof(Product.Name), "Home.Name");
 
         queryExpression.ApplyProjection();
 
@@ -223,17 +223,15 @@ public class MongoQueryExpressionApplyProjectionTests
     [Fact]
     public void A_sibling_mapping_is_NOT_flattened_once_Route_has_left_Projection()
     {
-        // Once Route has left Projection (native declined, falls back), a non-constant mapping must not be
-        // flattened even though Projection has entries; otherwise
-        // NorthwindSelectQueryMongoTest.Custom_projection_reference_navigation_PK_to_FK_optimization silently
-        // succeeds instead of throwing. Fails if the "|| Select.Route != NativeRoute.Projection" disjunct is dropped.
+        // Once Route has left Projection (the query can't be translated), a non-constant mapping must not be
+        // flattened even though Projection has entries. Fails if the "|| Select.Route != NativeRoute.Projection" disjunct is dropped.
         var entityType = ProductEntityType();
         var queryExpression = new MongoQueryExpression(entityType);
         MakeProjectionRoute(queryExpression);
         SimulateArrayLeafProjectionRegistration(queryExpression);
         RemapToNamedMember(queryExpression, entityType);
         queryExpression.Select.MarkNotNativelyRepresentable("test");
-        Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, queryExpression.Select.Route);
 
         queryExpression.ApplyProjection();
 

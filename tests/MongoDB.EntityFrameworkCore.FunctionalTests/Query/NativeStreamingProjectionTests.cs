@@ -98,7 +98,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(r => r.Count));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Count).ToList();
@@ -115,7 +115,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         raw.InsertOne(new BsonDocument { { "_id", 5 }, { "Name", "e" }, { "Rate", 5.5 } });
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             var opt = db.Entities.AsNoTracking().OrderBy(r => r.Id).Select(r => r.Opt)
@@ -141,7 +141,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -159,7 +159,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -197,7 +197,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedRows();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(r => r.Id)
@@ -256,7 +256,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(w => new { w.P1, w.P2, w.P3, w.P4, w.P5, w.P6, w.P7, w.P8, w.P9, w.P10 }));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(w => w.Id)
@@ -303,7 +303,7 @@ public class NativeStreamingProjectionTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Entities.AsNoTracking().Select(t => new { t.Kind, t.When, t.Token, t.Amount, t.MaybeKind, t.Span }));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking().OrderBy(t => t.Id)

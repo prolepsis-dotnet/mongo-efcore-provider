@@ -201,8 +201,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
 
         // A non-deterministic call (Guid.NewGuid, Random.Next, ...) in a value LAMBDA (`o => Guid.NewGuid().ToString()`) reads as a
-        // per-document value, but is evaluated once per execution, by the client-side compile-and-evaluate fallback or by the
-        // driver's partial evaluator, and written to every matched document (#70). The non-lambda form
+        // per-document value, but is evaluated once per execution, by the client-side compile-and-evaluate step,
+        // and written to every matched document (#70). The non-lambda form
         // (`SetProperty(o => o.Status, Guid.NewGuid().ToString())`) is not checked: it reads as one value, and on EF10+ the C# compiler
         // evaluates it inside the caller's delegate, so the provider only ever sees the finished constant. Checking it on EF9 alone
         // would make the same code behave differently per EF version.
@@ -234,8 +234,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
 
         // A self-referencing value over an OfType<TDerived>() source: EF types the setter's lambda parameter as TDerived, but the value is
-        // rendered against the root entity type, so the parameter would stay free in the rendered expression and the driver fails with
-        // an opaque "Expression not supported: e." Refused with the real limitation instead. A constant setter is unaffected.
+        // rendered against the root entity type, so the parameter would stay free in the rendered expression.
+        // Refused with the real limitation instead. A constant setter is unaffected.
         if (isSelfReferencing && propertySelector.Parameters[0].Type != entityType.ClrType)
         {
             AddTranslationErrorDetails(
@@ -265,8 +265,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         }
 
         // A whole complex value computed from the row (`c.Billing = c.Shipping`) would copy the STORED subdocument, whose
-        // element names, converters and representations belong to the source property, and the driver can't render a
-        // complex value: refused rather than written in the wrong stored form.
+        // element names, converters and representations belong to the source property:
+        // refused rather than written in the wrong stored form.
         if (isSelfReferencing && property is IComplexProperty selfReferencedComplex)
         {
             AddTranslationErrorDetails(
@@ -498,8 +498,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 // OfType<TDerived> narrows the affected set to one type of a hierarchy, which the read path expresses as a discriminator
                 // filter that only it knows how to build. Run two-phase so phase 1 reuses that translation, rather than synthesizing
                 // the filter in BuildFilter: getting that wrong on a delete destroys documents of the wrong type. OfType of the root
-                // type itself narrows nothing and stays single-command. Cast is NOT admitted: it only reshapes the shaper, and the
-                // driver cannot translate it, so admitting it would only trade this message for a driver exception.
+                // type itself narrows nothing and stays single-command. Cast is NOT admitted: it only reshapes the shaper.
                 if (method.GetGenericArguments()[0] != mongoQueryExpression.CollectionExpression.EntityType.ClrType)
                 {
                     strategy = MongoNonQueryExpression.BulkStrategy.TwoPhase;

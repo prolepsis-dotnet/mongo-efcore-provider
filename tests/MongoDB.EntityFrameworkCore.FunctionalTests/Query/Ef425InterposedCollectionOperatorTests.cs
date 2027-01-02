@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// EF-425: an operator between an owned-collection <c>Select</c> and a materializing terminal is applied by the server
 /// (<c>Distinct</c>, <c>Take</c>, <c>Reverse</c>) or fails with an <see cref="InvalidOperationException"/> naming the
-/// operator and navigation (<c>DefaultIfEmpty</c>, <c>Concat</c>), in every mode.
+/// operator and navigation (<c>DefaultIfEmpty</c>, <c>Concat</c>).
 /// </summary>
 /// <remarks>
 /// The failure fires during projection binding, so it is an

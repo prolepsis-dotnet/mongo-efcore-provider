@@ -257,8 +257,7 @@ internal static class ContainsOverComputedValueRewriter
         => value.RemoveConvert() is ConditionalExpression or BinaryExpression { NodeType: ExpressionType.Coalesce };
 
     // Whether a DateTimeOffset is one that is stored, or known before the query runs. It is then compared by its instant. Of the values of a list only
-    // `FirstOrDefault` is translated. For `Min`, `First` and others the driver LINQ fallback would compare the stored documents, where the same instant can
-    // have another offset. Allow one here once it is translated.
+    // `FirstOrDefault` is translated. Allow another one (`Min`, `First`) here once it is translated.
     private static bool IsStoredDate(Expression value)
         => value.RemoveConvert() switch
         {

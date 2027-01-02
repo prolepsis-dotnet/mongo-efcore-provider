@@ -102,7 +102,7 @@ public class NativeStringAnchorAndEscapeTests(TemporaryDatabaseFixture database)
         AssertMatches(collection, x => EF.Functions.Like(x.S, "a.%[x]_(\0"), "match");
     }
 
-    // ExecuteDelete/ExecuteUpdate translate their filter through the driver-LINQ bridge, not the native translator.
+    // The filter of ExecuteDelete/ExecuteUpdate needs the same anchor: a wrong match would change the wrong documents.
     [Fact]
     public void ExecuteDelete_EndsWith_does_not_match_before_a_trailing_newline()
     {

@@ -340,7 +340,7 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
     {
         using var db = CreateContext();
 
-        // The driver's rows would be read as nulls.
+        // The rows of such an operand hold the owner in a field of the order, where the shaper of an owner would read nulls.
         AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Concat(db.Owners).ToList());
         AssertNotTranslated(() => db.Owners.Union(db.Orders.Select(o => o.Owner!)).ToList());
         AssertNotTranslated(() => db.Orders.Select(o => o.Owner!).Except(db.Owners).ToList());
@@ -443,9 +443,8 @@ public class NativeEntitySetOperationTests(NativeSetOperationOperandTests.Fixtur
         Assert.Equal(1, combined.Select(a => a.Id).First());
     }
 
-    // The driver translates the whole query as it was written.
     [Fact]
-    public void DriverLinq_reads_references_and_collections_of_combined_entities()
+    public void Reads_references_and_collections_of_combined_entities()
     {
         using var db = CreateContext();
         var orders = db.Orders.Where(o => o.Id > 2).Concat(db.Orders.Where(o => o.Id < 3));

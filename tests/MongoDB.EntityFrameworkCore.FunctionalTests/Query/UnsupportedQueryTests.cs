@@ -87,7 +87,7 @@ public sealed class UnsupportedQueriesTests(ReadOnlySampleGuidesFixture database
     [Fact]
     public void Cast_to_child_is_declined_cleanly_by_native()
     {
-        // SuperPlanet is not a mapped entity: no valid native form, so NativeOnly refuses before the driver is reached.
+        // SuperPlanet is not a mapped entity: no valid native form, so the query is refused.
         using var db = GuidesDbContext.Create(database.MongoDatabase);
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Planets.Cast<SuperPlanet>().ToList());
@@ -103,8 +103,7 @@ public sealed class UnsupportedQueriesTests(ReadOnlySampleGuidesFixture database
         Assert.Contains("p => p.mainAtmosphere", ex.Message);
     }
 
-    // A bare GroupBy(key) isn't natively representable, so it falls back to driver-LINQ, which also can't
-    // materialize a bare IGrouping; the exception type is the contract here, not the message.
+    // A bare GroupBy(key) has no native translation; the exception type is the contract here, not the message.
     [Fact]
     public void GroupBy_cannot_be_translated()
         => Assert.Throws<NativeTranslationNotSupportedException>(() => _db.Planets.GroupBy(p => p.hasRings).ToList());

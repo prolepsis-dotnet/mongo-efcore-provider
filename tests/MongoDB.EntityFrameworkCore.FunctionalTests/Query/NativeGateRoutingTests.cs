@@ -45,7 +45,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-    /// <summary>Asserts <paramref name="query"/> returns <paramref name="expected"/> (order-sensitive) under Native.</summary>
+    /// <summary>Asserts <paramref name="query"/> returns <paramref name="expected"/> (order-sensitive).</summary>
     private void AssertResults<T, TResult>(
         TestCollection<T> collection,
         Func<IQueryable<T>, IEnumerable<TResult>> query,
@@ -57,7 +57,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
         Assert.Equal(expected, query(db.Entities).ToList());
     }
 
-    /// <summary>Whether <paramref name="query"/> runs under NativeOnly (false on <see cref="NativeTranslationNotSupportedException"/>).</summary>
+    /// <summary>Whether <paramref name="query"/> is translated (false on <see cref="NativeTranslationNotSupportedException"/>).</summary>
     private bool WentNative<T, TResult>(
         TestCollection<T> collection,
         Func<IQueryable<T>, IEnumerable<TResult>> query,
@@ -257,7 +257,7 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     public void B_owned_entity_projection_tracking_query_throws_EFCore_guard()
     {
         // Projecting the whole owned entity (e.Address) goes native, but a tracking query projecting an owned entity
-        // without its owner is rejected by EF Core's InjectStructuralTypeMaterializers guard in every mode.
+        // without its owner is rejected by EF Core's InjectStructuralTypeMaterializers guard.
         var collection = SeedAddress(nameof(B_owned_entity_projection_tracking_query_throws_EFCore_guard));
         using var db = CreateContext(collection, AddressModel);
 
@@ -267,9 +267,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void B_owned_entity_projection_no_tracking_goes_native_under_NativeOnly()
+    public void B_owned_entity_projection_no_tracking_goes_native()
     {
-        var collection = SeedAddress(nameof(B_owned_entity_projection_no_tracking_goes_native_under_NativeOnly));
+        var collection = SeedAddress(nameof(B_owned_entity_projection_no_tracking_goes_native));
         Assert.True(WentNative(
             collection, q => q.AsNoTracking().Select(e => new { e.Address }), AddressModel));
     }
@@ -384,9 +384,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void D_anonymous_member_projection_runs_native_under_NativeOnly()
+    public void D_anonymous_member_projection_runs_native()
     {
-        var collection = SeedCustomer(nameof(D_anonymous_member_projection_runs_native_under_NativeOnly));
+        var collection = SeedCustomer(nameof(D_anonymous_member_projection_runs_native));
 
         using var db = CreateContext(collection);
         var results = db.Entities
@@ -399,9 +399,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void D_arithmetic_computed_projection_runs_native_under_NativeOnly()
+    public void D_arithmetic_computed_projection_runs_native()
     {
-        var collection = SeedCustomer(nameof(D_arithmetic_computed_projection_runs_native_under_NativeOnly));
+        var collection = SeedCustomer(nameof(D_arithmetic_computed_projection_runs_native));
 
         Assert.True(WentNative(collection, q => q.Select(c => new { c.Name, Doubled = c.Age * 2 })));
 
@@ -428,9 +428,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void D_renamed_alias_projection_runs_native_under_NativeOnly_and_carries_correct_values()
+    public void D_renamed_alias_projection_runs_native_and_carries_correct_values()
     {
-        var collection = SeedCustomer(nameof(D_renamed_alias_projection_runs_native_under_NativeOnly_and_carries_correct_values));
+        var collection = SeedCustomer(nameof(D_renamed_alias_projection_runs_native_and_carries_correct_values));
 
         using var db = CreateContext(collection);
         var results = db.Entities
@@ -452,9 +452,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void D_member_init_dto_projection_runs_native_under_NativeOnly_and_carries_correct_values()
+    public void D_member_init_dto_projection_runs_native_and_carries_correct_values()
     {
-        var collection = SeedCustomer(nameof(D_member_init_dto_projection_runs_native_under_NativeOnly_and_carries_correct_values));
+        var collection = SeedCustomer(nameof(D_member_init_dto_projection_runs_native_and_carries_correct_values));
 
         using var db = CreateContext(collection);
         var results = db.Entities
@@ -490,9 +490,9 @@ public class NativeGateRoutingTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void E_projected_id_member_runs_native_under_NativeOnly_and_preserves_id()
+    public void E_projected_id_member_runs_native_and_preserves_id()
     {
-        var collection = SeedKeyedDoc(nameof(E_projected_id_member_runs_native_under_NativeOnly_and_preserves_id), out var ids);
+        var collection = SeedKeyedDoc(nameof(E_projected_id_member_runs_native_and_preserves_id), out var ids);
 
         using var db = CreateContext(collection);
         var results = db.Entities

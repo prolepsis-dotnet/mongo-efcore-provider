@@ -27,8 +27,8 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 
 /// <summary>
-/// Null-element refusal scanner: which captured chains name a null-guard-requiring shape inside a COMPLEX collection's element scope
-/// (refused on the Native-mode fallback), and which don't (owned elements, root predicates, guard-free predicates).
+/// Which reads of a COMPLEX collection's elements a bulk operation may make (<see cref="ComplexElementNullGuardRefusal.FindForBulk"/>), and which are
+/// refused because their answer over a null element isn't known to be a query's. Owned elements and root predicates are not concerned.
 /// </summary>
 public class ComplexElementNullGuardRefusalTests
 {
@@ -66,154 +66,8 @@ public class ComplexElementNullGuardRefusalTests
     private static Expression Scalar<T>(Expression<Func<IQueryable<Route>, T>> query) => query.Body;
 
     [Theory]
-    [MemberData(nameof(RefusedShapes))]
-    public void Null_guard_requiring_shapes_in_a_complex_element_scope_are_found(string label, Expression captured, string shape)
-    {
-        var found = ComplexElementNullGuardRefusal.Find(captured, Model);
-        Assert.True(found is not null, label);
-        Assert.Equal(shape, found!.Value.Shape);
-        Assert.Equal("Route.Stops", found.Value.Collection);
-    }
-
-    public static IEnumerable<object[]> RefusedShapes()
-    {
-        yield return ["date part over date-add", Query(q => q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year < 2030))), "a relational comparison"];
-        yield return ["relational on a leaf", Query(q => q.Where(r => r.Stops.Any(s => s.Floor < 1))), "a relational comparison"];
-        yield return ["relational, element on the right", Query(q => q.Where(r => r.Stops.Any(s => 1 > s.Floor))), "a relational comparison"];
-        yield return ["All", Query(q => q.Where(r => r.Stops.All(s => s.When.AddDays(1).Year < 2030))), "a relational comparison"];
-        yield return ["Count(pred) projection", Scalar(q => q.Select(r => r.Stops.Count(s => s.Floor < 1))), "a relational comparison"];
-        yield return ["Where(pred).Any()", Query(q => q.Where(r => r.Stops.Where(s => s.Floor < 1).Any())), "a relational comparison"];
-        yield return ["== null", Query(q => q.Where(r => r.Stops.Any(s => s.Note == null))), "a comparison with null"];
-        yield return ["!= null", Query(q => q.Where(r => r.Stops.Any(s => s.Zip != null))), "a comparison with null"];
-        yield return ["local list Contains", Query(q => q.Where(r => r.Stops.Any(s => new int?[] { null, 7 }.Contains(s.Zip)))), "a membership test of a member value in a local collection"];
-        yield return ["bool == false", Query(q => q.Where(r => r.Stops.Any(s => s.Verified == false))), "an equality on a non-nullable bool member"];
-        yield return ["nested under &&", Query(q => q.Where(r => r.Stops.Any(s => s.City == "X" && s.Floor < 1))), "a relational comparison"];
-        yield return ["nested under !", Query(q => q.Where(r => r.Stops.Any(s => !(s.Floor > 9)))), "a relational comparison"];
-        yield return ["correlated with the root", Query(q => q.Where(r => r.Stops.Any(s => s.When < r.Departs))), "a relational comparison"];
-        // The element read is DIRECT on one side of the relational (the nested count is the other side).
-        yield return ["nested count compared with an element member", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) > s.Floor))), "a relational comparison"];
-        // The guard-requiring shape sits INSIDE the nested lambda; the outer Finder visits its body.
-        yield return ["relational inside a nested element lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.Floor < s.Floor) >= 1))), "a relational comparison"];
-        // Contains over a primitive collection member of the element: a null element makes the driver's `$in` see a missing array (#40).
-        yield return ["member Contains (Enumerable)", Query(q => q.Where(r => r.Stops.Any(s => s.Nums.Contains(5)))), ComplexElementNullGuardRefusal.MemberContainsShape];
-        yield return ["member Contains (Queryable-style, array)", Query(q => q.Where(r => r.Stops.Any(s => s.Nums.ToArray().Contains(5)))), ComplexElementNullGuardRefusal.MemberContainsShape];
-        // The collection itself compared with null (the driver's `{Stops: null}` also matches `[null]`).
-        yield return ["collection == null", Query(q => q.Where(r => r.Stops == null)), ComplexElementNullGuardRefusal.CollectionNullCheckShape];
-        yield return ["null != collection", Query(q => q.Where(r => null != r.Stops)), ComplexElementNullGuardRefusal.CollectionNullCheckShape];
-        yield return ["collection null check in a projection", Scalar(q => q.Select(r => r.Stops == null ? 0 : 1)), ComplexElementNullGuardRefusal.CollectionNullCheckShape];
-    }
-
-    // ── KEEP IN STEP: the renderer's structural MayBeNull arms and the null-element scanner's deny-list ──────────────────────
-    //
-    // Inside a complex element scope a leaf is NullSafe; a node whose MayBeNull is STRUCTURAL (true because an operand
-    // is NullSafe, not because of its CLR type) makes a relational comparison over it take the native null guard, which the
-    // driver-LINQ fallback does not apply. The null-element scanner must therefore refuse a relational comparison over every such
-    // node when the query falls back. The arms are DISCOVERED (MongoExpressionNodeCoverageTests' per-node samples, plain vs
-    // NullSafe operands, so a new node type is covered once it is sampled); the table pairs each with a LINQ element
-    // predicate that lowers to it and the scanner kind that refuses it. A new structural arm fails the first test until it
-    // has a row here (and the scanner refuses its example); removing a scanner kind fails the second.
-
-    private static readonly Dictionary<string, (Expression Captured, string Shape)> StructuralMayBeNullArms = new()
-    {
-        ["MongoFieldExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.Floor < 1))), "a relational comparison"),
-        // A NullSafe element reference is the same leaf read through an alias (e.g. an upstream stage).
-        ["MongoElementRefExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => 1 > s.Floor))), "a relational comparison"),
-        ["MongoBinaryExpression(arithmetic)"] = (Query(q => q.Where(r => r.Stops.Any(s => s.Floor + 1 < 2))), "a relational comparison"),
-        ["MongoConvertExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (long)s.Floor < 1))), "a relational comparison"),
-        ["MongoDatePartExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.Year < 2030))), "a relational comparison"),
-        ["MongoDateAddExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.When.AddDays(1) < r.Departs))), "a relational comparison"),
-        // Only a group key holds one, so no element predicate lowers to it; the scanner refuses the LINQ form all the same.
-        ["MongoConstructedDateExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => new DateTime(s.When.Year, s.When.Month, 1) < r.Departs))), "a relational comparison"),
-        ["MongoConditionalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Verified ? s.Floor : 0) < 1))), "a relational comparison"),
-        ["MongoCoalesceExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => (s.Zip ?? s.Floor) < 1))), "a relational comparison"),
-        ["MongoDateTimeOffsetLocalExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => s.Stamp.DateTime < r.Departs))), "a relational comparison"),
-        ["MongoMathExpression"] = (Query(q => q.Where(r => r.Stops.Any(s => Math.Abs(s.Floor) < 1))), "a relational comparison"),
-    };
-
-    private static IEnumerable<string> DiscoverStructuralMayBeNullArms()
-    {
-        var plain = MongoExpressionNodeCoverageTests.BuildSamples();
-        var nullSafe = MongoExpressionNodeCoverageTests.BuildSamples(nullSafeOperands: true);
-        foreach (var (type, sample) in nullSafe)
-        {
-            if (MongoAggregationExpressionRenderer.MayBeNull(sample) && !MongoAggregationExpressionRenderer.MayBeNull(plain[type]))
-            {
-                yield return type.Name;
-            }
-        }
-
-        // The arithmetic arm of MongoBinaryExpression (the shared sample is a comparison, which has no structural arm).
-        var rank = ((MongoFieldExpression)plain[typeof(MongoFieldExpression)]).Property;
-        MongoExpression Add(bool safe)
-            => new MongoBinaryExpression(MongoBinaryOperator.Add, new MongoFieldExpression(rank, "Rank", safe), new MongoConstantExpression(1, rank));
-        if (MongoAggregationExpressionRenderer.MayBeNull(Add(true)) && !MongoAggregationExpressionRenderer.MayBeNull(Add(false)))
-        {
-            yield return "MongoBinaryExpression(arithmetic)";
-        }
-    }
-
-    [Fact]
-    public void Every_structural_MayBeNull_arm_is_paired_with_a_scanner_kind()
-    {
-        var discovered = DiscoverStructuralMayBeNullArms().OrderBy(n => n, StringComparer.Ordinal).ToList();
-        var unpaired = discovered.Except(StructuralMayBeNullArms.Keys).ToList();
-        Assert.True(unpaired.Count == 0,
-            $"MayBeNull is structural (true over NullSafe operands only) for {string.Join(", ", unpaired)}, which has no row in "
-            + $"{nameof(StructuralMayBeNullArms)}. The native path null-guards a relational comparison over it inside a complex "
-            + "element scope; make ComplexElementNullGuardRefusal refuse that shape on the fallback (KEEP IN STEP), then add the row.");
-        var stale = StructuralMayBeNullArms.Keys.Except(discovered).ToList();
-        Assert.True(stale.Count == 0,
-            $"{nameof(StructuralMayBeNullArms)} lists {string.Join(", ", stale)}, whose MayBeNull is no longer structural: remove the row.");
-    }
-
-    [Fact]
-    public void The_scanner_refuses_a_relational_comparison_over_every_structural_MayBeNull_arm()
-    {
-        foreach (var (arm, (captured, shape)) in StructuralMayBeNullArms)
-        {
-            var found = ComplexElementNullGuardRefusal.Find(captured, Model);
-            Assert.True(found is not null, $"The null-element scanner does not refuse the {arm} example; it must (KEEP IN STEP with MayBeNull).");
-            Assert.Equal(shape, found!.Value.Shape);
-        }
-    }
-
-    [Theory]
-    [MemberData(nameof(NotRefusedShapes))]
-    public void Shapes_outside_the_category_are_not_found(string label, Expression captured)
-        => Assert.True(ComplexElementNullGuardRefusal.Find(captured, Model) is null, label);
-
-    public static IEnumerable<object[]> NotRefusedShapes()
-    {
-        yield return ["equality with a constant", Query(q => q.Where(r => r.Stops.Any(s => s.City == "Oslo")))];
-        yield return ["equality on the declined date part", Query(q => q.Where(r => r.Stops.Any(s => s.When.AddDays(1).Year == 2024)))];
-        yield return ["bare bool", Query(q => q.Where(r => r.Stops.Any(s => s.Verified)))];
-        yield return ["string operator", Query(q => q.Where(r => r.Stops.Any(s => s.City.StartsWith("O"))))];
-        yield return ["Length == constant (a null-propagating operator, no guard needed)", Query(q => q.Where(r => r.Stops.Any(s => s.Note!.Length == 2)))];
-        yield return ["bare Any", Query(q => q.Where(r => r.Stops.Any()))];
-        yield return ["OWNED collection == null (only complex collections are keyed)", Query(q => q.Where(r => r.Owned == null))];
-        yield return ["root scalar == null", Query(q => q.Where(r => r.Name == null))];
-        yield return ["Count comparison at the root", Query(q => q.Where(r => r.Stops.Count > 1))];
-        yield return ["indexer, no element lambda", Query(q => q.Where(r => r.Stops[0].City == "Oslo"))];
-        yield return ["root relational (no element scope)", Query(q => q.Where(r => r.Departs.AddDays(1).Year < 2030))];
-        yield return ["root relational over a complex-collection count", Query(q => q.Where(r => r.Stops.Count < 3))];
-        yield return ["OWNED element relational", Query(q => q.Where(r => r.Owned.Any(s => s.When.AddDays(1).Year < 2030)))];
-        yield return ["OWNED element == null", Query(q => q.Where(r => r.Owned.Any(s => s.Note == null)))];
-        // Negative controls for the member-Contains arm (#40): an OWNED element (not keyed) and a complex element's list not tested for membership.
-        yield return ["OWNED element member Contains (only complex collections are keyed)", Query(q => q.Where(r => r.Owned.Any(s => s.Nums.Contains(5))))];
-        yield return ["complex element member Any() (no membership test)", Query(q => q.Where(r => r.Stops.Any(s => s.Nums.Any())))];
-        yield return ["relational on the root inside the element lambda only", Query(q => q.Where(r => r.Stops.Any(s => r.Departs < DateTime.UnixEpoch)))];
-        yield return ["Contains of the element itself (member-wise equality, not a leaf)", Query(q => q.Where(r => r.Stops.Any(s => new List<Stop>().Contains(s))))];
-        // A relational over a COUNT whose nested lambda merely reads the element (`s.City`, an equality): the compared
-        // value is the count, never the element's member, so no guard is needed (ParameterReadFinder stops at lambdas).
-        yield return ["relational over a nested count that reads the element only inside its lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Count(s2 => s2.City == s.City) >= 1)))];
-        yield return ["relational over a nested Where(...).Count() reading the element inside its lambda", Query(q => q.Where(r => r.Stops.Any(s => r.Stops.Where(s2 => s2.City == s.City).Count() > 1)))];
-    }
-
-    // ── Strict (bulk ExecuteUpdate/ExecuteDelete) allow-list ──────────────────────────────────────────────────────
-
-    [Theory]
     [MemberData(nameof(BulkAllowedShapes))]
-    public void Bulk_allow_list_admits_only_shapes_the_driver_answers_like_R17(string label, Expression captured)
+    public void Bulk_allow_list_admits_the_allowed_shapes(string label, Expression captured)
         => Assert.True(ComplexElementNullGuardRefusal.FindForBulk([captured], Model) is null, label);
 
     public static IEnumerable<object[]> BulkAllowedShapes()
@@ -304,12 +158,12 @@ public class ComplexElementNullGuardRefusalTests
     }
 
     [Fact]
-    public void Bulk_refuses_operators_over_collection_types_the_bridge_cannot_normalise()
+    public void Bulk_refuses_operators_over_other_collection_types()
     {
-        // Normalised by the bridge (a List<T> is assignable): List<T>, IList<T> (and IEnumerable<T>/ICollection<T>/
-        // IReadOnlyList<T>, which EF10 rejects for complex collections at model/serializer level: measured). Not normalised:
-        // ObservableCollection<T>, Collection<T>, a List<T> subclass (any concrete type a List<T> doesn't fit). T[] is not
-        // normalised either (the provider reads one, but EF cannot snapshot it, so no List<T> fits).
+        // Admitted (a List<T> is assignable): List<T>, IList<T> (and IEnumerable<T>/ICollection<T>/
+        // IReadOnlyList<T>, which EF10 rejects for complex collections at model/serializer level: measured). Refused:
+        // ObservableCollection<T>, Collection<T>, a List<T> subclass (any concrete type a List<T> doesn't fit). T[] is
+        // refused too (the provider reads one, but EF cannot snapshot it, so no List<T> fits).
         Assert.Null(ComplexElementNullGuardRefusal.FindForBulk(
             [(Expression<Func<IQueryable<ListHolder>, IQueryable<ListHolder>>>)(q => q.Where(h => h.Items.Any(i => i.Label == "l")))],
             HolderModel<ListHolder>(mb => mb.Entity<ListHolder>().ComplexCollection(h => h.Items))));
@@ -365,8 +219,6 @@ public class ComplexElementNullGuardRefusalTests
         var wrapped = Expression.Call(((MethodCallExpression)captured).Method, ((MethodCallExpression)captured).Arguments[0], Expression.Quote(hidden));
         var found = ComplexElementNullGuardRefusal.FindForBulk([wrapped], Model);
         Assert.Contains("of type 'OpaqueExtension' the bulk check cannot inspect", found!.Value.Shape);
-        // Query provider (non-strict) is unchanged: it skips extension nodes.
-        Assert.Null(ComplexElementNullGuardRefusal.Find(wrapped, Model));
     }
 
     private sealed class RouteContext : DbContext

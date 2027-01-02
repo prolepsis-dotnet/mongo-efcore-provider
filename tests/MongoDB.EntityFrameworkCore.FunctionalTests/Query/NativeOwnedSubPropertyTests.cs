@@ -205,10 +205,9 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
     }
 
     // Required-leaf half of the case above. Cid has no Home, yet Home is required and Location.City non-nullable.
-    // A bare projection of a MISSING required scalar reads the CLR default in every mode (decision D-F10: native
-    // mirrors the driver's lenient deserializer on the Projection route; a reference-typed required leaf such as
-    // string City reads null for the missing element, deliberately as the driver does), while a whole-entity read still throws
-    // ("Field 'Home' required but not present"). Both legs are asserted.
+    // A bare projection of a MISSING required scalar reads the CLR default (decision D-F10; a reference-typed required
+    // leaf such as string City reads null for the missing element), while a whole-entity read throws
+    // ("Field 'Home' required but not present"). Both are asserted.
     [Fact]
     public void Owned_required_subproperty_projection_over_absent_owned_reads_default_but_whole_entity_throws()
     {
@@ -230,7 +229,7 @@ public class NativeOwnedSubPropertyTests(TemporaryDatabaseFixture database)
             Assert.Equal(new[] { "NYC", "LA", null }, rows.Select(r => r.City).ToArray());
         }
 
-        // ...and the whole-entity read rejects this data in every mode, and stays strict.
+        // ...and the whole-entity read rejects this data.
         {
             using var db = CreateContext(collection, PersonModel);
 

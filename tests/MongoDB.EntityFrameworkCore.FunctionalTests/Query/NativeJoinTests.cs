@@ -83,13 +83,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Whole_outer_entity_leaf_projection_goes_native_under_NativeOnly()
+    public void Whole_outer_entity_leaf_projection_goes_native()
     {
         // Whole outer entity leaf plus a scalar inner leaf: the outer leaf arrives as the join's
         // StructuralTypeShaperExpression and is rebound by index; the binder's Outer arm stages $$ROOT.
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Whole_outer_entity_leaf_projection_goes_native_under_NativeOnly));
+            nameof(Whole_outer_entity_leaf_projection_goes_native));
 
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r.Total })
@@ -108,11 +108,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Depth1_whole_entity_leaf_join_with_paging_goes_native_under_NativeOnly()
+    public void Depth1_whole_entity_leaf_join_with_paging_goes_native()
     {
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Depth1_whole_entity_leaf_join_with_paging_goes_native_under_NativeOnly));
+            nameof(Depth1_whole_entity_leaf_join_with_paging_goes_native));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => r)
@@ -123,13 +123,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void GroupJoin_array_result_shape_still_declines_cleanly_in_NativeOnly()
+    public void GroupJoin_array_result_shape_still_declines_cleanly()
     {
         // Raw GroupJoin with a collection result is unsupported (EF-436): substituting a single-entity
         // shaper for the collection in TranslateJoinCore gives a type mismatch.
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(GroupJoin_array_result_shape_still_declines_cleanly_in_NativeOnly));
+            nameof(GroupJoin_array_result_shape_still_declines_cleanly));
 
         var ex = Assert.Throws<InvalidOperationException>(() =>
             db.Owners
@@ -141,11 +141,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly()
+    public void Chained_join_scalar_leaf_shapes_resolve_correctly()
     {
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly));
+            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly));
 
         var chainResult = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -166,7 +166,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // The intermediate-Select spelling confirms the first join, and registers its $lookup, before the second join runs
         // (NorthwindJoinQueryMongoTest.GroupJoin_Where).
         using var dbNative = CreateContext(seed,
-            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly_under_NativeOnly) + "_native");
+            nameof(Chained_join_scalar_leaf_shapes_resolve_correctly) + "_native");
 
         var result = dbNative.Owners
             .Join(dbNative.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -187,13 +187,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_Where_OrderBy_Any_goes_native_under_NativeOnly()
+    public void Chained_join_Where_OrderBy_Any_goes_native()
     {
         // EF elides the pending wrap Select for a bare Any(), so confirmation happens only via
         // NativeCardinalityBinder.TryBindAggregate's no-trailing-Select path.
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_Where_OrderBy_Any_goes_native_under_NativeOnly));
+            nameof(Chained_join_Where_OrderBy_Any_goes_native));
 
         var found = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -206,11 +206,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_Where_terminal_Count_goes_native_under_NativeOnly()
+    public void Chained_join_Where_terminal_Count_goes_native()
     {
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_Where_terminal_Count_goes_native_under_NativeOnly));
+            nameof(Chained_join_Where_terminal_Count_goes_native));
 
         var count = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -222,11 +222,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_scalar_leaf_projection_goes_native_under_NativeOnly()
+    public void Chained_join_scalar_leaf_projection_goes_native()
     {
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_scalar_leaf_projection_goes_native_under_NativeOnly));
+            nameof(Chained_join_scalar_leaf_projection_goes_native));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -244,14 +244,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_scalar_leaf_projection_with_trailing_paging_goes_native_under_NativeOnly()
+    public void Chained_join_scalar_leaf_projection_with_trailing_paging_goes_native()
     {
         // Chain-scalar projection then Skip/Take (Join_Customers_Orders_Orders_Skip_Take_Same_Properties shape). EF hoists
         // Skip/Take ahead of the pending selector, so it reaches TryAdmitSingleEligibleNativeJoinScope's HasPaging branch
         // pre-confirmation and is deferred past the $lookup/$unwind.
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_scalar_leaf_projection_with_trailing_paging_goes_native_under_NativeOnly));
+            nameof(Chained_join_scalar_leaf_projection_with_trailing_paging_goes_native));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -279,13 +279,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_scalar_leaf_projection_with_paging_goes_native_under_NativeOnly()
+    public void Chained_join_scalar_leaf_projection_with_paging_goes_native()
     {
         // EF hoists Skip/Take ahead of the pending selector, so Select.HasPaging is true at confirmation; neither join
         // is a left-outer reference nav, so PipelineOps are deferred past both $lookup/$unwind pairs.
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_scalar_leaf_projection_with_paging_goes_native_under_NativeOnly));
+            nameof(Chained_join_scalar_leaf_projection_with_paging_goes_native));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -313,14 +313,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Paging_after_a_confirmed_join_applies_to_the_joined_row_count_not_the_outer_one_under_NativeOnly()
+    public void Paging_after_a_confirmed_join_applies_to_the_joined_row_count_not_the_outer_one()
     {
         // A dangling-OwnerId Order is inserted first, then a matched one. If paging ran before the $lookup,
         // {$limit: 1} would keep the dangling order and the join would return zero rows.
         var seed = SeedDanglingOrderFirstThenMatched();
 
         using var db = CreateContext(seed,
-            nameof(Paging_after_a_confirmed_join_applies_to_the_joined_row_count_not_the_outer_one_under_NativeOnly));
+            nameof(Paging_after_a_confirmed_join_applies_to_the_joined_row_count_not_the_outer_one));
 
         var result = db.Orders
             .Join(db.Owners, r => r.OwnerId, o => o.Id, (r, o) => new { r.Total, o.Name })
@@ -332,13 +332,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it_under_NativeOnly()
+    public void Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it()
     {
         // Page-then-filter (Skip/Take before a Where on Order.Owner) must not defer the paging past the join, or the lowerer
         // would emit filter-then-page. No explicit Select: nav-expansion synthesizes `Select(ti => ti.Outer)`.
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it_under_NativeOnly));
+            nameof(Paging_before_a_where_reaching_a_confirmed_joins_inner_side_stays_before_it));
 
         var result = db.Orders
             .Skip(1).Take(2)
@@ -352,14 +352,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result_under_NativeOnly()
+    public void Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result()
     {
         // Include_where_skip_take_projection shape (no Join operator): paging before a projection through a required
         // reference nav. With a dangling reference, native is drop-then-page (see MongoSelectDefinition.PostLookupPagingOps),
         // consistent with explicit joins.
         var seed = SeedDanglingOrderFirstThenMatched();
         using var db = CreateContext(seed,
-            nameof(Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result_under_NativeOnly));
+            nameof(Paging_after_a_dangling_required_reference_dereference_pages_the_joined_result));
 
         // Mirrors the spec shape: Include, Skip/Take, then a wrapped projection. A bare leaf declines for an
         // unrelated reason (a cross-collection reference needs the Include-confirmed wrapped-leaf arm).
@@ -373,13 +373,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Paging_a_sorted_required_reference_dereference_sorts_before_the_join_and_pages_after_it_under_NativeOnly()
+    public void Paging_a_sorted_required_reference_dereference_sorts_before_the_join_and_pages_after_it()
     {
         // The sort runs before the $lookup, so the server joins only until the page is full. The paging stays behind it, so the
         // dangling order, which sorts first, still takes no place on the page.
         var seed = SeedDanglingOrderFirstThenMatched();
         using var db = CreateContext(seed,
-            nameof(Paging_a_sorted_required_reference_dereference_sorts_before_the_join_and_pages_after_it_under_NativeOnly), out var spyLogger);
+            nameof(Paging_a_sorted_required_reference_dereference_sorts_before_the_join_and_pages_after_it), out var spyLogger);
 
         var result = db.Orders
             .Include(r => r.Owner)
@@ -496,7 +496,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             }).ToArray());
 
     [Fact]
-    public void Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level_under_NativeOnly()
+    public void Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level()
     {
         // Chain-depth analogue of LeftJoin_unmatched_row_reads_a_scalar_leaf_of_the_missing_side_as_null:
         // the second level is a LeftJoin over Order.Owner with an unmatched row; OwnerRank is read off a missing sub-document.
@@ -519,19 +519,19 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Spelled out: LINQ-to-objects' LeftJoin yields a null `o` for the dangling row, so `o.Rank` would throw.
         List<(int?, decimal, int?)> expected = [(1, 10m, 7), (2, 20m, null)];
 
-        using var nativeOnly = CreateContext(seed,
-            nameof(Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level_under_NativeOnly) + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
+        using var context = CreateContext(seed,
+            nameof(Chained_join_then_LeftJoin_unmatched_row_reads_a_scalar_leaf_at_the_second_level));
+        Assert.Equal(expected, Run(context));
     }
 
     [Fact]
-    public void Chained_join_onto_the_same_target_entity_type_disambiguates_lookup_aliases_under_NativeOnly()
+    public void Chained_join_onto_the_same_target_entity_type_disambiguates_lookup_aliases()
     {
         // Two joins over the same navigation must get distinct aliases ("_lookup_Orders", "_lookup_Orders_1") via
         // UniquifyLookupAlias, or the second $lookup collides.
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Chained_join_onto_the_same_target_entity_type_disambiguates_lookup_aliases_under_NativeOnly),
+            nameof(Chained_join_onto_the_same_target_entity_type_disambiguates_lookup_aliases),
             out var spyLogger);
 
         var results = db.Owners
@@ -558,13 +558,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Take_after_Where_over_a_two_level_collection_nav_chain_goes_native_under_NativeOnly()
+    public void Take_after_Where_over_a_two_level_collection_nav_chain_goes_native()
     {
         // Where then Take over a 2-level chain of collection-navigation joins: PipelineOps are deferred past the
         // $lookup/$unwind blocks.
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Take_after_Where_over_a_two_level_collection_nav_chain_goes_native_under_NativeOnly));
+            nameof(Take_after_Where_over_a_two_level_collection_nav_chain_goes_native));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -588,13 +588,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Chained_join_with_an_earlier_collection_nav_pages_the_joined_result_under_NativeOnly()
+    public void Chained_join_with_an_earlier_collection_nav_pages_the_joined_result()
     {
         // Every chain level must be 1:1-safe for paging to stay ahead of $lookup, not just the last. Level 1
         // (Owner.Orders, inner Join) is unsafe, level 2 (Order.Owner, LeftJoin) is safe; a last-only check would wrongly pass.
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Chained_join_with_an_earlier_collection_nav_pages_the_joined_result_under_NativeOnly));
+            nameof(Chained_join_with_an_earlier_collection_nav_pages_the_joined_result));
 
         var results = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -616,7 +616,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Take_or_Skip_after_a_confirmed_join_pages_the_joined_result_under_NativeOnly()
+    public void Take_or_Skip_after_a_confirmed_join_pages_the_joined_result()
     {
         // Take/Skip over a join is recorded in PipelineOps, which lower before the $lookup/$unwind; over a 1:N
         // collection nav that would page owners, not joined rows. EF translates the Take before the confirming Select,
@@ -624,7 +624,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // joined rows (paging owners would give three) and Skip(2) one (paging owners would give none).
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Take_or_Skip_after_a_confirmed_join_pages_the_joined_result_under_NativeOnly));
+            nameof(Take_or_Skip_after_a_confirmed_join_pages_the_joined_result));
 
         var allJoined = seed.Owners
             .Join(seed.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r.Total })
@@ -1489,11 +1489,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Genuinely_navigation_less_key_equality_join_goes_native_under_NativeOnly()
+    public void Genuinely_navigation_less_key_equality_join_goes_native()
     {
         var seed = SeedOwnersOrdersAndLines();
         using var db = CreateContext(seed,
-            nameof(Genuinely_navigation_less_key_equality_join_goes_native_under_NativeOnly));
+            nameof(Genuinely_navigation_less_key_equality_join_goes_native));
 
         var results =
             db.Owners
@@ -1535,7 +1535,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Genuinely_navigation_less_LeftJoin_goes_native_and_preserves_unmatched_rows_under_NativeOnly()
+    public void Genuinely_navigation_less_LeftJoin_goes_native_and_preserves_unmatched_rows()
     {
         // A navigation-less LeftJoin (NorthwindKeylessEntitiesQueryMongoTest.Entity_mapped_to_view_on_right_side_of_join
         // shape) goes native, and an unmatched outer row survives with a null inner side.
@@ -1551,7 +1551,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var seed = new Seed(owners, [], orderLines);
 
         using var db = CreateContext(seed,
-            nameof(Genuinely_navigation_less_LeftJoin_goes_native_and_preserves_unmatched_rows_under_NativeOnly));
+            nameof(Genuinely_navigation_less_LeftJoin_goes_native_and_preserves_unmatched_rows));
 
         var actual = db.Owners
             .LeftJoin(db.OrderLines, o => o.Region, ol => ol.Sku, (o, ol) => new { OwnerName = o.Name, ol!.Sku })
@@ -1667,14 +1667,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Whole_inner_entity_leaf_projection_goes_native_under_NativeOnly()
+    public void Whole_inner_entity_leaf_projection_goes_native()
     {
         // `new { o.Name, r }`: the inner whole-entity leaf stages under the fixed alias MongoJoinScope.InnerPrefix
         // ("_lookup_Orders"), not "r", because the read side resolves it from the navigation. Outer and inner leaves use
         // different machinery ($$ROOT vs the unwound alias), so both are pinned.
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Whole_inner_entity_leaf_projection_goes_native_under_NativeOnly));
+            nameof(Whole_inner_entity_leaf_projection_goes_native));
 
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name, r })
@@ -1693,11 +1693,11 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void Both_whole_entity_leaves_projection_goes_native_under_NativeOnly()
+    public void Both_whole_entity_leaves_projection_goes_native()
     {
         var seed = SeedOwnersAndOrders();
         using var db = CreateContext(seed,
-            nameof(Both_whole_entity_leaves_projection_goes_native_under_NativeOnly));
+            nameof(Both_whole_entity_leaves_projection_goes_native));
 
         var result = db.Owners
             .Join(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o, r })
@@ -1742,7 +1742,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         Assert.All(result, x => Assert.Equal(x.Item2, x.Item4));
     }
 
-    // Whole-entity join leaves stay correct with a real query parameter under Native and NativeOnly (a
+    // Whole-entity join leaves stay correct with a real query parameter (a
     // parameterized StartsWith is natively representable via a regex placeholder).
     [Fact]
     public void Whole_entity_leaves_behind_a_parameterized_where_reads_correct_values()
@@ -1838,7 +1838,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
                 .Select(x => (x.Id, x.o.Name, x.rOwnerId, x.r.Total)).ToList());
     }
 
-    // Whole-entity leaf plus an alias≠path scalar leaf with a real query parameter, under Native and NativeOnly.
+    // Whole-entity leaf plus an alias≠path scalar leaf with a real query parameter.
     [Fact]
     public void Whole_entity_leaf_and_dotted_scalar_leaf_together_behind_a_parameterized_where()
     {
@@ -1952,9 +1952,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, x.Total, seed.Orders.Count(order => order.OwnerId == x.o.Id)))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed,
-            nameof(Whole_outer_entity_leaf_that_is_also_reference_included_goes_native) + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
+        using var context = CreateContext(seed,
+            nameof(Whole_outer_entity_leaf_that_is_also_reference_included_goes_native));
+        Assert.Equal(expected, Run(context));
     }
 
     // EF8/EF9's NavigationExpandingExpressionVisitor can't build an explicit LeftJoin with Include on the joined-in
@@ -1981,9 +1981,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, x.r?.Total, x.r == null ? 0 : seed.OrderLines.Count(l => l.OrderId == x.r.Id)))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed,
-            nameof(Whole_inner_entity_leaf_that_is_also_collection_included_goes_native_under_a_left_join) + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
+        using var context = CreateContext(seed,
+            nameof(Whole_inner_entity_leaf_that_is_also_collection_included_goes_native_under_a_left_join));
+        Assert.Equal(expected, Run(context));
     }
 
     [Theory]
@@ -2123,13 +2123,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         // Join-scope arm with a reference-Include-wrapped whole-entity leaf.
         var seed = SeedOwnersOrdersAndLines();
-        using var nativeOnly = CreateContext(seed,
-            nameof(Reference_included_whole_entity_leaf_goes_native_and_matches_the_oracle) + shape + "_nativeOnly");
+        using var db = CreateContext(seed,
+            nameof(Reference_included_whole_entity_leaf_goes_native_and_matches_the_oracle) + shape);
 
         var expected = ExpectedReferenceIncludeShape(seed, shape);
         Assert.Equal(seed.Orders.Length, expected.Count);
 
-        Assert.Equal(expected, RunReferenceIncludeShape(nativeOnly, shape));
+        Assert.Equal(expected, RunReferenceIncludeShape(db, shape));
     }
 
     [Theory]
@@ -2138,13 +2138,13 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     public void Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_goes_native(string shape)
     {
         var seed = SeedOwnersOrdersAndLines();
-        using var nativeOnly = CreateContext(seed,
-            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_goes_native) + shape + "_nativeOnly");
+        using var db = CreateContext(seed,
+            nameof(Reference_Include_with_a_ThenInclude_on_a_join_scope_leaf_goes_native) + shape);
 
         var expected = ExpectedReferenceIncludeShape(seed, shape);
         Assert.NotEmpty(expected);
 
-        Assert.Equal(expected, RunReferenceIncludeShape(nativeOnly, shape));
+        Assert.Equal(expected, RunReferenceIncludeShape(db, shape));
     }
 
     [Fact]
@@ -2154,7 +2154,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         // Order.OwnerId is required, so the Include is an inner join and the dangling order is dropped.
         var seed = SeedLinesOrdersAndOwnersWithADanglingOwnerId();
         using var native = CreateContext(seed,
-            nameof(Reference_Include_with_no_join_in_the_query_materializes_correctly) + "_native");
+            nameof(Reference_Include_with_no_join_in_the_query_materializes_correctly));
 
         static List<(decimal Total, ObjectId OwnerId, string? OwnerName)> Run(JoinTestDbContext db) =>
             db.Orders.Include(o => o.Owner).Select(o => new { o, o.OwnerId })
@@ -2168,8 +2168,8 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     {
         // Reference Include on the join's Inner source: lowered to a further join onto Owners.
         var seed = SeedOwnersAndOrders();
-        using var nativeOnly = CreateContext(seed,
-            nameof(Reference_included_Inner_leaf_of_a_join_scope_materializes_correctly) + "_nativeOnly");
+        using var context = CreateContext(seed,
+            nameof(Reference_included_Inner_leaf_of_a_join_scope_materializes_correctly));
 
         static List<(string OwnerName, decimal Total, ObjectId? IncludedOwnerId, string? IncludedOwnerName)> Run(
             JoinTestDbContext db) =>
@@ -2182,7 +2182,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .OrderBy(x => x.Total).ToList();
 
         Assert.Equal(seed.Orders.Length, expected.Count);
-        Assert.Equal(expected, Run(nativeOnly));
+        Assert.Equal(expected, Run(context));
     }
 
     [Fact]
@@ -2208,9 +2208,9 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
             .Select(x => (x.o.Name, seed.Orders.Count(order => order.OwnerId == x.o.Id), x.LineSku))
             .ToList();
 
-        using var nativeOnly = CreateContext(seed,
-            nameof(Whole_root_entity_leaf_that_is_also_collection_included_goes_native_in_a_two_level_chain) + "_nativeOnly");
-        Assert.Equal(expected, Run(nativeOnly));
+        using var context = CreateContext(seed,
+            nameof(Whole_root_entity_leaf_that_is_also_collection_included_goes_native_in_a_two_level_chain));
+        Assert.Equal(expected, Run(context));
     }
 
     // A collection Include on the root of a multi-level join chain whose result selector returns the root entity, so
@@ -2240,7 +2240,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var expected = RunMultiLevelCollectionInclude(seed, shape, db: null);
         Assert.NotEmpty(expected);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(seed,
                 nameof(Collection_Include_on_the_root_of_a_multi_level_join_chain_goes_native) + shape);
@@ -2278,7 +2278,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         const string shape = "PagingAfterTheChain";
         var seed = SeedRaggedOwnersOrdersAndLines();
 
-        NativeModeAssert.Refused(() =>
+        NativeQueryAssert.Refused(() =>
         {
             using var db = CreateContext(seed, nameof(Collection_Include_over_a_paged_join_chain_is_refused) + shape);
             return RunMultiLevelCollectionInclude(seed, shape, db);
@@ -2414,14 +2414,14 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
     }
 
     [Fact]
-    public void LeftJoin_over_a_collection_navigation_now_goes_native_under_NativeOnly()
+    public void LeftJoin_over_a_collection_navigation_now_goes_native()
     {
         // Principal-side LeftJoin (Owners -> Orders) over Owner.Orders: the lowerer reads
         // LookupExpression.PreserveNullAndEmptyArrays, so an order-less Owner is kept. Keep the projection all-outer and
         // translatable: a conditional leaf would decline for an unrelated reason.
         var seed = SeedOwnersAndOrdersWithUnmatchedRows();
         using var db = CreateContext(seed,
-            nameof(LeftJoin_over_a_collection_navigation_now_goes_native_under_NativeOnly));
+            nameof(LeftJoin_over_a_collection_navigation_now_goes_native));
 
         var result = db.Owners
             .LeftJoin(db.Orders, o => o.Id, r => r.OwnerId, (o, r) => new { o.Name })
@@ -2517,7 +2517,7 @@ public class NativeJoinTests(TemporaryDatabaseFixture database) : IClassFixture<
         var expected = RunParameterFreeProjectionOverJoin(seed.Owners.AsQueryable(), seed.Orders.AsQueryable(), shape);
         Assert.Equal(expectedCount, expected.Count);
 
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(seed,
                 nameof(Parameter_free_projection_over_a_join_keeps_the_join_rows) + shape);

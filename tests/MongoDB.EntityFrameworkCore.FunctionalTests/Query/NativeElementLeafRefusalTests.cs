@@ -30,8 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A projected element leaf over a cross-document collection (<c>a.Methods.Where(..).Select(..).ToList()</c>) that the native binder
 /// recognizes and then declines fails with EF's "could not be translated" naming the part that is not supported
-/// (<see cref="ElementLeafDeclineReasons"/>), never just <c>DbSet&lt;Method&gt;()</c>. Element leaves have no driver-LINQ fallback, so the
-/// message is the same in every query mode.
+/// (<see cref="ElementLeafDeclineReasons"/>), never just <c>DbSet&lt;Method&gt;()</c>.
 /// </summary>
 public class NativeElementLeafRefusalTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
