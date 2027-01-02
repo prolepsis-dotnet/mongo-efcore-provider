@@ -1177,7 +1177,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             MongoFieldExpression field => ReadDocumentConstructionMember(
                 construction, path[0], memberName, field, CastReadType(field.Property, readsValueOfNullable ? memberType.MakeNullable() : memberType)),
             MongoDocumentConstructionExpression nested => BuildDocumentConstructionExpression(nested, [..path, memberName]),
-            MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.HasDefaultKeySerialization(property)
+            MongoElementRefExpression { ValueProperty: { } property } element when !StoredSerialization.IsReadByType(property)
                 => BsonBinding.CreateGetPropertyValueAtPath(
                     _elementDocument ?? DocParameter, [..path, memberName], property,
                     PropertyReadType(property, readsValueOfNullable ? memberType.MakeNullable() : memberType),
@@ -1374,7 +1374,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 && projection.DefaultsOnMalformedMissing
                 && _queryExpression.Select.Grouping?.Key.FirstOrDefault(k => k.Name == alias) is { MarksMissing: true, StoredProperty: { } keyProperty }
                 && keyProperty.ClrType == type
-                && !StoredSerialization.HasDefaultKeySerialization(keyProperty))
+                && !StoredSerialization.IsReadByType(keyProperty))
             {
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
                     DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type));
@@ -1556,7 +1556,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
             if (projection.Alias == alias
                 && projection.Expression is MongoElementRefExpression { ValueProperty: { } property } value
-                && !StoredSerialization.HasDefaultKeySerialization(property))
+                && !StoredSerialization.IsReadByType(property))
             {
                 // A group has null for the rows without the document that the property is in, also if the property is required there.
                 read = BsonBinding.CreateGetScalarProjectionValueExpression(
@@ -1573,7 +1573,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             read = CanReadLiftedThroughProperty(keyProperty, type)
                 ? CreateLiftedPropertyRead(alias, keyProperty, type)
-                : type == keyProperty.ClrType && !StoredSerialization.HasDefaultKeySerialization(keyProperty)
+                : type == keyProperty.ClrType && !StoredSerialization.IsReadByType(keyProperty)
                     ? BsonBinding.CreateGetScalarProjectionValueExpression(DocParameter, alias, keyProperty, type, ReadsNullOfAnOperand(alias, type))
                     : null;
             return read is not null;
@@ -1584,7 +1584,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     // Whether what is stored for a converted property was projected for a cast of it to `type`, which changes no value: `(decimal?)o.Customer.Fee`.
     private static bool CanReadLiftedThroughProperty(IProperty property, Type type)
-        => !StoredSerialization.HasDefaultKeySerialization(property)
+        => !StoredSerialization.IsReadByType(property)
            && (type == typeof(object) || type.IsNullableType() && type.UnwrapNullableType() == property.ClrType.UnwrapNullableType());
 
     // Null without the document that the property is in, also if the property is required there.

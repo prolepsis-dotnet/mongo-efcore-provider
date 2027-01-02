@@ -389,7 +389,7 @@ internal static partial class NativeGroupByBinder
                                 && FindKeyPart(path + "." + m.MemberName, scope) is { } part
                                 && !NativeDateTimeKindReadBack.IsKindSensitiveKeyPart(select, part.FieldRef)
                                 && (ValuePropertyOf(part.FieldRef, part.FieldRef.Type) is not { } property
-                                    || StoredSerialization.HasDefaultKeySerialization(property)))
+                                    || StoredSerialization.IsReadByType(property)))
             && Serializers.BsonSerializerFactory.ReadsMembersFromElementsOfTheirOwnNames(source.Type, members.Select(m => m.MemberName)))
             return new MongoElementRefExpression(path, source.Type);
 
