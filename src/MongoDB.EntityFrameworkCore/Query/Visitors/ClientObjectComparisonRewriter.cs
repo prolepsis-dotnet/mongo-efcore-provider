@@ -60,7 +60,8 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
 
     protected override Expression VisitBinary(BinaryExpression node)
         => node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-           && RewriteEquality(node.Left, node.Right, callsEquals: false, _ => node.Method is not null) is { } equal
+           && RewriteEquality(
+               node.Left, node.Right, (left, right) => Expression.MakeBinary(ExpressionType.Equal, left, right), _ => node.Method is not null) is { } equal
             ? node.NodeType == ExpressionType.Equal ? equal : Expression.Not(equal)
             : base.VisitBinary(node);
 
@@ -68,10 +69,11 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
         => node switch
         {
             { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] } when IsEqualsOfObjects(node.Method)
-                => RewriteEquality(receiver, argument, callsEquals: true, type => node.Method.DeclaringType != typeof(object) || OverridesEquals(type)),
+                => RewriteEquality(
+                    receiver, argument, (left, right) => node.Update(left, [right]), type => node.Method.DeclaringType != typeof(object) || OverridesEquals(type)),
             // Not a static method of the user's that has this name.
             { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } when node.Method.DeclaringType == typeof(object)
-                => RewriteEquality(first, second, callsEquals: true, OverridesEquals),
+                => RewriteEquality(first, second, (left, right) => node.Update(null, [left, right]), OverridesEquals),
             { Method.Name: nameof(Enumerable.Contains), Object: null, Arguments: [var list, var item] } when node.Method.DeclaringType == typeof(Enumerable)
                 => RewriteContains(node, list, item),
             { Method.Name: nameof(Enumerable.Contains), Object: { } list, Arguments: [var item] }
@@ -81,7 +83,8 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
         } ?? base.VisitMethodCall(node);
 
     // Null if the comparison can stay as it is.
-    private Expression? RewriteEquality(Expression left, Expression right, bool callsEquals, Func<Type, bool> hasOwnComparison)
+    private Expression? RewriteEquality(
+        Expression left, Expression right, Func<Expression, Expression, Expression> own, Func<Type, bool> hasOwnComparison)
     {
         // A test for null doesn't depend on how objects are compared.
         if (IsNull(left) || IsNull(right) || FindTypes(left, right) is not { } types)
@@ -90,7 +93,7 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
         if (GetComparableEntityType(types) is { } entityType)
         {
             return Expression.Call(
-                ClientEntityComparer.AreEqualMethod, AsObject(left), AsObject(right), Expression.Constant(callsEquals),
+                ClientEntityComparer.AreEqualMethod, AsObject(left), AsObject(right), AsFunction(left, right, own),
                 QueryCompilationContext.QueryContextParameter, Expression.Constant(entityType.Name));
         }
 
@@ -118,7 +121,8 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
             ListInitExpression init => init.Initializers.SelectMany(i => i.Arguments).ToList(),
             _ => []
         };
-        if (FindTypes([item, .. items.Where(i => !IsNull(i))]) is not { } types)
+        // A number beside the entity is no entity, and is compared as it is written.
+        if (FindTypes([item, .. items.Where(i => TypesOf(i).Any())]) is not { } types)
             return null;
 
         var entityType = GetComparableEntityType(types);
@@ -126,17 +130,23 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
             return null;
 
         // The list is evaluated once, and can have a rule of its own, which only the list knows.
-        var (listParameter, itemParameter) = (Expression.Parameter(typeof(object), "list"), Expression.Parameter(typeof(object), "item"));
-        var (typedList, typedItem) = (Expression.Convert(listParameter, list.Type), Expression.Convert(itemParameter, item.Type));
-        var own = Expression.Lambda<Func<object?, object?, bool>>(
-            call.Object is null ? call.Update(null, [typedList, typedItem]) : call.Update(typedList, [typedItem]), listParameter, itemParameter);
+        var own = AsFunction(list, item, (l, i) => call.Object is null ? call.Update(null, [l, i]) : call.Update(l, [i]));
 
         return entityType is null
             ? Expression.Call(
                 ClientEntityComparer.ContainsByOwnRuleMethod, AsObject(list), AsObject(item), own, Expression.Constant(Refusal(types).Message))
             : Expression.Call(
-                ClientEntityComparer.ContainsMethod, AsObject(list), AsObject(item), own, Expression.Constant(IsParameter(list)),
+                ClientEntityComparer.ContainsMethod.MakeGenericMethod(call.Method.GetParameters()[^1].ParameterType),
+                AsObject(list), AsObject(item), own, Expression.Constant(IsParameter(list)),
                 QueryCompilationContext.QueryContextParameter, Expression.Constant(entityType.Name), Expression.Constant(ContainsRefusal(entityType).Message));
+    }
+
+    // The comparison as it is written, for what turns out not to be an entity.
+    private static Expression<Func<object?, object?, bool>> AsFunction(Expression left, Expression right, Func<Expression, Expression, Expression> compare)
+    {
+        var (first, second) = (Expression.Parameter(typeof(object), "first"), Expression.Parameter(typeof(object), "second"));
+        return Expression.Lambda<Func<object?, object?, bool>>(
+            compare(Expression.Convert(first, left.Type), Expression.Convert(second, right.Type)), first, second);
     }
 
     private Expression AsObject(Expression node)

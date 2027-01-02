@@ -66,6 +66,17 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         public new bool Contains(Pet? pet) => true;
     }
 
+    // Sets with the default comparer that don't use it.
+    private class NamedRex : HashSet<Pet?>, ICollection<Pet?>
+    {
+        public new bool Contains(Pet? pet) => pet?.Name == "Rex";
+    }
+
+    private class ExplicitlyNamedRex : HashSet<Pet?>, ICollection<Pet?>
+    {
+        bool ICollection<Pet?>.Contains(Pet? pet) => pet?.Name == "Rex";
+    }
+
     public class Litter
     {
         public int Id { get; set; }
@@ -117,10 +128,22 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
 
     public class Cat : Pet;
 
+    public abstract class Numbered : IEquatable<Numbered>
+    {
+        public abstract int Number { get; }
+        public bool Equals(Numbered? other) => other?.Number == Number;
+    }
+
+    private class Ticket(int number) : Numbered
+    {
+        public override int Number => number;
+    }
+
     // The key is stored as text.
-    public class Owner
+    public class Owner : Numbered
     {
         public int Id { get; set; }
+        public override int Number => Id;
     }
 
     // The key is null in one that isn't saved.
@@ -509,6 +532,59 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         CheckOnClient([1], v => rexes.Contains(v.Pet));
     }
 
+    // Its `Equals` takes the base class, which isn't mapped.
+    [Fact]
+    public void An_object_of_another_class_keeps_its_typed_Equals()
+    {
+        Numbered ticket = new Ticket(1);
+        List<Numbered?> tickets = [ticket];
+
+        CheckOnClient([1], v => ticket.Equals(v.Owner));
+        CheckOnClient([1], v => v.Owner != null && v.Owner.Equals(ticket));
+        CheckOnClient([1], v => tickets.Contains(v.Owner));
+        CheckOnClient([1], v => new List<Numbered?> { ticket, null }.Contains(v.Owner) && v.Owner != null);
+    }
+
+    [Fact]
+    public void An_entity_beside_something_else_in_an_array()
+    {
+        object rex = NewRex();
+        CheckOnClient([1], v => new object?[] { v.Pet, 5 }.Contains(rex));
+        CheckOnClient([1, 2, 3, 4], v => new object?[] { "x", v.Pet }.Contains(v.Pet));
+    }
+
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    public void A_list_that_changes_while_the_rows_are_read(QueryTrackingBehavior tracking)
+    {
+        using var db = fixture.CreateContext();
+        var visits = db.Visits.AsTracking(tracking).OrderBy(v => v.Id);
+        List<Pet?> list = [];
+        HashSet<Pet?> set = [];
+        var found = new List<(bool, bool)>();
+        // The other pet of visit 2 is the pet of visit 1.
+        foreach (var row in visits.Select(v => new { v.Pet, InList = Keep(list.Contains(v.Other)), InSet = Keep(set.Contains(v.Other)) }))
+        {
+            found.Add((row.InList, row.InSet));
+            list.Add(row.Pet);
+            set.Add(row.Pet);
+        }
+
+        Assert.Equal([(false, false), (true, true), (false, false), (true, true)], found);
+
+        // The same number of items, but others.
+        list = [NewRex()];
+        found.Clear();
+        foreach (var row in visits.Select(v => new { v.Id, InList = Keep(list.Contains(v.Other)) }))
+        {
+            found.Add((row.InList, false));
+            list[0] = new Cat { Id = 2 };
+        }
+
+        Assert.Equal([true, false, false, false], found.Select(f => f.Item1));
+    }
+
     [Fact]
     public void A_collection_with_its_own_rule_keeps_it()
     {
@@ -525,6 +601,9 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         CheckOnClient([1], v => derived.Contains(v.Pet));
         CheckOnClient([1, 2, 3, 4], v => users.Contains(v.Pet));
         CheckOnClient([1], v => v.Pet != null && keys.Contains(v.Pet));
+        IEnumerable<Pet?> named = new NamedRex { other }, explicitlyNamed = new ExplicitlyNamedRex { other };
+        CheckOnClient([1], v => named.Contains(v.Pet));
+        CheckOnClient([1], v => explicitlyNamed.Contains(v.Pet));
 
         // These can't be asked for a comparer, and don't find the dog with the same key.
         var plainKeys = new Dictionary<Pet, int> { [NewRex()] = 1 }.Keys;
@@ -652,6 +731,13 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         Assert.Equal([1], query(db, rex).ToList().Where(r => r.Value).Select(r => r.Id));
         Assert.Equal([2], query(db, new Cat { Id = 2 }).ToList().Where(r => r.Value).Select(r => r.Id));
         Assert.Equal([3, 4], query(db, null).ToList().Where(r => r.Value).Select(r => r.Id).Order());
+
+        // The list is read again when the same result is.
+        List<Pet?> pets = [];
+        var result = EF.CompileQuery((Context db, List<Pet?> list) => db.Visits.Select(v => new Row(v.Id, Keep(list.Contains(v.Pet)))))(db, pets);
+        Assert.DoesNotContain(result.ToList(), r => r.Value);
+        pets.Add(rex);
+        Assert.Equal([1], result.ToList().Where(r => r.Value).Select(r => r.Id));
     }
 
     [Fact]
