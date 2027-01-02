@@ -264,12 +264,6 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         ["whole entities, then an object"] = Query(db => db.People.Distinct().Select(p => new Box<Person> { P = p }).Distinct()),
         ["Include"] = Query(db => db.People.Include(p => p.Orders).Select(p => new Box<Person> { P = p }).Distinct()),
 
-        ["constructor argument"] = Query(db => db.People.Select(p => new CtorBox<Person>(p)).Distinct()),
-        ["record"] = Query(db => db.People.Select(p => new RecordBox<Person>(1, p)).Distinct()),
-        ["tuple"] = Query(db => db.People.Select(p => Tuple.Create(1, p)).Distinct()),
-        ["value tuple"] = Query(db => db.People.Select(p => new ValueTuple<int, Person>(1, p)).Distinct()),
-        ["array"] = Query(db => db.People.Select(p => new object[] { p }).Distinct()),
-        ["list"] = Query(db => db.People.Select(p => new List<Person> { p }).Distinct()),
         ["as object in an object"] = Query(db => db.People.Select(p => new Box<object> { P = p }).Concat(db.People.Select(p => new Box<object> { P = p }))),
         ["nested object"] = Query(db => db.People.Select(p => new Outer<Person> { In = new Box<Person> { P = p } }).Distinct()),
         ["constructor argument in an object"] = Query(db => db.People.Select(p => new Box<CtorBox<Person>> { P = new CtorBox<Person>(p) })
@@ -283,15 +277,21 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
 
         ["derived type with owned data"] = Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Distinct()),
         ["set operation over a derived type with owned data"] =
-            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v }))),
-
-        // The client reads the name from a tracked entity without its owned data.
-        ["method of the application"] = Query(db => db.People.Select(p => NameOf(p)).Distinct())
+            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v })))
     };
 
     // Refused for another reason. If one of them is answered, it must have the owned data.
     private static readonly Dictionary<string, Func<Ctx, IEnumerable<object?>>> RefusedEarlier = new()
     {
+        // The client makes these values (#670).
+        ["constructor argument"] = Query(db => db.People.Select(p => new CtorBox<Person>(p)).Distinct()),
+        ["record"] = Query(db => db.People.Select(p => new RecordBox<Person>(1, p)).Distinct()),
+        ["tuple"] = Query(db => db.People.Select(p => Tuple.Create(1, p)).Distinct()),
+        ["value tuple"] = Query(db => db.People.Select(p => new ValueTuple<int, Person>(1, p)).Distinct()),
+        ["array"] = Query(db => db.People.Select(p => new object[] { p }).Distinct()),
+        ["list"] = Query(db => db.People.Select(p => new List<Person> { p }).Distinct()),
+        ["method of the application"] = Query(db => db.People.Select(p => NameOf(p)).Distinct()),
+
         ["anonymous object, Distinct"] = Query(db => db.People.Select(p => new { P = p }).Distinct()),
         ["anonymous object, Concat"] = Query(db => db.People.Select(p => new { P = p }).Concat(db.People.Select(p => new { P = p }))),
         ["Distinct, then the entity"] = Query(db => Boxes(db).Distinct().Select(b => b.P)),
