@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
 /// Compares entities by their keys while the rows of a query are read, for <see cref="ClientObjectComparisonRewriter"/>. An object that turns out to be no such
-/// entity keeps its own <c>Equals</c>, and a collection its own rule.
+/// entity is compared as the query is written.
 /// </summary>
 internal sealed class ClientEntityComparer
 {
@@ -53,67 +53,54 @@ internal sealed class ClientEntityComparer
     }
 
     /// <summary>
-    /// Whether the two are the same entity, or both null. The types of a hierarchy share one key. An entity without a key is equal to none. Anything else is
-    /// compared by <paramref name="own"/>, as the query is written.
+    /// Whether the two are the same entity, or both null. The types of a hierarchy share one key, and an entity without a key is equal only to itself. Any other object
+    /// is compared by <paramref name="own"/>, also with null.
     /// </summary>
     public static bool AreEqual(object? left, object? right, Func<object?, object?, bool> own, QueryContext queryContext, string entityTypeName)
-        => left is null || right is null
-            ? left is null && right is null
-            : ReferenceEquals(left, right) || new ClientEntityComparer(queryContext, entityTypeName).AreEqual(left, right, own);
+    {
+        var comparer = new ClientEntityComparer(queryContext, entityTypeName);
+        if (left is not null && !comparer.IsEntity(left) || right is not null && !comparer.IsEntity(right))
+            return own(left, right);
 
-    private bool AreEqual(object left, object right, Func<object?, object?, bool> own)
-        => IsEntity(left) && IsEntity(right)
-            ? KeyOf(left) is { } key && KeyOf(right) is { } other && HaveSameValues(key, other)
-            : own(left, right);
+        return ReferenceEquals(left, right)
+               || left is not null && right is not null && comparer.KeyOf(left) is { } key && comparer.KeyOf(right) is { } other && comparer.HaveSameValues(key, other);
+    }
 
-    /// <summary>Whether <paramref name="list"/> has the entity <paramref name="item"/>, or a null if that is null. The call compares values of type
-    /// <typeparamref name="T"/>.</summary>
+    /// <summary>Whether <paramref name="list"/> has <paramref name="item"/>. The call compares values of type <typeparamref name="T"/>.</summary>
     public static bool Contains<T>(
         object? list, object? item, Func<object?, object?, bool> own, bool isCaptured, QueryContext queryContext, string entityTypeName, string refusal)
     {
-        var rule = list is null ? ListRule.AsWritten : RuleOf(list);
+        var rule = RuleOf(list);
         if (rule == ListRule.AsWritten)
             return own(list, item);
 
-        if (rule == ListRule.Unknown && own(list, item))
-            return true;
+        // Before the collection's own search: some can be read only once.
+        var found = (isCaptured ? GetIndex((IEnumerable)list!, queryContext, entityTypeName) : new ListIndex((IEnumerable)list!, new(queryContext, entityTypeName)))
+            .Contains(item, static (left, right) => EqualityComparer<T>.Default.Equals((T)left!, (T)right!));
 
-        var items = (IEnumerable)list!;
-        var found = isCaptured
-            ? GetIndex(items, queryContext, entityTypeName).Contains(item, AreEqualByDefault)
-            : items.Cast<object?>().Any(other => AreEqual(other, item, AreEqualByDefault, queryContext, entityTypeName));
-
-        // It can have a comparer that nobody can see, and then the keys don't say what is equal.
-        return found && rule == ListRule.Unknown && item is not null ? Refuse(refusal) : found;
-
-        static bool AreEqualByDefault(object? left, object? right)
-            => EqualityComparer<T>.Default.Equals((T)left!, (T)right!);
+        return rule == ListRule.ByKey ? found : own(list, item) || found && Refuse(refusal);
     }
 
     private static ListIndex GetIndex(IEnumerable list, QueryContext queryContext, string entityTypeName)
     {
         var indexes = Indexes.GetOrCreateValue(queryContext);
-        var index = indexes.Find(i => i.IsFor(list, entityTypeName));
         // The list can change while the rows are read.
-        if (index is not null && !index.IsCurrent())
-        {
-            indexes.Remove(index);
-            index = null;
-        }
-
-        if (index is null)
-            indexes.Add(index = new ListIndex(list, new ClientEntityComparer(queryContext, entityTypeName)));
+        indexes.RemoveAll(i => i.IsFor(list, entityTypeName) && !i.IsCurrent());
+        if (indexes.Find(i => i.IsFor(list, entityTypeName)) is not { } index)
+            indexes.Add(index = new ListIndex(list, new(queryContext, entityTypeName)));
 
         return index;
     }
 
-    /// <summary>Whether <paramref name="list"/> has <paramref name="item"/>, by a comparer of its own. Refused if it would compare the instances.</summary>
+    /// <summary>Whether <paramref name="list"/> has <paramref name="item"/>, by a rule of its own. Refused if it would compare the instances.</summary>
     public static bool ContainsByOwnRule(object? list, object? item, Func<object?, object?, bool> own, string refusal)
-        => list is null || RuleOf(list) == ListRule.AsWritten
-            ? own(list, item)
-            : ((IEnumerable)list).Cast<object?>().All(other => other is null)
-                ? item is null && ((IEnumerable)list).Cast<object?>().Any()
-                : own(list, item) || Refuse(refusal);
+    {
+        if (RuleOf(list) == ListRule.AsWritten)
+            return own(list, item);
+
+        var items = ((IEnumerable)list!).Cast<object?>().ToList();
+        return own(list, item) || (items.TrueForAll(i => i is null) ? item is null && items.Count > 0 : Refuse(refusal));
+    }
 
     /// <summary>Whether <paramref name="value"/> is null like <paramref name="captured"/>, which is refused if it isn't null.</summary>
     public static bool IsNullLike(object? value, object? captured, string refusal)
@@ -163,28 +150,22 @@ internal sealed class ClientEntityComparer
         // By the default comparer, which for entities is the one that the query replaces.
         ByKey,
         AsWritten,
+        // A class of the user's, or one that doesn't show its comparer. What only the keys find is refused: a false could be wrong.
         Unknown
     }
 
-    private static ListRule RuleOf(object list)
+    private static ListRule RuleOf(object? list)
     {
-        var type = list.GetType();
+        if (list?.GetType() is not { } type)
+            return ListRule.AsWritten;
+
         if (type.IsArray || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(List<>))
             return ListRule.ByKey;
 
-        // Before the comparer: a class that is derived from a set needn't use it.
-        if (!IsOfFramework(type) && HasOwnContains(type))
-            return ListRule.AsWritten;
-
         // EF Core gives a collection navigation a set that compares references, and its entities come from another query.
-        return (type.GetProperty("Comparer") ?? type.GetProperty("KeyComparer"))?.GetValue(list) is not { } comparer ? ListRule.Unknown
+        return !IsOfFramework(type) || (type.GetProperty("Comparer") ?? type.GetProperty("KeyComparer"))?.GetValue(list) is not { } comparer ? ListRule.Unknown
             : comparer is ReferenceEqualityComparer || IsDefault(comparer) ? ListRule.ByKey
             : ListRule.AsWritten;
-
-        // What a call through an interface runs, also an explicit implementation. The query's own call of a method of the user's isn't rewritten.
-        static bool HasOwnContains(Type type)
-            => type.GetInterfaces().Where(i => i.GetMethods().Any(m => m.Name == nameof(IList.Contains))).Select(type.GetInterfaceMap)
-                .Any(map => map.InterfaceMethods.Zip(map.TargetMethods).Any(m => m.First.Name == nameof(IList.Contains) && !IsOfFramework(m.Second.DeclaringType!)));
 
         static bool IsDefault(object comparer)
             => comparer.GetType().BaseType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(EqualityComparer<>)
@@ -221,7 +202,7 @@ internal sealed class ClientEntityComparer
         public bool IsFor(IEnumerable list, string entityTypeName)
             => ReferenceEquals(list, _list) && _comparer._entityTypeName == entityTypeName;
 
-        /// <summary>Whether the list still has the same items.</summary>
+        /// <summary>Whether the list still has the same items. A key that is changed in one of them isn't noticed.</summary>
         public bool IsCurrent()
         {
             var count = 0;
@@ -236,9 +217,8 @@ internal sealed class ClientEntityComparer
 
         public bool Contains(object? item, Func<object?, object?, bool> own)
             => item is null ? _items.Contains(null)
-                : _comparer.IsEntity(item) && _comparer.KeyOf(item) is { } key && _keys.Contains(key)
-                  || _instances.Contains(item)
-                  || _others.Any(other => own(other, item));
+                : !_comparer.IsEntity(item) ? _items.Any(other => own(other, item))
+                : _comparer.KeyOf(item) is { } key && _keys.Contains(key) || _instances.Contains(item) || _others.Exists(other => own(other, item));
     }
 
     private sealed class KeyComparer(ClientEntityComparer comparer) : IEqualityComparer<object?[]>

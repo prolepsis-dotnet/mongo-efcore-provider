@@ -59,25 +59,32 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
     }
 
     protected override Expression VisitBinary(BinaryExpression node)
-        => node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
-           && RewriteEquality(
-               node.Left, node.Right, (left, right) => Expression.MakeBinary(ExpressionType.Equal, left, right), _ => node.Method is not null) is { } equal
+    {
+        return node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual
+               && RewriteEquality(node.Left, node.Right, AsWritten, _ => node.Method is not null) is { } equal
             ? node.NodeType == ExpressionType.Equal ? equal : Expression.Not(equal)
             : base.VisitBinary(node);
+
+        // With the operator that the query uses, which can be one of a base class. A `!=` of the user's needn't be the opposite of the `==`.
+        Expression AsWritten(Expression left, Expression right)
+            => node.NodeType == ExpressionType.Equal ? node.Update(left, node.Conversion, right) : Expression.Not(node.Update(left, node.Conversion, right));
+    }
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
         => node switch
         {
             { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] } when IsEqualsOfObjects(node.Method)
                 => RewriteEquality(
-                    receiver, argument, (left, right) => node.Update(left, [right]), type => node.Method.DeclaringType != typeof(object) || OverridesEquals(type)),
+                    receiver, argument,
+                    (left, right) => Expression.AndAlso(Expression.ReferenceNotEqual(left, Expression.Constant(null)), node.Update(left, [right])),
+                    type => node.Method.DeclaringType != typeof(object) || OverridesEquals(type)),
             // Not a static method of the user's that has this name.
             { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } when node.Method.DeclaringType == typeof(object)
                 => RewriteEquality(first, second, (left, right) => node.Update(null, [left, right]), OverridesEquals),
             { Method.Name: nameof(Enumerable.Contains), Object: null, Arguments: [var list, var item] } when node.Method.DeclaringType == typeof(Enumerable)
                 => RewriteContains(node, list, item),
             { Method.Name: nameof(Enumerable.Contains), Object: { } list, Arguments: [var item] }
-                when list.Type.IsAssignableTo(typeof(IEnumerable)) && ClientEntityComparer.IsOfFramework(node.Method.DeclaringType!)
+                when ClientEntityComparer.IsOfFramework(node.Method.DeclaringType!) && IsSearchOfItems(list.Type, node.Method)
                 => RewriteContains(node, list, item),
             _ => null
         } ?? base.VisitMethodCall(node);
@@ -215,6 +222,10 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
            && method.GetParameters()[0].ParameterType is { IsByRef: false, IsPointer: false } type
            && (method.GetBaseDefinition().DeclaringType == typeof(object)
                || !type.IsByRefLike && typeof(IEquatable<>).MakeGenericType(type).IsAssignableFrom(method.DeclaringType));
+
+    // Not the search of a lookup or a dictionary for a key.
+    private static bool IsSearchOfItems(Type list, MethodInfo contains)
+        => list.IsAssignableTo(typeof(IList)) || list.IsAssignableTo(typeof(IEnumerable<>).MakeGenericType(contains.GetParameters()[0].ParameterType));
 
     private static bool OverridesEquals(Type type)
         => type.GetMethod(nameof(Equals), [typeof(object)])!.DeclaringType != typeof(object);

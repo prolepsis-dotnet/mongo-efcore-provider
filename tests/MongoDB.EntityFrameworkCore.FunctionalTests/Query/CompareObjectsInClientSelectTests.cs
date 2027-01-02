@@ -14,6 +14,7 @@
  */
 
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -65,6 +66,60 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
     {
         public new bool Contains(Pet? pet) => true;
     }
+
+    // Says no on purpose.
+    private class Nobody : List<Pet?>, ICollection<Pet?>
+    {
+        public new bool Contains(Pet? pet) => false;
+    }
+
+    public interface ISearch
+    {
+        bool Contains(string name);
+    }
+
+    // Its other `Contains` has nothing to do with the query's.
+    private class Searchable : List<Pet?>, ISearch
+    {
+        public bool Contains(string name) => false;
+    }
+
+    // Can be read only once.
+    private class Once(params Pet?[] pets) : IEnumerable<Pet?>
+    {
+        private readonly Queue<Pet?> _pets = new(pets);
+
+        public IEnumerator<Pet?> GetEnumerator()
+        {
+            while (_pets.Count > 0)
+                yield return _pets.Dequeue();
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private class EqualToNull
+    {
+        public override bool Equals(object? other) => other is null;
+        public override int GetHashCode() => 0;
+    }
+
+    // Compared by the name, and neither `==` nor `!=` holds without one.
+    public abstract class Named
+    {
+        public string? Name { get; set; }
+        public static bool operator ==(Named? x, Named? y) => x?.Name is { } name && name == y?.Name;
+        public static bool operator !=(Named? x, Named? y) => x?.Name is { } name && y?.Name is { } other && name != other;
+        public override bool Equals(object? other) => ReferenceEquals(this, other);
+        public override int GetHashCode() => 0;
+    }
+
+    public class Toy : Named
+    {
+        public int Id { get; set; }
+    }
+
+    private class ToyName : Named;
 
     // Sets with the default comparer that don't use it.
     private class NamedRex : HashSet<Pet?>, ICollection<Pet?>
@@ -209,6 +264,8 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         public Owner? Owner { get; set; }
         public string? BadgeId { get; set; }
         public Badge? Badge { get; set; }
+        public int? ToyId { get; set; }
+        public Toy? Toy { get; set; }
         public int? RoomId { get; set; }
         public Room? Room { get; set; }
         public Address? Home { get; set; }
@@ -617,6 +674,68 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
         CheckOnClient([3, 4], v => others.Contains(v.Pet));
     }
 
+    // A false from the collection could be wrong, so what only the keys find is refused, also if the class says no on purpose.
+    [Fact]
+    public void A_collection_class_of_the_users_is_refused_if_only_the_keys_find_the_entity()
+    {
+        IEnumerable<Pet?> nobody = new Nobody { NewRex() }, searchable = new Searchable { NewRex() };
+
+        Refused(v => nobody.Contains(v.Pet));
+        Refused(v => searchable.Contains(v.Pet));
+        Refused(v => ReadOnce(v.Id).Contains(v.Pet));
+        IEnumerable<Pet?> others = new Nobody { new Pet { Id = 7 } };
+        CheckOnClient([], v => others.Contains(v.Pet));
+    }
+
+    private static IEnumerable<Pet?> ReadOnce(int id) => new Once(new Pet { Id = id + 7 }, NewRex());
+
+    // They search for a key, and not for an item.
+    [Fact]
+    public void A_lookup_and_a_dictionary_keep_their_own_search()
+    {
+        Dog other = new() { Id = 99 };
+        var lookup = new[] { other }.ToLookup(p => (Pet)p, p => p.Id, new ByType()!);
+        IDictionary dictionary = new Dictionary<Pet, int>(new ByType()!) { [other] = 1 };
+        IList list = new List<Pet?> { NewRex() };
+
+        CheckOnClient([1], v => v.Pet != null && lookup.Contains(v.Pet));
+        CheckOnClient([1], v => v.Pet != null && dictionary.Contains(v.Pet));
+        CheckOnClient([1], v => list.Contains(v.Pet));
+
+        // The instance that the query gives.
+        using var db = fixture.CreateContext();
+        var tracked = db.Set<Pet>().Single(p => p.Id == 1);
+        var trackedLookup = new[] { tracked }.ToLookup(p => p);
+        IDictionary trackedDictionary = new Dictionary<Pet, int> { [tracked] = 1 };
+        Assert.Equal([1], Ids(db.Visits.Select(v => new Row(v.Id, Keep(v.Pet != null && trackedLookup.Contains(v.Pet))))));
+        Assert.Equal([1], Ids(db.Visits.Select(v => new Row(v.Id, Keep(v.Pet != null && trackedDictionary.Contains(v.Pet))))));
+    }
+
+    // Visit 4 has no toy, and the toy of visit 3 has no name.
+    [Fact]
+    public void An_operator_of_a_base_class_compares_an_object_of_another_class()
+    {
+        Named ball = new ToyName { Name = "ball" };
+
+        CheckOnClient([1], v => v.Toy == ball);
+        CheckOnClient([1], v => ball == v.Toy);
+        CheckOnClient([2], v => v.Toy != ball);
+        CheckOnClient([1, 3, 4], v => !(v.Toy != ball));
+        // Two entities are still compared by key, and a missing one isn't equal to one that exists, as in a filter.
+        CheckOnClient([3], v => v.Toy == new Toy { Id = 3, Name = "ball" });
+        CheckOnClient([1, 2, 4], v => v.Toy != new Toy { Id = 3, Name = "ball" });
+    }
+
+    [Fact]
+    public void An_Equals_that_is_true_for_null()
+    {
+        object spec = new EqualToNull();
+
+        CheckOnClient([3, 4], v => spec.Equals(v.Pet));
+        // The static method doesn't ask it.
+        CheckOnClient([], v => Equals(spec, v.Pet));
+    }
+
     [Fact]
     public void A_collection_without_a_rule_of_its_own()
     {
@@ -838,6 +957,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             modelBuilder.Entity<Spot>().ToCollection("spots");
             modelBuilder.SharedTypeEntity<Item>("ItemA").ToCollection("itemsA");
             modelBuilder.SharedTypeEntity<Item>("ItemB").ToCollection("itemsB");
+            modelBuilder.Entity<Toy>().ToCollection("toys");
             modelBuilder.Entity<Badge>().ToCollection("badges");
             modelBuilder.Entity<Seat>().ToCollection("seats").HasKey(s => new { s.Row, s.Number });
             modelBuilder.Entity<Room>().ToCollection("rooms");
@@ -855,6 +975,7 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
                 b.HasOne(v => v.Owner).WithMany().HasForeignKey(v => v.OwnerId);
                 b.Property(v => v.OwnerId).HasConversion(new ValueConverter<int, string>(i => "o" + i, s => int.Parse(s.Substring(1))));
                 b.HasOne(v => v.Badge).WithMany().HasForeignKey(v => v.BadgeId);
+                b.HasOne(v => v.Toy).WithMany().HasForeignKey(v => v.ToyId);
                 b.HasOne(v => v.Room).WithMany().HasForeignKey(v => v.RoomId);
                 b.OwnsOne(v => v.Home);
                 b.OwnsOne(v => v.Work);
@@ -887,13 +1008,14 @@ public class CompareObjectsInClientSelectTests(CompareObjectsInClientSelectTests
             Insert("itemsB", "{ _id: 1 }");
             Insert("owners", "{ _id: 'o1' }", "{ _id: 'o2' }");
             Insert("badges", "{ _id: 'b1' }", "{ _id: 'b2' }");
+            Insert("toys", "{ _id: 1, Name: 'ball' }", "{ _id: 2, Name: 'rope' }", "{ _id: 3, Name: null }");
             Insert("seats", "{ _id: { Row: 1, Number: 2 } }", "{ _id: { Row: 2, Number: 2 } }");
             Insert("rooms", "{ _id: 1, Name: 'one' }", "{ _id: 2, Name: 'two' }");
             Insert("hidden", "{ _id: 1, Name: 'a', NextKey: 2 }", "{ _id: 2, Name: 'b', NextKey: null }");
             Insert("visits",
-                $"{{ _id: 1, PetId: 1, OtherId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }}, At: {{ Id: 0, City: 'A' }}, Note: {{ Text: 'a' }}, Mark: {{ Text: 'a', Rank: 1 }}, Code: {{ Value: 'c1' }}, SpotRefId: 1, ItemAId: 1, ItemBId: 1 }}",
-                $"{{ _id: 2, PetId: 2, OtherId: 1, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
-                $"{{ _id: 3, PetId: 9, OtherId: 8, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
+                $"{{ _id: 1, PetId: 1, OtherId: 1, ToyId: 1, OwnerId: 'o1', BadgeId: 'b1', RoomId: 1, Place: {{ City: 'A', Point: {{ X: 1 }}, Tags: [{{ Text: 'x' }}, {{ Text: 'y' }}] }}, Home: {home}, Work: {home}, Label: {{ Name: 'one' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 1 }}, At: {{ Id: 0, City: 'A' }}, Note: {{ Text: 'a' }}, Mark: {{ Text: 'a', Rank: 1 }}, Code: {{ Value: 'c1' }}, SpotRefId: 1, ItemAId: 1, ItemBId: 1 }}",
+                $"{{ _id: 2, PetId: 2, OtherId: 1, ToyId: 2, OwnerId: 'o2', BadgeId: 'b2', RoomId: 2, Home: {{ City: 'B', Floors: [] }}, Work: {home}, Label: {{ Name: 'two' }}, Size: {{ Width: 1 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
+                $"{{ _id: 3, PetId: 9, OtherId: 8, ToyId: 3, Home: {{ City: null, Floors: [] }}, Label: {{ Name: 'three' }}, Size: {{ Width: 2 }}, Limit: {{ Width: 2 }}, At: {{ Id: 1, City: 'A' }} }}",
                 "{ _id: 4, PetId: null, Label: { Name: 'four' }, Size: { Width: 3 }, Limit: { Width: 2 }, At: { Id: 2, City: 'A' } }");
         }
 
