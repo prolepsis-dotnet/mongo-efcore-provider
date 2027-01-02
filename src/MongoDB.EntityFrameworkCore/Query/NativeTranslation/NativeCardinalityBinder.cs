@@ -113,7 +113,7 @@ internal static class NativeCardinalityBinder
     {
         var select = mongoQ.Select;
         if ((select.Grouping != null || select.HasTerminalOperator) && !select.IsProjectedSetOpOutput && !select.IsProjectionOfSetOpOutput
-            && !select.IsUnwindTerminalOnly
+            && !select.IsUnwindTerminalOnly && !select.GroupsToWholeDocument
             || select.HasStringSequenceProjectionLeaf
             || select.Projection is not [var projection])
         {
@@ -148,7 +148,8 @@ internal static class NativeCardinalityBinder
             return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
         // `GroupBy(o => o.Country).Select(g => g.Count()).Contains(item)`
-        if (select is { IsFinalizedKeyedGroupOutput: true, Projection: [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }] })
+        if (!select.GroupsToWholeDocument
+            && select is { IsFinalizedKeyedGroupOutput: true, Projection: [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }] })
             return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
         if (TryGetBareServerValueProjection(mongoQ, sourceShaper) is { } bareSource)
@@ -177,7 +178,8 @@ internal static class NativeCardinalityBinder
                     return false;
             }
             // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
-            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly
+            else if ((select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly)
+                     && !select.GroupsToWholeDocument
                      || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
                      || ReadsDateTimeOffset(source)
                      || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
@@ -337,7 +339,7 @@ internal static class NativeCardinalityBinder
 
         // A selector-less aggregate over the single scalar a preceding GroupBy(key).Select(aggregate) projected. The Distinct variant is
         // TryBindDistinctTerminalAggregate.
-        var isPostGroupBySelectlessAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false }
+        var isPostGroupBySelectlessAggregate = select is { IsKeyedGroupOutput: true, GroupsToWholeDocument: false, IsProjectedSetOpOutput: false }
             && select.Cardinality == null && selector == null
             && op is MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max or MongoAggregateOperator.Average
             && select.Projection.Count == 1;
@@ -355,8 +357,11 @@ internal static class NativeCardinalityBinder
         // `a.Concat(b).Select(o => o.Rank).Sum()`: the terminal stage reduces what the final $project gives, as it does without a set operation.
         var isPostSetOpProjectionAggregate = select.IsProjectionOfSetOpOutput && predicate == null && selector == null;
 
+        // `GroupBy(..).Select(g => g.First()).Select(o => o.Rank).Sum()`: the same, over the group's documents.
+        var isGroupedDocumentProjectionAggregate = select is { GroupsToWholeDocument: true, Cardinality: null } && predicate == null && selector == null;
+
         if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupTerminalAggregate && !isPostSetOpAggregate
-            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate)
+            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate && !isGroupedDocumentProjectionAggregate)
             return false;
 
         // A predicate after a keyed GroupBy.Select records into ActiveOps, which lower after this grouping's flatten only when

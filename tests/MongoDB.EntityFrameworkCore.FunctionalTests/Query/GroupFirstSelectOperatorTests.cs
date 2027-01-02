@@ -16,6 +16,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -47,6 +48,9 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
 
         /// <summary>Stored as text.</summary>
         public int? Discount { get; set; }
+
+        /// <summary>Read as a local time.</summary>
+        public DateTime Sold { get; set; }
     }
 
     // The first of each group is 1, 2 and 3.
@@ -267,6 +271,22 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
         Assert.True(latest.Select(s => s.Rank + 1).Contains(10));
     }
 
+    [Fact]
+    public void A_local_date_keeps_its_kind()
+    {
+        using var db = Create();
+        var expected = new DateTime(2024, 5, 3, 0, 0, 0, DateTimeKind.Utc).ToLocalTime();
+
+        var dates = First(db).Where(s => s.Id == 3).Select(s => new { On = s.Sold }).Distinct().AsEnumerable().Select(r => r.On).ToList();
+        Assert.Equal([expected], dates);
+        Assert.Equal(DateTimeKind.Local, dates[0].Kind);
+
+        var latest = First(db).Select(s => s.Sold).Max();
+        Assert.Equal(expected, latest);
+        Assert.Equal(DateTimeKind.Local, latest.Kind);
+        Assert.True(First(db).Select(s => s.Sold).Contains(expected));
+    }
+
     // The client changes the case, and removes what is equal only then.
     [Fact]
     public void Distinct_and_Contains_of_a_changed_case_are_finished_by_the_client()
@@ -291,6 +311,15 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             () => First(db).GroupBy(s => s.City).Select(g => g.First()).Select(s => new { Next = s.Rank + 1 }).Distinct().ToList());
     }
 
+    [Fact]
+    public void An_aggregate_with_a_selector_of_its_own_is_refused()
+    {
+        using var db = Create();
+
+        AssertRefused("'Sum' can't be translated (", () => First(db).Sum(s => s.Amount));
+        AssertRefused("'Max' can't be translated (", () => First(db).Select(s => new { Next = s.Rank + 1 }).Max(r => r.Next));
+    }
+
     private static void AssertRefused(string reason, Action query)
         => Assert.Contains(reason, Assert.Throws<NativeTranslationNotSupportedException>(query).Message);
 
@@ -302,16 +331,21 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             new BsonDocument
             {
                 { "_id", 1 }, { "Region", "N" }, { "points", 5 }, { "place", "Oslo" }, { "Amount", "10" },
-                { "Bonus", BsonNull.Value }, { "Discount", BsonNull.Value }
-            },
-            new BsonDocument { { "_id", 2 }, { "Region", "S" }, { "points", 1 }, { "place", "Paris" }, { "Amount", "7" } },
-            new BsonDocument
-            {
-                { "_id", 3 }, { "Region", "W" }, { "points", 5 }, { "place", "Oslo" }, { "Amount", "55" }, { "Bonus", 4 }, { "Discount", "9" }
+                { "Bonus", BsonNull.Value }, { "Discount", BsonNull.Value }, { "Sold", Day(1) }
             },
             new BsonDocument
             {
-                { "_id", 4 }, { "Region", "N" }, { "points", 9 }, { "place", "Bergen" }, { "Amount", "300" }, { "Bonus", 40 }, { "Discount", "12" }
+                { "_id", 2 }, { "Region", "S" }, { "points", 1 }, { "place", "Paris" }, { "Amount", "7" }, { "Sold", Day(2) }
+            },
+            new BsonDocument
+            {
+                { "_id", 3 }, { "Region", "W" }, { "points", 5 }, { "place", "Oslo" }, { "Amount", "55" }, { "Bonus", 4 }, { "Discount", "9" },
+                { "Sold", Day(3) }
+            },
+            new BsonDocument
+            {
+                { "_id", 4 }, { "Region", "N" }, { "points", 9 }, { "place", "Bergen" }, { "Amount", "300" }, { "Bonus", 40 }, { "Discount", "12" },
+                { "Sold", Day(4) }
             });
 
         return SingleEntityDbContext.Create(
@@ -322,7 +356,10 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
                 b.Entity<Sale>().Property(s => s.City).HasElementName("place");
                 b.Entity<Sale>().Property(s => s.Amount).HasConversion<string>();
                 b.Entity<Sale>().Property(s => s.Discount).HasConversion<string>();
+                b.Entity<Sale>().Property(s => s.Sold).HasDateTimeKind(DateTimeKind.Local);
             },
             optionsBuilderAction: b => b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)));
+
+        static BsonDateTime Day(int day) => new(new DateTime(2024, 5, day, 0, 0, 0, DateTimeKind.Utc));
     }
 }
