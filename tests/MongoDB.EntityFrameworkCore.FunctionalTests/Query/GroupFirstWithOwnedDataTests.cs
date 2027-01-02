@@ -163,6 +163,21 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         Assert.Empty(db.ChangeTracker.Entries());
     }
 
+    // Only the number of the objects is read, or whether one is there.
+    [Fact]
+    public void The_entity_in_an_object_can_be_counted()
+    {
+        using var db = Create();
+
+        foreach (var rows in Groups(db))
+        {
+            Assert.Equal(3, rows.Select(b => new { b }).Count());
+            Assert.Equal(3, rows.Select(b => new { b }).Distinct().Count());
+            Assert.True(rows.Select(b => new { b }).Any());
+            AssertRefused(() => rows.Select(b => new { b }).ToList());
+        }
+    }
+
     // Everything that can be read is saved again after a change: the documents keep all that they had.
     [Fact]
     public void No_query_lets_a_save_remove_owned_data()
