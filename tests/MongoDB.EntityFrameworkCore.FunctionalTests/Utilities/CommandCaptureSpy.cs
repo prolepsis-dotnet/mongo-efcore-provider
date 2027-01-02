@@ -15,8 +15,6 @@
 
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using MongoDB.Driver;
-using MongoDB.Driver.Core.Events;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

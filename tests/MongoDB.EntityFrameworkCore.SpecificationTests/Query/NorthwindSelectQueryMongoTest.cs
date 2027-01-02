@@ -16,8 +16,6 @@
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
-using MongoDB.Driver;
-using MongoDB.Driver.Core.Misc;
 #if !EF11
 using Xunit.Abstractions;
 #endif

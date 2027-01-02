@@ -25,6 +25,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # The driver's namespaces are global usings, so that a change of driver does not touch every file (#183).
+      - name: Driver usings are global
+        run: |
+          found=$(grep -rnE '^[^[:alnum:]/]*using MongoDB\.Driver(\.[A-Za-z.]+)?;' --include='*.cs' src tests benchmarks | grep -vE '/Generated/|using MongoDB\.Driver\.Linq;' || true)
+          if [ -n "$found" ]; then
+            echo "$found"
+            echo "::error::Remove these lines. The driver's namespaces are global usings, in GlobalUsings.cs or Usings.cs of each project. Add a namespace there if it is missing."
+            exit 1
+          fi
+
       - name: Setup
         uses: actions/setup-dotnet@v6
         with:
