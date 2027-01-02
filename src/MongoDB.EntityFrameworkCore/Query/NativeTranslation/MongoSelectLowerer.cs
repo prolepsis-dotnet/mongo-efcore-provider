@@ -172,10 +172,11 @@ internal sealed class MongoSelectLowerer
             AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
-        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields);
+        var rows = InstantKeys.RowsOf(select.PriorStage ?? select);
+        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields, rows);
 
         // Post-set-op ops act on the combined result.
-        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? (select.PriorStage ?? select).Projection : null);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? rows : null);
 
         // The joins of this query are onto the combined entities, so they follow the combine, which compares whole documents. Lookups of an operand
         // are its own (AppendEntityOperandStages).

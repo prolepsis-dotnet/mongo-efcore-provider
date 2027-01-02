@@ -1324,6 +1324,9 @@ Shapers and projections:
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
     never recognize a hint by its shape, because a comparison that is left out selects every document.
+  - **A count against a constant is `{ "Els.1": { $exists: true } }`**, which an index can serve. It is wrong if an element has a field named `1`, so `MongoSizeExpression.HasNumberedFields`
+    turns it off where the model has such a name (#744). A field that the model doesn't know would still be counted as a position.
+  - **What a row reads from a group key has to be looked through** (`InstantKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
