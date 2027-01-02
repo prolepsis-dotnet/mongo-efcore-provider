@@ -132,7 +132,9 @@ public class CharacterEqualsTests(TemporaryDatabaseFixture database) : IClassFix
 
         Assert.Equal(expected, Ids(filter));
         Assert.Equal(Rows().Select(x => x.Id).Except(expected), Ids(not));
+#if !EF8
         Assert.Equal(expected, Ids(x => true, rows => rows.Where(not).ExecuteDelete()));
+#endif
     }
 
     [Theory]
@@ -143,9 +145,11 @@ public class CharacterEqualsTests(TemporaryDatabaseFixture database) : IClassFix
 
         NativeQueryAssert.Refused(() => Ids(filter));
         NativeQueryAssert.Refused(() => Ids(not));
+#if !EF8
         Assert.Equal(
             Rows().Select(x => x.Id),
             Ids(x => true, rows => Assert.Contains("translated", Assert.Throws<InvalidOperationException>(() => rows.Where(not).ExecuteDelete()).Message)));
+#endif
     }
 
     // FirstOrDefault of a null string is null here, where .NET throws. It equals no character, '\0' neither.
