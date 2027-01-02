@@ -299,6 +299,11 @@ internal static class MongoExpressionNegator
             case MongoBinaryExpression comparison3 when inAggregationContext:
                 return TryNegateComparison(comparison3, out negated);
 
+            // Beside the complement of the exact test that implies it, the complement of a hint decides nothing either.
+            case MongoIndexHintExpression hint:
+                negated = new MongoUnaryExpression(MongoUnaryOperator.Not, hint);
+                return true;
+
             // Self-negating node kinds; see TryFlipNegatedFlag.
             case var selfNegating when TryFlipNegatedFlag(selfNegating, out var flipped):
                 negated = flipped;

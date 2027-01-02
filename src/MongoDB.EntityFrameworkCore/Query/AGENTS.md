@@ -873,6 +873,9 @@ Rendering (null/missing/dialect semantics):
   type is lenient, and right by chance for a number or an enum that is stored as text.
 - **A value selected as `object` is read by the type that the query boxes** (`(object)o.Price`, `(object)g.Key`; `CreateAliasRead`, `FindBoxedType`), or the reader returns what is stored, without
   an error: a `Decimal128`, or an `int` for an enum (#624). The type comes from the C# expression, not from the staged field, which has lost a cast such as `(object)(int)o.Level`.
+  `g.Key` doesn't tell what its key selector casts, so ask `TypesOfObject(value, select)`, which looks there, and not `StoredSerialization.TypesOfObject` (#643).
+  A property's serializer only makes the property's own type: read by `PropertyReadType` and then cast, also in an element of a list (#647).
+  A cast under the boxing counts too: read `(object)(int)g.Key` as `(int)g.Key` is read, and box that.
   All rows of a set operation are read through the first operand's expression: where another operand boxes another type, the server must give the values of all operands as the types that they have in C#, and they are then read from
   that (`TryReadObjectsAlike`, `IsStoredAsItsType`). Otherwise a query that reads the value is refused (not one that counts the rows: `UnreadableObjects`), as is a `?:` or `??` whose branches have such types. What compares the rows (`Distinct`, `GroupBy` and all set
   operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
@@ -1311,6 +1314,8 @@ Shapers and projections:
     that is stored (`StoredTypeOf`), which a converter can make an array.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
+    never recognize a hint by its shape, because a comparison that is left out selects every document.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
     As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
