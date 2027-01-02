@@ -558,7 +558,8 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         var amount = constantAmount ?? TranslateOperand(call.Arguments[0], allowNumericWidening: true);
-        if (amount is null)
+        // The server would add what is stored for a converted number.
+        if (amount is null || !AllFieldsDefaultSerialized(amount))
             return false;
 
         result = new MongoDateAddExpression(startDate, unit, amount);
@@ -836,13 +837,15 @@ internal sealed partial class MongoExpressionTranslator
             // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
             // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
-            MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
+            MongoUnaryExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
                 or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
                 or MongoConstructedDateExpression
                 or MongoClockOffsetExpression or MongoConcatExpression or MongoValueTextExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
                 or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
                 or MongoStringFirstOrLastExpression or MongoMappedArrayReduceExpression
                 => expr.Children.All(AllFieldsDefaultSerialized),
+            // The test is a predicate like that of a filter, and was checked where it was built. Only a branch is the value.
+            MongoConditionalExpression conditional => AllFieldsDefaultSerialized(conditional.IfTrue) && AllFieldsDefaultSerialized(conditional.IfFalse),
             MongoRegexExpression regex => (IsStoredEnumText(regex.Field) || AllFieldsDefaultSerialized(regex.Field)) && AllFieldsDefaultSerialized(regex.Term),
             // A number. Whether its operands are stored alike was checked where it was built.
             MongoStringCompareExpression => true,

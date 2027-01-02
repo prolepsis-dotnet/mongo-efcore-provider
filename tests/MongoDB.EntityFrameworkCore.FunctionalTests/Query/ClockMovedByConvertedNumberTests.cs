@@ -26,6 +26,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// </summary>
 public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
+    public enum Level { Low, High }
+
     public class Parcel
     {
         public int Id { get; set; }
@@ -37,6 +39,8 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
         public DateTime When { get; set; }
         public DateTimeOffset Due { get; set; }
         // Stored as text.
+        public bool Fragile { get; set; }
+        public Level Level { get; set; }
         public DateTimeOffset Seen { get; set; }
     }
 
@@ -96,6 +100,43 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, (db.Parcels.AsNoTracking().Single().Due - DateTimeOffset.UtcNow).TotalDays, tolerance: 0.1);
     }
 
+    // The parcel was sent on 2 January 2020, and Days is 1.
+    [Fact]
+    public void A_date_that_is_made_from_the_key_of_a_group()
+    {
+        using var db = CreateContext();
+        var day = new DateTime(2020, 1, 2);
+        var groups = db.Parcels.GroupBy(p => new { Month = new DateTime(p.Sent.Year, p.Sent.Month, 1), p.Days, p.Plain });
+
+        Assert.Single(groups.Where(g => g.Key.Month.AddDays(g.Key.Plain) > day).Select(g => g.Count()).ToList());
+        Refused(() => groups.Where(g => g.Key.Month.AddDays(g.Key.Days) > day).Select(g => g.Count()).ToList());
+        Refused(() => groups.Where(g => g.Key.Month.AddDays(g.Key.Days) == day).Select(g => g.Count()).ToList());
+        List<DateTime> days = [day];
+        Refused(() => groups.Where(g => days.Contains(g.Key.Month.AddDays(g.Key.Days))).Select(g => g.Count()).ToList());
+    }
+
+    // It only says which of two numbers counts, and is compared with what is stored. The parcel isn't fragile, which is stored as a text that isn't false.
+    [Fact]
+    public void A_converted_property_in_the_test_of_a_choice()
+    {
+        using var db = CreateContext();
+        var times = new List<DateTime> { s_sent.DateTime };
+
+        Assert.Single(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddYears(p.Fragile ? -100 : 1)));
+        Assert.Empty(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddYears(!p.Fragile ? -100 : 1)));
+        Assert.Single(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddYears(p.Fragile || p.Plain > 5 ? -100 : 1)));
+        Assert.Single(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddYears(p.Level == Level.High ? 1 : -100)));
+        Assert.Single(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddYears(p.Level.ToString() == "High" ? 1 : -100)));
+        Assert.Single(db.Parcels.Where(p => p.When < DateTime.UtcNow.AddYears(p.Fragile ? -100 : 1)));
+        Assert.Empty(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddDays((p.Fragile ? 1 : -2) * 40_000)));
+        Assert.Single(db.Parcels.Where(p => times.Contains(p.Fragile ? p.Due.DateTime.AddDays(1) : p.Sent.DateTime)));
+        // The number is still the stored one.
+        Refused(() => db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddDays(p.Fragile ? 1 : p.Days)).ToList());
+
+        db.Parcels.ExecuteUpdate(s => s.SetProperty(p => p.Due, p => DateTimeOffset.UtcNow.AddDays(p.Fragile ? 1 : 4)));
+        Assert.Equal(4, (db.Parcels.AsNoTracking().Single().Due - DateTimeOffset.UtcNow).TotalDays, tolerance: 0.1);
+    }
+
     [Fact]
     public void A_list_and_the_clock_time_of_a_converted_date()
     {
@@ -123,7 +164,7 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options,
             TemporaryDatabaseFixtureBase.CreateCollectionName(collection));
-        db.Add(new Parcel { Id = 1, Days = 1, Hours = 1.5, Plain = 3, Sent = s_sent, Due = s_sent, Seen = s_sent, When = s_sent.UtcDateTime });
+        db.Add(new Parcel { Id = 1, Days = 1, Hours = 1.5, Plain = 3, Level = Level.High, Sent = s_sent, Due = s_sent, Seen = s_sent, When = s_sent.UtcDateTime });
         db.SaveChanges();
         db.ChangeTracker.Clear();
         return db;
@@ -139,6 +180,8 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
                 b.ToCollection(collection);
                 b.Property(p => p.Days).HasConversion(v => v * 2, v => v / 2);
                 b.Property(p => p.Hours).HasConversion(v => v * 2, v => v / 2);
+                b.Property(p => p.Fragile).HasConversion<string>();
+                b.Property(p => p.Level).HasConversion<string>();
                 b.Property(p => p.Seen).HasConversion<string>();
             });
     }
