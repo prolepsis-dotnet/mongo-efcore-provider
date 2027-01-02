@@ -49,6 +49,13 @@ internal static class StoredSerialization
            && property.GetTypeMapping().Converter == null
            && (property.GetBsonRepresentation() == null || IsRepresentationIgnored(property));
 
+    /// <summary>
+    /// Whether a value of <paramref name="property"/> that a <c>$group</c> passes on can be read by its C# type alone. Not so for a binary vector, which the
+    /// serializer of an array or a memory can't read (#739). For what the server does with the value, ask <see cref="HasDefaultKeySerialization"/>.
+    /// </summary>
+    internal static bool IsReadByType(IProperty property)
+        => HasDefaultKeySerialization(property) && property.GetBinaryVectorDataType() is null;
+
     // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.
     private static bool IsRepresentationIgnored(IProperty property)
         => property.ClrType != typeof(string)
