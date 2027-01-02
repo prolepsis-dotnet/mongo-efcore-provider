@@ -105,6 +105,9 @@ public class ConstructedObjectComparisonTests(TemporaryDatabaseFixture database)
             () => Filter([1], q => q.Where(x => new { x.Key, x.Kind, x.Price, x.Day, x.Initial } == types)),
             () => Filter([1], q => q.Where(x => Tuple.Create(x.Key, x.Kind, x.Price) == typesTuple)),
             () => Filter([1, 4], q => q.Where(x => new { x.Sent, x.Number } == sent)),
+            () => Filter([1], q => q.Where(x => new { x.Id, x.Key } == new { x.Id, Key = new Guid("11111111-2222-3333-4444-555555555555") })),
+            () => Filter([2, 3, 4, 5], q => q.Where(x => new { x.Id, x.Day } == new { x.Id, Day = new DateTime(2021, 1, 1, 0, 0, 0, DateTimeKind.Utc) })),
+            () => Filter([1, 4], q => q.Where(x => new { x.Id, x.Sent } == new { x.Id, Sent = new DateTimeOffset(2020, 1, 1, 17, 0, 0, TimeSpan.FromHours(5)) } && x.Number == 1)),
             () => Filter([1], q => q.Where(x => new { X = new { x.Name, Y = new Tuple<DateTimeOffset>(x.Sent) }, x.Number } == nested)),
             () => Filter([2, 3, 4, 5], q => q.Where(x => new { X = new { x.Name, Y = new Tuple<DateTimeOffset>(x.Sent) }, x.Number } != nested)),
             () => Filter([1, 3], q => q.Where(x => Tuple.Create(1, 2, 3, 4, 5, 6, 7, x.Name) == eight)));

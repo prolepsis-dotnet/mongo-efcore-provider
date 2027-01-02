@@ -119,9 +119,11 @@ internal sealed partial class MongoExpressionTranslator
             ? (new MongoTupleExpression(leftElements), new MongoTupleExpression(rightElements))
             : null;
 
-        // A member of a captured object is read for each execution.
+        // A member of a captured object, or a value such as `new Guid(..)`, is read for each execution.
         MongoExpression? TranslateMember(Expression value)
-            => Unwrap(value) is ConditionalExpression && RuntimeClock.IsClosed(value) ? CreateRuntimeParameter(value, null) : TranslateOperand(value);
+            => RuntimeClock.IsClosed(value) && !(IsSimpleValue(Unwrap(value)) && TranslateOperand(value) is not null)
+                ? CreateRuntimeParameter(value, null)
+                : TranslateOperand(value);
     }
 
     /// <summary>
