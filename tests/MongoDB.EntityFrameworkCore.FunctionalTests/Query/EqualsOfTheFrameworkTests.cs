@@ -19,6 +19,7 @@ using System.Linq;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -116,6 +117,31 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal([true, true, false, false], db.Orders.OrderBy(o => o.Id).Select(o => new { Same = ByName.Equals(o.Name, name) }).ToList().Select(r => r.Same));
     }
 
+    // Navigation expansion normalizes a filter by itself.
+    [Fact]
+    public void A_static_Equals_of_the_users_in_a_query_filter_is_refused()
+    {
+        string?[] names = ["REX"];
+        foreach (var filter in (Expression<Func<Order, bool>>[])
+                 [
+                     o => ByName.Equals(o.Name, "REX"),
+                     o => o.Tags.Any(t => ByName.Equals(t, "REX")),
+                     o => o.Tags.All(t => !ByName.Equals(t, "REX")),
+                     o => names.Any(n => ByName.Equals(n, o.Name)),
+                     o => o.Items.Any(i => names.Any(n => ByName.Equals(n, o.Name)))
+                 ])
+        {
+            using var db = CreateContext(filter);
+            Refused(() => db.Orders.ToList());
+            Refused(() => db.Orders.Count());
+            Assert.Throws<InvalidOperationException>(() => db.Orders.ExecuteDelete());
+            Assert.Equal(4, db.Orders.IgnoreQueryFilters().Count());
+        }
+
+        using var framework = CreateContext(o => o.Tags.Any(t => string.Equals(t, "Rex")));
+        Assert.Equal([1], framework.Orders.Select(o => o.Id).ToList());
+    }
+
     [Fact]
     public void A_static_Equals_of_the_framework()
     {
@@ -211,14 +237,16 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
     private static void Refused(Action query)
         => Assert.Throws<NativeTranslationNotSupportedException>(query);
 
-    private Context CreateContext()
+    private Context CreateContext(Expression<Func<Order, bool>>? filter = null)
     {
         var db = new Context(
-            new DbContextOptionsBuilder().UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            filter,
+            new DbContextOptionsBuilder().ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)).Options);
         lock (database)
         {
-            if (!db.Orders.Any())
+            if (!db.Orders.IgnoreQueryFilters().Any())
             {
                 db.AddRange(Orders());
                 db.SaveChanges();
@@ -229,7 +257,7 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         return db;
     }
 
-    private class Context(DbContextOptions options) : DbContext(options)
+    private class Context(Expression<Func<Order, bool>>? filter, DbContextOptions options) : DbContext(options)
     {
         public DbSet<Order> Orders => Set<Order>();
 
@@ -241,6 +269,7 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
                 b.Property(o => o.OptTwice).HasConversion(new ValueConverter<int, int>(v => v * 2, v => v / 2));
                 b.Property(o => o.Word).HasConversion(w => w.Text, t => new Word(t));
                 b.OwnsMany(o => o.Items);
+                b.HasQueryFilter(filter);
             });
     }
 }
