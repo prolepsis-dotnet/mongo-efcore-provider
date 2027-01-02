@@ -1026,7 +1026,7 @@ internal static class NativeSlotPopulator
 
         // `x.Rank.Equals(3)` is a condition, as `x.Rank == 3` is.
         if (!translator.TryTranslateValue(keySelectorBody, out var translated)
-            && !(keySelectorBody is MethodCallExpression { Method.Name: nameof(Equals) } && translator.TryTranslate(keySelectorBody, out translated)))
+            && !(keySelectorBody is MethodCallExpression call && MongoExpressionTranslator.IsEqualsOfValues(call) && translator.TryTranslate(keySelectorBody, out translated)))
             return false;
 
         if (!MongoAggregationExpressionRenderer.CanRender(translated) || MongoExpressionTranslator.MixesCharForms(translated))

@@ -38,6 +38,15 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         public static bool Equals(int a, int b) => a != b;
     }
 
+    // Equal whatever the case, and stored as text.
+    public readonly struct Word(string text) : IEquatable<Word>
+    {
+        public string Text => text;
+        public bool Equals(Word other) => string.Equals(Text, other.Text, StringComparison.OrdinalIgnoreCase);
+        public override bool Equals(object? other) => other is Word word && Equals(word);
+        public override int GetHashCode() => 0;
+    }
+
     public class Order
     {
         public int Id { get; set; }
@@ -52,6 +61,9 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         public DateTimeOffset Sent { get; set; }
         public Decimal128 Weight { get; set; }
         public Guid Code { get; set; }
+        public double? OptNumber { get; set; }
+        public Word Word { get; set; } = new("");
+        public List<string> Tags { get; set; } = [];
         public List<Item> Items { get; set; } = [];
     }
 
@@ -67,8 +79,8 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
     private static Order[] Orders()
         =>
         [
-            new() { Id = 1, Name = "Rex", Rank = 3, Opt = 1, Twice = 3, OptTwice = 1, Price = 1.5m, When = s_when, Sent = s_when, Weight = 2, Code = s_code, Items = [new() { Price = 5, Rank = 3 }] },
-            new() { Id = 2, Name = "rex", Rank = 4, Twice = 6, Price = 2, When = s_when.AddDays(1), Sent = s_when.AddDays(1), Weight = 3, Items = [new() { Price = 5 }, new() { Price = 1, Rank = 4 }] },
+            new() { Id = 1, Name = "Rex", Rank = 3, Opt = 1, Twice = 3, OptTwice = 1, Price = 1.5m, When = s_when, Sent = s_when, Weight = 2, Code = s_code, Tags = ["Rex"], Items = [new() { Price = 5, Rank = 3 }] },
+            new() { Id = 2, Name = "rex", Rank = 4, Twice = 6, Price = 2, When = s_when.AddDays(1), Sent = s_when.AddDays(1), Weight = 3, Tags = ["rex", "b"], Items = [new() { Price = 5 }, new() { Price = 1, Rank = 4 }] },
             new() { Id = 3, Rank = 3, Opt = 7, Twice = 1, OptTwice = 7, Price = 3, When = s_when, Sent = s_when, Weight = 2, Items = [new() { Price = 0, Rank = 7 }] },
             new() { Id = 4, Name = "Tom", Rank = 9, Opt = 9, Twice = 3, Price = 1.5m, When = s_when, Sent = s_when, Weight = 2 }
         ];
@@ -87,6 +99,19 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         Refused(() => db.Orders.Select(o => new { o.Name, o.Rank }).Distinct().Where(r => ByName.Equals(r.Name, name)).ToList());
         Assert.Throws<InvalidOperationException>(() => db.Orders.Where(o => !ByName.Equals(o.Name, name)).ExecuteDelete());
         Assert.Equal(4, db.Orders.Count());
+        // EF Core makes a Contains of these by the name of the method.
+        string?[] names = ["REX"];
+        Refused(() => db.Orders.Where(o => names.Any(n => ByName.Equals(n, o.Name))).ToList());
+        Refused(() => db.Orders.Where(o => o.Tags.Any(t => ByName.Equals(t, "REX"))).ToList());
+        Refused(() => db.Orders.Where(o => o.Tags.Any(t => ByName.Equals("REX", t))).ToList());
+        Refused(() => db.Orders.Where(o => !o.Tags.Any(t => ByName.Equals(t, name))).ToList());
+        Refused(() => db.Orders.Where(o => o.Tags.All(t => !ByName.Equals(t, name))).ToList());
+        Refused(() => db.Orders.Where(o => o.Items.Any(i => names.Any(n => ByName.Equals(n, o.Name)))).ToList());
+        Refused(() => db.Orders.Where(o => o.Items.Any(i => ByName.Equals(i.Price, 5))).ToList());
+        Assert.Throws<InvalidOperationException>(() => db.Orders.Where(o => o.Tags.Any(t => ByName.Equals(t, name))).ExecuteDelete());
+        // The framework's still has an index-usable form.
+        Assert.Equal([1], db.Orders.Where(o => o.Tags.Any(t => string.Equals(t, "Rex"))).Select(o => o.Id).ToList());
+        Assert.Equal([1], db.Orders.Where(o => new[] { "Rex" }.Any(n => string.Equals(n, o.Name))).Select(o => o.Id).ToList());
         // The client runs it.
         Assert.Equal([true, true, false, false], db.Orders.OrderBy(o => o.Id).Select(o => new { Same = ByName.Equals(o.Name, name) }).ToList().Select(r => r.Same));
     }
@@ -131,6 +156,13 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         CheckOrder(o => string.Equals(o.Name, name));
         CheckOrder(o => o.Twice.Equals(3));
         CheckOrder(o => o.Twice.Equals(rank));
+
+        // Their Equals isn't what the server would compare, and two nulls of different types are equal.
+        using var db = CreateContext();
+        Word word = new("REX");
+        Refused(() => db.Orders.OrderBy(o => o.Word.Equals(word)).ToList());
+        Refused(() => db.Orders.OrderBy(o => Equals(o.Word, word)).ToList());
+        Refused(() => db.Orders.OrderBy(o => o.Opt.Equals(o.OptNumber)).ToList());
     }
 
     [Fact]
@@ -154,9 +186,9 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         Check(o => o.Items.Any(i => nullableIds.Contains(o.Opt)));
         Check(o => o.Items.Any(i => new[] { 3, 4 }.Contains(o.Rank) && i.Rank == o.Rank));
         Check(o => o.Items.Any(i => new[] { "Rex", null }.Contains(o.Name) && i.Price > 1));
-        // Compared as it is stored, or refused.
-        CheckOrRefused(o => o.Items.Any(i => ids.Contains(o.Twice)));
-        CheckOrRefused(o => o.Items.Any(i => nullableIds.Contains(o.OptTwice)));
+        using var db = CreateContext();
+        Refused(() => db.Orders.Where(o => o.Items.Any(i => ids.Contains(o.Twice))).ToList());
+        Refused(() => db.Orders.Where(o => o.Items.Any(i => nullableIds.Contains(o.OptTwice))).ToList());
     }
 
     private void Check(Expression<Func<Order, bool>> condition)
@@ -165,17 +197,6 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
         var expected = Orders().Where(condition.Compile()).Select(o => o.Id);
         Assert.Equal(expected, db.Orders.Where(condition).Select(o => o.Id).ToList().Order());
         Assert.Equal(expected.Count(), db.Orders.Count(condition));
-    }
-
-    private void CheckOrRefused(Expression<Func<Order, bool>> condition)
-    {
-        try
-        {
-            Check(condition);
-        }
-        catch (NativeTranslationNotSupportedException)
-        {
-        }
     }
 
     private void CheckOrder(Expression<Func<Order, bool>> key)
@@ -218,6 +239,7 @@ public class EqualsOfTheFrameworkTests(TemporaryDatabaseFixture database) : ICla
                 b.ToCollection("orders");
                 b.Property(o => o.Twice).HasConversion(v => v * 2, v => v / 2);
                 b.Property(o => o.OptTwice).HasConversion(new ValueConverter<int, int>(v => v * 2, v => v / 2));
+                b.Property(o => o.Word).HasConversion(w => w.Text, t => new Word(t));
                 b.OwnsMany(o => o.Items);
             });
     }
