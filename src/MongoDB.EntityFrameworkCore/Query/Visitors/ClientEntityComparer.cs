@@ -169,6 +169,7 @@ internal sealed class ClientEntityComparer
         public override int GetHashCode() => RuntimeHelpers.GetHashCode(_value);
     }
 
+    // A captured list is indexed by key: a linear search for every row made a query many times slower.
     private sealed class ListIndex
     {
         private readonly ClientEntityComparer _comparer;
