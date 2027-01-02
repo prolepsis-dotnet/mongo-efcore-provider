@@ -331,6 +331,8 @@ Scope, joins, grouping:
   copies the document, reads that slot from one copy and every other slot (the lookups inside it) from a second. Anything else the shaper needs of the
   document is read from the lookups it holds; the polymorphic storage conflicts that cannot be read by one plan (sibling derived types storing one element
   differently, or owning different navigations under one element name) stay on the DOM.
+- **The array of an included collection is in the entity's document**, which is the row only for `WholeRowAlias`. An Include that is fixed up after the row
+  (`TryStreamIncludeAfterRow`) reads its slot from the row, so a collection of any other entity stays on the DOM (#792). Looked up references are at the top of the row.
 - **A filtered join inner is carried on the join's own `$lookup`** (`LookupExpression.InnerPredicate`), set by
   `TryCarryInnerFilterOnLookup` only for `IsFilterOnlyCollectionScan` on an otherwise-eligible, single-pair, un-stamped
   lookup. An inner's ordering without paging is ignored, as in the relational providers. It renders in `MongoPipelineFactory.RenderLookup` through the placeholder table so parameters and clocks are

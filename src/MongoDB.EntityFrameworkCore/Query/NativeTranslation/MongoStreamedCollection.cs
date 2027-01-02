@@ -544,6 +544,12 @@ internal sealed class StreamedCollectionSubstituter : System.Linq.Expressions.Ex
         // A collection comes back wrapped in the navigation's own collection type; the fix-up adds the elements to the entity's collection itself.
         if (navigation.IsCollection)
         {
+            // The list would be read from the row, but the array is in the entity's document. Only for the row's whole document is that the same.
+            if (!IsWholeRow(entity))
+            {
+                return null;
+            }
+
             if (related is not MethodCallExpression { Method.Name: nameof(MongoProjectionBindingRemovingExpressionVisitor.PopulateCollection), Arguments: [_, _, _, MongoStreamedCollectionExpression list] })
             {
                 return null;
@@ -558,6 +564,14 @@ internal sealed class StreamedCollectionSubstituter : System.Linq.Expressions.Ex
 
         return new MongoStreamedIncludeExpression(entity, related, navigation, include.SetLoaded);
     }
+
+    private static bool IsWholeRow(Expression entity)
+        => entity switch
+        {
+            MongoStreamedIncludeExpression include => IsWholeRow(include.Entity),
+            UnaryExpression { NodeType: ExpressionType.Convert } convert => IsWholeRow(convert.Operand),
+            _ => entity is MongoStreamedCollectionExpression { Alias: MongoProjectionStreamingPlanner.WholeRowAlias }
+        };
 
     private static bool IsStreamedEntity(Expression expression)
         => expression is MongoStreamedCollectionExpression or MongoStreamedIncludeExpression
