@@ -371,18 +371,7 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
         var rows = db.Entities;
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => r.ULong + 1 > 3).ToList());
-
-        // A float is stored as a double without the representation too, so that is not another type (#740).
-        if (storage == Storage.Representation)
-        {
-            Assert.Equal(
-                Rows().Where(r => r.Float + 1 > 3).Select(r => r.Id).Order(),
-                rows.Where(r => r.Float + 1 > 3).Select(r => r.Id).ToList().Order());
-        }
-        else
-        {
-            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => r.Float + 1 > 3).ToList());
-        }
+        Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Where(r => r.Float + 1 > 3).ToList());
     }
 
     // The server's $max skips the null that the conversion of a missing number is, where .NET would throw. It is the same for an int.

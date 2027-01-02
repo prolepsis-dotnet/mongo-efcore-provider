@@ -131,10 +131,6 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         ["nullable int Sum"] = (q => q.Sum(x => x.MaybeCount)!, null),
         ["long and another"] = (q => Ids(q.Where(x => x.Big >= x.OtherBig)), null),
         ["long arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Big * 2).ToList(), null),
-        ["double and another"] = (q => Ids(q.Where(x => x.Ratio < x.OtherRatio)), null),
-        ["double Math"] = (q => Ids(q.Where(x => Math.Floor(x.Ratio) == 1)), null),
-        ["float arithmetic"] = (q => Ids(q.Where(x => x.Single + 1 > 2)), null),
-        ["float Sum"] = (q => q.Sum(x => x.Single), null),
         ["decimal and another"] = (q => Ids(q.Where(x => x.Price > x.OtherPrice)), null),
         ["decimal arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Price * 2).ToList(), null),
         ["decimal Sum"] = (q => q.Sum(x => x.Price), null),
@@ -147,10 +143,6 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         ["nullable bool"] = (q => Ids(q.Where(x => x.MaybeFlag == true)), null),
         ["nullable bool coalesce"] = (q => Ids(q.Where(x => x.MaybeFlag ?? true)), null),
 
-        ["date part"] = (q => Ids(q.Where(x => x.When.Year == 2021)), null),
-        ["date and another"] = (q => Ids(q.Where(x => x.When == x.OtherWhen)), null),
-        ["date AddDays"] = (q => Ids(q.Where(x => x.When.AddDays(1) > x.OtherWhen)), null),
-        ["date Max"] = (q => q.Max(x => x.When), null),
         ["Guid and another"] = (q => Ids(q.Where(x => x.Key == x.OtherKey)), null),
         ["Guid group key"] = (q => q.GroupBy(x => x.Key).Select(g => g.Key).ToList().Order().ToList(), null),
         ["enum and another"] = (q => Ids(q.Where(x => x.Level == x.OtherLevel)), null),
@@ -426,12 +418,13 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         public DateOnly Day { get; set; }
         public TimeOnly Time { get; set; }
         public float Single { get; set; }
+        public double Ratio { get; set; }
         public Part Main { get; set; } = null!;
     }
 
-    // The server has texts of its own for these (#608), and refuses to mix dates of two kinds. With the representation .NET computes the value.
+    // Without the representation these are wrong (#608, and the server computes with a float as a double, and rounds a double) or refused (dates of two kinds).
     [Fact]
-    public void A_date_or_float_is_still_computed_by_the_client()
+    public void A_date_or_floating_point_number_is_still_computed_by_the_client()
     {
         using var db = CreateDated(out var rows);
 
@@ -441,15 +434,14 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Single + "a"));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.When.AddDays(1)));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, T = x.Flag ? "a" + x.Day : "none" }));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => (decimal)x.Single));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => (int)(x.Single * 10)));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => (decimal)x.Ratio));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, D = x.Flag ? x.Local : x.When }));
         Assert.Equal(
             rows.OrderBy(x => x.Id).Select(x => (x.Flag ? x.When : x.Local).Kind),
             db.Entities.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local).ToList().Select(d => d.Kind));
-
-        // Elsewhere the server computes with them.
-        AssertSame(q => q.Where(x => x.When.AddDays(1).Day == 3).Select(x => x.Id));
-        AssertSame(q => q.Where(x => (x.Flag ? x.When : x.Local) > rows[1].When).OrderBy(x => x.Id).Select(x => x.Id));
 
         var text = "a" + rows[0].Day;
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(x => "a" + x.Day == text).ToList());
@@ -485,6 +477,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 item.Property(x => x.Day).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Time).HasBsonRepresentation(BsonType.Int64);
                 item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
+                item.Property(x => x.Ratio).HasBsonRepresentation(BsonType.Double);
                 item.ComplexProperty(x => x.Main, b => b.Property(p => p.Count).Metadata.SetBsonRepresentation(BsonType.Int32, null, null));
             });
         db.AddRange(Enumerable.Range(1, 4).Select(i => new DatedItem
@@ -496,6 +489,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             Day = new DateOnly(2021, 6, i),
             Time = new TimeOnly(13, i),
             Single = i + 0.1f,
+            Ratio = i + 0.1,
             Main = new Part { Name = "m", Count = i * 2 - i % 2 }
         }));
         db.SaveChanges();
@@ -561,11 +555,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             item.Property(x => x.Count).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.MaybeCount).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.Big).HasBsonRepresentation(BsonType.Int64);
-            item.Property(x => x.Ratio).HasBsonRepresentation(BsonType.Double);
-            item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
             item.Property(x => x.Flag).HasBsonRepresentation(BsonType.Boolean);
             item.Property(x => x.MaybeFlag).HasBsonRepresentation(BsonType.Boolean);
-            item.Property(x => x.When).HasBsonRepresentation(BsonType.DateTime);
             item.Property(x => x.Price).HasBsonRepresentation(BsonType.Decimal128);
             item.Property(x => x.Level).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.Letter).HasBsonRepresentation(BsonType.Int32);

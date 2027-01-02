@@ -225,28 +225,9 @@ internal sealed partial class MongoExpressionTranslator
         if (IsOtherNumberRead(translated))
             return false;
 
-        // `x.Flag ? x.Local : x.Utc` can't be read back with the right kind, but a final Select computes it on the client. Without a representation it is still
-        // refused (NativeDateTimeKindReadBack).
-        if (translated is MongoConditionalExpression or MongoCoalesceExpression
-            && translated.Type.UnwrapNullableType() == typeof(DateTime)
-            && ReadsPropertyWithRepresentation(translated)
-            && NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(translated))
-            return false;
-
         result = translated;
         return true;
     }
-
-    // Whether a part of the value is a property with a BsonRepresentation, also if it is the default one.
-    private static bool ReadsPropertyWithRepresentation(MongoExpression value)
-        => value.AnyNode(
-            node => node switch
-            {
-                MongoFieldExpression field => field.Property,
-                MongoOuterFieldExpression outerField => outerField.Property,
-                MongoElementRefExpression element => element.ValueProperty,
-                _ => null
-            } is { } property && property.GetBsonRepresentation() is not null);
 
     // A bare stored field Sum/Min/Max/Average can reduce server-side even if value-converted or non-default-represented
     // (where TryTranslateValue declines). The reduction reads the STORED value, so the property must preserve the CLR
@@ -3020,12 +3001,6 @@ internal sealed partial class MongoExpressionTranslator
         // The same for a date that the rows of a set operation hold, or a group of them. A stored date still gets the server's text elsewhere (#608).
         if (operand.Type.UnwrapNullableType() == typeof(DateTime) && ProjectedAliasScope is { ReadsSetOperation: true }
             && value.AnyNode(n => n is MongoElementRefExpression && n.Type.UnwrapNullableType() == typeof(DateTime)))
-            return null;
-
-        // Nor does a value with a BsonRepresentation get the server's text where .NET has another: a final Select computes this on the client.
-        if (operand.Type.UnwrapNullableType() is var textType
-            && (textType == typeof(DateTime) || textType == typeof(DateOnly) || textType == typeof(TimeOnly) || textType == typeof(float) || textType == typeof(byte[]))
-            && ReadsPropertyWithRepresentation(value))
             return null;
 
         if (value is MongoParameterExpression { ForSerialization: null, ExplicitSerializer: null } boxed && IsBoxType(operand.Type))

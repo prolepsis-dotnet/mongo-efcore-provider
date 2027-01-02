@@ -55,8 +55,8 @@ internal static class StoredSerialization
     /// </summary>
     /// <remarks>
     /// Not if numbers can be truncated or overflow: then the client reads a stored <c>4.75</c> as <c>4</c>, which the server doesn't. Nor for a
-    /// <c>Guid</c>: with a representation, the driver no longer knows which binary form it has. Nor for an enum of <c>uint</c> or <c>ulong</c>, whose
-    /// larger values are stored as negative numbers: without a representation, more is refused for it. What is stored for a <c>decimal</c> is the same,
+    /// <c>Guid</c>: with a representation, the driver no longer knows which binary form it has. Nor for a type
+    /// that does worse without a representation (<see cref="DoesWorseWithoutRepresentation"/>). What is stored for a <c>decimal</c> is the same,
     /// but with <c>[BsonRepresentation]</c> reading a number with more digits than a <c>decimal</c> has throws, where it is rounded without it.
     /// </remarks>
     internal static bool HasDefaultRepresentation(IReadOnlyProperty property)
@@ -69,12 +69,25 @@ internal static class StoredSerialization
         var converter = property.FindTypeMapping()?.Converter ?? property.GetValueConverter();
         var type = (converter?.ProviderClrType ?? property.ClrType).UnwrapNullableType();
         return type != typeof(Guid)
-               && !(type.IsEnum && Enum.GetUnderlyingType(type) is var underlying && (underlying == typeof(uint) || underlying == typeof(ulong)))
+               && !DoesWorseWithoutRepresentation(type)
                && BsonSerializerFactory.CreateTypeSerializer(type) is IRepresentationConfigurable serializer
                && serializer.Representation == representation.BsonType
                && (serializer is not IRepresentationConverterConfigurable
                    || representation is { AllowOverflow: not true, AllowTruncation: not true });
     }
+
+    /// <summary>
+    /// Whether queries over a property of <paramref name="type"/> without a <c>BsonRepresentation</c> are wrong or refused where those over one with the
+    /// default representation are right, because a final Select then computes on the client. Until that is mended, the representation counts as another form.
+    /// </summary>
+    /// <remarks>
+    /// The server makes another text of a date or a <c>float</c> than .NET (#608), computes with a <c>float</c> as a <c>double</c>, and
+    /// keeps 15 digits of a <c>double</c> that is cast to a <c>decimal</c>. Dates of two kinds can't be mixed. An enum of <c>uint</c> or <c>ulong</c> isn't computed with, because its larger values are stored as negative numbers.
+    /// </remarks>
+    private static bool DoesWorseWithoutRepresentation(Type type)
+        => type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(float) || type == typeof(double)
+           || type == typeof(byte[])
+           || type.IsEnum && Enum.GetUnderlyingType(type) is var underlying && (underlying == typeof(uint) || underlying == typeof(ulong));
 
     // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.
     private static bool IsRepresentationIgnored(IProperty property)
