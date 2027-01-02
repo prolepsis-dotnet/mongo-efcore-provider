@@ -37,20 +37,26 @@ internal sealed class EntityFrameworkDetourExpressionVisitor(IModel model) : Exp
     }
 
     // The member can be declared in a base class or an interface that isn't in the model, and its class can be owned in several places. So the navigation
-    // is looked for by its name in every type that the object can have. A cast too many does no harm.
+    // is looked for by its name in every type that the object can have.
     private bool IsCollectionNavigation(Expression node)
     {
         var (owner, name) = node switch
         {
-            MemberExpression { Expression: { } instance, Member.Name: var member } => (instance.Type, member),
-            MethodCallExpression call when call.TryGetEFPropertyArguments(out var instance, out var property) => (instance.Type, property),
+            MemberExpression { Expression: { } instance, Member.Name: var member } => (instance, member),
+            MethodCallExpression call when call.TryGetEFPropertyArguments(out var instance, out var property) => (instance, property),
             _ => (null, null)
         };
 
-        return owner is not null
-               && model.GetEntityTypes().Any(
-                   type => (owner.IsAssignableFrom(type.ClrType) || type.ClrType.IsAssignableFrom(owner))
-                           && (type.FindNavigation(name!) is { IsCollection: true } || type.FindSkipNavigation(name!) is not null));
+        if (owner is null)
+            return false;
+
+        // A collection that isn't owned is null only if its object is missing. So EF Core is right about one behind a reference: `o.Customer.Orders == null` is
+        // `o.Customer == null`. One of the row itself is never null, and ExecuteDelete refuses the test only if it is kept.
+        var isOfRow = owner.RemoveConvert() is ParameterExpression;
+        return model.GetEntityTypes().Any(
+            type => (owner.Type.IsAssignableFrom(type.ClrType) || type.ClrType.IsAssignableFrom(owner.Type))
+                    && (type.FindNavigation(name!) is { IsCollection: true } navigation && (isOfRow || navigation.TargetEntityType.IsOwned())
+                        || isOfRow && type.FindSkipNavigation(name!) is not null));
     }
 
     private static bool IsNull(Expression node)
