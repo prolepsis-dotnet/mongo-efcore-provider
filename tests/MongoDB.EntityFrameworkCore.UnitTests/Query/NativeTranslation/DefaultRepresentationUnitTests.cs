@@ -78,7 +78,7 @@ public class DefaultRepresentationUnitTests
                 var isSame = Written(property, value) is { } written && written.BsonType == expected.BsonType && written.ToJson() == expected.ToJson();
 
                 // Without a representation queries over these are wrong or refused more often, so for them it does make a difference.
-                var isDefault = isSame && value is not (UIntEnum or ULongEnum or DateTime or DateOnly or TimeOnly or float);
+                var isDefault = isSame && value is not (UIntEnum or ULongEnum or DateTime or DateTimeOffset or DateOnly or TimeOnly or float);
 
                 Assert.True(
                     isDefault == StoredSerialization.HasDefaultKeySerialization(property), $"{type} as {representation}: written alike is {isSame}");

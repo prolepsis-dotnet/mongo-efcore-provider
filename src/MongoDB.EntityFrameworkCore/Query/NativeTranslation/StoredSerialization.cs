@@ -85,7 +85,8 @@ internal static class StoredSerialization
     /// kinds can't be mixed. An enum of <c>uint</c> or <c>ulong</c> isn't computed with, because its larger values are stored as negative numbers.
     /// </remarks>
     private static bool DoesWorseWithoutRepresentation(Type type)
-        => type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(float) || type == typeof(byte[])
+        => type == typeof(DateTime) || type == typeof(DateTimeOffset) || type == typeof(DateOnly) || type == typeof(TimeOnly)
+           || type == typeof(float) || type == typeof(byte[])
            || type.IsEnum && Enum.GetUnderlyingType(type) is var underlying && (underlying == typeof(uint) || underlying == typeof(ulong));
 
     // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.

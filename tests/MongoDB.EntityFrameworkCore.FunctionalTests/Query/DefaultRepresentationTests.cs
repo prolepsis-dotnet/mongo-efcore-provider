@@ -231,7 +231,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
 
         var exception = Assert.Throws<InvalidOperationException>(
             () => db.Entities.ExecuteUpdate(s => s.SetProperty(x => x.Main.Count, x => x.Id)));
-        Assert.Contains("BsonRepresentation", exception.Message);
+        Assert.Contains("BsonRepresentation", exception.FullMessage());
     }
 
     public class ComplexItem
@@ -290,7 +290,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 x => x.Options, b => b.Property(o => o!.IsOn).Metadata.SetBsonRepresentation(BsonType.String, null, null)));
 
         var exception = Assert.ThrowsAny<Exception>(() => db.Entities.Where(x => x.Options.Any(o => o!.IsOn)).ExecuteDelete());
-        Assert.Contains("element", exception.Message);
+        Assert.Contains("element", exception.FullMessage());
         Assert.Equal(1, db.Entities.Count());
     }
 #endif
@@ -417,6 +417,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         public bool Flag { get; set; }
         public DateTime When { get; set; }
         public DateTime Local { get; set; }
+        public DateTimeOffset Offset { get; set; }
         public DateTime? MaybeWhen { get; set; }
         public DateTime? MaybeLocal { get; set; }
         public DateOnly Day { get; set; }
@@ -434,6 +435,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.When));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.Day));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.Time));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.Offset.UtcDateTime));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Single + "a"));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.When.AddDays(1)));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, T = x.Flag ? "a" + x.Day : "none" }));
@@ -443,6 +445,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, D = x.Flag ? x.Local : x.When }));
         var captured = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Local);
         AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.Offset.DateTime : x.Offset.UtcDateTime));
         AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeLocal ?? x.When));
         AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeWhen ?? captured));
         AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeLocal ?? captured));
@@ -487,6 +490,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 var item = mb.Entity<DatedItem>();
                 item.Property(x => x.When).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Local).HasDateTimeKind(DateTimeKind.Local).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.Offset).HasBsonRepresentation(BsonType.Document);
                 item.Property(x => x.MaybeWhen).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.MaybeLocal).HasDateTimeKind(DateTimeKind.Local).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Day).HasBsonRepresentation(BsonType.DateTime);
@@ -500,6 +504,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             Flag = i % 2 == 0,
             When = new DateTime(2021, 6, i, 13, 30, 5, DateTimeKind.Utc),
             Local = new DateTime(2021, 7, i, 13, 30, 5, DateTimeKind.Local),
+            Offset = new DateTimeOffset(2021, 6, i, 13, 30, 5, TimeSpan.FromHours(i)),
             MaybeWhen = i == 2 ? null : new DateTime(2021, 8, i, 1, 0, 0, DateTimeKind.Utc),
             MaybeLocal = i == 3 ? null : new DateTime(2021, 9, i, 1, 0, 0, DateTimeKind.Local),
             Day = new DateOnly(2021, 6, i),
