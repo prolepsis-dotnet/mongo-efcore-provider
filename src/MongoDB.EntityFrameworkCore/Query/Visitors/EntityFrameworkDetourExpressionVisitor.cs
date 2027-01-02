@@ -13,56 +13,58 @@
  * limitations under the License.
  */
 
-using System;
+using System.Linq;
 using System.Linq.Expressions;
-using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
-/// Adjust any expressions that EF might interfere with in undesirable ways in order to stop it.
+/// Keeps EF Core from changing <c>o.Lines == null</c> over a collection navigation to <c>o == null</c>, which is never true, by a cast that it doesn't
+/// look through. <c>!=</c> would be true for every document, also in <c>ExecuteDelete</c> (#764).
 /// </summary>
-internal class EntityFrameworkDetourExpressionVisitor(QueryCompilationContext queryCompilationContext)
-    : ExpressionVisitor
+internal sealed class EntityFrameworkDetourExpressionVisitor(IModel model) : ExpressionVisitor
 {
-    protected override Expression VisitBinary(BinaryExpression b)
+    protected override Expression VisitBinary(BinaryExpression node)
     {
-        return b switch
+        var visited = base.VisitBinary(node);
+        return visited is BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } comparison
+            ? IsNull(comparison.Right) && IsCollectionNavigation(comparison.Left) ? CompareWithNull(comparison.Left, comparison.NodeType)
+                : IsNull(comparison.Left) && IsCollectionNavigation(comparison.Right) ? CompareWithNull(comparison.Right, comparison.NodeType)
+                : visited
+            : visited;
+    }
+
+    // The member can be declared in a base class or an interface that isn't in the model, and its class can be owned in several places. So the navigation
+    // is looked for by its name in every type that the object can have. A cast too many does no harm.
+    private bool IsCollectionNavigation(Expression node)
+    {
+        var (owner, name) = node switch
         {
-            {NodeType: not (ExpressionType.Equal or ExpressionType.NotEqual)}
-                => base.VisitBinary(b),
-
-            // Prevent EF changing (e.childCollection == null) to (e == null)
-            {Right: ConstantExpression {Value: null}, Left: MemberExpression leftMember} when
-                GetNavigationCollectionResultType(leftMember) is { } leftType
-                => CreateCastedNullComparison(leftMember, leftType, b.NodeType),
-
-            // Prevent EF changing (null != e.childCollection) to (null == e)
-            {Right: MemberExpression rightMember, Left: ConstantExpression {Value: null}} when
-                GetNavigationCollectionResultType(rightMember) is { } rightType
-                => CreateCastedNullComparison(rightMember, rightType, b.NodeType),
-
-            _ => base.VisitBinary(b)
+            MemberExpression { Expression: { } instance, Member.Name: var member } => (instance.Type, member),
+            MethodCallExpression call when call.TryGetEFPropertyArguments(out var instance, out var property) => (instance.Type, property),
+            _ => (null, null)
         };
+
+        return owner is not null
+               && model.GetEntityTypes().Any(
+                   type => (owner.IsAssignableFrom(type.ClrType) || type.ClrType.IsAssignableFrom(owner))
+                           && (type.FindNavigation(name!) is { IsCollection: true } || type.FindSkipNavigation(name!) is not null));
     }
 
-    private Type? GetNavigationCollectionResultType(MemberExpression memberExpression)
+    private static bool IsNull(Expression node)
+        => node is ConstantExpression { Value: null };
+
+    private static BinaryExpression CompareWithNull(Expression collection, ExpressionType comparison)
     {
-        var clrType = memberExpression.Member.ReflectedType;
-        if (clrType == null) return null;
+        // `((Base)o).Lines` is `o.Lines`. The translator doesn't know a class that isn't in the model.
+        if (collection is MemberExpression { Expression: UnaryExpression { NodeType: ExpressionType.Convert, Type: { IsInterface: false } type, Operand: var operand }, Member: var member }
+            && type.IsAssignableFrom(operand.Type))
+        {
+            collection = Expression.MakeMemberAccess(operand, member);
+        }
 
-        var entityType = queryCompilationContext.Model.FindEntityType(clrType);
-        var navigation = entityType?.FindNavigation(memberExpression.Member);
-        if (navigation == null || navigation.IsCollection == false) return null;
-
-        return navigation.PropertyInfo?.PropertyType ?? navigation.FieldInfo?.FieldType;
-    }
-
-    private static BinaryExpression CreateCastedNullComparison(MemberExpression memberExpression, Type toType,
-        ExpressionType nodeType)
-    {
-        return nodeType == ExpressionType.Equal
-            ? Expression.Equal(Expression.Convert(memberExpression, toType), Expression.Constant(null))
-            : Expression.NotEqual(Expression.Convert(memberExpression, toType), Expression.Constant(null));
+        return Expression.MakeBinary(comparison, Expression.Convert(collection, collection.Type), Expression.Constant(null));
     }
 }
