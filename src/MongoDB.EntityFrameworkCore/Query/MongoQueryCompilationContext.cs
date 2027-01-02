@@ -59,7 +59,8 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
         {
             return base.CreateQueryExecutor<TResult>(query);
         }
-        catch (Exception) when (_rewrittenFirst)
+        // A check of the test runs isn't tried again: the query as written could hide what it found.
+        catch (Exception exception) when (_rewrittenFirst && exception is not QueryCheckFailedException)
         {
             return new MongoQueryCompilationContext(Dependencies, IsAsync) { CompilesAsWritten = true }
                 .CreateQueryExecutor<TResult>(query);
