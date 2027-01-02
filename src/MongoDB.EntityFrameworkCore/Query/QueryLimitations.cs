@@ -85,7 +85,12 @@ internal static class QueryLimitations
         => $"The query would read '{navigation.DeclaringEntityType.DisplayName()}' without its owned data in '{navigation.Name}', and saving such an entity "
            + "would remove that data from the database. This happens when an entity is put into an object and an operator such as 'Distinct', 'Concat', "
            + "'Union' or 'Contains' follows. Select the entity itself, or apply the operator after 'AsEnumerable()'. It also happens when the client compares "
-           + "two entities: compare their keys instead.";
+           + "two entities (compare their keys instead), "
+           + "and when a query returns the first entity of a group (select values of it, or its key, and load the entities by their keys).";
+
+    public static string OwnedObjectOfGroupFirst(IReadOnlyEntityType ownedType)
+        => $"The query reads a whole '{ownedType.ClrType.ShortDisplayName()}' of the first entity of a group, which is owned data. Select its members, or the key of "
+           + "the entity, and load the entities by their keys.";
 
     public static string OtherDbSetInLambda(string entityType)
         => $"The query reads 'DbSet<{entityType}>' inside a lambda, which is only supported in some shapes. Use a navigation "

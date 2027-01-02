@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
@@ -45,6 +46,14 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         var finder = new MissingOwnedDataFinder();
         finder.Visit(shaper);
         return finder._missing;
+    }
+
+    /// <summary>The owned type that <paramref name="shaper"/> reads as a plain value, without the mapping of its members.</summary>
+    public static IEntityType? FindOwnedValue(Expression shaper, IModel model)
+    {
+        var finder = new OwnedValueFinder(model);
+        finder.Visit(shaper);
+        return finder.Found;
     }
 
     /// <summary>Makes the entities that <paramref name="shaper"/> only reads a value of without tracking them: they lack their owned data.</summary>
@@ -187,6 +196,27 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         }
 
         return (node as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+    }
+
+    private sealed class OwnedValueFinder(IModel model) : System.Linq.Expressions.ExpressionVisitor
+    {
+        public IEntityType? Found { get; private set; }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            if (node is ProjectionBindingExpression)
+            {
+                Found ??= FindIn(node.Type);
+                return node;
+            }
+
+            return node is StructuralTypeShaperExpression ? node : base.VisitExtension(node);
+        }
+
+        // The type itself, or an item of a list, a tuple or an anonymous object.
+        private IEntityType? FindIn(Type type)
+            => model.FindEntityTypes(type).FirstOrDefault(entityType => entityType.IsOwned())
+               ?? (type.IsArray ? FindIn(type.GetElementType()!) : type.GetGenericArguments().Select(FindIn).FirstOrDefault(found => found != null));
     }
 
     /// <summary>Looks for a use of a selector's element other than a null test.</summary>
