@@ -178,7 +178,14 @@ public class ConstructedObjectComparisonTests(TemporaryDatabaseFixture database)
             () => Refused(q => q.Select(x => new { x.Name, x.Number }).Distinct().Select(x => new { x.Name, x.Number } == row)),
             () => Refused(q => q.Select(x => new { x.Name, x.Number }).Distinct().Select(x => x == row)),
             () => Refused(q => q.Select(x => new { x.Name, x.Number }).Distinct().Select(x => x != row)),
-            () => Assert.Equal(same, Run(q => q.Select(x => new { x.Name, x.Number }).Distinct().Select(x => x.Equals(row))).Order()));
+            () => Assert.Equal(same, Run(q => q.Select(x => new { x.Name, x.Number }).Distinct().Select(x => x.Equals(row))).Order()),
+            // C# compares these members as the server does: a date by its instant, and a missing field as null.
+            () => Assert.Equal([(1, true), (2, false), (3, true), (4, true), (5, true)],
+                Run(q => q.Select(x => new { x.Id, x.Sent }).Distinct().Select(x => new { x.Id, Same = x.Equals(new { x.Id, Sent = SameInstant }) })).Select(x => (x.Id, x.Same)).Order()),
+            () => Assert.Equal([(1, false), (2, false), (3, false), (4, true), (5, true)],
+                Run(q => q.Select(x => new { x.Id, x.Name }).Distinct().Select(x => new { x.Id, Same = x.Equals(new { x.Id, Name = (string?)null }) })).Select(x => (x.Id, x.Same)).Order()),
+            () => Assert.Equal([true, true, true, true, true],
+                Run(q => q.Select(x => new { x.Id, x.Name, x.Sent }).Distinct().Select(x => new { x.Name, x.Sent }.Equals(new { x.Name, Sent = x.Sent.ToOffset(TimeSpan.FromHours(3)) })))));
     }
 
     [Fact]
