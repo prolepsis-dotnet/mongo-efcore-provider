@@ -367,8 +367,7 @@ internal sealed partial class MongoExpressionTranslator
 
         switch (comparand)
         {
-            // `c.Address == null`: null and missing alike (and for a required property, the malformed rows driver-LINQ's
-            // { Address: null } also returns).
+            // `c.Address == null`: null and missing alike (and for a required property, the malformed rows too).
             case ComplexComparand.Known { Value: null }:
                 return IsNullValue(complexProperty, path);
 

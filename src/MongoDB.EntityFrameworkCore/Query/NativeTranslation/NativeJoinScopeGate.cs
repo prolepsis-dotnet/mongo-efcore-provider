@@ -39,9 +39,8 @@ internal static class NativeJoinScopeGate
     /// extending <c>JoinScope</c> at the first ineligible one) and guards against resolving one join's Inner side against
     /// another join with coincident CLR types. A left-outer join over a collection navigation is admitted: the lowerer's
     /// <c>ForceUnwind</c> honors <see cref="LookupExpression.PreserveNullAndEmptyArrays"/>.
-    /// <c>HasUnsupportedOperator</c> is defence in depth: confirming registers the <c>$lookup</c>, flipping
-    /// <c>UsesDriverJoinFields</c> and changing the fallback's shape; <see cref="MongoSelectDefinition.HasBareJoinInnerEntityLeaf"/>
-    /// now closes the wrong-rows case, and no test fails without this conjunct. Deliberately not <c>Route == Fallback</c>,
+    /// <c>HasUnsupportedOperator</c> is defence in depth: the query is refused already, and no test fails without this conjunct.
+    /// Deliberately not <c>Route == NotTranslated</c>,
     /// which is also true merely because this join is unconfirmed. <c>HasTerminalOperatorOverEntities</c>/<c>UnwindSource</c> are
     /// excluded because the <c>$lookup</c> would be emitted at a different point than these arms assume.
     /// </remarks>

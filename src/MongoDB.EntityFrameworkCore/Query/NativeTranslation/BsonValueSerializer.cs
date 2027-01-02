@@ -107,8 +107,8 @@ internal static class BsonValueSerializer
     /// <summary>
     /// <see cref="SerializeThroughWriter"/>, except a null value for a serializer of a non-nullable value type
     /// (<c>int</c>, enum, <c>Guid</c>, ...) becomes <see cref="BsonNull"/> instead of a <see cref="NullReferenceException"/>
-    /// (a null parameter or list element compared with a non-nullable property); matches driver-LINQ, where
-    /// <c>{field: null}</c> matches a missing/null field. Callers must <see cref="Coerce"/> first.
+    /// (a null parameter or list element compared with a non-nullable property). <c>{field: null}</c> matches a
+    /// missing or null field. Callers must <see cref="Coerce"/> first.
     /// </summary>
     public static BsonValue SerializeNullAware(IBsonSerializer serializer, object? value)
         => value is null && serializer.ValueType.IsValueType && Nullable.GetUnderlyingType(serializer.ValueType) is null

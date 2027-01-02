@@ -39,8 +39,7 @@ internal static class TypeExtensions
 
     /// <summary>
     /// Whether a <see cref="List{T}"/> of the collection's item type can be stored in a variable of
-    /// <paramref name="collectionType"/>: the condition under which the driver-LINQ bridge coalesces a null/missing complex
-    /// collection to an empty list (and so the one predicate both the bridge and the bulk allow-list use).
+    /// <paramref name="collectionType"/>. A bulk operation may only read a complex collection of such a type.
     /// </summary>
     public static bool IsNormalizableToEmptyList(this Type collectionType, [NotNullWhen(true)] out Type? itemType)
     {

@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.Serializers;
 
 /// <summary>
 /// Provides the interface between the EFCore <see cref="IReadOnlyEntityType"/> metadata
-/// and the MongoDB LINQ provider's <see cref="IBsonDocumentSerializer"/> interface.
+/// and the driver's <see cref="IBsonDocumentSerializer"/> interface.
 /// </summary>
 /// <typeparam name="TValue">The underlying CLR type being handled by this serializer.</typeparam>
 internal class EntitySerializer<TValue> :

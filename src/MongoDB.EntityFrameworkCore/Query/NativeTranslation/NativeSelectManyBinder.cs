@@ -143,7 +143,7 @@ internal static class NativeSelectManyBinder
         var lookup = new LookupExpression(navigation, forceUnwind: true) { PreserveNullAndEmptyArrays = false };
         // AddLookup dedupes on alias, so a pending same-nav lookup would leave UnwindSource.Lookup pointing at an instance not in the pending list. An Include
         // lookup can't collide (projected-only), but a reference-collection Count predicate over the same nav can; MongoSelectDefinition.Route declines that
-        // combination (NativeReferenceCollectionCountPredicateTests.Count_predicate_before_correlated_SelectMany_declines_cleanly_in_every_mode).
+        // combination (NativeReferenceCollectionCountPredicateTests.Count_predicate_before_correlated_SelectMany_declines_cleanly).
         mongoQ.AddLookup(lookup);
         var unwind = MongoUnwindSource.Reference(scope, navigation.TargetEntityType, lookup);
         unwind.Filter = filter;
@@ -329,8 +329,7 @@ internal static class NativeSelectManyBinder
                     selector.Body, ti, MongoTransparentScopeResolver.TransparentIdentifierHops, sources.Count, out _))
                 return false;
 
-            // EF folds `SelectMany(o => o.Items).Select(i => i.Price * 2)` into `ti => ti.Inner.Price * 2`; with no member name it takes the reserved `_v` alias
-            // (ProjectionAliasTier.Synthetic), which is what the driver names a bare projection, so a late fallback writes what the shaper reads.
+            // EF folds `SelectMany(o => o.Items).Select(i => i.Price * 2)` into `ti => ti.Inner.Price * 2`; with no member name it takes the reserved `_v` alias.
             members = [(NativeProjectionBinder.SyntheticBareProjectionAlias, selector.Body)];
         }
 
@@ -567,7 +566,7 @@ internal static class NativeSelectManyBinder
     /// Translates the peeled owned-element predicates and ANDs them into <paramref name="filter"/>: inner-only layers are prefixed with the path of
     /// <paramref name="source"/>; layers referencing the outer parameter (<c>i.Name == o.Name</c>) use the two-scope translator (by parameter identity, rendered as
     /// <c>$expr</c>), with a third scope for the array itself (<c>o.Items.Count</c>), because the filter runs after the <c>$unwind</c>. A null filter
-    /// when there are no predicates. A decline hard-fails in every mode: a correlated owned <c>SelectMany</c> has no driver-LINQ oracle.
+    /// when there are no predicates. A decline refuses the query.
     /// </summary>
     private static bool TryBuildOwnedInnerFilter(
         IReadOnlyList<LambdaExpression> userPredicates, MongoUnwindSource source,

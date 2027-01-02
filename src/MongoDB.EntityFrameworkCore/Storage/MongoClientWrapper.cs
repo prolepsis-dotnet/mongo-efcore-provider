@@ -103,7 +103,7 @@ public class MongoClientWrapper : IMongoClientWrapper
         if (executableQuery.NativePipeline is { } stages)
         {
             // Set the log action before executing so the MQL is logged even if the server throws. Log the
-            // native stages directly; the driver Provider never translated anything, so its LoggedStages is empty.
+            // stages directly.
             var loggedStages = stages as BsonDocument[] ?? stages.ToArray();
             log = () => _commandLogger.ExecutedMqlQuery(executableQuery.CollectionNamespace, loggedStages);
             if (executableQuery.Streaming)

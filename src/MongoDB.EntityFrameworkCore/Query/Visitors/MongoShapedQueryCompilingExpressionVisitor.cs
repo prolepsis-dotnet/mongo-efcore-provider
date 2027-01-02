@@ -208,14 +208,14 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             throw new NotSupportedException($" Unhandled expression node type '{nameof(shapedQueryExpression.QueryExpression)}'");
         }
 
-        // A non-deterministic call (Random.Next, Guid.NewGuid) would be evaluated once and baked into the pipeline: refuse in every mode.
+        // A non-deterministic call (Random.Next, Guid.NewGuid) would be evaluated once and baked into the pipeline: refuse.
         NonDeterministicCalls.ThrowIfAnyNonDeterministic(mongoQueryExpression.CapturedExpression);
 
         if (ClassifyNativeDisposition(mongoQueryExpression) == NativeDisposition.HardDecline)
         {
             throw QueryRefusal.Explicit(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression,
-                mongoQueryExpression.Select.IsGroupByFallbackUnsafe
+                mongoQueryExpression.Select.IsGroupByWithJoin
                     ? "Query combines GroupBy with a Join, which can't be translated. Join first, or group in memory after 'AsEnumerable()'."
                     : $"{mongoQueryExpression.Select.DeclineReason} "
                       + (mongoQueryExpression.Select.HasUnreadableSetOperands
@@ -272,7 +272,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         // A grouping with no bound aggregate projection still carries the placeholder GroupByShaperExpression, which VerifyNoClientConstant
         // would reject: surface the coverage decision first.
-        if (mongoQueryExpression.Select.Route == NativeRoute.Fallback
+        if (mongoQueryExpression.Select.Route == NativeRoute.NotTranslated
             && shapedQueryExpression.ShaperExpression is GroupByShaperExpression)
         {
             throw Refusal(mongoQueryExpression, "The query groups without a supported aggregate projection.");
@@ -300,6 +300,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         if (mongoQueryExpression.Select.Route == NativeRoute.ScalarAggregate)
         {
+            // BuildNativeFactory, which checks this for the other routes, isn't used here.
+            if (mongoQueryExpression.HasJoinWithoutLookup)
+            {
+                throw Refusal(mongoQueryExpression, QueryRefusal.NoNativeTranslation);
+            }
+
             var aggregateFactory = BuildPipeline(mongoQueryExpression);
             var cardinality = mongoQueryExpression.Select.Cardinality!;
 
@@ -373,7 +379,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         {
             return CompileShapedQuery(shapedQueryExpression, mongoQueryExpression, rootEntityType,
                 (bsonDoc, behavior) => new MongoMixedProjectionBindingRemovingExpressionVisitor(
-                    rootEntityType, mongoQueryExpression, bsonDoc, behavior, refusesUnresolvedLeaves: true),
+                    rootEntityType, mongoQueryExpression, bsonDoc, behavior),
                 allowStreaming: false);
         }
 
@@ -389,7 +395,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// </summary>
     /// <remarks>
     /// The method-call and general arms share the emit side's shape rule (<see cref="NativeClientWholeEntityShape"/>). The general arm needs
-    /// HasClientWrappedWholeEntityShaper so a plain translatable tree keeps falling through to push-down
+    /// HasClientWrappedWholeEntityShaper so that a plain translatable tree isn't taken for one
     /// (Ternary_Null_Equals_Non_Numeric_First_Part).
     /// </remarks>
     private static bool IsCtorWrappedEntityShaper(Expression shaperExpression, bool hasClientWrappedWholeEntityShaper)
@@ -529,7 +535,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 var referenceAliases = GetStreamingReferenceAliases(mongoQueryExpression);
                 var requiredReferences = referenceAliases.Keys.Any(key => key.ParentAlias != null)
                     ? []
-                    : mongoQueryExpression.GetStreamingReferenceLookups()
+                    : mongoQueryExpression.GetPendingLookups()
                         .Where(lookup => lookup.CanBeFilteredOnClient && !mongoQueryExpression.Select.IsRemovedByDistinct(lookup))
                         .Select(lookup => lookup.Navigation!)
                         .ToList();
@@ -904,7 +910,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 NativeAggregateReadBack.ThrowIfNullRow(cardinality, doc);
 
                 // A non-nullable Min/Max reduced {_v: operand} documents: a MISSING winner reads default and a null one
-                // throws, as on driver-LINQ; a value reads like a bare reduction's.
+                // throws; a value reads like a bare reduction's.
                 var wrapped = NativeAggregateReadBack.ReducesWrappedValue(cardinality);
                 var wrappedValue = wrapped ? NativeAggregateReadBack.ReadWrappedValue(doc[BsonValueSerializer.ScalarField], typeof(TResult)) : null;
 
@@ -1060,7 +1066,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     }
 
     // A non-empty aggregate's BSON null: null for a nullable/reference TResult. For a non-nullable value type it is an Average with no numeric
-    // row (malformed document), which driver-LINQ rejected (FormatException): throw EF's "Nullable object must have a value.", not read 0.
+    // row (malformed document): throw EF's "Nullable object must have a value.", not read 0.
     private static TResult ReadNullScalar<TResult>()
         => typeof(TResult).IsValueType && Nullable.GetUnderlyingType(typeof(TResult)) is null
             ? throw new InvalidOperationException(RuntimeNullableValueMessage.Text)
@@ -1108,14 +1114,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static NativeDisposition ClassifyNativeDisposition(
         NativeRoute route,
         bool isHardDecline,
-        bool hasUnboundVectorSearch)
+        bool hasUnboundVectorSearch,
+        bool hasJoinWithoutLookup)
     {
         if (isHardDecline)
         {
             return NativeDisposition.HardDecline;
         }
 
-        if (route == NativeRoute.Fallback || hasUnboundVectorSearch)
+        if (route == NativeRoute.NotTranslated || hasUnboundVectorSearch || hasJoinWithoutLookup)
         {
             return NativeDisposition.Refused;
         }
@@ -1130,8 +1137,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static NativeDisposition ClassifyNativeDisposition(MongoQueryExpression q)
         => ClassifyNativeDisposition(
             q.Select.Route,
-            q.Select.IsFallbackWrongData,
-            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null);
+            q.Select.IsHardDecline,
+            q.CapturedExpression.ContainsVectorSearch() && q.Select.VectorSearch is null,
+            q.HasJoinWithoutLookup);
 
     /// <summary>
     /// Streaming gate: whether every pending lookup is one the streaming reader reads (a reference from a root-level
@@ -1139,13 +1147,12 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     /// (<see cref="IsUnreadLookup"/>). A lookup that is neither stays on DOM.
     /// <para>
     /// Also not streamable when the looked-up target has an eager-loaded (e.g. owned) navigation of its own:
-    /// <c>MongoStreamingEntityMaterializerRewriter</c> would throw, whereas DOM handles it and lets the shape
-    /// succeed under NativeOnly.
+    /// <c>MongoStreamingEntityMaterializerRewriter</c> would throw, whereas DOM handles it.
     /// </para>
     /// </summary>
     private bool AllPendingLookupsAreStreamable(MongoQueryExpression mongoQueryExpression)
     {
-        var referenceLookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var referenceLookups = mongoQueryExpression.GetPendingLookups();
 
         if (mongoQueryExpression.IsJoinQuery
             && referenceLookups.Count < mongoQueryExpression.InnerCollections.Count)
@@ -1269,7 +1276,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static IReadOnlyDictionary<(string? ParentAlias, INavigation Navigation), string> GetStreamingReferenceAliases(
         MongoQueryExpression mongoQueryExpression)
     {
-        var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var lookups = mongoQueryExpression.GetPendingLookups();
         var aliases = new Dictionary<(string?, INavigation), string>();
 
         // A join of the query can have the navigation of an Include, and its document can be another one, so the Include's comes last.
@@ -1333,7 +1340,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     {
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
         var aliases = new Dictionary<INavigation, string>();
-        foreach (var lookup in mongoQueryExpression.GetStreamingReferenceLookups())
+        foreach (var lookup in mongoQueryExpression.GetPendingLookups())
         {
             if (IsStreamableCollectionLookup(lookup, rootEntityType) && lookup.As != LookupExpression.GetLookupAlias(lookup.Navigation!))
             {
@@ -1348,7 +1355,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
     internal static IReadOnlyCollection<INavigation> GetStreamingLookupCollections(MongoQueryExpression mongoQueryExpression)
     {
         var rootEntityType = mongoQueryExpression.CollectionExpression.EntityType;
-        var lookups = mongoQueryExpression.GetStreamingReferenceLookups();
+        var lookups = mongoQueryExpression.GetPendingLookups();
         return lookups
             .Where(lookup => IsStreamableCollectionLookup(lookup, rootEntityType)
                              || (lookup.Navigation is { IsCollection: true } && FindThenIncludeParent(lookup, lookups) != null))
@@ -1384,7 +1391,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 mongoQueryContext.QueryLogger,
                 additionalState));
 
-            // No driver LINQ provider: a native pipeline runs through Aggregate, so nothing here may need one.
+            // A native pipeline runs through Aggregate, so there is no query expression or LINQ provider.
             var nativeExecutable = new MongoExecutableQuery(
                 Expression.Empty(),
                 resultCardinality,

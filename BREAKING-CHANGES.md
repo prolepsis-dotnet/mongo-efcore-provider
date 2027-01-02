@@ -342,7 +342,7 @@ T.Select(x => x.Length).Sum();
 T.Average(x => x.Length);
 db.Orders.Select(o => o.Country).Distinct().Select(c => c.Length).Contains(2);
 db.Orders.Select(o => new { o.CustomerId }).Distinct().Join(db.Customers, ..);
-db.Orders.Select(o => o.Price.ToString()).Distinct();                             // decimal, double, Guid, an enum stored as text
+db.Orders.Select(o => o.Price.ToString()).Distinct();                             // also Concat, Union; decimal, double, Guid, an enum stored as text
 db.Orders.Select(o => new { o.Rank, C = o.Customer == null ? null : new { o.Customer.Id } }).Distinct();
 db.Orders.Join(.., (o, c) => new { o, c }).Select(x => (object)x.c).Distinct();
 db.Orders.Join(.., (o, c) => new { o.Id, c.Rank }).Union(..).Where(x => x.Rank > 1);
@@ -371,6 +371,7 @@ They are rare, and not translated.
 | `T.Average(x => x.Length)` | `(double)T.Sum(x => x.Length) / T.Count()` |
 | `Distinct()`, then `Join` | `Join`, then `Distinct()` |
 | `Select(o => o.Price.ToString()).Distinct()` | `Select(o => o.Price).Distinct().AsEnumerable().Select(p => p.ToString())` |
+| `Select(o => o.Price.ToString()).Concat(Select(o => o.Name))`, or `Union` | combine in memory: `Select(o => o.Price.ToString()).AsEnumerable().Concat(Select(o => o.Name))` |
 | an object that can be null, then `Distinct()` | its members: `new { o.Rank, Id = (int?)o.Customer.Id }` |
 | a filter after a set operation with a joined side | the filter on each side |
 | a set operation over records, then `Join` | the `Join` on each side |

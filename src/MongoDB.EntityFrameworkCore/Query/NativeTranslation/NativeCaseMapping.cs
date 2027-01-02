@@ -122,7 +122,7 @@ internal static class NativeCaseMapping
         return false;
     }
 
-    /// <summary>True for <c>ToString()</c>/<c>ToString("format")</c> on a <see cref="DateTime"/> (or nullable). No server form matches .NET's culture-sensitive output (driver-LINQ pushes down an ISO <c>$toString</c>, wrong on main), so a leaf stages only the receiver and the call is re-applied client-side, as for <c>DateTimeOffset.ToString</c> (D-TOSTRING).</summary>
+    /// <summary>True for <c>ToString()</c>/<c>ToString("format")</c> on a <see cref="DateTime"/> (or nullable). No server form matches .NET's culture-sensitive output, so a leaf stages only the receiver and the call is re-applied client-side, as for <c>DateTimeOffset.ToString</c> (D-TOSTRING).</summary>
     internal static bool IsDateTimeToString(MethodCallExpression call)
         => call is { Method.Name: nameof(ToString), Object: { } receiver }
            && receiver.Type.UnwrapNullableType() == typeof(DateTime)
@@ -130,8 +130,7 @@ internal static class NativeCaseMapping
 
     /// <summary>
     /// The value a grouped result member (or bare body) stages when it projects a client case mapping (<c>g.Key.ToUpper()</c>, also under a <c>Convert</c>): the
-    /// mapping's receiver, whose raw value the <c>$group</c> output holds while the shaper re-applies the .NET call; otherwise <paramref name="value"/>. Driver-LINQ
-    /// would compute it with the ASCII-only, null-as-<c>""</c> <c>$toUpper</c>/<c>$toLower</c>, so <see cref="ContainsCaseMappingCall"/> declines it.
+    /// mapping's receiver, whose raw value the <c>$group</c> output holds while the shaper re-applies the .NET call; otherwise <paramref name="value"/>.
     /// </summary>
     internal static Expression PeelResultMemberCaseMapping(Expression value)
         => value is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert
@@ -140,7 +139,7 @@ internal static class NativeCaseMapping
             ? receiver
             : PeelCaseMapping(value);
 
-    /// <summary>True when <paramref name="expression"/> holds a case-mapping call (<see cref="IsCaseMappingCall"/>) anywhere; the shaped-query compiler declines a grouped query holding one rather than run it on driver-LINQ (ASCII-only, null-as-<c>""</c> <c>$toUpper</c>/<c>$toLower</c>).</summary>
+    /// <summary>True when <paramref name="expression"/> holds a case-mapping call (<see cref="IsCaseMappingCall"/>) anywhere.</summary>
     internal static bool ContainsCaseMappingCall(Expression expression)
     {
         var finder = new CaseMappingCallFinder();
