@@ -76,7 +76,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     private static readonly Type[] AllowedQueryableExtensions =
-        [typeof(Queryable), typeof(MongoQueryableExtensions), typeof(Driver.Linq.MongoQueryable)];
+        [typeof(Queryable), typeof(MongoQueryableExtensions)];
+
+    /// <summary>Whether <paramref name="method"/> is a query operator of the driver, such as <c>Sample</c>. None is translated: it is admitted so that the
+    /// refusal names it.</summary>
+    private static bool IsDriverQueryOperator(MethodInfo method)
+        => method.DeclaringType?.Assembly == typeof(Driver.IMongoClient).Assembly
+           && method.GetParameters() is [var source, ..]
+           && typeof(IQueryable).IsAssignableFrom(source.ParameterType);
 
 #if EF8 || EF9
     // EF8/EF9 nav-expansion lowers both a user GroupJoin+SelectMany(DefaultIfEmpty) and EF's optional-reference-navigation
@@ -130,7 +137,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (method.DeclaringType == typeof(EntityFrameworkQueryableExtensions))
             return base.VisitMethodCall(methodCallExpression);
 #endif
-        if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsEf8Ef9LeftJoinShim(method))
+        if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsDriverQueryOperator(method) && !IsEf8Ef9LeftJoinShim(method))
             return QueryCompilationContext.NotTranslatedExpression;
 
         if (OwnedDistinctRewriter.IsDistinctBy(methodCallExpression))
