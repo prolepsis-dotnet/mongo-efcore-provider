@@ -750,6 +750,13 @@ internal sealed class MongoSelectDefinition
     internal LambdaExpression? PendingGroupKeySelector { get; set; }
 
     /// <summary>
+    /// For a grouping of the rows of an earlier stage: its key selector with what the earlier <c>Select</c> made in the place of the members of the row, which don't
+    /// tell what was cast to <see cref="object"/>.
+    /// </summary>
+    /// <remarks>Not needed any more once a grouping of earlier rows is a nested query.</remarks>
+    internal LambdaExpression? GroupKeyOverEarlierRows { get; set; }
+
+    /// <summary>
     /// Transient binder state: the related collections that the key and the aggregates read (<c>GroupBy(c =&gt; c.Orders.Count())</c>), registered on the query
     /// once the grouping is bound. <see langword="null"/> if the grouped rows aren't the documents of the root, which alone can be joined to them.
     /// </summary>

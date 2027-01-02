@@ -1277,7 +1277,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var set = capture.SingleSet();
         Assert.Equal(new[] { "_id", "Address" }, set.Names.ToArray());
 
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "Bob")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "Bob")).Single();
         // The whole subdocument is rewritten by the writer (unmapped elements of the stored subdocument are dropped).
         Assert.Equal(
             new BsonDocument

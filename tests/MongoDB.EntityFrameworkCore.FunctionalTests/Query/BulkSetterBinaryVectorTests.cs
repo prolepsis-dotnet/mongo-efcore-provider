@@ -73,12 +73,12 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
         db.SaveChanges();
         raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         // SaveChanges stores a null as an empty vector.
-        raw.UpdateMany("{}", "{ $unset: { MaybeEmbedding: 1 } }");
+        raw.UpdateMany(new BsonDocument(), BsonDocument.Parse("{ $unset: { MaybeEmbedding: 1 } }"));
         return db;
     }
 
     private static List<BsonDocument> Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(new BsonDocument()).Sort("{ _id: 1 }").ToList();
+        => raw.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).ToList();
 
     private void Check(Func<IQueryable<Row>, int> update, string path, BsonType type, Func<Row, float[]?> read, params float[][] expected)
     {

@@ -1326,6 +1326,9 @@ Shapers and projections:
     never recognize a hint by its shape, because a comparison that is left out selects every document.
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
+  - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
+    read for each execution (`MembersOf`, #731). The client compares references, so `ClientObjectComparisonRefuser` refuses a `==` or `!=` that is left in the shaper. A new node in such a
+    comparison has to be admitted by `NativeProjectionBinder.IsArrayFreeComputedSubtree`, or a `Select` is refused where a filter works.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
     As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so

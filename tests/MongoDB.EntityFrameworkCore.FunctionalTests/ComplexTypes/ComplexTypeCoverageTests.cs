@@ -180,10 +180,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var edited = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "rex")).Single();
+        var edited = Raw(collection).Find(new BsonDocument("Name", "rex")).Single();
         Assert.Equal(["ball", "bone", "rope"], edited["Toys"].AsBsonArray.Select(t => t["Name"].AsString));
         Assert.Equal(4, edited["Toys"][0]["Price"].AsInt32);
-        Assert.False(Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "tom")).Single().Contains("Toys"));
+        Assert.False(Raw(collection).Find(new BsonDocument("Name", "tom")).Single().Contains("Toys"));
     }
 
     // ── Optional nullable-struct complex property: the whole lifecycle ──────────────────────────────────────────

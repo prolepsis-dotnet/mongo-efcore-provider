@@ -482,7 +482,6 @@ db.Orders.Select(o => new { P = o.Rank > 1 ? new PlaceRow(o.Name, o.Rank) : null
 db.Orders.Select(o => new { P = (Place?)new Place(o.Name, o.Rank) }).Distinct();
 db.Orders.Select(o => new { A = new { X = o.Id + 1 }, B = new { X = o.Rank + 2 } }).Distinct();   // two computed members named X
 db.Orders.Select(o => new { P = new { o.Name, o.Rank } }).Concat(..).Where(x => x.P != null);
-db.Orders.Where(o => new Tuple<Guid, int>(o.Code, o.Rank).Equals(pair));
 db.Orders.Select(o => new KeyValuePair<int, string>(o.Rank, o.Name)).Where(r => r.Key > 1);       // also Any, Count, Max and GroupBy
 db.Orders.Where(o => new PlaceRow(o.Country, o.Year).Year == 2024);                               // an object made in the filter, also a tuple
 db.Orders.Select(o => new { o.Title }).Distinct().Where(x => x.GetType() == typeof(Order));
@@ -491,6 +490,9 @@ db.Orders.Select(o => new { o.Title }).Distinct().Where(x => x.GetType() == type
 #### New behavior
 
 They throw. Filters and sorts on a member of a constructed object still work, if the constructor has a parameter with the member's name. Of a `KeyValuePair`, only sorts do. If the filter itself makes the object, a member of an anonymous type or of an object initializer still works.
+
+Two tuples or two anonymous objects are still compared by their members, with `==`, `!=` and `Equals`, in a filter, a sort and a `Select`. A `==` or `!=` that the server can't compute throws
+in a `Select`, for example after a `Distinct`, or with a member that has a converter: `Select(o => new { o.Name, o.Rank }).Distinct().Select(x => x == row)`. In C# it would compare the references. `Equals` works there.
 
 #### Why
 
