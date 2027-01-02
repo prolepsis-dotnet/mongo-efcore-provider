@@ -37,6 +37,10 @@ Query/Storage/Serializers/ValueGeneration; fluent entry points to `Extensions/`.
 - **`HasMany`/`HasOne` that leaves the type embedded only warns** (#461, `RelationshipToEmbeddedTypeIgnored`): `HasMany(a => a.Items).WithOne()`
   keeps the ownership, and such models can have embedded data, so they are not refused. The sign is a navigation with the configuration
   source `Explicit` whose ownership is still from a convention. The join type of a many-to-many relationship doesn't count.
+- **`AutoInclude(false)` on an owned navigation throws by default** (#759, `OwnedNavigationNotAutoIncluded`, `TryWithExplicit` in
+  `UseMongoDB`): an entity loaded without it, changed and saved, would erase the stored data. Don't try to leave such a navigation out of
+  the update on `IsLoaded`: it is right after a query, but also false for a loaded reference that was set to null and for entities that
+  were added or attached. `IgnoreAutoIncludes()` still loads owned navigations.
 - **`Mongo:StoredOwnedTypeKey` marks a foreign key property (`Line.OrderId`, shadow `SeatRow`) that became part of an owned key
   that way.** Key properties of an owned type have the element name `""` and are not stored; a marked one is stored under its own
   name, as before #342, because indexes in the database and queries use it (a unique index on a field that is no longer written
