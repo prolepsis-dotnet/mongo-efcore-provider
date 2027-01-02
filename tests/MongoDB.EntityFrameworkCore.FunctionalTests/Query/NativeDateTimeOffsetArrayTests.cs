@@ -227,7 +227,7 @@ public class NativeDateTimeOffsetArrayTests(TemporaryDatabaseFixture database) :
     public void An_index_on_the_array_is_used()
     {
         var collection = Seed();
-        collection.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("Times")));
+        collection.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(new BsonDocument("Times", 1)));
         var probe = Base.ToOffset(TimeSpan.FromHours(9));
         var list = new List<DateTimeOffset> { probe };
 

@@ -79,7 +79,7 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     private static List<string> Names(IMongoCollection<BsonDocument> customers)
-        => customers.Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList().Select(d => d["Name"].AsString).ToList();
+        => customers.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).Select(d => d["Name"].AsString).ToList();
 
     private static readonly int None = 0;
 

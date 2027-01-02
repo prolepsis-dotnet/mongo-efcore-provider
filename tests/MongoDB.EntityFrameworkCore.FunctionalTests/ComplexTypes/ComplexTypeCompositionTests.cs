@@ -14,6 +14,7 @@
  */
 
 using Microsoft.EntityFrameworkCore;
+using MongoDB.Driver;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.Composition;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
@@ -292,7 +293,7 @@ public class ComplexTypeCompositionTests(TemporaryDatabaseFixture database) : IC
         var collections = Seed(database, nameof(Filtered_Include_ThenBy_and_Take_through_complex_leaves_sort_by_the_leaves));
         var orders = database.MongoDatabase.GetCollection<MongoDB.Bson.BsonDocument>(collections.Orders);
         orders.UpdateOne(new MongoDB.Bson.BsonDocument("City", "Lima"), new MongoDB.Bson.BsonDocument("$set", new MongoDB.Bson.BsonDocument("City", "Zurich")));
-        var ann = MongoDB.Driver.IFindFluentExtensions.Single(MongoDB.Driver.IMongoCollectionExtensions.Find(orders, new MongoDB.Bson.BsonDocument("Rank", 1)))["ClientId"];
+        var ann = orders.Find(new MongoDB.Bson.BsonDocument("Rank", 1)).Single()["ClientId"];
         orders.InsertOne(new MongoDB.Bson.BsonDocument
         {
             { "_id", MongoDB.Bson.ObjectId.GenerateNewId() }, { "ClientId", ann }, { "City", "Athens" }, { "Rank", 6 },

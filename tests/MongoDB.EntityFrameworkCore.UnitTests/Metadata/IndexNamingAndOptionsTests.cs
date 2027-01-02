@@ -184,7 +184,7 @@ public class IndexNamingAndOptionsTests
     [Fact]
     public void Index_documents_built_from_shared_options_do_not_change_them()
     {
-        var options = new CreateIndexOptions<BsonDocument> { Sparse = true };
+        var options = new CreateIndexOptions { Sparse = true };
         using var db = SingleEntityDbContext.Create<Vehicle>(mb => mb.Entity<Vehicle>(b =>
         {
             b.Ignore(v => v.Vec);
