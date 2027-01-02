@@ -64,6 +64,9 @@ internal static class MongoProjectedRowState
     public const int Null = 1;
     public const int Present = 2;
 
+    /// <summary>A null that the property's converter reads as a value (<see cref="Serializers.INullReadingSerializer.ReadsNull"/>), for a reader that can't take a null.</summary>
+    public const int NullWithValue = 3;
+
     /// <summary>The state of slot <paramref name="slot"/>: <see cref="Missing"/>, <see cref="Null"/> or <see cref="Present"/>.</summary>
     public static int StateOf(ulong states, int slot) => (int)((states >> (2 * slot)) & 3UL);
 
@@ -92,16 +95,19 @@ internal static class MongoProjectedRowReads
     private static T? As<T, TValue>(TValue? value)
         => typeof(T) == typeof(TValue) ? Unsafe.As<TValue?, T?>(ref value) : (T?)(object?)value;
 
+    private static bool HoldsValue<T>(int state, bool nullReadsAsDefault)
+        => state == MongoProjectedRowState.NullWithValue && !nullReadsAsDefault && !typeof(T).IsNullableType();
+
     /// <summary><see cref="BsonBinding.GetScalarProjectionValueAtElement{T}"/>: a missing element reads <c>default</c>, an explicit null of a required property throws.</summary>
     public static T? ScalarProjection<T, TValue>(
         int state, TValue? value, string alias, IReadOnlyProperty property, bool nullReadsAsDefault)
     {
-        if (state == MongoProjectedRowState.Present)
+        if (state == MongoProjectedRowState.Present || HoldsValue<T>(state, nullReadsAsDefault))
         {
             return As<T, TValue>(value);
         }
 
-        if (state == MongoProjectedRowState.Null && !property.IsNullable && !nullReadsAsDefault)
+        if (state is MongoProjectedRowState.Null or MongoProjectedRowState.NullWithValue && !property.IsNullable && !nullReadsAsDefault)
         {
             throw new InvalidOperationException(
                 $"Document element '{alias}' is null for required non-nullable property '{property.Name}'.");
@@ -119,11 +125,11 @@ internal static class MongoProjectedRowReads
         }
 
         T? result;
-        if (state == MongoProjectedRowState.Present)
+        if (state == MongoProjectedRowState.Present || HoldsValue<T>(state, nullReadsAsDefault))
         {
             result = As<T, TValue>(value);
         }
-        else if (state == MongoProjectedRowState.Null)
+        else if (state is MongoProjectedRowState.Null or MongoProjectedRowState.NullWithValue)
         {
             result = default;
         }
@@ -207,7 +213,7 @@ internal static class MongoProjectedRowReads
     /// <summary><see cref="BsonBinding.GetElementValue{T}"/> and its kind-aware sibling: null reads <c>default</c>, a missing element throws unless <typeparamref name="T"/> can hold absence.</summary>
     public static T? Element<T, TValue>(int state, TValue? value, string alias)
     {
-        if (state == MongoProjectedRowState.Present)
+        if (state == MongoProjectedRowState.Present || HoldsValue<T>(state, nullReadsAsDefault: false))
         {
             return As<T, TValue>(value);
         }

@@ -633,7 +633,8 @@ internal static class BsonBinding
             return default;
 
         if (!property.Property.IsNullable && raw is { IsBsonNull: true }
-            && property.Serializer is not BooleanSerializer)
+            && property.Serializer is not BooleanSerializer
+            && !ReadsNullAs<T>(property.Serializer))
         {
             throw new InvalidOperationException(
                 $"Document element '{elementName}' is null for required non-nullable property '{property.Property.Name}'.");
@@ -755,10 +756,14 @@ internal static class BsonBinding
         return TryReadRawValue(elementName, rawValue, serializer, nominalType, out value);
     }
 
+    /// <summary>Whether a stored null is a value to <paramref name="serializer"/> and to the reader: for a <typeparamref name="T"/> that can be null, it is no value.</summary>
+    internal static bool ReadsNullAs<T>(IBsonSerializer serializer)
+        => !typeof(T).IsNullableType() && serializer.ReadsNull();
+
     private static bool TryReadRawValue<T>(
         string? elementName, BsonValue? rawValue, IBsonSerializer serializer, Type nominalType, out T? value)
     {
-        if (rawValue == BsonNull.Value)
+        if (rawValue == BsonNull.Value && !ReadsNullAs<T>(serializer))
         {
             value = default;
             return true;

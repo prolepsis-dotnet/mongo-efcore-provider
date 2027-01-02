@@ -1706,6 +1706,10 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         }
 
         var readAssign = Expression.Assign(local, deserialize);
+        if (serializer.ReadsNull())
+        {
+            return readAssign;
+        }
 
         Expression onNull = !property.IsNullable && !local.Type.IsValueType
             ? Expression.Throw(
