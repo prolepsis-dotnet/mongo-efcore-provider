@@ -218,6 +218,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // already-joined type still triggers the flattening below (EF-375), and a later hop can find this one by position
         // (AnalyzeKeySelectorTarget, EF-372).
         var joinInfo = outerQueryExpression.AddJoin(innerEntityType, isLeftOuter);
+        joinInfo.InnerQuery = innerQueryExpression;
 
         // An operator composed between two cross-collection joins isn't declined here.
 

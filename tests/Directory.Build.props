@@ -27,6 +27,11 @@
     <PackageReference Include="Testcontainers" Version="4.17.0" />
   </ItemGroup>
 
+  <!-- Switches on the check of MongoSelectLowerer for each test project. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)LoweringCheckInitialization.cs" Link="LoweringCheckInitialization.cs" />
+  </ItemGroup>
+
   <!-- SSH.NET 2025.1.0 arrives transitively via Testcontainers (test-only, never shipped, and the SSH client is not used by
        the tests). Suppress just these advisories so any other audit finding still surfaces; remove once Testcontainers
        moves to a fixed SSH.NET. -->
