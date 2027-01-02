@@ -86,7 +86,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         ProjectJoinedConstants(source1.ShaperExpression, mongo1.Select);
         ProjectJoinedConstants(source2.ShaperExpression, mongo2.Select);
         var storedNumbers = IsProjectedOperandSelect(mongo1) && IsProjectedOperandSelect(mongo2) ? ReadNumbersAlike(mongo1.Select, mongo2.Select) : [];
-        var holdsValuesOfClient = mongo1.Select.HoldsValuesOfClient(kind) || mongo2.Select.HoldsValuesOfClient(kind);
+        var holdsValuesOfClient = mongo1.Select.HoldsClientValuesForSetOperation(kind) || mongo2.Select.HoldsClientValuesForSetOperation(kind);
         if (!holdsValuesOfClient
             && IsProjectedOperandSelect(mongo1)
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
@@ -180,7 +180,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && mongo.Lookups.Count == 0
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
-    // Whether the lowerer can emit the select as an operand. MongoSelectDefinition.HoldsValuesOfClient decides whether its values can be combined.
+    // Whether the lowerer can emit the select as an operand. HoldsClientValuesForSetOperation decides whether its values can be combined.
     private static bool IsProjectedOperandSelect(MongoQueryExpression mongo)
         => IsPlainProjectedSelect(mongo) || IsPlainDistinctSelect(mongo) || IsPlainGroupBySelect(mongo) || IsProjectedSetOpChainSelect(mongo);
 

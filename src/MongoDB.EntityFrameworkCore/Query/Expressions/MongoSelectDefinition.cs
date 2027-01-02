@@ -1001,7 +1001,7 @@ internal sealed class MongoSelectDefinition
     /// The projected document holds the STORED form (element order, unmapped elements, null vs missing members), not the
     /// CLR value. It feeds <see cref="HasComplexValueShaperLeaf"/> (one predicate, set after every <c>TranslateSelect</c>
     /// arm), through which every value-reading later operator is refused; see that property. This native
-    /// flag also keeps such a projection out of a native set operation (<see cref="HoldsValuesOfClient"/>) as defence in depth.
+    /// flag also keeps such a projection out of a native set operation (<see cref="HoldsClientValuesForSetOperation"/>) as defence in depth.
     /// </remarks>
     internal bool HasComplexValueProjectionLeaf { get; set; }
 
@@ -1016,26 +1016,29 @@ internal sealed class MongoSelectDefinition
     internal bool HasComplexValueShaperLeaf { get; set; }
 
     /// <summary>
-    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that <c>Distinct</c> (<paramref name="setOperation"/> is
-    /// <see langword="null"/>) or a set operation can't run over them on the server.
+    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that <c>Distinct</c> can't compare them there. Not for a change of
+    /// case, whose <c>Distinct</c> the client finishes (<see cref="ClientDistinct"/>), nor a value that is the same for every row
+    /// (<see cref="HasClientEvaluatedProjectionLeaf"/>), which makes no difference.
     /// </summary>
-    /// <remarks>
-    /// The one place for this rule: a new kind of value that the client makes is added here. <c>Distinct</c> of the
-    /// <see cref="HasClientWrappedWholeEntityShaper"/> kind has an exception that depends on the shaper.
-    /// </remarks>
-    internal bool HoldsValuesOfClient(MongoSetOperationKind? setOperation)
+    internal bool HoldsClientValuesForDistinct
+        => HoldsClientValues || HasCharacterListProjectionLeaf;
+
+    /// <summary>
+    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that a set operation can't combine them there.
+    /// <c>Concat</c> compares nothing, but reads all rows through the first operand's shaper.
+    /// </summary>
+    internal bool HoldsClientValuesForSetOperation(MongoSetOperationKind kind)
+        => HoldsClientValues
+           || HasClientCaseMappingProjectionLeaf
+           || HasClientEvaluatedProjectionLeaf
+           || HasCharacterListProjectionLeaf && kind != MongoSetOperationKind.Concat;
+
+    // What neither of them can have. Add a new kind of value that the client makes here, or above if one of them can.
+    private bool HoldsClientValues
         => HasComplexValueProjectionLeaf
            || HasClientConditionalProjectionLeaf
            || HasClientWrappedWholeEntityShaper
-           || EvaluatesProjectionOnClient
-           || setOperation switch
-           {
-               // The client finishes a Distinct of a change of case (ClientDistinct), and a value that is the same for every row makes no difference to it.
-               null => HasStringSequenceProjectionLeaf,
-               // Compares nothing, but reads all rows through the first operand's shaper.
-               MongoSetOperationKind.Concat => HasClientCaseMappingProjectionLeaf || HasClientEvaluatedProjectionLeaf,
-               _ => HasClientCaseMappingProjectionLeaf || HasClientEvaluatedProjectionLeaf || HasCharacterListProjectionLeaf
-           };
+           || EvaluatesProjectionOnClient;
 
     private HashSet<string>? _clientConditionalMembers;
 

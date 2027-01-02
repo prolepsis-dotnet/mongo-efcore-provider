@@ -61,7 +61,22 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         ["method, then a member"] = ("Distinct", q => q.Select(x => CityOf(x)).Select(c => c.Length).Distinct().ToList()),
         ["method after Concat"] = ("Distinct", q => q.Concat(q).Select(x => CityOf(x)).Distinct().ToList()),
         ["object with Equals"] = ("Distinct", q => q.Select(x => new Place(x)).Distinct().ToList()),
+        ["new objects"] = ("Distinct", q => q.Select(x => new Wrapper(x)).Distinct().ToList()),
+        ["new objects, set member"] = ("Distinct", q => q.Select(x => new Wrapper(x) { Note = "n" }).Distinct().ToList()),
+        ["new objects, Count"] = ("Distinct", q => q.Select(x => new Wrapper(x)).Distinct().Count()),
+        ["new objects after Union"] = ("Distinct", q => q.Union(q).Select(x => new Wrapper(x)).Distinct().ToList()),
         ["new objects after Concat"] = ("Distinct", q => q.Concat(q).Select(x => new Wrapper(x)).Distinct().ToList()),
+        ["new arrays"] = ("Distinct", q => q.Select(x => new object[] { x }).Distinct().ToList()),
+        ["new lists"] = ("Distinct", q => q.Select(x => new List<Row> { x }).Distinct().ToList()),
+        ["pairs with the entity, Count"] = ("Distinct", q => q.Select(x => new KeyValuePair<Row, string>(x, CityOf(x))).Distinct().Count()),
+        ["tuples with the entity, Count"] = ("Distinct", q => q.Select(x => Tuple.Create(x, CityOf(x))).Distinct().Count()),
+        ["converted to a type with Equals"] = ("Distinct", q => q.Select(x => (Place)new Wrapper(x)).Distinct().ToList()),
+        // The members of the objects aren't those of the entity, which have the same names.
+        ["new objects, then Select"] = ("Distinct", q => q.Select(x => new Swapped(x)).Distinct().Select(w => w.Name).ToList()),
+        ["new objects, then Where"] = ("Distinct", q => q.Select(x => new Swapped(x)).Distinct().Where(w => w.City == "OSLO").ToList()),
+        ["new objects, then Count"] = ("Distinct", q => q.Select(x => new Swapped(x)).Distinct().Count(w => w.City == "OSLO")),
+        ["new objects, then Any"] = ("Distinct", q => q.Select(x => new Swapped(x)).Distinct().Any(w => w.City == "OSLO")),
+        ["new objects, then Sum"] = ("Distinct", q => q.Select(x => new Swapped(x)).Distinct().Sum(w => w.Rank)),
         ["method, Union"] = ("Union", q => q.Select(x => x.City).Union(q.Select(x => CityOf(x))).ToList()),
 
         // #653
@@ -80,6 +95,10 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
             q => q.Select(x => x.City.ToList()).Concat(q.Select(x => x.City.ToList())).Union(q.Select(x => x.City.ToList())).ToList()),
         ["list, Union with a Concat"] = ("Union",
             q => q.Select(x => x.City.ToList()).Union(q.Select(x => x.City.ToList()).Concat(q.Select(x => x.City.ToList()))).ToList()),
+        ["list in the second operand of a Concat, Distinct"] = ("Distinct",
+            q => q.Select(x => new Chars(x.City)).Concat(q.Select(x => new Chars(x.City.ToList()))).Distinct().ToList()),
+        ["list in the second operand of a Concat, Union"] = ("Union",
+            q => q.Select(x => new Chars(x.City)).Concat(q.Select(x => new Chars(x.City.ToList()))).Union(q.Select(x => new Chars(x.City))).ToList()),
         ["list, Distinct"] = ("Distinct", q => q.Select(x => x.City.ToList()).Distinct().ToList()),
         ["list, Distinct in an operand"] = ("Distinct",
             q => q.Select(x => x.City.ToList()).Concat(q.Select(x => x.City.ToList()).Distinct()).ToList()),
@@ -119,17 +138,6 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         ["method after a Distinct of entities"] = (q => q.Distinct().Select(x => CityOf(x)), ["Oslo", "Oslo", "Rome"]),
         ["stored text, Distinct"] = (q => q.Select(x => x.City).Distinct(), ["Oslo", "Rome"]),
 
-        // New objects without an Equals of their own are all different, as the documents are.
-        ["new objects"] = (q => q.Select(x => new Wrapper(x)).Distinct().AsEnumerable().Select(x => x.City), ["Oslo", "Oslo", "Rome"]),
-        ["new objects, set member"] = (
-            q => q.Select(x => new Wrapper(x) { Note = "n" }).Distinct().AsEnumerable().Select(x => x.City + x.Note), ["Oslon", "Oslon", "Romen"]),
-        ["new arrays"] = (q => q.Select(x => new object[] { x }).Distinct().AsEnumerable().Select(x => ((Row)x[0]).City), ["Oslo", "Oslo", "Rome"]),
-        ["new lists"] = (q => q.Select(x => new List<Row> { x }).Distinct().AsEnumerable().Select(x => x[0].City), ["Oslo", "Oslo", "Rome"]),
-        ["new objects, Count"] = (q => [q.Select(x => new Wrapper(x)).Distinct().Count().ToString()], ["3"]),
-        ["new objects after Union"] = (q => q.Union(q).Select(x => new Wrapper(x)).Distinct().AsEnumerable().Select(x => x.City), ["Oslo", "Oslo", "Rome"]),
-        ["pairs with the entity, Count"] = (q => [q.Select(x => new KeyValuePair<Row, string>(x, CityOf(x))).Distinct().Count().ToString()], ["3"]),
-        ["tuples with the entity, Count"] = (q => [q.Select(x => Tuple.Create(x, CityOf(x))).Distinct().Count().ToString()], ["3"]),
-
         ["list, Concat"] = (q => q.Select(x => x.City.ToList()).Concat(q.Select(x => x.City.ToList())).AsEnumerable().Select(Text),
             ["Oslo", "Oslo", "Oslo", "Oslo", "Rome", "Rome"]),
         ["array in an object, Concat"] = (
@@ -145,6 +153,15 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         ["characters, Except"] = (
             q => q.Select(x => x.City.AsEnumerable()).Except(q.Where(x => x.Id == 1).Select(x => x.City.AsEnumerable())).AsEnumerable().Select(Text),
             ["Rome"]),
+        ["characters, Distinct"] = (q => q.Select(x => x.City.AsEnumerable()).Distinct().AsEnumerable().Select(Text), ["Oslo", "Rome"]),
+        ["characters, Distinct, Count"] = (q => [q.Select(x => x.City.AsEnumerable()).Distinct().Count().ToString()], ["2"]),
+        ["characters in an object, Distinct"] = (
+            q => q.Select(x => new { x.Name, V = x.City.AsEnumerable() }).Distinct().AsEnumerable().Select(x => x.Name + Text(x.V)), ["annOslo", "bobRome"]),
+        ["characters, Distinct in an operand"] = (
+            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable()).Distinct()).AsEnumerable().Select(Text),
+            ["Oslo", "Oslo", "Oslo", "Rome", "Rome"]),
+        ["characters, Distinct after Concat"] = (
+            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable())).Distinct().AsEnumerable().Select(Text), ["Oslo", "Rome"]),
         ["characters in an object, Union"] = (
             q => q.Select(x => new { V = x.City.AsEnumerable() }).Union(q.Select(x => new { V = x.City.AsEnumerable() })).AsEnumerable().Select(x => Text(x.V)),
             ["Oslo", "Rome"]),
@@ -179,9 +196,25 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         public string? Note { get; set; }
     }
 
-    public class Place(Row row)
+    // Each member has the name of another property of the entity, or another value.
+    public class Swapped(Row row)
     {
-        private readonly string _city = row.City;
+        public string City { get; } = row.City.ToUpper();
+        public string Name { get; } = row.City;
+        public int Rank { get; } = -row.Rank;
+    }
+
+    public record Chars(IEnumerable<char> V);
+
+    public class Place(string city)
+    {
+        private readonly string _city = city;
+
+        public Place(Row row) : this(row.City)
+        {
+        }
+
+        public static implicit operator Place(Wrapper wrapper) => new(wrapper.City);
 
         public override bool Equals(object? obj) => obj is Place place && place._city == _city;
 

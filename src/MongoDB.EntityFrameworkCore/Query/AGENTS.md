@@ -794,10 +794,12 @@ Rendering (null/missing/dialect semantics):
 - **`$toLower`/`$toUpper` are never emitted** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
   (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline.
-- **`Distinct` and the set operations ask one predicate whether the client makes a value of the rows** (`MongoSelectDefinition.HoldsValuesOfClient`): a change of case, a
-  method of the application, a string as a new list or array, a whole complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat`
-  takes a list of characters, and every set operation takes `AsEnumerable()`, which is the string itself. `Distinct` keeps a change of case (`ClientDistinct`), and new objects without an
-  `Equals` of their own (`AreNewObjectsOfDifferentRows`).
+- **Whether the client makes a value of the rows is decided in `MongoSelectDefinition`**, for `Distinct` (`HoldsClientValuesForDistinct`, also in `TranslateDistinctBy`) and for
+  the set operations (`HoldsClientValuesForSetOperation`): a change of case, a method of the application or an object made of the entity, a string as a new list or array, a whole
+  complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat` takes a list of characters, and all of them take
+  `AsEnumerable()`, which is the string itself. `Distinct` keeps a change of case (`ClientDistinct`).
+  `IsEntityOperand` and `TryBindContains` ask something else, whether the rows are the entities, and `VisitMethodCall` and `TryGetBareServerValueProjection` decide for the operators that
+  read one value.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
   whole-document class-map reads with kind-sensitive members, and set ops whose operands differ in kind decline. Don't fold
   this into `HasDefaultKeySerialization`.
