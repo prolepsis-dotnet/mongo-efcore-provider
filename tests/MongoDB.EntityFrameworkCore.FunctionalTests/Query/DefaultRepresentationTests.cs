@@ -417,6 +417,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         public bool Flag { get; set; }
         public DateTime When { get; set; }
         public DateTime Local { get; set; }
+        public DateTime? MaybeWhen { get; set; }
+        public DateTime? MaybeLocal { get; set; }
         public DateOnly Day { get; set; }
         public TimeOnly Time { get; set; }
         public float Single { get; set; }
@@ -439,13 +441,24 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => (int)(x.Single * 10)));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, D = x.Flag ? x.Local : x.When }));
-        Assert.Equal(
-            rows.OrderBy(x => x.Id).Select(x => (x.Flag ? x.When : x.Local).Kind),
-            db.Entities.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local).ToList().Select(d => d.Kind));
+        var captured = new DateTime(2020, 1, 2, 3, 4, 5, DateTimeKind.Local);
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeLocal ?? x.When));
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeWhen ?? captured));
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.MaybeLocal ?? captured));
+        AssertSameKind(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? captured : x.Local));
 
         var text = "a" + rows[0].Day;
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(x => "a" + x.Day == text).ToList());
         Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.GroupBy(x => "a" + x.When).Select(g => g.Key).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(x => (decimal)x.Single == 1.1m).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Sum(x => (decimal)x.Single));
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Entities.GroupBy(x => x.Flag).Select(g => "a" + g.OrderBy(x => x.Id).First().Day).ToList());
+
+        void AssertSameKind(Func<IQueryable<DatedItem>, IQueryable<DateTime>> query)
+            => Assert.Equal(
+                query(rows.AsQueryable()).ToList().Select(d => (d, d.Kind)), query(db.Entities).ToList().Select(d => (d, d.Kind)));
 
         void AssertSame<T>(Func<IQueryable<DatedItem>, IQueryable<T>> query)
             => Assert.Equal(query(rows.AsQueryable()).ToList(), query(db.Entities).ToList());
@@ -474,6 +487,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 var item = mb.Entity<DatedItem>();
                 item.Property(x => x.When).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Local).HasDateTimeKind(DateTimeKind.Local).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.MaybeWhen).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.MaybeLocal).HasDateTimeKind(DateTimeKind.Local).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Day).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Time).HasBsonRepresentation(BsonType.Int64);
                 item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
@@ -485,6 +500,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             Flag = i % 2 == 0,
             When = new DateTime(2021, 6, i, 13, 30, 5, DateTimeKind.Utc),
             Local = new DateTime(2021, 7, i, 13, 30, 5, DateTimeKind.Local),
+            MaybeWhen = i == 2 ? null : new DateTime(2021, 8, i, 1, 0, 0, DateTimeKind.Utc),
+            MaybeLocal = i == 3 ? null : new DateTime(2021, 9, i, 1, 0, 0, DateTimeKind.Local),
             Day = new DateOnly(2021, 6, i),
             Time = new TimeOnly(13, i),
             Single = i + 0.1f,
