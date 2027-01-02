@@ -2211,32 +2211,13 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        // TODO: Replace with builder query once CSHARP-5806 is implemented.
-        var results = await bsonCollection.Aggregate(new EmptyPipelineDefinition<BsonDocument>()
-            .AppendStage<BsonDocument, BsonDocument, BsonDocument>(
-                new BsonDocument
-                {
-                    {
-                        "$search", new BsonDocument
-                        {
-                            {
-                                "text", new BsonDocument
-                                {
-                                    { "query", "revolution" },
-                                    {
-                                        "path", new BsonArray
-                                        {
-                                            "title",
-                                            "plot",
-                                            new BsonDocument { { "value", "title" }, { "multi", "frenchAnalyzer" } },
-                                            new BsonDocument { { "value", "plot" }, { "multi", "frenchAnalyzer" } },
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                })).ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            """
+            { text: {
+                query: 'revolution',
+                path: ['title', 'plot', { value: 'title', multi: 'frenchAnalyzer' }, { value: 'plot', multi: 'frenchAnalyzer' }]
+            } }
+            """);
 
         Assert.Equal(4, results.Count);
     }
