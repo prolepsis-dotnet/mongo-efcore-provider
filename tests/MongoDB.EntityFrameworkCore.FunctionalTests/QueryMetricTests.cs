@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests;
 /// EF Core counts queries for the whole process, so these tests run alone.
 /// </summary>
 [XUnitCollection(nameof(QueryMetricCollection))]
-public class QueryMetricTests(ReadOnlySampleGuidesFixture fixture) : IClassFixture<ReadOnlySampleGuidesFixture>
+public class QueryMetricTests(SampleGuidesFixture fixture) : IClassFixture<SampleGuidesFixture>
 {
     [Fact]
     public void Rows_count_as_one_query()
