@@ -260,8 +260,8 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
         var represented = Assert.Throws<InvalidOperationException>(
             () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.RatioAsDecimal, r => r.Count)));
 
-        Assert.Contains("'ConvertedRatio' is not supported because it uses a value converter", converted.Message + converted.InnerException?.Message);
-        Assert.Contains("'Row.RatioAsDecimal' is stored in another form than the value the server computes", represented.Message + represented.InnerException?.Message);
+        Assert.Contains("'ConvertedRatio' is not supported because it uses a value converter", converted.ToString());
+        Assert.Contains("'Row.RatioAsDecimal' is stored in another form than the value the server computes", represented.ToString());
         Assert.All(Stored(raw, "ConvertedRatio"), v => Assert.Equal(new BsonDouble(1), v));
         Assert.All(Stored(raw, "RatioAsDecimal"), v => Assert.Equal(new BsonDecimal128(0.5m), v));
     }
