@@ -519,7 +519,11 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             .Visit(shapedQueryExpression.ShaperExpression);
         if (trackingBehavior != QueryTrackingBehavior.NoTracking)
         {
-            shaperBody = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+            var untracked = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+
+            // The cursor would read such an entity as one of the row's, and track it when the row is complete.
+            allowProjectionStreaming &= untracked == shaperBody;
+            shaperBody = untracked;
         }
 
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
