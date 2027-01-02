@@ -310,8 +310,7 @@ internal sealed class MongoPipelineFactory
             var limit = (int)ResolveVectorSearchArgument(search.LimitArgument, context.ParameterValues)!;
             var options = (VectorQueryOptions?)ResolveVectorSearchArgument(search.OptionsArgument, context.ParameterValues);
 
-            // Shared with the driver-LINQ bridge so member/index resolution and its exceptions/warnings
-            // (VectorSearchNeedsIndex) surface identically on both paths.
+            // Member and index resolution, with its exceptions and warning (VectorSearchNeedsIndex).
             var resolved = VectorSearchStageBuilder.Resolve(
                 entityType, entityType.ClrType, search.PropertyLambda, options, context.QueryLogger);
 
@@ -1024,8 +1023,7 @@ internal sealed class MongoPipelineFactory
 
     /// <summary>
     /// MongoDB rejects <c>$limit: 0</c>, but <c>Take(0)</c> must return empty, so it is rewritten to an
-    /// always-false <c>$match</c> (an impossible <c>$type</c>), as the driver-LINQ bridge does
-    /// (<c>MongoEFToLinqTranslatingExpressionVisitor.TryRewriteZeroTake</c>). Negative <c>$limit</c> or
+    /// always-false <c>$match</c> (an impossible <c>$type</c>). Negative <c>$limit</c> or
     /// <c>$skip</c> throws <see cref="ArgumentOutOfRangeException"/> client-side.
     /// </summary>
     // Marks a $skip that is an ElementAtOrDefault index; NormalizePagingStages removes it, so it never reaches the server.
@@ -1225,6 +1223,9 @@ internal sealed class MongoPipelineFactory
                     continue;
                 }
 
+                if (!entityMemberProperty.DeclaringType.ClrType.IsInstanceOfType(element))
+                    continue; // another object in a list of object or of an interface
+
                 // An entity without a key is equal to no document, also to none at all, which a null item is.
                 if (getter.GetClrValue(element) is { } key)
                     array.Add(Serialize(key));
@@ -1267,7 +1268,7 @@ internal sealed class MongoPipelineFactory
         // passes through verbatim. Matches MongoQueryLanguageRenderer.RenderRegex's constant branch.
         if (regexKind is not null)
         {
-            // A null parameter is only known per execution, after translation, so it can't fall back (a literal null
+            // A null parameter is only known per execution, after translation (a literal null
             // is folded earlier, in MongoExpressionTranslator). Match nothing rather than throwing from Regex.Escape.
             // For StartsWith/EndsWith/Contains this is what EF relational does, and the negation matches every row. A
             // null Regex.IsMatch pattern gets the same, but there EF's negated form returns no rows (NOT NULL is

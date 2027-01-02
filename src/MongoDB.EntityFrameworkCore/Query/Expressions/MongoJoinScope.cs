@@ -21,7 +21,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <summary>
 /// Metadata for a native <c>Join</c>/<c>LeftJoin</c> chain: a later <c>Where</c>/<c>OrderBy</c> may resolve members
 /// against the root scope only, and a later <c>Select</c> a whole-entity leaf against any level. Built eagerly at join
-/// registration; confirming the join (registering its <c>$lookup</c>, leaving <c>Fallback</c>) is a separate, deferred
+/// registration; confirming the join (registering its <c>$lookup</c>, leaving <c>NotTranslated</c>) is a separate, deferred
 /// step at the consuming <c>Select</c>.
 /// </summary>
 internal sealed class MongoJoinScope(IEntityType outerEntityType, IReadOnlyList<MongoJoinScopeLevel> levels)

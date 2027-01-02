@@ -32,34 +32,24 @@ using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
-/// Resolves and builds the <c>$vectorSearch</c> stage for a <c>MongoQueryableExtensions.VectorSearch</c> call on the native path.
+/// Resolves and builds the <c>$vectorSearch</c> stage for a <c>MongoQueryableExtensions.VectorSearch</c> call.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Resolve"/> is shared by the driver-LINQ bridge and the native translator so both run the same validation,
-/// index resolution and diagnostics, and can't drift on observable exceptions and warnings. The native translator builds the
-/// stage document itself (<see cref="BuildStage"/>); the bridge hands the driver a stage definition to render
-/// (<c>MongoEFToLinqTranslatingExpressionVisitor.CreateDriverVectorSearchStage</c>).
+/// <see cref="Resolve"/> does the validation, index resolution and diagnostics; <see cref="BuildStage"/> builds the stage document.
 /// </para>
 /// <para>
-/// <see cref="Resolve"/> has no reflection, so its exceptions (notably the <c>Exact</c>+<c>NumberOfCandidates</c>
-/// <see cref="InvalidOperationException"/>) surface unwrapped. Moving them into the reflection-invoked generic
-/// would wrap them in <see cref="TargetInvocationException"/> on both paths.
-/// </para>
-/// <para>
-/// Don't add <see cref="BindingFlags.DoNotWrapExceptions"/> to the bridge's reflection <c>Invoke</c>, and don't unwrap the
-/// exception in <see cref="BuildStage"/>: a non-positive <c>limit</c> surfacing as <see cref="TargetInvocationException"/>
-/// wrapping <see cref="ArgumentOutOfRangeException"/> (<c>Parameter 'limit'</c>) is shipped behavior. Likewise, don't make
-/// <c>MongoPipelineFactory.ValidatePagingStages</c> inspect <c>$vectorSearch</c>; that would throw the
-/// <c>Take(0)</c>-style <c>Parameter 'count'</c> exception instead and create a divergence.
+/// A non-positive <c>limit</c> surfacing as <see cref="TargetInvocationException"/>
+/// wrapping <see cref="ArgumentOutOfRangeException"/> (<c>Parameter 'limit'</c>) is shipped behavior. Don't make
+/// <c>MongoPipelineFactory.NormalizePagingStages</c> inspect <c>$vectorSearch</c>; that would throw the
+/// <c>Take(0)</c>-style <c>Parameter 'count'</c> exception instead.
 /// </para>
 /// </remarks>
 internal static class VectorSearchStageBuilder
 {
     /// <summary>
     /// Resolves the target member and index, applies the <c>Exact</c>+<c>NumberOfCandidates</c> guard, and logs
-    /// <c>VectorSearchNeedsIndex</c> when the requested index isn't in the model. Must stay reflection-free (see
-    /// type remarks).
+    /// <c>VectorSearchNeedsIndex</c> when the requested index isn't in the model.
     /// </summary>
     internal static ResolvedVectorSearch Resolve(
         IEntityType? entityType,
@@ -133,8 +123,7 @@ internal static class VectorSearchStageBuilder
 
     /// <summary>
     /// The stored dotted path of the vector property <paramref name="propertyLambda"/> selects: each hop's element name,
-    /// then the property's, as the entity serializer would write them. Native path only; the driver-LINQ bridge lets the
-    /// driver resolve the path from its member lambda.
+    /// then the property's, as the entity serializer would write them.
     /// </summary>
     /// <exception cref="InvalidOperationException">The members do not resolve to a stored scalar path.</exception>
     internal static string ResolvePath(IEntityType entityType, LambdaExpression propertyLambda)
@@ -155,7 +144,7 @@ internal static class VectorSearchStageBuilder
     private const int MaxNumberOfCandidates = 10_000;
 
     /// <summary>
-    /// Builds the <c>$vectorSearch</c> stage document for the native path: the same fields, option names and key order the
+    /// Builds the <c>$vectorSearch</c> stage document: the same fields, option names and key order the
     /// driver's <c>PipelineStageDefinitionBuilder.VectorSearch</c> renders (a unit test holds the captured documents).
     /// </summary>
     /// <param name="path">The stored path of the vector property, from <see cref="ResolvePath"/>.</param>
@@ -165,8 +154,7 @@ internal static class VectorSearchStageBuilder
     /// <param name="limit">The number of results; must be positive.</param>
     /// <remarks>
     /// A non-positive <paramref name="limit"/> is the shipped <see cref="TargetInvocationException"/> wrapping an
-    /// <see cref="ArgumentOutOfRangeException"/> for <c>limit</c>: the driver rejects it inside the reflection call the
-    /// driver-LINQ bridge makes, and the native path keeps the same exception so the modes agree.
+    /// <see cref="ArgumentOutOfRangeException"/> for <c>limit</c>.
     /// </remarks>
     internal static BsonDocument BuildStage(
         string path, VectorQueryOptions options, BsonDocument? preFilter, QueryVector queryVector, int limit)

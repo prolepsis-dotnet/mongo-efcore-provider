@@ -115,8 +115,7 @@ public class MongoExpressionNodeCoverageTests
     /// One representative instance per concrete node type — the simplest legal one, since the harness checks arm
     /// coverage, not value space. With <paramref name="nullSafeOperands"/> every field and element reference is
     /// <c>NullSafe</c> (a complex element scope's read) and the coalesce fallback is a field, so
-    /// <c>ComplexElementNullGuardRefusalTests</c> can find the structural <c>MayBeNull</c> arms by comparing the two
-    /// sample sets.
+    /// the structural <c>MayBeNull</c> arms can be found by comparing the two sample sets.
     /// </summary>
     internal static Dictionary<Type, MongoExpression> BuildSamples(bool valueConverted = false, bool nullSafeOperands = false)
     {
@@ -1136,4 +1135,34 @@ public class MongoExpressionNodeCoverageTests
         ["MongoTupleExpression|QL.IsQueryDialectRenderable"] = "false",
         ["MongoTupleExpression|QL.Render"] = "rendered"
     };
+
+    // A node is STRUCTURALLY null if it may be null only because an operand is NullSafe (a member read from a null complex element), which its CLR
+    // type doesn't say. The renderer then guards a relational comparison over it. Without the guard, null sorts below every value and matches `<`.
+    [Fact]
+    public void Nodes_over_a_null_safe_operand_may_be_null()
+    {
+        var plain = BuildSamples();
+        var structural = BuildSamples(nullSafeOperands: true)
+            .Where(s => MongoAggregationExpressionRenderer.MayBeNull(s.Value) && !MongoAggregationExpressionRenderer.MayBeNull(plain[s.Key]))
+            .Select(s => s.Key.Name)
+            .Order(StringComparer.Ordinal);
+
+        Assert.Equal(
+            [
+                nameof(MongoCoalesceExpression), nameof(MongoConditionalExpression), nameof(MongoConstructedDateExpression),
+                nameof(MongoConvertExpression), nameof(MongoDateAddExpression), nameof(MongoDatePartExpression),
+                nameof(MongoDateTimeOffsetLocalExpression), nameof(MongoElementRefExpression), nameof(MongoFieldExpression),
+                nameof(MongoMathExpression)
+            ],
+            structural);
+
+        // The sample of a binary node is a comparison; arithmetic is null with its operands.
+        var rank = ((MongoFieldExpression)plain[typeof(MongoFieldExpression)]).Property;
+        Assert.True(MongoAggregationExpressionRenderer.MayBeNull(Add(nullSafe: true)));
+        Assert.False(MongoAggregationExpressionRenderer.MayBeNull(Add(nullSafe: false)));
+
+        MongoExpression Add(bool nullSafe)
+            => new MongoBinaryExpression(
+                MongoBinaryOperator.Add, new MongoFieldExpression(rank, "Rank", nullSafe), new MongoConstantExpression(1, rank));
+    }
 }

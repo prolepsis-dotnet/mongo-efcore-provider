@@ -536,8 +536,8 @@ public class NativeOwnedCollectionCountTests(TemporaryDatabaseFixture database) 
         Assert.Contains("Posts", mql);
     }
 
-    // A bare `Posts.Count` projection goes native under the reserved `_v` alias (ProjectionAliasTier.Synthetic,
-    // via NativeProjectionBinder.TryDeriveSyntheticAlias). The MQL assertion pins the server-side $size over $ifNull and
+    // A bare `Posts.Count` projection goes native under the reserved `_v` alias
+    // (NativeProjectionBinder.TryDeriveSyntheticAlias). The MQL assertion pins the server-side $size over $ifNull and
     // that the pipeline is not an empty `aggregate([])` counted on the client.
     //
     // Present arrays only. Discrimination rests on the ragged seed in

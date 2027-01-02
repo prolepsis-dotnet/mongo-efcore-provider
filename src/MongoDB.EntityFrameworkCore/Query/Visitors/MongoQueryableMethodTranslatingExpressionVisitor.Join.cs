@@ -188,14 +188,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         var innerQueryExpression = (MongoQueryExpression)inner.QueryExpression;
         ((MongoQueryExpression)outer.QueryExpression).Select.InheritDeclineReasonFrom(innerQueryExpression.Select);
 
-        // A join over a grouped source can't be native, and its driver-LINQ fallback silently returns empty joined
-        // entities, so mark it fallback-unsafe to fail cleanly.
+        // A join over a grouped source can't be translated. The refusal has a message of its own.
         if (outerQueryExpression.Select.HasGroupBy || innerQueryExpression.Select.HasGroupBy)
         {
-            outerQueryExpression.Select.MarkGroupByFallbackUnsafe();
+            outerQueryExpression.Select.MarkGroupByWithJoin();
         }
-        // A join over a projected Distinct can't be native either (the lowerer's group branch would drop the
-        // join), but its fallback is correct, so just mark non-native. See MongoSelectDefinition.IsDistinct.
+        // Nor can a join over a projected Distinct (the lowerer's group branch would drop the
+        // join). See MongoSelectDefinition.IsDistinct.
         else if (outerQueryExpression.Select.IsDistinct || innerQueryExpression.Select.IsDistinct)
         {
             outerQueryExpression.Select.MarkNotNativelyRepresentable(
@@ -204,7 +203,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
         // The gate only reads the outermost MongoQueryExpression, so propagate a wrong-data verdict from an inner
         // subquery (EF-344).
-        outerQueryExpression.Select.PropagateFallbackWrongDataFrom(innerQueryExpression.Select);
+        outerQueryExpression.Select.InheritHardDeclineFrom(innerQueryExpression.Select);
 
         // The rows of a join are a TransparentIdentifier until a Select takes an entity out of them.
         var selectedEntity = outerQueryExpression.Joins.Count > 0
@@ -220,8 +219,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         // (AnalyzeKeySelectorTarget, EF-372).
         var joinInfo = outerQueryExpression.AddJoin(innerEntityType, isLeftOuter);
 
-        // An operator composed between two cross-collection joins isn't declined here: the driver-LINQ path's
-        // StripInterleavedJoinChain emits each $lookup at its own boundary (MongoEFToLinqTranslatingExpressionVisitor.LeftJoin.cs).
+        // An operator composed between two cross-collection joins isn't declined here.
 
         // Migrate the inner entity's projection (bound to the inner MongoQueryExpression) onto the outer query so the
         // entity shaper can read inner properties from the $lookup result field.
@@ -272,7 +270,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             eligibleForIncludeApartFromInnerShape && !ReadsKeyOfASiblingType(joinInfo, outerKeySelector);
 
         // A filter-only inner rides on this join's own $lookup instead of being dropped (M22). Only for a join that is
-        // otherwise eligible, so an ineligible join never carries a predicate that a fallback would silently lose.
+        // otherwise eligible.
         var innerFilterCarried = eligibleApartFromInnerShape
             && TryCarryInnerFilterOnLookup(innerQueryExpression.Select, joinInfo);
 
@@ -613,7 +611,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// Whether a join key selector reads ONE property directly off its scope: the key parameter itself, or a
     /// TransparentIdentifier <c>Outer</c>/<c>Inner</c> chain over it (a prior join's side), with no owned-navigation or
     /// complex-property hop in between. Only such a key may be resolved by its property NAME (raw-key <c>$lookup</c>,
-    /// navigation key matching, the driver-LINQ bridge's key path): a hop key (<c>x =&gt; x.Ship.City</c>) has the same
+    /// navigation key matching): a hop key (<c>x =&gt; x.Ship.City</c>) has the same
     /// simple name as the scope's own <c>City</c>, and resolving it by name silently joins on the wrong field.
     /// </summary>
     internal static bool IsDirectKeyRead(LambdaExpression keySelector)
@@ -732,7 +730,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </summary>
     /// <remarks>
     /// <see cref="LookupExpression.GetFieldPath"/>, not a bare <c>GetElementName()</c>: a composite primary key component is
-    /// stored under <c>_id</c> (<c>"_id.ProductId"</c>), so the bare name matches nothing in every mode (pinned by
+    /// stored under <c>_id</c> (<c>"_id.ProductId"</c>), so the bare name matches nothing (pinned by
     /// <c>NativeCompositeKeyJoinTests</c>). A through-hop's local fields are scoped by its alias.
     /// </remarks>
     private static LookupExpression BuildRawKeyJoinLookup(
@@ -1000,12 +998,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             navigation = null;
         }
 
-        // Document-shape decision (single source of truth): the driver's native LeftJoin ({ _outer, _inner }) is viable only for
-        // a SINGLE reference join; a second cross-collection join flattens to root-level $lookup + $unwind fields
-        // ("_lookup_<Navigation>"). Rather than toggle a flag, register the forced-unwind lookups and let
-        // MongoQueryExpression.UsesDriverJoinFields derive from that state, so it never contradicts the emitted pipeline.
-        // Each cross-collection projection carries its OWNING navigation and a stable alias; the shaper derives the field it
-        // reads from that plus UsesDriverJoinFields, so the projection is never retroactively rewritten.
+        // Each cross-collection projection carries its OWNING navigation and a stable alias, which is the root-level field ("_lookup_<Navigation>")
+        // that the join's $lookup writes and the shaper reads. A lone join registers its lookup when the consuming Select is bound; a second one
+        // registers both below.
         // An anonymous-type key (EF-436) never resolves a navigation (GetKeySelectorTargetObject of a `new` is null) and is built
         // here as a navigation-less raw-key $lookup over every member pair.
         List<(JoinKeyField Outer, JoinKeyField Inner)>? anonymousKeyPairs = null;
@@ -1069,8 +1064,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             }
         }
 
-        // For the lone driver-native reference the shaper maps this alias to "_inner"; in flat mode it
-        // reads this "_lookup_<Navigation>" field directly.
         var lookupAlias = joinInfo.Alias;
 
         Expression parentAccess = new RootReferenceExpression(outerEntityType);

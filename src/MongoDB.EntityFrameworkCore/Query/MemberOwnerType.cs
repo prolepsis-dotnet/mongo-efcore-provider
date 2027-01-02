@@ -31,9 +31,9 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// </summary>
 /// <remarks>
 /// The one resolver for every walker that looks a member up by its receiver's CLR type (the null-element refusal scanner and the bulk
-/// allow-list in <c>ComplexElementNullGuardRefusal</c>, the bridge's EF-337 stored-ordering walkers): stripping the cast
-/// looked a derived member up on the base type, found nothing, and let a wrong shape through. Two unrelated types (an
-/// interface cast) keep the innermost operand's type, the stripping behaviour.
+/// allow-list in <c>ComplexElementNullGuardRefusal</c>, the stored-ordering walkers in <see cref="StoredFormRefusals"/>). Without the cast
+/// a derived member would be looked up on the base type and not be found, which would let a wrong shape through. Two unrelated types (an
+/// interface cast) keep the innermost operand's type.
 /// </remarks>
 internal static class MemberOwnerType
 {

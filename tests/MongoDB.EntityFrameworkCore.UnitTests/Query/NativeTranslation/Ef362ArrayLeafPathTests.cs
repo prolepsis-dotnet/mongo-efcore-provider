@@ -214,7 +214,6 @@ public class Ef362ArrayLeafPathTests
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(query, selector));
 
         Assert.Equal(["Root", "Home.Notes", "_id"], query.Select.Projection.Select(p => p.Alias).ToArray());
-        Assert.True(query.Select.HasDocumentPathAliasOverride);
         Assert.True(query.Select.HasArrayProjectionLeaf);
     }
 
@@ -228,7 +227,6 @@ public class Ef362ArrayLeafPathTests
         Assert.True(NativeProjectionBinder.TryPopulateNativeProjection(query, selector));
 
         Assert.Equal(["Title", "Home.Notes", "_id"], query.Select.Projection.Select(p => p.Alias).ToArray());
-        Assert.True(query.Select.HasDocumentPathAliasOverride);
         Assert.True(query.Select.HasArrayProjectionLeaf);
     }
 }

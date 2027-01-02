@@ -78,7 +78,7 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
 
         queryExpression.ApplyProjection();
 
@@ -91,7 +91,7 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "_v", ProjectionAliasTier.Synthetic);
+            MongoSelectDefinition.BareProjectionMemberKey, "_v");
 
         queryExpression.ApplyProjection();
 
@@ -107,10 +107,10 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
         queryExpression.Select.MarkNotNativelyRepresentable("test");
 
-        Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, queryExpression.Select.Route);
 
         queryExpression.ApplyProjection();
 
@@ -125,7 +125,7 @@ public class MongoQueryExpressionApplyProjectionTests
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         MakeProjectionRoute(queryExpression);
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
         queryExpression.Select.ClearProjections();
         queryExpression.Select.Grouping = new MongoGrouping(
             [new MongoGroupingKeyPart(null, new MongoConstantExpression(1, forSerialization: null))], []);
@@ -142,7 +142,7 @@ public class MongoQueryExpressionApplyProjectionTests
     {
         var queryExpression = new MongoQueryExpression(ProductEntityType());
         queryExpression.Select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Name", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Name");
 
         Assert.Equal(NativeRoute.WholeEntity, queryExpression.Select.Route);
 
@@ -173,7 +173,7 @@ public class MongoQueryExpressionApplyProjectionTests
         MakeProjectionRoute(queryExpression);
         RemapToNamedMember(queryExpression, entityType);
         queryExpression.Select.AddProjectionAliasOverride(
-            nameof(Product.Name), "Home.Name", ProjectionAliasTier.DocumentPath);
+            nameof(Product.Name), "Home.Name");
 
         queryExpression.ApplyProjection();
 
@@ -231,7 +231,7 @@ public class MongoQueryExpressionApplyProjectionTests
         SimulateArrayLeafProjectionRegistration(queryExpression);
         RemapToNamedMember(queryExpression, entityType);
         queryExpression.Select.MarkNotNativelyRepresentable("test");
-        Assert.Equal(NativeRoute.Fallback, queryExpression.Select.Route);
+        Assert.Equal(NativeRoute.NotTranslated, queryExpression.Select.Route);
 
         queryExpression.ApplyProjection();
 

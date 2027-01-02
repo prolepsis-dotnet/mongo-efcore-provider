@@ -201,7 +201,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// don't read are the query's own.
     /// </summary>
     /// <remarks>
-    /// Confirming registers the <c>$lookup</c>s, which also changes the fallback's pipeline, so a wrong admission is wrong in every mode.
+    /// Confirming registers the <c>$lookup</c>s, so a wrong admission gives wrong rows.
     /// An eligible join's <c>$lookup</c> is known to implement the written key selectors, and nav-expansion wrote those for the navigation.
     /// </remarks>
     private static bool TryConfirmJoinedIncludes(MongoQueryExpression query, JoinedIncludes includes)
@@ -339,7 +339,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// <summary>
     /// Whether <paramref name="selector"/> is the <c>Select(x =&gt; IncludeExpression(...))</c> nav-expansion generates for
     /// auto-included owned (embedded) navigations, possibly nested. Owned data lives in the owner's document, so there is
-    /// nothing to push down and the Select must not be marked non-representable; any non-embedded navigation falls back.
+    /// nothing to push down and the Select must not be marked non-representable; any non-embedded navigation declines.
     /// Owned collections whose elements have further navigations are kept off the streaming shaper by
     /// <see cref="StreamingEligibility"/>.
     /// </summary>

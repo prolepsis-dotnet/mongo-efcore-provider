@@ -109,8 +109,7 @@ public class MongoBulkDeleteEventData : EventData
     /// A JSON document: the <c>deleteMany</c> <c>filter</c>, preceded on the <c>TwoPhase</c> path by
     /// <c>phase1Pipeline</c> — the aggregation pipeline phase one used to collect the target <c>_id</c>s.
     /// <see langword="null" /> on the <c>Executed</c> event, which does not carry the command, and on the <c>Executing</c> event of the
-    /// <c>ReadTargets</c> phase (the pipeline is only known once that read has run; it is part of the command of the
-    /// <c>WriteTargets</c> events).
+    /// <c>ReadTargets</c> phase (the pipeline is part of the command of the <c>WriteTargets</c> events).
     /// </param>
     /// <param name="logSensitiveData">Whether sensitive-data logging was enabled when this event was raised.</param>
     public MongoBulkDeleteEventData(
@@ -183,14 +182,10 @@ public class MongoBulkDeleteEventData : EventData
     /// sensitive-data logging is disabled. A JSON document: the <c>deleteMany</c> <c>filter</c>, preceded on the <c>TwoPhase</c> path by
     /// <c>phase1Pipeline</c> — the aggregation pipeline phase one used to collect the target <c>_id</c>s.
     /// <see langword="null" /> on the <c>Executed</c> event, which does not carry the command, and on the <c>Executing</c> event of the
-    /// <c>ReadTargets</c> phase (the pipeline is only known once that read has run; it is part of the command of the
-    /// <c>WriteTargets</c> events).
+    /// <c>ReadTargets</c> phase (the pipeline is part of the command of the <c>WriteTargets</c> events).
     /// </summary>
     /// <remarks>
-    /// The <c>phase1Pipeline</c> value is JSON <c>null</c> when the pipeline the driver actually sent is not
-    /// available to report — it is read from the driver query provider's logged stages, so a provider that is
-    /// not the MongoDB driver's, or a phase-1 query that has not executed, yields <c>null</c> rather than an
-    /// empty stage array (which would wrongly read as "phase 1 sent no stages").
+    /// The <c>phase1Pipeline</c> value is the array of the stages that phase one sent.
     /// </remarks>
     public string? Command { get; }
 

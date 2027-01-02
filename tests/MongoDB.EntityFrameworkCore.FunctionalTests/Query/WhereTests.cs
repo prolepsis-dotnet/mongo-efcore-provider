@@ -165,7 +165,7 @@ public class WhereTests(ReadOnlySampleGuidesFixture database)
     public void Where_nullable_int_equals_mismatched_numeric_type_returns_no_results()
     {
         // Equals with a mismatched boxed numeric type must return false (as in plain C#), not throw
-        // InvalidCastException; see MongoEFToLinqTranslatingExpressionVisitor.
+        // InvalidCastException.
         ulong prm = 1655;
         var results = _db.Moons.Where(m => m.yearOfDiscovery.Equals(prm)).ToArray();
         Assert.Empty(results);

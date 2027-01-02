@@ -172,7 +172,7 @@ internal sealed partial class MongoQueryExpression : Expression
         //  - HasClientWrappedWholeEntityShaper, EvaluatesProjectionOnClient: a scalar sibling of the whole-entity operand still needs flattening.
         //  - A projected Distinct, whose Route is GroupBy: `Join(..).OfType<Dog>().Select(d => d.Name).Distinct()` binds by member, and the join
         //    has added the joined entity by index.
-        // Don't widen to other routes: under Fallback (e.g. Custom_projection_reference_navigation_PK_to_FK_
+        // Don't widen to other routes: under NotTranslated (e.g. Custom_projection_reference_navigation_PK_to_FK_
         // optimization) flattening lets a query that must fail translation silently succeed.
         if (Projection.Any()
             && (_projectionMapping.Count == 0

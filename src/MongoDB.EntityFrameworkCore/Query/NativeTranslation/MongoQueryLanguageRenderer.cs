@@ -347,7 +347,7 @@ internal sealed partial class MongoQueryLanguageRenderer
                 + "or a subtree the aggregation-expression renderer can express.");
         }
 
-        // !boolProperty -> { field: { $ne: true } }; matches driver-LINQ and missing/null-field semantics.
+        // !boolProperty -> { field: { $ne: true } }, which also matches a missing or null field.
         var trueValue = MongoValueRenderer.RenderValue(
             new MongoConstantExpression(true, field.Property), placeholders);
         return new BsonDocument(field.ElementName, new BsonDocument("$ne", trueValue));
@@ -402,7 +402,7 @@ internal sealed partial class MongoQueryLanguageRenderer
             : Eq(contains.Field.ElementName, value);
     }
 
-    // { field: /pattern/s } (negated via $not), matching driver-LINQ. A parameter term becomes a regex placeholder
+    // { field: /pattern/s } (negated via $not). A parameter term becomes a regex placeholder
     // resolved per execution.
     private BsonDocument RenderRegex(MongoRegexExpression regex, PlaceholderTable placeholders)
     {
@@ -769,7 +769,7 @@ internal sealed partial class MongoQueryLanguageRenderer
     /// </summary>
     /// <remarks>
     /// A correctness gate for <c>$elemMatch</c> children: admitting a node <see cref="RenderNode"/> sends to
-    /// <c>$expr</c> makes the query throw at execution instead of falling back. Change both together.
+    /// <c>$expr</c> makes the query fail at execution instead of being refused. Change both together.
     /// </remarks>
     public static bool IsQueryDialectRenderable(MongoExpression node)
         => node switch
@@ -914,7 +914,7 @@ internal sealed partial class MongoQueryLanguageRenderer
         }
     }
 
-    // Flat $or array, matching driver-LINQ rendering.
+    // Flat $or array.
     private static BsonDocument CombineOr(BsonDocument left, BsonDocument right)
     {
         var clauses = new BsonArray();
