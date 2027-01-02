@@ -637,6 +637,42 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         }
     }
 
+    // The rows of the Distinct don't tell what was cast to object (#679).
+    [Fact]
+    public void A_key_that_is_an_object_of_distinct_rows()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([Level.High], orders.Select(o => new { V = (object)o.Level }).Distinct().GroupBy(r => r.V).Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key));
+        Assert.Equal([11.5m], orders.Select(o => new { V = (object)o.Decimal }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        Assert.Equal([16L], orders.Select(o => new { V = (object)(long)o.Int }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        Assert.Equal([Level.High], orders.Select(o => new { o.Level }).Distinct().GroupBy(r => (object)r.Level).Select(g => g.Key));
+        Assert.Equal(["text"], orders.Select(o => new { V = (object)o.Text }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        var rows = orders.Select(o => new { V = (object)o.Level, o.Id }).Distinct().GroupBy(r => new { r.V, r.Id });
+        Assert.Equal([Level.High], rows.Select(g => new { g.Key.V, N = g.Count() }).ToList().Select(r => r.V));
+        Assert.Equal([Level.High], rows.Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key.V));
+        Assert.Equal([Level.High], rows.Select(g => g.Key).ToList().Select(k => k.V));
+    }
+
+    // To unbox a null throws, and gave 0 (#680).
+    [Fact]
+    public void A_key_that_is_an_object_is_cast_back()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([16], orders.GroupBy(o => (object)o.Int).Select(g => new { V = (int)g.Key }).ToList().Select(r => r.V));
+        Assert.Equal([Level.High], orders.GroupBy(o => (object)o.Level).Select(g => (Level)g.Key));
+        Assert.Equal([11.5m], orders.GroupBy(o => (object)o.Decimal).Select(g => new { V = (decimal)g.Key }).ToList().Select(r => r.V));
+
+        var nulls = orders.GroupBy(o => o.Id == 1 ? null : (object?)o.Int);
+        Assert.Equal([null], nulls.Select(g => new { V = (int?)g.Key }).ToList().Select(r => r.V));
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => new { V = (int)g.Key! }).ToList());
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => (int)g.Key!).ToList());
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => new { P = new { V = (int)g.Key! } }).ToList());
+    }
+
     [Fact]
     public void A_cast_member_of_a_joined_document_in_a_nested_object()
     {
