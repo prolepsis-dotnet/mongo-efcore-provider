@@ -590,6 +590,9 @@ Scope, joins, grouping:
   A `Distinct` of groups is such a second grouping, unless the rows have the whole key in them: they are distinct already, so it adds nothing
   (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
   in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
+- **The rows of `GroupBy(k).Select(g => g.First())` are documents** (`GroupsToWholeDocument`), and the `$project` of a `Select` after it is written just before the
+  terminal stage. So a `Distinct` and a `Contains` compute the value from the documents, the `Distinct` with the earlier group as `PriorStage`; only an aggregate
+  without a selector reads the alias (#669). Refused: a `GroupBy` after the `Select` or that `Distinct`, and the `Distinct` if there is a `PriorStage` already.
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
   isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
   An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
