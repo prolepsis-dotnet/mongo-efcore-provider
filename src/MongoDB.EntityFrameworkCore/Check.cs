@@ -45,7 +45,7 @@ internal static class Check
             return;
         }
 
-        if (source.Provider.GetType().Assembly == typeof(IMongoClient).Assembly)
+        if (source.Provider?.GetType().Assembly == typeof(IMongoClient).Assembly)
         {
             throw new ArgumentException($"The method '{memberName}' can only be called on an IQueryable that starts as a DbSet in EF Core. The IQueryable used came directly from the MongoDB driver and so cannot be used with EF Core-specific extensions.");
         }

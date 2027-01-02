@@ -14,7 +14,9 @@
  */
 
 using System;
+using System.Collections;
 using System.Linq;
+using System.Linq.Expressions;
 using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests;
@@ -69,5 +71,22 @@ public class CheckTests
         var message = Assert.Throws<ArgumentException>(() => Check.IsEfQueryProvider(Array.Empty<Item>().AsQueryable())).Message;
 
         Assert.Contains("came from a non-MongoDB LINQ implementation", message);
+    }
+
+    [Fact]
+    public void IsEfQueryProvider_says_that_a_queryable_without_a_provider_is_not_of_MongoDB()
+    {
+        var message = Assert.Throws<ArgumentException>(() => Check.IsEfQueryProvider(new QueryableWithoutProvider())).Message;
+
+        Assert.Contains("came from a non-MongoDB LINQ implementation", message);
+    }
+
+    // As a mocked DbSet can be.
+    private class QueryableWithoutProvider : IQueryable
+    {
+        public Type ElementType => typeof(Item);
+        public Expression Expression => Expression.Empty();
+        public IQueryProvider Provider => null!;
+        public IEnumerator GetEnumerator() => Array.Empty<Item>().GetEnumerator();
     }
 }
