@@ -297,7 +297,8 @@ internal sealed class MongoPipelineFactory
         MongoVectorSearch search,
         PlaceholderTable placeholders)
     {
-        var preFilterTemplate = search.PreFilter is null
+        var condition = search.PreFilter is { } filter && NativeVectorSearchBinder.IsConditionWithoutDocument(filter) ? filter : null;
+        var preFilterTemplate = search.PreFilter is null || condition is not null
             ? null
             : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
@@ -318,12 +319,24 @@ internal sealed class MongoPipelineFactory
             context.AdditionalState[MongoExecutableQuery.VectorQueryProperty] = resolved.Member;
             context.AdditionalState[MongoExecutableQuery.VectorQueryIndexName] = resolved.Options.IndexName!;
 
+            // A filter that is one value: true needs none, and $vectorSearch refuses the $type that is false elsewhere, but takes this $nor.
+            var isFalse = condition switch
+            {
+                MongoConstantExpression constant => constant.Value is false,
+                MongoParameterExpression parameter => context.ParameterValues[parameter.Name] is false,
+                _ => false
+            };
+
             // The pre-filter is already rendered, so it goes into the stage verbatim, sentinels and all, for the
             // substitution pass; it is cloned because that pass rewrites them in place.
+            var preFilter = isFalse
+                ? new BsonDocument("$nor", new BsonArray { new BsonDocument() })
+                : (BsonDocument?)preFilterTemplate?.DeepClone();
+
             var path = VectorSearchStageBuilder.ResolvePath(entityType, search.PropertyLambda);
 
             return VectorSearchStageBuilder.BuildStage(
-                path, resolved.Options, (BsonDocument?)preFilterTemplate?.DeepClone(), queryVector, limit);
+                path, resolved.Options, preFilter, queryVector, limit);
         };
     }
 
