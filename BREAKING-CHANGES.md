@@ -347,6 +347,7 @@ db.Orders.Select(o => new { o.CustomerId }).Distinct().Join(db.Customers, ..);
 db.Orders.Select(o => o.Price.ToString()).Distinct();                             // also Concat, Union; decimal, double, Guid, an enum stored as text
 db.Orders.Select(o => new { o.Rank, C = o.Customer == null ? null : new { o.Customer.Id } }).Distinct();
 db.Orders.Join(.., (o, c) => new { o, c }).Select(x => (object)x.c).Distinct();
+db.Orders.Select(o => new object[] { o }).Distinct().Count();                     // every row is different: leave out the Distinct
 db.Orders.Join(.., (o, c) => new { o.Id, c.Rank }).Union(..).Where(x => x.Rank > 1);
 R.Join(db.Orders, r => r.Year, ..);
 R.Select(r => new { r.Country, Past = r.Year < DateTime.UtcNow.Year });           // the current time in a Select, also DateTime.Now
