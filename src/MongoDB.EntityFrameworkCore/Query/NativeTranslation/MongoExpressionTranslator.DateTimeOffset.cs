@@ -92,22 +92,27 @@ internal sealed partial class MongoExpressionTranslator
            && StoredSerialization.HasDefaultKeySerialization(field.Property)
            && UnwrapNullableRelabel(value) is not ConstantExpression { Value: null } and var other
            && RuntimeClock.IsClosed(other)
-            ? CompareInstant(new StoredOffset(field.Property, field.ElementName, field.NullSafe, field), MongoBinaryOperator.Equal, other)
+            ? CompareInstant(StoredOffset.Of(field), MongoBinaryOperator.Equal, other)
             : null;
 
     private static MongoBinaryExpression CompareInstant(StoredOffset field, MongoBinaryOperator comparison, Expression other)
+        => CompareInstant(field, Instant(field), comparison, kind => DateTimeOffsetBound(other, kind));
+
+    // `read` gives the value for each execution: a DateTimeOffset, null, or BsonMaxKey, which equals nothing. A value that is stored in another form
+    // than the document has no instant, and must not equal null for that.
+    private static MongoBinaryExpression CompareInstant(
+        StoredOffset field, MongoBinaryOperator comparison, Func<IReadOnlyDictionary<string, object?>, object?> read)
+        => CompareInstant(field, InstantOrStored(field), comparison, kind => DateTimeOffsetBound(
+            values => BoundValue(read(values), kind), kind, valueType: kind == DateTimeOffsetBoundKind.Instant ? typeof(long?) : null));
+
+    private static MongoBinaryExpression CompareInstant(
+        StoredOffset field, MongoExpression instant, MongoBinaryOperator comparison, Func<DateTimeOffsetBoundKind, MongoParameterExpression> bound)
     {
-        var exactValue = new MongoBinaryExpression(comparison, Instant(field), DateTimeOffsetBound(other, DateTimeOffsetBoundKind.Instant));
+        var exactValue = new MongoBinaryExpression(comparison, instant, bound(DateTimeOffsetBoundKind.Instant));
         // The owner's value read beside an element has no range: a range is a query-dialect test of the document it is in.
         return comparison == MongoBinaryOperator.NotEqual || field.Range is not { } stored
             ? exactValue
-            : And(
-                And(
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.GreaterThanOrEqual, stored, DateTimeOffsetBound(other, LowerBound(comparison))),
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(other, UpperBound(comparison)))),
-                exactValue);
+            : And(InstantRange(stored, bound(LowerBound(comparison)), bound(UpperBound(comparison))), exactValue);
     }
 
     // At least one side is an element or item of an array, or a value computed from stored ones.
@@ -139,11 +144,8 @@ internal sealed partial class MongoExpressionTranslator
         result = comparison == MongoBinaryOperator.NotEqual || instant is not MongoInstantExpression { Operand: MongoCurrentElementExpression element }
             ? exact
             : And(
-                And(
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(other, LowerBound(comparison))),
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(other, UpperBound(comparison)))),
+                InstantRange(
+                    element, DateTimeOffsetBound(other, LowerBound(comparison)), DateTimeOffsetBound(other, UpperBound(comparison))),
                 exact);
         return true;
     }
@@ -202,11 +204,9 @@ internal sealed partial class MongoExpressionTranslator
             return NarrowByInstantRange(
                 array,
                 And(
-                    And(
-                        new MongoBinaryExpression(
-                            MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Lowest)),
-                        new MongoBinaryExpression(
-                            MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Highest))),
+                    InstantRange(
+                        element, DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Lowest),
+                        DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Highest)),
                     new MongoBinaryExpression(
                         MongoBinaryOperator.Equal, new MongoInstantExpression(element),
                         DateTimeOffsetBound(item, DateTimeOffsetBoundKind.Instant))));
@@ -240,7 +240,7 @@ internal sealed partial class MongoExpressionTranslator
 
         static IEnumerable<MongoExpression> InstantRanges(MongoExpression node)
             => node is not MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } and ? []
-                : IsStoredInstantRange(and.Left) && IsStoredInstantRange(and.Right) ? [and]
+                : and is { Left: MongoIndexHintExpression, Right: MongoIndexHintExpression } ? [and]
                 : [.. InstantRanges(and.Left), .. InstantRanges(and.Right)];
     }
 
@@ -495,11 +495,9 @@ internal sealed partial class MongoExpressionTranslator
             result = itemInstant.Operand is not MongoCurrentElementExpression element
                 ? listedInstant
                 : And(
-                    And(
-                        new MongoBinaryExpression(
-                            MongoBinaryOperator.GreaterThanOrEqual, element, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower)),
-                        new MongoBinaryExpression(
-                            MongoBinaryOperator.LessThanOrEqual, element, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper))),
+                    InstantRange(
+                        element, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower),
+                        DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper)),
                     listedInstant);
             return true;
         }
@@ -512,11 +510,9 @@ internal sealed partial class MongoExpressionTranslator
         result = field.Range is not { } stored
             ? listed
             : And(
-                And(
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.GreaterThanOrEqual, stored, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower)),
-                    new MongoBinaryExpression(
-                        MongoBinaryOperator.LessThanOrEqual, stored, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper))),
+                InstantRange(
+                    stored, DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListLower),
+                    DateTimeOffsetBound(collection, DateTimeOffsetBoundKind.ListUpper)),
                 listed);
         return true;
     }
@@ -525,6 +521,9 @@ internal sealed partial class MongoExpressionTranslator
     private sealed record StoredOffset(IProperty Property, string Path, bool NullSafe, MongoFieldExpression? Range)
     {
         public bool IsOuter => Range is null;
+
+        public static StoredOffset Of(MongoFieldExpression field)
+            => new(field.Property, field.ElementName, field.NullSafe, field);
     }
 
     private StoredOffset? TryResolveStoredDateTimeOffset(Expression node)
@@ -540,7 +539,7 @@ internal sealed partial class MongoExpressionTranslator
             return new StoredOffset(property, path!, OuterField(property, path!, node).NullSafe, Range: null);
 
         var field = ValueScopeField(property, path!, node);
-        return new StoredOffset(property, field.ElementName, field.NullSafe, field);
+        return StoredOffset.Of(field);
     }
 
     // A dotted path runs through a reference that may be missing, and then so is the value, whatever its type.
@@ -552,6 +551,12 @@ internal sealed partial class MongoExpressionTranslator
 
     private static MongoBinaryExpression And(MongoExpression left, MongoExpression right)
         => new(MongoBinaryOperator.AndAlso, left, right);
+
+    // The range over the stored documents. The caller puts the exact test of the instant beside it.
+    private static MongoBinaryExpression InstantRange(MongoExpression stored, MongoParameterExpression lower, MongoParameterExpression upper)
+        => And(
+            new MongoIndexHintExpression(new MongoBinaryExpression(MongoBinaryOperator.GreaterThanOrEqual, stored, lower)),
+            new MongoIndexHintExpression(new MongoBinaryExpression(MongoBinaryOperator.LessThanOrEqual, stored, upper)));
 
     private static MongoExpression StoredElement(StoredOffset stored, string name, Type type)
     {
@@ -568,6 +573,9 @@ internal sealed partial class MongoExpressionTranslator
                 ? new MongoOuterFieldExpression(field.Property, field.Path, field.NullSafe, typeof(DateTimeOffset?))
                 : new MongoElementRefExpression(field.Path, typeof(DateTimeOffset?), nullSafe: field.NullSafe),
             isKey: true);
+
+    private static MongoInstantExpression InstantOrStored(StoredOffset field)
+        => new(new MongoElementRefExpression(field.Path, typeof(DateTimeOffset?)), isKey: true);
 
     private static MongoInstantExpression AsKey(MongoInstantExpression instant)
         => instant.IsKey ? instant : new MongoInstantExpression(instant.Operand, isKey: true);
@@ -588,21 +596,6 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool ComparesStoredInstant(MongoExpression node)
         => node is MongoBinaryExpression { IsComparison: true, Left: var left } && IsStoredInstant(left)
            || node is MongoComputedInExpression { Needle: var needle } && IsStoredInstant(needle);
-
-    /// <summary>Whether <paramref name="node"/> is one end of the range over a stored <see cref="DateTimeOffset"/> document.</summary>
-    internal static bool IsStoredInstantRange(MongoExpression node)
-        => node is MongoBinaryExpression
-        {
-            IsComparison: true,
-            Left: var value,
-            Right: MongoParameterExpression { RuntimeEvaluator: not null }
-        }
-           && value switch
-           {
-               MongoFieldExpression field => field.Property.ClrType.UnwrapNullableType() == typeof(DateTimeOffset),
-               MongoCurrentElementExpression { Element: var element } => IsStoredDateTimeOffset(element),
-               _ => false
-           };
 
     // The instant, or a clock time in ticks, as built here: from the stored Ticks, or a DateTime's time of day.
     private static bool IsStoredInstant(MongoExpression node)
@@ -657,14 +650,17 @@ internal sealed partial class MongoExpressionTranslator
         var valueType = kind is DateTimeOffsetBoundKind.Instant or DateTimeOffsetBoundKind.ClockTicks
             ? value.Type.IsValueType && Nullable.GetUnderlyingType(value.Type) is null ? typeof(long) : typeof(long?)
             : kind is DateTimeOffsetBoundKind.ClockTime or DateTimeOffsetBoundKind.ClockTimeOfInstant ? value.Type : null;
-        return new MongoParameterExpression(
+        return DateTimeOffsetBound(RuntimeClock.CompileEvaluator(bound), kind, valueType, rawElementType);
+    }
+
+    private static MongoParameterExpression DateTimeOffsetBound(
+        Func<IReadOnlyDictionary<string, object?>, object?> evaluator, DateTimeOffsetBoundKind kind, Type? valueType, Type? rawElementType = null)
+        => new(
             NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
-            forSerialization: null, rawElementType: rawElementType, valueType: valueType,
-            runtimeEvaluator: RuntimeClock.CompileEvaluator(bound))
+            forSerialization: null, rawElementType: rawElementType, valueType: valueType, runtimeEvaluator: evaluator)
         {
             IsClockTime = kind is DateTimeOffsetBoundKind.ClockTime or DateTimeOffsetBoundKind.ClockTimeList
         };
-    }
 
     // Computed for each execution from the value, or the list of values, that is compared with the field. A null value is in the range of null
     // and missing fields for equality, and in no range for an ordering. It is a BsonNull and not null, which no range matches (MongoPipelineFactory.IsNullParameter).
@@ -700,7 +696,7 @@ internal sealed partial class MongoExpressionTranslator
                 return clockDates;
 
             case DateTimeOffsetBoundKind.Instant:
-                return value is DateTimeOffset instant ? new BsonInt64(instant.UtcTicks) : BsonNull.Value;
+                return value is DateTimeOffset instant ? new BsonInt64(instant.UtcTicks) : NoMatch(value);
 
             case DateTimeOffsetBoundKind.Lowest:
                 return value is DateTimeOffset lowest ? Range(lowest, upper: false) : NoMatch(value);

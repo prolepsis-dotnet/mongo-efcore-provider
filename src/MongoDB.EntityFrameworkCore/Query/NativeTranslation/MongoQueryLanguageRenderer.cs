@@ -60,6 +60,7 @@ internal sealed partial class MongoQueryLanguageRenderer
                 when TryRenderModuloComparison(moduloComparison) is { } moduloForm => moduloForm,
             MongoBinaryExpression bitTest when IsBitTest(bitTest) => TryRenderBitTest(bitTest, placeholders)!,
             MongoUnaryExpression unary => RenderUnary(unary, placeholders),
+            MongoIndexHintExpression hint => RenderNode(hint.Test, placeholders),
             MongoFieldExpression field => RenderBareField(field, placeholders),
             MongoLookupNullCheckExpression lookupNullCheck => RenderLookupNullCheck(lookupNullCheck),
             MongoElementNullCheckExpression elementNullCheck => RenderElementNullCheck(elementNullCheck),
@@ -314,6 +315,9 @@ internal sealed partial class MongoQueryLanguageRenderer
         if (unary.Operator != MongoUnaryOperator.Not)
             throw new NativeTranslationNotSupportedException(
                 $"Unsupported unary operator '{unary.Operator}'.");
+
+        if (unary.Operand is MongoIndexHintExpression hint)
+            return RenderUnary(new MongoUnaryExpression(MongoUnaryOperator.Not, hint.Test), placeholders);
 
         // $not is the exact complement including missing/null, which is why the negator $not-wraps relational
         // operators instead of inverting them.
@@ -787,6 +791,8 @@ internal sealed partial class MongoQueryLanguageRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoFieldExpression } => true,
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoBinaryExpression cmp }
                 => IsQueryNativeComparison(cmp) || IsArrayFieldComparison(cmp) || HasPartitioningOperatorForm(cmp),
+            MongoIndexHintExpression hint => IsQueryDialectRenderable(hint.Test),
+            MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoIndexHintExpression hint } => IsQueryDialectRenderable(hint.Test),
             MongoArrayAnyExpression any => IsQueryDialectArrayAny(any),
             // Computed from an array; only the two forms above have operators.
             MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression => false,
