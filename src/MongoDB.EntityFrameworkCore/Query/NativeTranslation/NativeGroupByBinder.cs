@@ -1393,10 +1393,6 @@ internal static partial class NativeGroupByBinder
         if (select is { IsKeyedGroupOutput: true, Cardinality: null })
             return TryBindDistinctOfGroups(select);
 
-        // A string-sequence leaf pushes down the raw string and applies the .NET call in the shaper, so a $group would dedupe the underlying strings, not the projected values.
-        if (select.HasStringSequenceProjectionLeaf)
-            return false;
-
         // An owned-array or owned-reference entity leaf forces the owner _id into the projected document (NativeProjectionBinder), so a $group would dedup by owner identity;
         // same reason IsPlainProjectedSelect declines it as a set-op operand.
         if (select.HasArrayProjectionLeaf)
@@ -1497,8 +1493,6 @@ internal static partial class NativeGroupByBinder
     {
         if (select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
-            // The shaper makes the values that would be compared.
-            || select.HasClientConditionalProjectionLeaf
             || select.Projection.Count == 0)
             return false;
 

@@ -794,6 +794,10 @@ Rendering (null/missing/dialect semantics):
 - **`$toLower`/`$toUpper` are never emitted** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
   (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline.
+- **`Distinct` and the set operations ask one predicate whether the client makes a value of the rows** (`MongoSelectDefinition.HoldsValuesOfClient`): a change of case, a
+  method of the application, a string as a new list or array, a whole complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat`
+  takes a list of characters, and every set operation takes `AsEnumerable()`, which is the string itself. `Distinct` keeps a change of case (`ClientDistinct`), and new objects without an
+  `Equals` of their own (`AreNewObjectsOfDifferentRows`).
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
   whole-document class-map reads with kind-sensitive members, and set ops whose operands differ in kind decline. Don't fold
   this into `HasDefaultKeySerialization`.

@@ -97,6 +97,7 @@ db.Orders.Where(o => o.Title.ToLower().Contains(o.Name));
 db.Orders.Where(o => o.Title.CompareTo(o.Title.ToUpper()) != 0);
 db.Orders.Select(o => o.Title.ToLower()).Max();
 db.Orders.Select(o => o.Title.ToUpper()).Distinct().Count();
+db.Orders.Select(o => o.Title).Concat(db.Orders.Select(o => o.Title.ToUpper()).Distinct());   // also Union, and without Distinct
 ```
 
 #### New behavior

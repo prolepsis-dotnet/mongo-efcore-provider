@@ -19,6 +19,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -1830,11 +1831,50 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
         // OwnedDistinctRewriter left it: a refusal of the query names it.
         mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
+        if (mongoQ.Select.HoldsValuesOfClient(setOperation: null) && !AreNewObjectsOfDifferentRows(source.ShaperExpression, mongoQ))
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable(QueryLimitations.ValuesOfClient(nameof(Queryable.Distinct)));
+            return source;
+        }
         if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
             || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
             mongoQ.Select.MarkNotNativelyRepresentable(
                     "'Distinct' can't be applied to these values.");
         return source; // shaper unchanged: either path leaves the existing shaper (projection or entity) valid
+    }
+
+    // `Select(x => new Wrapper(x))`: one new object for each document. They are all different in C#, unless they have an Equals of their own, and so are the
+    // documents on the server.
+    private static bool AreNewObjectsOfDifferentRows(Expression shaper, MongoQueryExpression mongoQ)
+    {
+        if (!mongoQ.Select.HasClientWrappedWholeEntityShaper
+            // These can give a document twice.
+            || mongoQ.Select.SetOperation is { Kind: MongoSetOperationKind.Concat }
+            || mongoQ.Select.UnwindSources.Count > 0
+            || mongoQ.Joins.Any(join => join.Lookup is not { Navigation.IsCollection: false }))
+            return false;
+
+        var value = shaper.RemoveConvert();
+        return value switch
+        {
+            NewArrayExpression => true,
+            NewExpression or MemberInitExpression or ListInitExpression when !HasOwnEquals(value.Type) => true,
+            // Equal by its parts, and one of them is the entity.
+            NewExpression pair when IsTupleOrPair(pair.Type) => pair.Arguments.Any(IsEntity),
+            MethodCallExpression { Object: null, Method.Name: nameof(Tuple.Create) } create when IsTupleOrPair(create.Type) => create.Arguments.Any(IsEntity),
+            _ => false
+        };
+
+        static bool HasOwnEquals(Type type)
+            => type.GetMethod(nameof(Equals), [typeof(object)])!.DeclaringType != typeof(object)
+               || type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEquatable<>));
+
+        static bool IsTupleOrPair(Type type)
+            => typeof(ITuple).IsAssignableFrom(type)
+               || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(KeyValuePair<,>);
+
+        static bool IsEntity(Expression argument)
+            => argument.RemoveConvert() is StructuralTypeShaperExpression or IncludeExpression;
     }
 
     // A Distinct over whole owned objects, as OwnedDistinctRewriter writes it. They are value objects: equal by their mapped members, whatever else is
@@ -1983,7 +2023,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var select = mongoQ.Select;
 
         // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
-        if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
+        if (select.IsProjectedSetOpOutput)
         {
             if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
                 return false;

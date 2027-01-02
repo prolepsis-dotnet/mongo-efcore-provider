@@ -954,6 +954,12 @@ internal sealed class MongoSelectDefinition
     internal bool HasStringSequenceProjectionLeaf { get; set; }
 
     /// <summary>
+    /// <see langword="true"/> when one of those leaves is a new list or array (<c>e.City.ToList()</c>), which is equal to no other.
+    /// <c>e.City.AsEnumerable()</c> is the string itself, which is equal by its text.
+    /// </summary>
+    internal bool HasCharacterListProjectionLeaf { get; set; }
+
+    /// <summary>
     /// <see langword="true"/> when a <see cref="Projection"/> leaf is the receiver of a client-reapplied
     /// <c>ToLower</c>/<c>ToUpper</c>: the projected document holds the raw receiver, so a later operator reading
     /// projected values must decline natively (see <c>IsProjectedValueFreeOperator</c>).
@@ -995,7 +1001,7 @@ internal sealed class MongoSelectDefinition
     /// The projected document holds the STORED form (element order, unmapped elements, null vs missing members), not the
     /// CLR value. It feeds <see cref="HasComplexValueShaperLeaf"/> (one predicate, set after every <c>TranslateSelect</c>
     /// arm), through which every value-reading later operator is refused; see that property. This native
-    /// flag also keeps such a projection out of a native set operation (<c>IsPlainProjectedSelect</c>) as defence in depth.
+    /// flag also keeps such a projection out of a native set operation (<see cref="HoldsValuesOfClient"/>) as defence in depth.
     /// </remarks>
     internal bool HasComplexValueProjectionLeaf { get; set; }
 
@@ -1008,6 +1014,28 @@ internal sealed class MongoSelectDefinition
     /// because the server would compare or combine the stored subdocuments.
     /// </summary>
     internal bool HasComplexValueShaperLeaf { get; set; }
+
+    /// <summary>
+    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that <c>Distinct</c> (<paramref name="setOperation"/> is
+    /// <see langword="null"/>) or a set operation can't run over them on the server.
+    /// </summary>
+    /// <remarks>
+    /// The one place for this rule: a new kind of value that the client makes is added here. <c>Distinct</c> of the
+    /// <see cref="HasClientWrappedWholeEntityShaper"/> kind has an exception that depends on the shaper.
+    /// </remarks>
+    internal bool HoldsValuesOfClient(MongoSetOperationKind? setOperation)
+        => HasComplexValueProjectionLeaf
+           || HasClientConditionalProjectionLeaf
+           || HasClientWrappedWholeEntityShaper
+           || EvaluatesProjectionOnClient
+           || setOperation switch
+           {
+               // The client finishes a Distinct of a change of case (ClientDistinct), and a value that is the same for every row makes no difference to it.
+               null => HasStringSequenceProjectionLeaf,
+               // Compares nothing, but reads all rows through the first operand's shaper.
+               MongoSetOperationKind.Concat => HasClientCaseMappingProjectionLeaf || HasClientEvaluatedProjectionLeaf,
+               _ => HasClientCaseMappingProjectionLeaf || HasClientEvaluatedProjectionLeaf || HasCharacterListProjectionLeaf
+           };
 
     private HashSet<string>? _clientConditionalMembers;
 
