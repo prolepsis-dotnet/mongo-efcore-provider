@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
-using MongoDB.Driver.Search;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Metadata.Search;
@@ -48,9 +47,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Action"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Action', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -106,9 +103,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "Actio"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Actio', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -183,16 +178,12 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "Actio"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Actio', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
 
-        var results2 = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results2 = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results2);
         Assert.Contains("Action Man", results2.Select(e => e["title"].AsString));
@@ -262,9 +253,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("tomatoes.viewer.rating", SearchRangeV2Builder.Gt(4.0)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 4.0, path: 'tomatoes.viewer.rating' } }");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -374,9 +363,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -436,9 +423,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -512,9 +497,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -614,9 +597,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -696,9 +677,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("awards.text", "Never gonn"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Never gonn', path: 'awards.text' } }");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -738,9 +717,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("genres", "Drama"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Drama', path: 'genres' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains("Bella 1", results.Select(e => e["title"].AsString));
@@ -788,9 +765,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "Acti"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Acti', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -839,9 +814,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "Acti"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Acti', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -892,9 +865,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "Acti"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'Acti', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -945,9 +916,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("page_updated_by.email", "lewin"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'lewin', path: 'page_updated_by.email' } }");
 
         Assert.Single(results);
         Assert.Contains("lewinsky@example.com", results.Select(e => e["page_updated_by"]["email"].AsString));
@@ -979,9 +948,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("active", true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ equals: { value: true, path: 'active' } }");
 
         Assert.Single(results);
         Assert.Contains(2, results.Select(e => e["_id"].AsInt32));
@@ -1018,9 +985,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("released", new DateTime(1976, 5, 4, 3, 2, 2, DateTimeKind.Utc)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ equals: { value: ISODate('1976-05-04T03:02:02Z'), path: 'released' } }");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -1060,9 +1025,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -1117,9 +1080,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -1152,11 +1113,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "products",
-                Builders<BsonDocument>.Search.Text("name", "Marmite")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'Marmite', path: 'products.name' } }, path: 'products' } }");
 
         Assert.Single(results);
         Assert.Contains("Bookface", results.Select(e => e["name"].AsString));
@@ -1197,11 +1155,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "products",
-                Builders<BsonDocument>.Search.Text("name", "Marmite")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'Marmite', path: 'products.name' } }, path: 'products' } }");
 
         Assert.Single(results);
         Assert.Contains("Bookface", results.Select(e => e["name"].AsString));
@@ -1269,11 +1224,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "relationships",
-                Builders<BsonDocument>.Search.Text("person.first_name", "Arthur")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'Arthur', path: 'relationships.person.first_name' } }, path: 'relationships' } }");
 
         Assert.Single(results);
         Assert.Contains("Bookface", results.Select(e => e["name"].AsString));
@@ -1327,11 +1279,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "offices",
-                Builders<BsonDocument>.Search.Text("country_code", "UK")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'UK', path: 'offices.country_code' } }, path: 'offices' } }");
 
         Assert.Single(results);
         Assert.Contains("Bookface", results.Select(e => e["name"].AsString));
@@ -1377,11 +1326,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "funding_rounds",
-                Builders<BsonDocument>.Search.Text("raised_currency_code", "GBP")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'GBP', path: 'funding_rounds.raised_currency_code' } }, path: 'funding_rounds' } }");
 
         Assert.Single(results);
         Assert.Contains("Recordface", results.Select(e => e["name"].AsString));
@@ -1428,11 +1374,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.EmbeddedDocument(
-                "products",
-                Builders<BsonDocument>.Search.Text("name", "Vegemite")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ embeddedDocument: { operator: { text: { query: 'Vegemite', path: 'products.name' } }, path: 'products' } }");
 
         Assert.Single(results);
         Assert.Contains("Recordface", results.Select(e => e["name"].AsString));
@@ -1473,9 +1416,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("year", 1979))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ equals: { value: 1979, path: 'year' } }");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -1517,9 +1458,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("representative", SearchRangeV2Builder.Gt(0.88).Lt(0.90)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 0.88, lt: 0.9, path: 'representative' } }");
 
         Assert.Empty(results);
     }
@@ -1559,9 +1498,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("representative", SearchRangeV2Builder.Gt(0.88).Lt(0.90)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 0.88, lt: 0.9, path: 'representative' } }");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -1598,12 +1535,10 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var objectId = (await bsonCollection.FindAsync(Builders<BsonDocument>.Filter.Eq("title", "G.I. Joe")))
+        var objectId = (await bsonCollection.FindAsync(new BsonDocument("title", "G.I. Joe")))
             .Single()["_id"].AsObjectId;
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("_id", objectId))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, $$"""{ equals: { value: ObjectId('{{objectId}}'), path: '_id' } }""");
 
         Assert.Single(results);
         Assert.Contains("G.I. Joe", results.Select(e => e["title"].AsString));
@@ -1639,9 +1574,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Action Man"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Action Man', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -1705,9 +1638,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Action Man"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Action Man', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -1742,9 +1673,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("title", "Action Man"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ equals: { value: 'Action Man', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -1790,17 +1719,13 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Equals("genres", "Drama"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ equals: { value: 'Drama', path: 'genres' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains("Bella 1", results.Select(e => e["title"].AsString));
         Assert.Contains("Bella 3", results.Select(e => e["title"].AsString));
 
-        var results2 = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("genres", "Drama"))
-            .ToListAsync();
+        var results2 = await SearchAsync(bsonCollection, "{ text: { query: 'Drama', path: 'genres' } }");
 
         Assert.Equal(2, results2.Count);
         Assert.Contains("Bella 1", results2.Select(e => e["title"].AsString));
@@ -1838,9 +1763,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "action"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, "{ text: { query: 'action', path: 'title' } }")).Single();
 
         Assert.Equal("Action Man", result["title"].AsString);
     }
@@ -1876,9 +1799,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "lion"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, "{ text: { query: 'lion', path: 'title' } }")).Single();
 
         Assert.Equal("The Lion King", result["title"].AsString);
     }
@@ -1917,9 +1838,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Lion's"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, """{ text: { query: "Lion's", path: 'title' } }""")).Single();
 
         Assert.Equal("The Lion's Mouth Opens", result["title"].AsString);
     }
@@ -1955,9 +1874,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Class Action"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, "{ text: { query: 'Class Action', path: 'title' } }")).Single();
 
         Assert.Equal("Class Action", result["title"].AsString);
     }
@@ -2000,13 +1917,9 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        Assert.Empty(await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("subject.fr", "pour"))
-            .ToListAsync());
+        Assert.Empty(await SearchAsync(bsonCollection, "{ text: { query: 'pour', path: 'subject.fr' } }"));
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("subject.fr", "carburant"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, "{ text: { query: 'carburant', path: 'subject.fr' } }")).Single();
 
         Assert.Equal(
             "Le meilleur moment pour le faire c'est immédiatement après que vous aurez fait le plein de carburant.",
@@ -2075,9 +1988,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("subject.he", "המכוניות"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection, "{ text: { query: 'המכוניות', path: 'subject.he' } }")).Single();
 
         Assert.Equal(
             "עדיף לצייד את המכוניות שלנו כדי להבין את הגורמים לתאונה.",
@@ -2167,18 +2078,14 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(
-                Builders<BsonDocument>.Search.Compound()
-                    .Must(Builders<BsonDocument>.Search.Text(
-                        Builders<BsonDocument>.SearchPath.Analyzer("fullplot", "fullplot_english"), "Bella"))
-                    .MustNot(Builders<BsonDocument>.Search.Range(
-                        "released",
-                        SearchRangeV2Builder
-                            .Gt(DateTime.Parse("1984-01-01T00:00:00.000Z"))
-                            .Lt(DateTime.Parse("2016-01-01T00:00:00.000Z"))))
-                    .Should(Builders<BsonDocument>.Search.Text("genres", "Comedy")))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            """
+            { compound: {
+                must: [{ text: { query: 'Bella', path: { value: 'fullplot', multi: 'fullplot_english' } } }],
+                mustNot: [{ range: { gt: ISODate('1984-01-01T00:00:00Z'), lt: ISODate('2016-01-01T00:00:00Z'), path: 'released' } }],
+                should: [{ text: { query: 'Comedy', path: 'genres' } }]
+            } }
+            """);
 
         Assert.Equal(2, results.Count);
         Assert.Equal("Bella 3", results[0]["title"]);
@@ -2226,10 +2133,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var result = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text(
-                Builders<BsonDocument>.SearchPath.Analyzer("title", "frenchAnalyzer"), "liberte"))
-            .SingleAsync();
+        var result = (await SearchAsync(bsonCollection,
+            "{ text: { query: 'liberte', path: { value: 'title', multi: 'frenchAnalyzer' } } }")).Single();
 
         Assert.Equal(
             "è Nous la Libertè",
@@ -2392,9 +2297,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.en_US", "head"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'head', path: 'text.en_US' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(2, results.Select(e => e["_id"].AsInt32));
@@ -2448,9 +2351,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "no"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'no', path: 'message' } }");
 
         Assert.Single(results);
         Assert.Equal([4], results.Select(e => e["_id"].AsInt32));
@@ -2517,9 +2418,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("page_updated_by.phone", "1234567890"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: '1234567890', path: 'page_updated_by.phone' } }");
 
         Assert.Single(results);
         Assert.Equal([1], results.Select(e => e["_id"].AsInt32));
@@ -2579,9 +2478,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.fa_IR", "صحبت"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'صحبت', path: 'text.fa_IR' } }");
 
         Assert.Single(results);
         Assert.Equal([2], results.Select(e => e["_id"].AsInt32));
@@ -2628,9 +2525,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "tr"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'tr', path: 'message' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -2676,9 +2571,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "try to sign-in"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'try to sign-in', path: 'message' } }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -2725,9 +2618,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "week"), new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'week', path: 'title' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Equal([1], results.Select(e => e["_id"].AsInt32));
@@ -2796,11 +2687,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(
-                Builders<BsonDocument>.Search.Text("page_updated_by.phone", "123-456-9870"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ text: { query: '123-456-9870', path: 'page_updated_by.phone' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -2857,11 +2745,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(
-                Builders<BsonDocument>.Search.Text("page_updated_by.phone", "9870"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: '9870', path: 'page_updated_by.phone' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -2917,9 +2801,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("page_updated_by.email", "lewinsky@example.com"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'lewinsky@example.com', path: 'page_updated_by.email' } }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -2976,9 +2858,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("page_updated_by.email", "lewinsky@example.com"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ autocomplete: { query: 'lewinsky@example.com', path: 'page_updated_by.email' } }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -3027,9 +2908,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "sign-in"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'sign-in', path: 'message' } }");
 
         Assert.Single(results);
         Assert.Equal([3], results.Select(e => e["_id"].AsInt32));
@@ -3090,9 +2969,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("page_updated_by.first_name", "Sian"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Sian', path: 'page_updated_by.first_name' } }");
 
         Assert.Single(results);
         Assert.Equal([1], results.Select(e => e["_id"].AsInt32));
@@ -3153,9 +3030,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("page_updated_by.last_name", "AUERBACH"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'AUERBACH', path: 'page_updated_by.last_name' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3215,9 +3090,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("title", "mee*", allowAnalyzedField: true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ wildcard: { query: 'mee*', allowAnalyzedField: true, path: 'title' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3271,10 +3144,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "team"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'team', path: 'title' }, index: 'default' }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3349,10 +3219,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "sign"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'sign', path: 'message' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(3, results.Select(e => e["_id"].AsInt32));
@@ -3412,10 +3279,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("text.sv_FI", "*avdelning*", allowAnalyzedField: true),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ wildcard: { query: '*avdelning*', allowAnalyzedField: true, path: 'text.sv_FI' }, index: 'default' }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3470,10 +3335,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("message", "1"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: '1', path: 'message' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(2, results.Select(e => e["_id"].AsInt32));
@@ -3532,9 +3394,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("title", "mee*", allowAnalyzedField: true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ wildcard: { query: 'mee*', allowAnalyzedField: true, path: 'title' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3584,10 +3444,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.en_US", "Meeting"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Meeting', path: 'text.en_US' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3653,10 +3510,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.sv_FI", "forsaljningsavdelningen"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ text: { query: 'forsaljningsavdelningen', path: 'text.sv_FI' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(2, results.Select(e => e["_id"].AsInt32));
@@ -3711,10 +3566,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Autocomplete("title", "standup"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ autocomplete: { query: 'standup', path: 'title' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(4, results.Select(e => e["_id"].AsInt32));
@@ -3775,10 +3627,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("title", "meet*", allowAnalyzedField: true),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ wildcard: { query: 'meet*', allowAnalyzedField: true, path: 'title' }, index: 'default' }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3835,10 +3685,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Meet"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Meet', path: 'title' }, index: 'default' }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -3909,11 +3756,9 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("page_updated_by.email", "*example.com", allowAnalyzedField: true),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .Project(Builders<BsonDocument>.Projection.Include("page_updated_by.email"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ wildcard: { query: '*example.com', allowAnalyzedField: true, path: 'page_updated_by.email' }, index: 'default' }",
+            "{ $project: { 'page_updated_by.email': 1 } }");
 
         Assert.Empty(results);
     }
@@ -3969,9 +3814,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("title", "mee*", allowAnalyzedField: true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ wildcard: { query: 'mee*', allowAnalyzedField: true, path: 'title' } }");
 
 
         Assert.Equal(2, results.Count);
@@ -4023,9 +3866,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("page_updated_by.email", "moc.elpmaxe@*", allowAnalyzedField: true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ wildcard: { query: 'moc.elpmaxe@*', allowAnalyzedField: true, path: 'page_updated_by.email' } }");
 
         Assert.Equal(4, results.Count);
     }
@@ -4121,10 +3963,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("page_updated_by.email", "auerbach@ex"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ text: { query: 'auerbach@ex', path: 'page_updated_by.email' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -4188,10 +4028,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.fr_CA", "réunion"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'réunion', path: 'text.fr_CA' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -4251,10 +4088,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("text.pl_PL", "punkt"),
-                new SearchOptions<BsonDocument> { IndexName = "default" })
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'punkt', path: 'text.pl_PL' }, index: 'default' }");
 
         Assert.Single(results);
         Assert.Contains(4, results.Select(e => e["_id"].AsInt32));
@@ -4316,9 +4150,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Phrase("text.en_US", "head of the sales"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ phrase: { query: 'head of the sales', path: 'text.en_US' } }");
 
         Assert.Single(results);
         Assert.Contains(2, results.Select(e => e["_id"].AsInt32));
@@ -4383,9 +4215,8 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Wildcard("text.en_US", "*department meetings*", allowAnalyzedField: true))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection,
+            "{ wildcard: { query: '*department meetings*', allowAnalyzedField: true, path: 'text.en_US' } }");
 
         Assert.Single(results);
         Assert.Contains(1, results.Select(e => e["_id"].AsInt32));
@@ -4456,9 +4287,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "App2"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'App2', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains(4, results.Select(e => e["_id"].AsInt32));
@@ -4502,9 +4331,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -4548,9 +4375,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -4584,9 +4409,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Range("awards.wins", SearchRangeV2Builder.Gt(1).Lt(5)))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ range: { gt: 1, lt: 5, path: 'awards.wins' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
@@ -4633,9 +4456,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("plot", "toilet", new() { Synonyms = "my_synonyms"}))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'toilet', synonyms: 'my_synonyms', path: 'plot' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains("American Pie", results.Select(e => e["title"].AsString));
@@ -4676,9 +4497,7 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("plot", "toilet", new() { Synonyms = "my_synonyms"}))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'toilet', synonyms: 'my_synonyms', path: 'plot' } }");
 
         Assert.Equal(2, results.Count);
         Assert.Contains("American Pie", results.Select(e => e["title"].AsString));
@@ -4713,12 +4532,22 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
             }
             """);
 
-        var results = await bsonCollection.Aggregate()
-            .Search(Builders<BsonDocument>.Search.Text("title", "Action"))
-            .ToListAsync();
+        var results = await SearchAsync(bsonCollection, "{ text: { query: 'Action', path: 'title' } }");
 
         Assert.Single(results);
         Assert.Contains("Action Man", results.Select(e => e["title"].AsString));
+    }
+
+    private static async Task<List<BsonDocument>> SearchAsync(
+        IMongoCollection<BsonDocument> collection, string search, string? nextStage = null)
+    {
+        List<BsonDocument> stages = [new("$search", BsonDocument.Parse(search))];
+        if (nextStage != null)
+        {
+            stages.Add(BsonDocument.Parse(nextStage));
+        }
+
+        return await (await collection.AggregateAsync<BsonDocument>(stages)).ToListAsync();
     }
 
     private async Task<IMongoCollection<BsonDocument>> PrepareSynonymsDatabase(SingleEntityDbContext<Movie> db)
@@ -4760,10 +4589,9 @@ public class SearchIndexExamplesTests(AtlasTemporaryDatabaseFixture database)
         {
             try
             {
-                await collection.Aggregate()
-                    .Search(Builders<BsonDocument>.Search.Text(path, query, new() { Synonyms = synonymMapping }))
-                    .Limit(1)
-                    .ToListAsync();
+                await SearchAsync(collection,
+                    $$"""{ text: { query: '{{query}}', synonyms: '{{synonymMapping}}', path: '{{path}}' } }""",
+                    "{ $limit: 1 }");
                 return;
             }
             catch (MongoCommandException e)
