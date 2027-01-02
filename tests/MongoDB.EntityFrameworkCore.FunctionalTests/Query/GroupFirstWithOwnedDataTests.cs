@@ -348,7 +348,10 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         return new BoxContext(
             new DbContextOptionsBuilder<BoxContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
-                .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning))
+                .ConfigureWarnings(w => w.Ignore(
+                    Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning,
+                    // One test turns AutoInclude off, and only reads.
+                    Diagnostics.MongoEventId.OwnedNavigationNotAutoIncluded))
                 .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, ModelCacheKeyFactory>()
                 .Options, name, autoInclude);
     }
