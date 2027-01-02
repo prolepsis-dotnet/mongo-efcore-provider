@@ -23,6 +23,7 @@ using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.IO;
+using ByteOrder = NetTopologySuite.IO.ByteOrder;
 
 namespace MongoDB.EntityFrameworkCore.SpecificationTests.Query;
 

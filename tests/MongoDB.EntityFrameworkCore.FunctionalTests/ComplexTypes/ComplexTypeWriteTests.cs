@@ -15,7 +15,6 @@
 
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Metadata.Conventions;
@@ -44,7 +43,7 @@ public class ComplexTypeWriteTests(TemporaryDatabaseFixture database)
 
     private BsonDocument ReadSingleRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
 
     [Fact]
     public void Insert_writes_complex_property_as_subdocument_with_nested_struct()
@@ -118,7 +117,7 @@ public class ComplexTypeWriteTests(TemporaryDatabaseFixture database)
         var ex = Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
         Assert.Contains("required", ex.Message);
         Assert.Equal(0, collection.Raw
-            .CountDocuments(FilterDefinition<BsonDocument>.Empty));
+            .CountDocuments(new BsonDocument()));
     }
 
     [Fact]

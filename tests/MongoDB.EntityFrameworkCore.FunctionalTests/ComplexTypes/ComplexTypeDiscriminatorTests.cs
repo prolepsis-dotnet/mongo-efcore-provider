@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -83,7 +82,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
                 db.SaveChanges();
             }
 
-            var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Prop"].AsBsonDocument;
+            var stored = raw.Find(new BsonDocument()).Single()["Prop"].AsBsonDocument;
             Assert.Equal("OptProp", stored["Discriminator"].AsString);
             Assert.True(stored["OptionalValue"].AsBoolean);
 
@@ -114,7 +113,7 @@ public class ComplexTypeDiscriminatorTests(TemporaryDatabaseFixture database) : 
         }
 
         // The stored forms: a present value carries its discriminator, the nulled one stores null beside its members.
-        var docs = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["_id"].AsGuid);
+        var docs = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["_id"].AsGuid);
         Assert.Equal("OptProp", docs[present]["Prop"]["Discriminator"].AsString);
         Assert.True(docs[discriminatorNulled]["Prop"]["Discriminator"].IsBsonNull);
         Assert.True(docs[discriminatorNulled]["Prop"]["OptionalValue"].AsBoolean);

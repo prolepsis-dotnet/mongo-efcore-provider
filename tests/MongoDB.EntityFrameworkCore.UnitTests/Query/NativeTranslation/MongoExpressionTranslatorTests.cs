@@ -3020,7 +3020,7 @@ public class MongoExpressionTranslatorTests
     }
 
     // A field-free `Tuple.Create(...)` is funcletized into one parameter holding the whole Tuple; it must
-    // decompose into one MongoParameterExpression per element (same Name, ArrayElementIndex 0..n-1).
+    // decompose into one MongoParameterExpression per element, read for each execution, beside a test that the tuple isn't null.
     [Fact]
     public void Tuple_create_multi_value_equality_against_a_materialized_tuple_parameter_decomposes_per_element()
     {
@@ -3044,18 +3044,20 @@ public class MongoExpressionTranslatorTests
         var translated = translator.TryTranslate(body, out var result);
 
         Assert.True(translated);
-        var binary = Assert.IsType<MongoBinaryExpression>(result);
+        var both = Assert.IsType<MongoBinaryExpression>(result);
+        Assert.Equal(MongoBinaryOperator.AndAlso, both.Operator);
+        var binary = Assert.IsType<MongoBinaryExpression>(both.Right);
         Assert.Equal(MongoBinaryOperator.Equal, binary.Operator);
 
         var right = Assert.IsType<MongoTupleExpression>(binary.Right);
         Assert.Equal(2, right.Elements.Count);
 
-        var firstElement = Assert.IsType<MongoParameterExpression>(right.Elements[0]);
-        Assert.Equal(paramName, firstElement.Name);
-        Assert.Equal(0, firstElement.ArrayElementIndex);
+        var tuple = new Dictionary<string, object?> { [paramName] = Tuple.Create("a", "b") };
+        var none = new Dictionary<string, object?> { [paramName] = null };
+        Assert.Equal((true, "a", "b"), (Read(both.Left, tuple), Read(right.Elements[0], tuple), Read(right.Elements[1], tuple)));
+        Assert.Equal((false, null, null), (Read(both.Left, none), Read(right.Elements[0], none), Read(right.Elements[1], none)));
 
-        var secondElement = Assert.IsType<MongoParameterExpression>(right.Elements[1]);
-        Assert.Equal(paramName, secondElement.Name);
-        Assert.Equal(1, secondElement.ArrayElementIndex);
+        static object? Read(MongoExpression parameter, IReadOnlyDictionary<string, object?> values)
+            => Assert.IsType<MongoParameterExpression>(parameter).RuntimeEvaluator!(values);
     }
 }

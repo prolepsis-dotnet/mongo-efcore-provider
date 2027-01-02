@@ -14,7 +14,6 @@
  */
 
 using System.Collections.Generic;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.Metadata;
 

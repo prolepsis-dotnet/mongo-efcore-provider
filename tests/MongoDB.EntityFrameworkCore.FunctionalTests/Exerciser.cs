@@ -16,7 +16,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests;
 

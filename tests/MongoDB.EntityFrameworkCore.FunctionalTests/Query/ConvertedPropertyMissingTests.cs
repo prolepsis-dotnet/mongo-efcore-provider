@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -126,8 +125,8 @@ public class ConvertedPropertyMissingTests(TemporaryDatabaseFixture database) : 
         db.ChangeTracker.Clear();
 
         var documents = database.MongoDatabase.GetCollection<BsonDocument>(collection);
-        documents.UpdateOne("{ _id: 2 }", "{ $unset: { Home: 1, Box: 1 } }");
-        documents.UpdateOne("{ _id: 3 }", "{ $unset: { Code: 1, Flag: 1 } }");
+        documents.UpdateOne(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $unset: { Home: 1, Box: 1 } }"));
+        documents.UpdateOne(BsonDocument.Parse("{ _id: 3 }"), BsonDocument.Parse("{ $unset: { Code: 1, Flag: 1 } }"));
         return db;
     }
 

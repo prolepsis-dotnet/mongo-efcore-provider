@@ -15,7 +15,6 @@
 
 using System.Collections.Generic;
 using System.Linq;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.Storage;

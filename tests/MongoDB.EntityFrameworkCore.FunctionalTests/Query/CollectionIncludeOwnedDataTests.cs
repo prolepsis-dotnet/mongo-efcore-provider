@@ -20,7 +20,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using System.Collections;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -187,7 +186,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
 
     private BsonDocument[] Stored(string suffix)
         => Collections.SelectMany(c => database.MongoDatabase.GetCollection<BsonDocument>(c + suffix)
-            .Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList()).ToArray();
+            .Find(new BsonDocument()).ToList().OrderBy(d => d["_id"])).ToArray();
 
     private string Seed()
     {

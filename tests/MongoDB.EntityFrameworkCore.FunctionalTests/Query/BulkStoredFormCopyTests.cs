@@ -17,7 +17,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -115,7 +114,7 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
     }
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => raw.Find(new BsonDocument()).Single();
 
     private static int Captured => 3;
 
@@ -329,11 +328,11 @@ public class BulkStoredFormCopyTests(TemporaryDatabaseFixture database) : IClass
         db.Add(new Holder { Ratio = 0.1, Price = 0.1m, Text = "t" });
         db.SaveChanges();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        var before = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var before = raw.Find(new BsonDocument()).Single();
 
         Assert.ThrowsAny<InvalidOperationException>(() => UpdateHolder(db.Entities, setter));
 
-        Assert.Equal(before, raw.Find(FilterDefinition<BsonDocument>.Empty).Single());
+        Assert.Equal(before, raw.Find(new BsonDocument()).Single());
     }
 
     // The other way round: a number stored as text is converted on the server.

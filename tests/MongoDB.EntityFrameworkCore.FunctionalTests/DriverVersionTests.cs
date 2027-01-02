@@ -1,5 +1,4 @@
 ﻿using System.Reflection;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests;
 

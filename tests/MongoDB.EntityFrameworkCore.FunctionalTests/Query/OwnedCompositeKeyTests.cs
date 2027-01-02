@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -80,7 +79,7 @@ public class OwnedCompositeKeyTests(TemporaryDatabaseFixture database) : IClassF
             db.SaveChanges();
         }
 
-        stored = database.MongoDatabase.GetCollection<BsonDocument>(name).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        stored = database.MongoDatabase.GetCollection<BsonDocument>(name).Find(new BsonDocument()).Single();
         return new PairDb(database, name);
     }
 

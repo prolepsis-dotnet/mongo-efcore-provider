@@ -838,10 +838,14 @@ internal static class MongoProjectionStreamingPlanner
 
         return Expression.IfThenElse(
             Expression.Equal(Expression.Call(reader, GetCurrentBsonTypeMethod), Expression.Constant(BsonType.Null, typeof(BsonType))),
-            Expression.Block(
-                Expression.Call(reader, ReadNullMethod),
-                Expression.Assign(state, Expression.Constant(MongoProjectedRowState.Null)),
-                Expression.Assign(value, Expression.Default(slot.ValueType))),
+            slot.Serializer.ReadsNull()
+                ? Expression.Block(
+                    Expression.Assign(value, deserialize),
+                    Expression.Assign(state, Expression.Constant(MongoProjectedRowState.NullWithValue)))
+                : Expression.Block(
+                    Expression.Call(reader, ReadNullMethod),
+                    Expression.Assign(state, Expression.Constant(MongoProjectedRowState.Null)),
+                    Expression.Assign(value, Expression.Default(slot.ValueType))),
             Expression.Block(
                 Expression.Assign(value, deserialize),
                 Expression.Assign(state, Expression.Constant(MongoProjectedRowState.Present))));

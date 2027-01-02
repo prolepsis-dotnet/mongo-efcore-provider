@@ -17,8 +17,6 @@ using System.Security.Cryptography;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Serializers;
-using MongoDB.Whippet;
-using MongoDB.Whippet.Encryption;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Encryption;
 

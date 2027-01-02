@@ -86,7 +86,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         ProjectJoinedConstants(source1.ShaperExpression, mongo1.Select);
         ProjectJoinedConstants(source2.ShaperExpression, mongo2.Select);
         var storedNumbers = IsProjectedOperandSelect(mongo1) && IsProjectedOperandSelect(mongo2) ? ReadNumbersAlike(mongo1.Select, mongo2.Select) : [];
-        if (IsProjectedOperandSelect(mongo1)
+        var holdsValuesOfClient = mongo1.Select.HoldsClientValuesForSetOperation(kind) || mongo2.Select.HoldsClientValuesForSetOperation(kind);
+        if (!holdsValuesOfClient
+            && IsProjectedOperandSelect(mongo1)
             && TryFindBakedInLeaves(source1, mongo1, out var bakedInLeaves)
             && IsProjectedOperandSelect(mongo2)
             && (kind == MongoSetOperationKind.Concat
@@ -135,8 +137,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var (select, stored) in storedNumbers)
             select.RestoreProjection(stored);
 
-        // Out of scope. Union/Concat are marked as not translated, with a reason; Intersect/Except return null, which refuses the query.
-        if (kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
+        // Out of scope. Marked as not translated, with a reason. Intersect/Except without one return null, which refuses the query.
+        if (!holdsValuesOfClient && kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
         {
             return null;
         }
@@ -146,7 +148,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             mongo1.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasUnreadableSetOperands;
         mongo1.Select.InheritDeclineReasonFrom(mongo2.Select);
         mongo1.Select.MarkNotNativelyRepresentable(
-                    $"'{kind}' of these two queries can't be translated.");
+            holdsValuesOfClient ? QueryLimitations.ValuesOfClient(kind.ToString()) : $"'{kind}' of these two queries can't be translated.");
         return source1;
     }
 
@@ -155,6 +157,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom)
     {
         mongo1.Select.HasUnreadableSetOperands |= mongo2.Select.HasUnreadableSetOperands;
+        mongo1.Select.HasCharacterListProjectionLeaf |= mongo2.Select.HasCharacterListProjectionLeaf;
         mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: true) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
@@ -177,6 +180,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
            && mongo.Lookups.Count == 0
            && !mongo.CapturedExpression.ContainsVectorSearch();
 
+    // Whether the lowerer can emit the select as an operand. HoldsClientValuesForSetOperation decides whether its values can be combined.
     private static bool IsProjectedOperandSelect(MongoQueryExpression mongo)
         => IsPlainProjectedSelect(mongo) || IsPlainDistinctSelect(mongo) || IsPlainGroupBySelect(mongo) || IsProjectedSetOpChainSelect(mongo);
 
@@ -239,13 +243,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.Projection
            && mongo.Select.Projection.Count > 0
            && !mongo.Select.HasArrayProjectionLeaf
-           // A stored complex subdocument is not the CLR value the combine would dedup/compare.
-           && !mongo.Select.HasComplexValueProjectionLeaf
-           // The raw case-mapping receiver would be what the combine dedups/compares.
-           && !mongo.Select.HasClientCaseMappingProjectionLeaf
-           // A client-evaluated leaf is never projected: the combine would dedup without it, and source1's shaper
-           // would show source1's value on source2's rows.
-           && !mongo.Select.HasClientEvaluatedProjectionLeaf
            // Every combined row would be read through source1's property.
            && !mongo.Select.Projection.Any(p => p.Expression is MongoArrayItemExpression { IsReadThroughProperty: true })
            // The entities that a set operation combined are projected like those of a collection (MakeCombinedEntitiesTheSource).
@@ -282,17 +279,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     private static bool IsPlainDistinctSelect(MongoQueryExpression mongo)
         => IsPlainGroupedOperandSelect(mongo)
            && mongo.Select.IsDistinct
-           && !mongo.Select.IsGroupBy
-           // Same reason as IsPlainProjectedSelect: the Distinct keeps the flag of the Select it deduplicates.
-           && !mongo.Select.HasClientEvaluatedProjectionLeaf;
+           && !mongo.Select.IsGroupBy;
 
     // A real GroupBy(key).Select(aggregate) as a set-op operand.
     private static bool IsPlainGroupBySelect(MongoQueryExpression mongo)
         => IsPlainGroupedOperandSelect(mongo)
-           && mongo.Select.IsGroupBy
-           // Every combined row is read through source1's shaper, which evaluates its own conditional or case mapping over source2's rows.
-           && !mongo.Select.HasClientEvaluatedProjectionLeaf
-           && !mongo.Select.HasClientCaseMappingProjectionLeaf;
+           && mongo.Select.IsGroupBy;
 
     // The conjuncts IsPlainDistinctSelect and IsPlainGroupBySelect share: a Grouping-bearing GroupBy-route select with no
     // prior grouping, scalar cardinality or VectorSearch, and no lookups that the lowerer would leave out.
@@ -647,7 +639,34 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// has the one that the key selector casts.
     /// </summary>
     internal static IReadOnlySet<Type> TypesOfObject(Expression value, MongoSelectDefinition select)
-        => StoredSerialization.TypesOfObject(ReplaceGroupKey(value, select, out _));
+        => StoredSerialization.TypesOfObject(
+            select is { GroupKeyOverEarlierRows: { } overEarlierRows, PendingGroupKeySelector: { } keySelector }
+            && FindCounterpart(keySelector.Body, overEarlierRows.Body, value) is { } written
+                ? written
+                : ReplaceGroupKey(value, select, out _, select.GroupKeyOverEarlierRows));
+
+    // `(object)o.Level` for the `x.P` of a whole key `new { x.P, x.Rank }`, which is read member by member.
+    private static Expression? FindCounterpart(Expression key, Expression written, Expression value)
+        => ExpressionEqualityComparer.Instance.Equals(key, value) ? written
+            : key.TryGetProjectionMembers(out var members) && written.TryGetProjectionMembers(out var writtenMembers)
+                ? members.Zip(writtenMembers, (m, w) => FindCounterpart(m.Value, w.Value, value)).FirstOrDefault(found => found is not null)
+                : null;
+
+    /// <summary>
+    /// The key of a grouping of rows that an earlier <c>Select</c> made, with what it made in the place of their members: <c>(object)o.Level</c> for <c>x.P</c>.
+    /// </summary>
+    private static Expression WriteOutKeyOfRows(ShapedQueryExpression source, LambdaExpression keySelector)
+    {
+        var mongo = (MongoQueryExpression)source.QueryExpression;
+        var key = ReplacingExpressionVisitor.Replace(keySelector.Parameters[0], source.ShaperExpression, keySelector.Body);
+        return ReplaceGroupKey(new ProjectedValueInliner(mongo).Visit(key), mongo.Select, out _);
+    }
+
+    private sealed class ProjectedValueInliner(MongoQueryExpression mongo) : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node is ProjectionBindingExpression && mongo.GetProjected(node) is var value && value.Type == node.Type ? value : node;
+    }
 
     /// <summary>
     /// Whether <paramref name="value"/>, which <paramref name="select"/> projects as an <see cref="object"/> under <paramref name="alias"/> (null for a bare one),
@@ -669,10 +688,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// <summary>
     /// <paramref name="value"/> with what the rows are grouped by in the place of <c>g.Key</c>, which doesn't tell what its key selector casts.
     /// </summary>
-    private static Expression ReplaceGroupKey(Expression value, MongoSelectDefinition select, out bool hasUnknownKey)
+    private static Expression ReplaceGroupKey(
+        Expression value, MongoSelectDefinition select, out bool hasUnknownKey, LambdaExpression? keyOverEarlierRows = null)
     {
         // The key of a grouping of other rows than documents is made of what an earlier stage gives.
-        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
+        var keys = new GroupKeyReplacer(
+            select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : keyOverEarlierRows);
         var replaced = keys.Visit(value);
         hasUnknownKey = keys.HasUnknownKey;
         return replaced;

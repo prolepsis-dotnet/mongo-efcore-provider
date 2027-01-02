@@ -18,7 +18,6 @@ using System.Collections.ObjectModel;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.Query;
 

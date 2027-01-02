@@ -18,7 +18,6 @@ using DotNet.Testcontainers.Builders;
 using DotNet.Testcontainers.Configurations;
 using DotNet.Testcontainers.Containers;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

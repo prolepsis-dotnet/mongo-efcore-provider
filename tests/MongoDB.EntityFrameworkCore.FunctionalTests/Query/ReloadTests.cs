@@ -15,7 +15,6 @@
 
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -69,10 +68,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
         // Mutate the stored document out-of-band, as a background service would.
         var raw = collection.Raw;
         await raw.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update
-                .Set("name", "after")
-                .Set("numbers", new BsonArray(new[] { 4, 5, 6, 7 })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument { { "name", "after" }, { "numbers", new BsonArray(new[] { 4, 5, 6, 7 }) } }));
 
         // EF-192: this threw ArgumentNullException in MongoProjectionBindingExpressionVisitor.VisitNewArray.
         await db.Entry(owner).ReloadAsync();
@@ -102,8 +99,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
 
         var raw = collection.Raw;
         await raw.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update.Set("numbers", new BsonArray(new[] { 4, 5, 6, 7 })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument("numbers", new BsonArray(new[] { 4, 5, 6, 7 }))));
 
         await db.Entry(owner).ReloadAsync();
 
@@ -129,8 +126,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
 
         var raw = collection.Raw;
         await raw.UpdateOneAsync(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update.Set("tags", new BsonArray(new[] { "p", "q" })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument("tags", new BsonArray(new[] { "p", "q" }))));
 
         await db.Entry(owner).ReloadAsync();
 
@@ -190,10 +187,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
 
         var raw = collection.Raw;
         raw.UpdateOne(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update
-                .Set("name", "after")
-                .Set("numbers", new BsonArray(new[] { 4, 5, 6, 7 })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument { { "name", "after" }, { "numbers", new BsonArray(new[] { 4, 5, 6, 7 }) } }));
 
         db.Entry(owner).Reload();
 
@@ -216,8 +211,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
 
         var raw = collection.Raw;
         raw.UpdateOne(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update.Set("numbers", new BsonArray(new[] { 4, 5, 6, 7 })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument("numbers", new BsonArray(new[] { 4, 5, 6, 7 }))));
 
         db.Entry(owner).Reload();
 
@@ -237,8 +232,8 @@ public class ReloadTests(TemporaryDatabaseFixture database)
 
         var raw = collection.Raw;
         raw.UpdateOne(
-            Builders<BsonDocument>.Filter.Eq("_id", id),
-            Builders<BsonDocument>.Update.Set("tags", new BsonArray(new[] { "p", "q" })));
+            new BsonDocument("_id", id),
+            new BsonDocument("$set", new BsonDocument("tags", new BsonArray(new[] { "p", "q" }))));
 
         db.Entry(owner).Reload();
 

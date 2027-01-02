@@ -17,7 +17,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 
@@ -308,7 +307,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Single(d => d["Name"] == "x");
+        var stored = Raw(collection).Find(new BsonDocument()).ToList().Single(d => d["Name"] == "x");
         Assert.Equal("5", stored["A"]["Code"].AsString);
         Assert.Equal("50", stored["A"]["Represented"].AsString);
         Assert.Equal(5, stored["C"]["Code"].AsInt32);
@@ -785,7 +784,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         }
 
         Assert.Equal(["c-empty", "d-paris", "e-rome", "f-oslo", "g-lima"],
-            Raw(deleteCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
+            Raw(deleteCollection).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
 
         var updateCollection = SeedOpt(nameof(ExecuteDelete_and_ExecuteUpdate_filtered_on_an_optional_null_check) + "u");
         using (var db = Context(updateCollection, ConfigureOpt))
@@ -794,7 +793,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         }
 
         Assert.Equal(["a-missing", "b-null", "c-empty!", "d-paris!", "e-rome!", "f-oslo!", "g-lima!"],
-            Raw(updateCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
+            Raw(updateCollection).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
 
         // A NON-null comparand: a whole complex value is compared member by member in a bulk filter too.
         var other = ParisAddress;
@@ -804,7 +803,7 @@ public class ComplexTypeNullAndEqualityTests(TemporaryDatabaseFixture database) 
         }
 
         Assert.Equal(["a-missing", "b-null", "c-empty!", "e-rome!", "f-oslo!", "g-lima!"],
-            Raw(updateCollection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
+            Raw(updateCollection).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
     }
 
     // ── Optional ancestors, symmetric stored pairs, element scope, misc ───────────────────────────────

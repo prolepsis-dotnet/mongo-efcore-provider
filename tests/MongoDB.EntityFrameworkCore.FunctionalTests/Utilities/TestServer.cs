@@ -14,8 +14,6 @@
  */
 
 using MongoDB.Bson;
-using MongoDB.Whippet;
-using MongoDB.Whippet.Core.Misc;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

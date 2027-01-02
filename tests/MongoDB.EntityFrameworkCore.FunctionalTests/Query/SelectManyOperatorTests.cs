@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -834,8 +833,8 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         var items = db.Owners.SelectMany(o => o.Items, (o, i) => new { i.ProductId, i.Price });
         var refs = db.Owners.SelectMany(o => o.Refs, (o, r) => new { ProductId = r.Id, Price = r.Value });
 
-        Change("Owners", Builders<BsonDocument>.Update.Unset("Items.0.Price"));
-        Change("Refs", Builders<BsonDocument>.Update.Unset("Value"));
+        Change("Owners", new BsonDocument("$unset", new BsonDocument("Items.0.Price", 1)));
+        Change("Refs", new BsonDocument("$unset", new BsonDocument("Value", 1)));
 
         decimal[] itemPrices = [0, 2, 4, 6, 19];
         decimal[] refPrices = [0, 1, 7];
@@ -845,14 +844,14 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
         Assert.Equal(refPrices, refs.ToList().Select(r => r.Price).Order());
         Assert.Equal(itemPrices.Concat(refPrices).Order(), items.Concat(refs).ToList().Select(r => r.Price).Order());
 
-        Change("Owners", Builders<BsonDocument>.Update.Set("Items.0.Price", BsonNull.Value));
+        Change("Owners", new BsonDocument("$set", new BsonDocument("Items.0.Price", BsonNull.Value)));
 
         Assert.Throws<InvalidOperationException>(() => items.ToList());
         Assert.Throws<InvalidOperationException>(() => items.Union(items).ToList());
         Assert.Throws<InvalidOperationException>(() => refs.Concat(items).ToList());
 
-        void Change(string collection, UpdateDefinition<BsonDocument> update)
-            => database.MongoDatabase.GetCollection<BsonDocument>(db.Prefix + collection).UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 1), update);
+        void Change(string collection, BsonDocument update)
+            => database.MongoDatabase.GetCollection<BsonDocument>(db.Prefix + collection).UpdateOne(new BsonDocument("_id", 1), update);
     }
 
     [Fact]
@@ -1041,7 +1040,7 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
 
         // An owner whose document doesn't have the array at all.
         database.MongoDatabase.GetCollection<BsonDocument>(prefix + "Owners").UpdateOne(
-            Builders<BsonDocument>.Filter.Eq("_id", 4), Builders<BsonDocument>.Update.Unset("Items"));
+            new BsonDocument("_id", 4), new BsonDocument("$unset", new BsonDocument("Items", 1)));
         return db;
     }
 

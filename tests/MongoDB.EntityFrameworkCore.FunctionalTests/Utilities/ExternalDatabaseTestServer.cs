@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

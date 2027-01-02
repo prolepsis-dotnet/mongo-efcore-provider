@@ -19,7 +19,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -144,7 +143,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
 
         var expected = collection.Database
             .GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList()
+            .Find(new BsonDocument()).ToList()
             .Select(d => d["_id"].AsObjectId).OrderBy(id => id).ToList();
 
         using var db = CreateContext(collection);
@@ -175,7 +174,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
 
         var expected = collection.Database
             .GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList()
+            .Find(new BsonDocument()).ToList()
             .Select(d => d["_id"].AsObjectId).OrderBy(id => id).ToList();
 
         using var db = CreateContext(collection);
@@ -542,7 +541,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
         ]);
 
         // Self-check the seed: missing vs. null are indistinguishable from results alone.
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Title"].AsString);
+        var stored = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Title"].AsString);
         Assert.Equal(5, stored.Count);
         Assert.Equal(2, stored["p1_two"]["Posts"].AsBsonArray.Count);
         Assert.Empty(stored["p2_empty"]["Posts"].AsBsonArray);
@@ -604,7 +603,7 @@ public class NativeBareProjectionTests(TemporaryDatabaseFixture database) : ICla
             SetOpRow("s_hi", 5)
         ]);
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList();
+        var stored = raw.Find(new BsonDocument()).ToList();
         Assert.Equal(2, stored.Count(d => d["Title"].AsString == "p2"));
         Assert.Equal(2, stored.Where(d => d["Title"].AsString == "p2").Select(d => d["Rank"].AsInt32).Distinct().Count());
 

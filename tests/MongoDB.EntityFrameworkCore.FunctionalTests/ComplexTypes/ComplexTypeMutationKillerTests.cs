@@ -17,7 +17,6 @@ using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -197,7 +196,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
     public void Bulk_set_of_a_whole_complex_value_with_a_null_required_member_below_the_first_level_is_refused_and_writes_nothing()
     {
         var collection = SeedDoc(nameof(Bulk_set_of_a_whole_complex_value_with_a_null_required_member_below_the_first_level_is_refused_and_writes_nothing));
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
+        var before = Raw(collection).Find(new BsonDocument()).ToList().Select(d => d.ToJson()).ToList();
 
         using (var db = Context(collection, ConfigureDoc))
         {
@@ -212,7 +211,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             Assert.Contains("Label", ex.FullMessage());
         }
 
-        Assert.Equal(before, Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList());
+        Assert.Equal(before, Raw(collection).Find(new BsonDocument()).ToList().Select(d => d.ToJson()).ToList());
     }
 
     // Kills ComplexElementNullGuardRefusal's `.Count`-property arm for an OPTIONAL collection: `$size` over a null array is a
@@ -221,7 +220,7 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
     public void Bulk_setter_reading_the_Count_of_an_optional_complex_collection_is_refused_and_writes_nothing()
     {
         var collection = SeedDoc(nameof(Bulk_setter_reading_the_Count_of_an_optional_complex_collection_is_refused_and_writes_nothing));
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList();
+        var before = Raw(collection).Find(new BsonDocument()).ToList().Select(d => d.ToJson()).ToList();
 
         using (var db = Context(collection, ConfigureDoc))
         {
@@ -231,6 +230,6 @@ public class ComplexTypeMutationKillerTests(TemporaryDatabaseFixture database) :
             Assert.Contains("No document was modified", ex.FullMessage());
         }
 
-        Assert.Equal(before, Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.ToJson()).ToList());
+        Assert.Equal(before, Raw(collection).Find(new BsonDocument()).ToList().Select(d => d.ToJson()).ToList());
     }
 }

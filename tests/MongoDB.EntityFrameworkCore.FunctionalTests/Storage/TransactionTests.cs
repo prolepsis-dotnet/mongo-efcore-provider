@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Storage;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -2059,9 +2058,9 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         }
 
         // Still uncommitted and still usable by its owner.
-        Assert.Equal(0, rows.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, rows.CountDocuments(new BsonDocument()));
         session.CommitTransaction();
-        Assert.Equal(1, rows.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, rows.CountDocuments(new BsonDocument()));
     }
 
     // OrderBy + Take makes the bulk operation two-phase: it reads the target ids, then writes by id. Both phases must run in the

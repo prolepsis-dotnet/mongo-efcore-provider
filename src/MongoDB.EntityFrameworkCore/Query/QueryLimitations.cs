@@ -52,6 +52,10 @@ internal static class QueryLimitations
         "Concatenating a DateTimeOffset into a string cannot be translated to a MongoDB query: the server has no equivalent of the "
         + ".NET formatting. Project the DateTimeOffset and build the string on the client, for example after AsEnumerable().";
 
+    public static string ValuesOfClient(string operation)
+        => $"'{operation}' can't compare or combine values on the server that the client makes, such as a text after ToUpper or ToLower, a string as a sequence, "
+           + "list or array of characters, or the result of a method of the application. Apply it to the stored values, or after AsEnumerable().";
+
     public static string ServerTextDiffers(Type type)
         => $"The text of a value of type '{type.Name}' is not the same on the server as in .NET, so ToString() and string concatenation can't "
            + "be translated to a MongoDB query here. Compare the value itself, or select it and build the string on the client, for example after AsEnumerable().";
@@ -76,6 +80,12 @@ internal static class QueryLimitations
            + "property materializes as. Server-side date arithmetic on a property configured with "
            + "HasDateTimeKind(DateTimeKind.Local) is not supported; use a Utc-kind property or evaluate the date part on the client, "
            + "for example after AsEnumerable().";
+
+    public static string EntityWithoutOwnedData(IReadOnlyNavigation navigation)
+        => $"The query would read '{navigation.DeclaringEntityType.DisplayName()}' without its owned data in '{navigation.Name}', and saving such an entity "
+           + "would remove that data from the database. This happens when an entity is put into an object and an operator such as 'Distinct', 'Concat', "
+           + "'Union' or 'Contains' follows. Select the entity itself, or apply the operator after 'AsEnumerable()'. It also happens when the client compares "
+           + "two entities: compare their keys instead.";
 
     public static string OtherDbSetInLambda(string entityType)
         => $"The query reads 'DbSet<{entityType}>' inside a lambda, which is only supported in some shapes. Use a navigation "

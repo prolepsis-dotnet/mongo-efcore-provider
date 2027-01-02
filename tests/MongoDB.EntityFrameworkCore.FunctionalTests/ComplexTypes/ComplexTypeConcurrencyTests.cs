@@ -17,7 +17,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -108,7 +107,8 @@ public class ComplexTypeConcurrencyTests(TemporaryDatabaseFixture database) : IC
         two.Home.City = "B";
         Assert.Throws<DbUpdateConcurrencyException>(() => second.SaveChanges());
 
-        var stored = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName).Find("{}").Single();
+        var stored = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
+            .Find(new BsonDocument()).Single();
         Assert.Equal("A", stored["Home"]["City"].AsString);
     }
 }

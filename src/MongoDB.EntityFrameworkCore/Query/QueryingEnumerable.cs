@@ -173,6 +173,7 @@ internal sealed class QueryingEnumerable<TSource, TTarget> : IAsyncEnumerable<TT
         private bool MoveNextHelper()
         {
             Action? logAction = null;
+            _queryContext.CloseUntracked();
 
             if (_enumerator == null)
             {

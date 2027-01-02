@@ -19,7 +19,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -1298,7 +1297,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             FiveStateRow("e_multi", PostsArray(PostDoc(2, "h2"), PostDoc(3, "h3")))
         ]);
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Title"].AsString);
+        var stored = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Title"].AsString);
         Assert.False(stored["a_missing"].Contains("Posts"));
         Assert.True(stored["b_null"]["Posts"].IsBsonNull);
         Assert.Empty(stored["c_empty"]["Posts"].AsBsonArray);
@@ -1357,7 +1356,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         };
         raw.InsertMany([missing, empty]);
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList();
+        var stored = raw.Find(new BsonDocument()).ToList();
         Assert.Equal(2, stored.Count);
         Assert.Single(stored, d => !d.Contains("Posts"));
         Assert.Single(stored, d => d.Contains("Posts") && d["Posts"].AsBsonArray.Count == 0);
@@ -1403,7 +1402,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 }
             });
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Posts"].AsBsonArray;
+        var stored = raw.Find(new BsonDocument()).Single()["Posts"].AsBsonArray;
         Assert.All(stored, e => Assert.Equal(BsonType.String, e.AsBsonDocument["Ref"].BsonType));
         Assert.All(stored, e => Assert.Equal(BsonType.String, e.AsBsonDocument["Code"].BsonType));
         Assert.All(stored, e => Assert.NotEqual(Guid.Empty.ToString(), e.AsBsonDocument["Ref"].AsString));

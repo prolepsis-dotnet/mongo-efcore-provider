@@ -14,7 +14,6 @@
  */
 
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
 

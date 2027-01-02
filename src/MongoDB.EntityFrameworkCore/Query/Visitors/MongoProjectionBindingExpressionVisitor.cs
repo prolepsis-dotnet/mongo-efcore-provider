@@ -25,7 +25,6 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -349,9 +348,11 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     dateTimeToString.Arguments.Select(a => Visit(a)!));
 
             // A type test (`a is Dog`, `!(a is Dog)`, `(a as Dog) == null`) that native $project computes: only its value is
-            // read, so the entity it tests is never materialized.
-            case TypeBinaryExpression or BinaryExpression or UnaryExpression { NodeType: ExpressionType.Not }
-                when IsNativeComputedLeaf(expression) && ExpressionSearch.Contains(expression, IsTypeTest):
+            // read, so the entity it tests is never materialized. The same for a comparison of objects that the query makes: the client would
+            // compare the references.
+            case TypeBinaryExpression or BinaryExpression or UnaryExpression { NodeType: ExpressionType.Not } or MethodCallExpression
+                when IsNativeComputedLeaf(expression)
+                     && ExpressionSearch.Contains(expression, e => IsTypeTest(e) || ClientObjectComparisonRefuser.IsComparisonOfObjects(e)):
                 return BindWholeLeaf(expression);
 
             // A computed string/math/predicate leaf (`x.S.Substring(1, 2)`, `x.S == null`) that native $project computes

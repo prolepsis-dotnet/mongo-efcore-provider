@@ -304,9 +304,8 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
         => base.Where_bool_with_value_conversion_inside_comparison_doesnt_get_converted_twice();
 #endif
 
-    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Where_conditional_bool_with_value_conversion_is_used()
-        => SpecFails.TranslationFailedAsync(() => base.Where_conditional_bool_with_value_conversion_is_used());
+        => base.Where_conditional_bool_with_value_conversion_is_used();
 
 #if EF11
     public override Task Where_negated_bool_gets_converted_to_equality_when_value_conversion_is_used()

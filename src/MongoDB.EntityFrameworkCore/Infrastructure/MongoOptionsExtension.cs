@@ -19,7 +19,6 @@ using System.Globalization;
 using System.Text;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 

@@ -17,7 +17,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -61,7 +60,7 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => raw.Find(new BsonDocument()).Single();
 
     [Fact]
     public void A_missing_value_for_a_required_property_fails_the_update()

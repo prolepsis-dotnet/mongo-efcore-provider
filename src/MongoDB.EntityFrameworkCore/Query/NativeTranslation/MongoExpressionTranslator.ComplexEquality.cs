@@ -571,7 +571,10 @@ internal sealed partial class MongoExpressionTranslator
 
                 // A null member serializes as BSON null (BsonValueSerializer.SerializeNullAware); `{ f: null }` and the
                 // aggregation dialect's $ifNull against null both treat null and missing alike.
-                return EqualityPair.Comparison(field, new MongoConstantExpression(leaf.GetGetter().GetClrValue(known.Value!), leaf));
+                var constant = leaf.GetGetter().GetClrValue(known.Value!);
+                return IsStoredDateTimeOffset(leaf)
+                    ? InstantEquality(field, _ => constant)
+                    : EqualityPair.Comparison(field, new MongoConstantExpression(constant, leaf));
             }
 
             case ComplexComparand.Runtime runtime:
@@ -582,10 +585,11 @@ internal sealed partial class MongoExpressionTranslator
                 // The leaf's value is read per execution from the parameter; a null serializes as BSON null, and
                 // `{ f: null }` / `{ f: { $ne: null } }` treat null and missing alike.
                 var getters = new List<IClrPropertyGetter>(runtime.Getters) { leaf.GetGetter() };
-                var value = new MongoParameterExpression(
-                    NextComplexParameterName(), leaf, valueType: leaf.ClrType,
-                    runtimeEvaluator: values => ReadThrough(values[runtime.ParameterName], getters));
-                return EqualityPair.Comparison(field, value);
+                Func<IReadOnlyDictionary<string, object?>, object?> read = values => ReadThrough(values[runtime.ParameterName], getters);
+                return IsStoredDateTimeOffset(leaf)
+                    ? InstantEquality(field, read)
+                    : EqualityPair.Comparison(
+                        field, new MongoParameterExpression(NextComplexParameterName(), leaf, valueType: leaf.ClrType, runtimeEvaluator: read));
             }
 
             case ComplexComparand.Constructed constructed:
@@ -593,6 +597,9 @@ internal sealed partial class MongoExpressionTranslator
                 // Every mapped leaf must be bound: an unbound member holds whatever its initializer sets, unknown here.
                 if (!constructed.Members.TryGetValue(leaf.Name, out var bound))
                     return null;
+
+                if (IsStoredDateTimeOffset(leaf))
+                    return RuntimeClock.IsClosed(bound) ? InstantEquality(field, RuntimeClock.CompileEvaluator(bound)) : null;
 
                 return TranslateValue(Unwrap(bound), leaf) is { } value ? EqualityPair.Comparison(field, value) : null;
             }
@@ -608,15 +615,21 @@ internal sealed partial class MongoExpressionTranslator
                 }
 
                 // Field to field is $expr: $ifNull both sides so a missing and a null member compare equal, as in C#.
-                return EqualityPair.Comparison(
-                    new MongoFieldExpression(leaf, leafPath, nullSafe: true),
-                    new MongoFieldExpression(otherLeaf, stored.Path + "." + otherElement, nullSafe: true));
+                var otherField = new MongoFieldExpression(otherLeaf, stored.Path + "." + otherElement, nullSafe: true);
+                return IsStoredDateTimeOffset(leaf)
+                    ? EqualityPair.Comparison(InstantOrStored(StoredOffset.Of(field)), InstantOrStored(StoredOffset.Of(otherField)))
+                    : EqualityPair.Comparison(field, otherField);
             }
 
             default:
                 return null;
         }
     }
+
+    private static EqualityPair InstantEquality(MongoFieldExpression field, Func<IReadOnlyDictionary<string, object?>, object?> read)
+        => new(
+            CompareInstant(StoredOffset.Of(field), MongoBinaryOperator.Equal, read),
+            CompareInstant(StoredOffset.Of(field), MongoBinaryOperator.NotEqual, read));
 
     // The same mapped leaves and nested complex properties, by name, on both types.
     private static bool MapsSameMembers(IComplexType left, IComplexType right)

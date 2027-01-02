@@ -17,7 +17,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -80,7 +79,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
 
     private static void AssertUnchanged(TestCollection<Route> collection, BsonDocument[] seed)
         => Assert.Equal(seed.Select(d => d.ToJson()),
-            Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
+            Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
 
     // Refused either when the query is compiled, for a shape with no native translation, or by the element check before any write.
     private static void AssertRefused(Func<int> operation)
@@ -126,7 +125,7 @@ public class ComplexCollectionStringContainsTests(TemporaryDatabaseFixture datab
         }
 
         Assert.Equal(["r-full:-1", "r-null:2", "r-two:-1"],
-            Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => $"{d["Name"]}:{d["Rank"]}").Order(StringComparer.Ordinal));
+            Raw(collection).Find(new BsonDocument()).ToList().Select(d => $"{d["Name"]}:{d["Rank"]}").Order(StringComparer.Ordinal));
     }
 
     [Fact]

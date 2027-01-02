@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
@@ -51,13 +50,13 @@ public partial class ComplexTypeDowncastTests(TemporaryDatabaseFixture database)
     }
 
     private List<string> RawNames(string collection)
-        => [.. database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList()
+        => [.. database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(new BsonDocument()).ToList()
             .Select(d => d["Name"].AsString + ":" + d["Rank"].ToString()).Order(StringComparer.Ordinal)];
 
     private void AssertRawUnchanged(string collection, BsonDocument[] seed)
         => Assert.Equal(
             seed.Select(d => d.ToJson()).Order(StringComparer.Ordinal),
-            database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList()
+            database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(new BsonDocument()).ToList()
                 .Select(d => d.ToJson()).Order(StringComparer.Ordinal));
 
     // ── EF-337 stored-ordering refusal through a downcast (every EF version) ──────────────────────────────────────
