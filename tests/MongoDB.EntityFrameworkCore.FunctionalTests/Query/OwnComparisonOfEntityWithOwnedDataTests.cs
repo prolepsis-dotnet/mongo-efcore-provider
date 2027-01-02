@@ -57,6 +57,9 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
 
         public override string GetTown()
             => Home is null ? throw new InvalidOperationException($"{Name} came without the home.") : Home.Town;
+
+        public static explicit operator Guest(Reader reader)
+            => new() { Id = reader.GetTown() == "Oslo" ? 1 : 2, Town = reader.GetTown() };
     }
 
     public class Home
@@ -72,6 +75,22 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
 
         public override string GetTown()
             => Town;
+    }
+
+    // EF Core doesn't know the field of the key, so it calls the getter.
+    public class Member
+    {
+        private int _stored;
+
+        public int Id
+        {
+            get => Home is null ? throw new InvalidOperationException("The key was read without the home.") : _stored;
+            set => _stored = value;
+        }
+
+        public Home? Home { get; set; }
+        public int? NextId { get; set; }
+        public Member? Next { get; set; }
     }
 
     public class Ghost(string town) : Being
@@ -100,6 +119,12 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
                 b.HasOne(r => r.Leader).WithMany().HasForeignKey(r => r.LeaderId);
             });
             mb.Entity<Guest>().ToCollection("ownComparisonGuests");
+            mb.Entity<Member>(b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.OwnsOne(m => m.Home);
+                b.HasOne(m => m.Next).WithMany().HasForeignKey(m => m.NextId);
+            });
         }
     }
 
@@ -203,6 +228,46 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
         using var db = CreateContext(QueryTrackingBehavior.NoTracking);
 
         Assert.Equal(expected, Comparisons(new Ghost("Oslo"))[name].Query(db.Readers.OrderBy(r => r.Id)).ToList().Select(r => r.Same));
+    }
+
+    // EF Core doesn't load the owned data of the first entity of a group either.
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
+    public void Conversion_of_the_application_is_refused_without_the_owned_data(QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext(tracking);
+        Guest guest = new() { Id = 1 };
+        Guest? noGuest = null;
+        Reader ann = new() { Id = 1 };
+        var first = db.Readers.GroupBy(r => r.LeaderId).Select(g => g.OrderBy(r => r.Id).First());
+
+        Refused(first.Select(r => new { r.Id, Same = (Guest)r == guest }));
+        Refused(first.Select(r => new { r.Id, Same = (Guest)r != guest }));
+        Refused(first.Select(r => new { r.Id, Same = guest == (Guest)r }));
+        Refused(first.Select(r => new { r.Id, Same = ((Guest)r).Equals(guest) }));
+        Refused(first.Select(r => new { r.Id, Same = Equals((Guest)r, guest) }));
+        Refused(first.Select(r => new { r.Id, Same = (Guest)r == noGuest }));
+        Refused(first.Select(r => new { r.Id, Same = (Guest)r == guest ? "yes" : "no" }));
+        Assert.Equal(["1 True", "2 False"], first.Select(r => new { r.Id, Same = r == ann }).ToList().OrderBy(r => r.Id).Select(r => $"{r.Id} {r.Same}"));
+
+        static void Refused<T>(IQueryable<T> query)
+            => Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
+    }
+
+    [Fact]
+    public void Key_that_the_application_computes_is_not_read_without_the_owned_data()
+    {
+        var members = _database.MongoDatabase.GetCollection<BsonDocument>("ownComparisonMembers");
+        members.DeleteMany(FilterDefinition<BsonDocument>.Empty);
+        members.InsertMany(
+            new[] { "{ _id: 1, NextId: 2, Home: { Town: 'Oslo' } }", "{ _id: 2, NextId: 1, Home: { Town: 'Rome' } }" }.Select(BsonDocument.Parse));
+        using var db = CreateContext(QueryTrackingBehavior.NoTracking);
+        Member two = new() { Id = 2, Home = new() };
+
+        Assert.Contains("without its owned data in 'Home'",
+            Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Member>().Select(m => new Row(m.Next == two, null)).ToList()).Message);
     }
 
     // By key, so this one needs no home: reading its town would throw.

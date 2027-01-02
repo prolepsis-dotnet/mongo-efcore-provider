@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
@@ -118,7 +119,7 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
 
         if (ReadsOnlyKeyOrNull(node))
         {
-            foreach (var argument in node.Arguments.Where(argument => FindEntityType(argument) == null))
+            foreach (var argument in node.Arguments.Where(argument => FindEntityType(argument) is not { } entityType || ComputesKey(entityType)))
             {
                 _included = [];
                 Visit(argument);
@@ -196,6 +197,12 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     private static bool ReadsOnlyKeyOrNull(MethodCallExpression node)
         => node.Method == ClientEntityComparer.AreEqualMethod || node.Method == ClientEntityComparer.IsNullLikeMethod;
 
+    // Whether EF Core calls a getter of the application's for the key, because it knows no field. Such a getter can read the owned data.
+    private static bool ComputesKey(IEntityType entityType)
+        => entityType.FindPrimaryKey()?.Properties.Any(
+            property => !property.IsShadowProperty() && !property.IsIndexerProperty()
+                        && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
+
     private static bool HasProperty(IEntityType entityType, string name)
         => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null || type.FindComplexProperty(name) != null);
 
@@ -208,9 +215,10 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     private static bool IsNull(Expression node)
         => node.RemoveConvert() is ConstantExpression { Value: null } or DefaultExpression;
 
+    // Not through a conversion of the application's, which can read the owned data.
     private static IEntityType? FindEntityType(Expression node)
     {
-        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } cast)
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Method: null } cast)
         {
             node = cast.Operand;
         }
