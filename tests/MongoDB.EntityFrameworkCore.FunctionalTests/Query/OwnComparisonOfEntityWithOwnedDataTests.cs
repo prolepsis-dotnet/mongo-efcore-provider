@@ -109,6 +109,95 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
         public Indexed? Next { get; set; }
     }
 
+    // EF Core takes both of these for property bags, but the key is the application's.
+    public class DictionaryWithKey : Dictionary<string, object>
+    {
+        private int _stored;
+
+        public int Id
+        {
+            get => Home is null ? throw new InvalidOperationException("The key was read without the home.") : _stored;
+            set => _stored = value;
+        }
+
+        public Home? Home { get; set; }
+        public int? NextId { get; set; }
+        public DictionaryWithKey? Next { get; set; }
+    }
+
+    public class OwnDictionary : IDictionary<string, object>
+    {
+        private readonly Dictionary<string, object> _values = [];
+
+        public object this[string key]
+        {
+            get => Home is null ? throw new InvalidOperationException("The key was read without the home.") : _values[key];
+            set => _values[key] = value;
+        }
+
+        public Home? Home { get; set; }
+        public int? NextId { get; set; }
+        public OwnDictionary? Next { get; set; }
+
+        ICollection<string> IDictionary<string, object>.Keys => _values.Keys;
+        ICollection<object> IDictionary<string, object>.Values => _values.Values;
+        int ICollection<KeyValuePair<string, object>>.Count => _values.Count;
+        bool ICollection<KeyValuePair<string, object>>.IsReadOnly => false;
+        public void Add(string key, object value) => _values.Add(key, value);
+        public bool ContainsKey(string key) => _values.ContainsKey(key);
+        public bool Remove(string key) => _values.Remove(key);
+        public bool TryGetValue(string key, out object value) => _values.TryGetValue(key, out value!);
+        void ICollection<KeyValuePair<string, object>>.Add(KeyValuePair<string, object> item) => _values.Add(item.Key, item.Value);
+        void ICollection<KeyValuePair<string, object>>.Clear() => _values.Clear();
+        bool ICollection<KeyValuePair<string, object>>.Contains(KeyValuePair<string, object> item) => _values.Contains(item);
+        void ICollection<KeyValuePair<string, object>>.CopyTo(KeyValuePair<string, object>[] array, int index) => throw new NotSupportedException();
+        bool ICollection<KeyValuePair<string, object>>.Remove(KeyValuePair<string, object> item) => throw new NotSupportedException();
+        IEnumerator<KeyValuePair<string, object>> IEnumerable<KeyValuePair<string, object>>.GetEnumerator() => _values.GetEnumerator();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => _values.GetEnumerator();
+    }
+
+    public class Holder
+    {
+        public int Id { get; set; }
+        public int? NextId { get; set; }
+        public Dictionary<string, object>? Next { get; set; }
+    }
+
+    private class DictionaryContext(DbContextOptions<DictionaryContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder mb)
+        {
+            mb.Entity<DictionaryWithKey>(b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.Property(m => m.Id);
+                b.HasKey(m => m.Id);
+                b.OwnsOne(m => m.Home);
+                b.HasOne(m => m.Next).WithMany().HasForeignKey(m => m.NextId);
+            });
+            mb.Entity<OwnDictionary>(b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.IndexerProperty<int>("Id");
+                b.HasKey("Id");
+                b.OwnsOne(m => m.Home);
+                b.HasOne(m => m.Next).WithMany().HasForeignKey(m => m.NextId);
+            });
+            mb.SharedTypeEntity<Dictionary<string, object>>("Bag", b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.IndexerProperty<int>("Id");
+                b.HasKey("Id");
+                b.OwnsOne<Home>("Home");
+            });
+            mb.Entity<Holder>(b =>
+            {
+                b.ToCollection("ownComparisonMembers");
+                b.HasOne("Bag", nameof(Holder.Next)).WithMany().HasForeignKey(nameof(Holder.NextId));
+            });
+        }
+    }
+
     public class Ghost(string town) : Being
     {
         public override string GetTown()
@@ -295,6 +384,31 @@ public class OwnComparisonOfEntityWithOwnedDataTests : IClassFixture<TemporaryDa
             Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Member>().Select(m => new Row(m.Next == two, null)).ToList()).Message);
         Assert.Contains("without its owned data in 'Home'",
             Assert.Throws<NativeTranslationNotSupportedException>(() => db.Set<Indexed>().Select(m => new Row(m.Next == second, null)).ToList()).Message);
+    }
+
+    [Fact]
+    public void Key_of_a_dictionary_is_read_without_the_owned_data_only_by_the_indexer_of_the_framework()
+    {
+        var members = _database.MongoDatabase.GetCollection<BsonDocument>("ownComparisonMembers");
+        members.DeleteMany(FilterDefinition<BsonDocument>.Empty);
+        members.InsertMany(
+            new[] { "{ _id: 1, NextId: 2, Home: { Town: 'Oslo' } }", "{ _id: 2, NextId: 1, Home: { Town: 'Rome' } }" }.Select(BsonDocument.Parse));
+        using var db = new DictionaryContext(new DbContextOptionsBuilder<DictionaryContext>()
+            .UseMongoDB(_database.Client, _database.MongoDatabase.DatabaseNamespace.DatabaseName)
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+            .Options);
+        DictionaryWithKey withKey = new() { Home = new(), Id = 2 };
+        OwnDictionary own = new() { Home = new(), ["Id"] = 2 };
+        Dictionary<string, object> bag = new() { ["Id"] = 2 };
+
+        Assert.Multiple(
+            () => Refused(() => db.Set<DictionaryWithKey>().Select(m => new Row(m.Next == withKey, null)).ToList()),
+            () => Refused(() => db.Set<OwnDictionary>().Select(m => new Row(m.Next == own, null)).ToList()),
+            () => Assert.Equal([true, false], db.Set<Holder>().OrderBy(h => h.Id).Select(h => new Row(h.Next == bag, null)).ToList().Select(r => r.Same)));
+
+        static void Refused(Action query)
+            => Assert.Contains("without its owned data in 'Home'", Assert.Throws<NativeTranslationNotSupportedException>(query).Message);
     }
 
     // By key, so this one needs no home: reading its town would throw.

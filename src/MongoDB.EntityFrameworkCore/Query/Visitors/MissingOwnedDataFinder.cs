@@ -199,9 +199,11 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
 
     // Whether EF Core calls a getter or an indexer of the application's for the key, because it knows no field. Such a getter can read the owned data.
     private static bool ComputesKey(IEntityType entityType)
-        => !entityType.IsPropertyBag
-           && entityType.FindPrimaryKey()?.Properties.Any(
-               property => !property.IsShadowProperty() && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
+        => entityType.FindPrimaryKey()?.Properties.Any(
+            property => !property.IsShadowProperty()
+                        // The indexer of a dictionary. A class of the application's that is one can have its own.
+                        && !(property.IsIndexerProperty() && property.PropertyInfo!.DeclaringType == typeof(Dictionary<string, object>))
+                        && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
 
     private static bool HasProperty(IEntityType entityType, string name)
         => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null || type.FindComplexProperty(name) != null);
