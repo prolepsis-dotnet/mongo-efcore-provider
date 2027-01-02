@@ -74,7 +74,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         _trackQueryResults = trackingBehavior == QueryTrackingBehavior.TrackAll;
     }
 
-    /// <summary>True for the fallback shaper, which sees whole un-projected documents.</summary>
+    /// <summary>True for the mixed shaper, which sees whole un-projected documents.</summary>
     protected virtual bool ReadsUnprojectedDocuments => false;
 
     /// <summary>Whether <paramref name="alias"/> is a native whole-root-entity ("$$ROOT") leaf.</summary>
@@ -216,12 +216,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                 }
 
             // A projected whole complex value (c.Address, c.Address.Location, a complex collection). The native $project
-            // (and a driver-LINQ push-down of the same Select) holds it under the alias; a whole-document reader resolves
+            // holds it under the alias; a whole-document reader resolves
             // its natural path instead (ReadComplexValueElement).
             case ComplexValueProjectionExpression complexValue:
                 return BuildComplexValue(complexValue);
 
-            // The alias holds the whole computed value (native $project, or a driver-LINQ push-down), so read it once
+            // The alias holds the whole computed value (native $project), so read it once
             // instead of re-applying the call. The mixed visitor overrides this to evaluate ClientExpression.
             case NativeComputedLeafExpression computedLeaf:
                 {
@@ -279,7 +279,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     }
 
                     // A computed leaf over a non-nullable property (`x.Rank + 1`) is null only when a malformed document
-                    // omits the field; read strictly so it throws as driver-LINQ did, not 0.
+                    // omits the field; read strictly so it throws, rather than as 0.
                     if (TryCreateThrowOnMalformedNullAliasRead(projection.Alias, projectionBindingExpression.Type, out var strictRead))
                     {
                         return strictRead;
@@ -348,8 +348,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     }
 
                     // Resolve the source IProperty so its serializer/nullability apply, not whatever EF property shares the
-                    // alias name on the root entity. A Convert-introducing alias (`(long)p.intProp`) goes through the LINQ V3
-                    // push-down or is intercepted above, so the binding type equals the property type; the assert below pins
+                    // alias name on the root entity. A Convert-introducing alias (`(long)p.intProp`)
+                    // is intercepted above, so the binding type equals the property type; the assert below pins
                     // that. Nullability may differ in either direction (nullable binding over a non-nullable property, or the
                     // Nullable<T>.Value peel); unwrap both sides.
                     var fieldAccess = TryResolveFieldAccess(projection.Expression);
@@ -357,8 +357,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                     {
                         ThrowIfAliasedTypeMismatch(fieldAccess.Property, projectionBindingExpression.Type);
 
-                        // Projection route: a bare stored scalar whose element is missing reads default(T), as the driver's
-                        // $project push-down did (D-F10). So does a projected Distinct's flattened key of a reference type or a
+                        // Projection route: a bare stored scalar whose element is missing reads default(T), as in the released
+                        // versions (D-F10). So does a projected Distinct's flattened key of a reference type or a
                         // bool (a composite `_id` omits a MISSING sub-key). Another marked key is read by TryCreateThrowOnMalformedNullAliasRead above
                         // (ClassifyMalformedFieldRead). Whole-entity routes stay strict.
                         // A dotted alias is a document path (a dotted scalar beside an owned array or document leaf takes its path as
@@ -482,7 +482,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
                     // Normalize a missing or BSON-null stored array to an empty BsonArray (EF Core's contract; otherwise it
                     // depends on the POCO's initializer). Must stay here: VisitBinary hard-casts assignment RHS to
-                    // UnaryExpression, so a Coalesce at the assignment would throw in every mode. TypeAs is null for absent
+                    // UnaryExpression, so a Coalesce at the assignment would throw. TypeAs is null for absent
                     // and non-array elements alike.
                     bsonArrayExpression = Expression.Coalesce(bsonArrayExpression, Expression.New(typeof(BsonArray)));
 
@@ -744,14 +744,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                         {
                             case ObjectAccessExpression crossCollectionAccess
                                 when IsCrossCollectionAccess(crossCollectionAccess):
-                                // Cross-collection Include result: under "_inner" in driver-native LeftJoin mode, or its own
-                                // "_lookup_<Navigation>" field in flat $lookup + $unwind mode (derived from the projection node,
-                                // never mutable global state). Under a collection Include the parent RootReference is bound to the
-                                // per-element document: read the joined field from that, not the query root.
+                                // Cross-collection Include result: its own "_lookup_<Navigation>" field. Under a collection Include the
+                                // parent RootReference is bound to the per-element document: read the joined field from that, not the
+                                // query root.
                                 innerAccessExpression = GetCrossCollectionRootDocument(crossCollectionAccess);
-                                fieldName = GetCrossCollectionFieldName(crossCollectionAccess);
-                                // fieldRequired = false also makes a native LeftJoin's unmatched Inner row read as a null
-                                // reference navigation (the joined field is absent for it).
+                                fieldName = crossCollectionAccess.Name;
+                                // An unmatched left-outer row reads as a null reference navigation (the joined field is absent for it).
                                 fieldRequired = false;
                                 break;
                             // Embedded sub-document access: navigation-less ObjectAccessExpressions exist only for
@@ -762,14 +760,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                                     (embeddedNavigation.DeclaringEntityType, innerAccessExpression);
                                 fieldRequired = innerObjectAccessExpression.Required;
                                 break;
-                            case RootReferenceExpression when _queryExpression.UsesDriverJoinFields:
-                                // For driver-native LeftJoin Includes, the root entity is under "_outer".
-                                innerAccessExpression = DocParameter;
-                                fieldName = "_outer";
-                                break;
                             case RootReferenceExpression:
                                 innerAccessExpression = DocParameter;
-                                // On the fallback route documents are whole and un-projected, so "$$ROOT" is the document itself.
+                                // The documents are whole and un-projected, so "$$ROOT" is the document itself.
                                 if (ReadsUnprojectedDocuments && IsWholeRootEntityAlias(fieldName))
                                 {
                                     fieldName = null;
@@ -1003,7 +996,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     /// <summary>
     /// Whether an <see cref="ObjectAccessExpression"/> refers to a cross-collection Include result
-    /// (a separate document joined in via the driver's native LeftJoin or via $lookup + $unwind),
+    /// (a separate document joined in via $lookup + $unwind),
     /// as opposed to an embedded sub-document accessed in place. Cross-collection results live at the
     /// root of the joined BsonDocument; embedded navigations are nested under their containing element.
     /// </summary>
@@ -1014,7 +1007,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// <summary>
     /// Read the document of the joined <paramref name="entityType"/> from the row, <see langword="null"/> when the join matched nothing.
     /// </summary>
-    protected Expression CreateGetJoinedDocument(string fieldName, IEntityType entityType)
+    private Expression CreateGetJoinedDocument(string fieldName, IEntityType entityType)
     {
         var document = CreateGetValueExpression(DocParameter, fieldName, false, typeof(BsonDocument));
         return entityType.FindPrimaryKey() is { } key
@@ -1031,23 +1024,6 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     }
 
     /// <summary>
-    /// Determine the root-level BsonDocument field a cross-collection Include result is read from.
-    /// The decision comes from the projection node itself plus the query's computed
-    /// <see cref="MongoQueryExpression.UsesDriverJoinFields"/> flag — the single source of truth —
-    /// not from any mutable per-translation state:
-    /// <list type="bullet">
-    /// <item>driver-native LeftJoin mode: the lone joined reference is under "_inner";</item>
-    /// <item>flat $lookup + $unwind mode: each join is under its own "_lookup_&lt;Navigation&gt;" alias,
-    /// which is exactly the alias baked into the access expression's <see cref="ObjectAccessExpression.Name"/>.</item>
-    /// <item>a reference of a collection's element: under that alias in the element's document, in either mode.</item>
-    /// </list>
-    /// </summary>
-    private string GetCrossCollectionFieldName(ObjectAccessExpression accessExpression)
-        => _queryExpression.UsesDriverJoinFields && GetCrossCollectionRootDocument(accessExpression) == DocParameter
-            ? "_inner"
-            : accessExpression.Name;
-
-    /// <summary>
     /// Determine the <see cref="BsonDocument"/> a cross-collection Include result is read from. For a
     /// top-level cross-collection Include this is the query root document (<see cref="DocParameter"/>).
     /// For a cross-collection reference nested under a collection Include (e.g.
@@ -1058,7 +1034,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     private Expression GetCrossCollectionRootDocument(ObjectAccessExpression accessExpression)
     {
         // Redirect only when nested under a collection Include (parent RootReference is for a non-root entity whose element
-        // document is bound); top-level Includes and driver-native LeftJoin chains read from the absolute root.
+        // document is bound); top-level Includes read from the absolute root.
         if (accessExpression.AccessExpression is RootReferenceExpression { EntityType: var parentType, Identity: var parentIdentity }
             && (parentIdentity is not null || parentType != _queryExpression.CollectionExpression.EntityType)
             && _projectionBindings.TryGetValue(accessExpression.AccessExpression, out var elementDocument))
@@ -1334,10 +1310,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// On the native Projection route, when this select's own output under <paramref name="alias"/> classifies
     /// <see cref="NonNullableValueRead.ThrowOnMalformedNull"/> (a computation over a non-nullable property's field,
     /// <c>x.Rank + 1</c>), reads it as a nullable and takes <see cref="Nullable{T}.Value"/>, so the null the server answers
-    /// when a document omits the field throws EF's "Nullable object must have a value." (driver-LINQ threw
-    /// <see cref="FormatException"/>) instead of reading <c>default(T)</c>. For
+    /// when a document omits the field throws EF's "Nullable object must have a value."
+    /// instead of reading <c>default(T)</c>. For
     /// <see cref="NonNullableValueRead.DefaultOnMalformedMissing"/> (the leaf may select the omitted field itself:
-    /// <c>x.Rank > 1 ? -1 : x.Rank</c>) a MISSING output reads <c>default(T)</c>, as driver-LINQ did, and a null still throws.
+    /// <c>x.Rank > 1 ? -1 : x.Rank</c>) a MISSING output reads <c>default(T)</c>, as in the released versions, and a null still throws.
     /// </summary>
     /// <remarks>
     /// Read side only: the emit side treats both as <see cref="NonNullableValueRead.Plain"/>, so no later operator declines.
@@ -1403,9 +1379,9 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     /// <summary>
     /// On the native Projection route, reads a non-nullable cast of a stored scalar the emit side staged as the bare field
-    /// (<c>(int)x.Rank</c>, <c>(long)x.Rank</c>) the way driver-LINQ's rendering of that cast answers: an identity cast (also
-    /// over a nullable source), which the driver drops, reads a missing element as <c>default(T)</c> and throws on an
-    /// explicit null; a cast the driver renders as <c>$toX</c> (<see cref="MongoConvertExpression.ToOperatorFor"/>) answers
+    /// (<c>(int)x.Rank</c>, <c>(long)x.Rank</c>) the way the released versions answer: an identity cast (also
+    /// over a nullable source) reads a missing element as <c>default(T)</c> and throws on an
+    /// explicit null; a cast with an operator of its own (<c>$toX</c>, <see cref="MongoConvertExpression.ToOperatorFor"/>) answers
     /// null for a missing or null field, so it reads strictly and throws for both rather than reading null as <c>0</c>.
     /// </summary>
     private bool TryCreateRequiredScalarCastRead(UnaryExpression castLeaf, string alias, Type type, [NotNullWhen(true)] out Expression? read)
@@ -1438,7 +1414,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         // An enum's cast to its underlying type, staged bare (IsEnumUnderlyingRelabel): read the stored integer; missing ->
-        // default, null -> throws, as the driver (which drops the cast) did.
+        // default, null -> throws.
         if (MongoExpressionTranslator.IsEnumUnderlyingRelabel(castLeaf.Operand.Type, type))
         {
             read = CreateDefaultOnMissingAliasRead(alias, type);
@@ -1461,7 +1437,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     /// (<c>o.Customer!.Rank</c>; <see cref="MongoAggregationExpressionRenderer.ReadsJoinScopeBareScalarThroughProperty"/>)
     /// through that property like a root bare leaf: MISSING (the joined document omits the field; <see cref="ThrowWhenUnmatched"/>
     /// handles one that isn't there) reads
-    /// <c>default(T)</c> as driver-LINQ's push-down did, an explicit null throws (a <c>bool</c> reads false). The generic
+    /// <c>default(T)</c> as in the released versions, an explicit null throws (a <c>bool</c> reads false). The generic
     /// alias read would throw for MISSING and read an explicit null as <c>0</c>.
     /// </summary>
     private bool TryCreateJoinScopeBareScalarRead(string alias, Type type, [NotNullWhen(true)] out Expression? read)
@@ -1661,7 +1637,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
            && MongoProjectedAliasScope.AnOperandCanGiveNull(_queryExpression.Select, alias);
 
     // `type` read as T? and unwrapped: a missing or null alias throws EF's "Nullable object must have a value.". A bool reads
-    // both as false instead (driver-LINQ's BooleanSerializer reads null as false; DriverReadsNullAsDefault).
+    // both as false instead (the driver's BooleanSerializer reads null as false; DriverReadsNullAsDefault).
     private Expression CreateStrictAliasRead(string alias, Type type)
         => MongoAggregationExpressionRenderer.DriverReadsNullAsDefault(type)
             ? Expression.Condition(
@@ -1671,7 +1647,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             : Expression.Property(
                 CreateAliasRead(alias, type.MakeNullable()), type.MakeNullable().GetProperty(nameof(Nullable<int>.Value))!);
 
-    // A missing alias reads default(T) (driver-LINQ's deserializer reading an omitted member); a null one throws.
+    // A missing alias reads default(T); a null one throws.
     private Expression CreateDefaultOnMissingAliasRead(string alias, Type type)
         => Expression.Condition(
             Expression.Call(IsElementAbsentMethodInfo, DocParameter, Expression.Constant(alias)),
@@ -1782,15 +1758,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         {
             innerExpression = docExpression switch
             {
-                // Driver-native LeftJoin Includes keep the root entity under "_outer".
-                RootReferenceExpression when _queryExpression.UsesDriverJoinFields
-                    => CreateGetValueExpression(DocParameter, "_outer", required, typeof(BsonDocument)),
                 RootReferenceExpression => CreateGetValueExpression(DocParameter, null, required, typeof(BsonDocument)),
-                // Cross-collection Include results sit at the document root, under "_inner" or "_lookup_<Navigation>".
+                // Cross-collection Include results sit at the document root, under "_lookup_<Navigation>".
                 ObjectAccessExpression crossCollectionAccess when IsCrossCollectionAccess(crossCollectionAccess)
                     => CreateGetValueExpression(
                         GetCrossCollectionRootDocument(crossCollectionAccess),
-                        GetCrossCollectionFieldName(crossCollectionAccess), false, typeof(BsonDocument)),
+                        crossCollectionAccess.Name, false, typeof(BsonDocument)),
                 ObjectAccessExpression docAccessExpression => CreateGetValueExpression(docAccessExpression.AccessExpression,
                     docAccessExpression.Name, required, typeof(BsonDocument)),
                 _ => innerExpression
@@ -1902,8 +1875,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
     /// <summary>
     /// The stored element of a projected whole complex value, as a <see cref="BsonValue"/> (or <see langword="null"/> when
-    /// missing): the projection alias, which the native <c>$project</c> and a driver-LINQ push-down of the same Select
-    /// both write, or, for a whole un-projected document (a late-fallback strip, the mixed shaper), the value's natural
+    /// missing): the projection alias, which the native <c>$project</c>
+    /// writes, or, for a whole un-projected document (the mixed shaper), the value's natural
     /// path, resolved like a leaf's field access (<see cref="TryResolveFieldAccessSource"/>).
     /// </summary>
     private Expression ReadComplexValueElement(ComplexValueProjectionExpression complexValue)
@@ -1925,22 +1898,13 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             && owner.FindComplexProperty(name) is { } complexProperty)
         {
             return ComplexTypeMaterializationBuilder.CreateGetElement(
-                CreateGetValueExpression(ResolveWholeDocumentSource(ownerDocument), (string?)null, false, typeof(BsonDocument)),
+                CreateGetValueExpression(ownerDocument, (string?)null, false, typeof(BsonDocument)),
                 complexProperty.GetElementName());
         }
 
         throw new InvalidOperationException(
             $"The projected complex value '{ExpressionShapePrinter.PrintQuery(bound)}' could not be located in the document.");
     }
-
-    /// <summary>
-    /// The document a field access resolved to (<see cref="TryResolveFieldAccessSource"/>), as a whole-document reader reads
-    /// it; the mixed reader redirects the root to <c>"_outer"</c> under driver join fields. Also applied to the source of
-    /// every owned/complex hop, so a root hop (<c>o.Ship.City</c>) reads <c>_outer.Ship</c>, not a root <c>Ship</c> that the
-    /// joined document doesn't have.
-    /// </summary>
-    protected virtual Expression ResolveWholeDocumentSource(Expression documentExpression)
-        => documentExpression;
 
     protected ResolvedFieldAccess TryResolveFieldAccess(Expression? expression)
     {
@@ -2033,8 +1997,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         if (expression is StructuralTypeShaperExpression { StructuralType: IEntityType shaperEntityType } shaper)
         {
             // The query root's own shaper (bound to the root projection member), also when it is typed as a derived type
-            // after OfType<TDerived>(): its members live in the root document (DocParameter; a mixed reader redirects it to
-            // "_outer" under driver join fields). Decided by the binding, not the CLR type: in a join over the root's own
+            // after OfType<TDerived>(): its members live in the root document (DocParameter). Decided by the binding, not the CLR type: in a join over the root's own
             // hierarchy the joined side may have the same (derived) type. The same holds for the root's OWN type: in a join
             // (a same-type reference navigation `p.Referrer!.Badge`, the inner side of a self-join) a shaper of the root's
             // CLR type may be the joined row, so outside the root's binding it reads the joined document.
@@ -2045,15 +2008,10 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             }
 
             // A non-root entity shaper in a join query is the join's inner side: read from the joined sub-document, not the
-            // query root, which has no such field and would materialise null (EF-352). Driver-native join: the lone
-            // reference under "_inner"; flat $lookup+$unwind: each join in its own "_lookup_<Navigation>".
+            // query root, which has no such field and would materialise null (EF-352). Each join
+            // has its own "_lookup_<Navigation>".
             if (_queryExpression.IsJoinQuery)
             {
-                if (_queryExpression.UsesDriverJoinFields)
-                {
-                    return (shaperEntityType, CreateGetJoinedDocument("_inner", shaperEntityType));
-                }
-
                 var joinField = _queryExpression.GetPendingLookups()
                     .FirstOrDefault(l => l.TargetEntityType == shaperEntityType)?.As;
                 if (joinField != null)
@@ -2157,7 +2115,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
 
         var elementName = navigation.TargetEntityType.GetContainingElementName() ?? navigation.Name;
         var navDocumentExpression =
-            CreateGetValueExpression(ResolveWholeDocumentSource(navSource.DocumentExpression), elementName, false, typeof(BsonDocument));
+            CreateGetValueExpression(navSource.DocumentExpression, elementName, false, typeof(BsonDocument));
         return (navigation.TargetEntityType, navDocumentExpression);
     }
 
@@ -2176,7 +2134,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         }
 
         var complexDocumentExpression =
-            CreateGetValueExpression(ResolveWholeDocumentSource(source.DocumentExpression), elementName, false, typeof(BsonDocument));
+            CreateGetValueExpression(source.DocumentExpression, elementName, false, typeof(BsonDocument));
         return (complexProperty.ComplexType, complexDocumentExpression);
     }
 

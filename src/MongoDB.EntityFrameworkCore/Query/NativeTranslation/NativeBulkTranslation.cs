@@ -34,12 +34,11 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// The native rendering of an <c>ExecuteUpdate</c>/<c>ExecuteDelete</c>: the bulk source's predicate as a filter document (single
 /// command), its whole pipeline (two-phase target ids), and the value of each self-referencing <c>SetProperty</c> as an aggregation
 /// expression. Built once at compile time from the same native IR a read query is lowered from; only <c>Build*</c> runs per
-/// execution, with that execution's parameter values. No driver LINQ, builder or <c>RenderArgs</c> is involved.
+/// execution, with that execution's parameter values.
 /// </summary>
 /// <remarks>
 /// All or nothing: <see cref="TryCreate"/> returns <see langword="null"/> when any part (the source, or one value) is not natively
-/// representable, so a plan is never half native. The caller then fails the translation: a bulk operation is not handed to driver LINQ,
-/// which answers differently and would write or delete the wrong data.
+/// representable, so a plan is never half native. The caller then fails the translation.
 /// </remarks>
 internal sealed class NativeBulkTranslation
 {

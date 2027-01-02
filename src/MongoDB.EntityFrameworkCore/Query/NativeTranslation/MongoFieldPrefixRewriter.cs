@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// Declines, never throws, on an unhandled node kind, so a kind added to <c>TryTranslateValue</c> without an arm here
-/// falls back rather than crashing. <c>MongoExpressionNodeCoverageTests</c> pins which kinds reach the decline.
+/// declines rather than crashing. <c>MongoExpressionNodeCoverageTests</c> pins which kinds reach the decline.
 /// </remarks>
 internal static class MongoFieldPrefixRewriter
 {

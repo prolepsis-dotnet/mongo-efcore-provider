@@ -85,7 +85,7 @@ internal static partial class NativeGroupByBinder
             : null;
 
     // Registers the $lookups of the related collections that the grouping reads, and the grouped join chain's $lookup(s), once the grouping has fully bound: deferred to the commit point so a decline leaves the join an unconfirmed
-    // candidate (Route stays Fallback) and the driver-LINQ fallback keeps its unconfirmed document shape. Skipped when an earlier operator already forced a fallback. The joins that start from the rows of a
+    // candidate (Route stays NotTranslated). Skipped when an earlier operator already declined the query. The joins that start from the rows of a
     // SelectMany are among its sources, and are not confirmed.
     private static void ConfirmGroupByJoinScope(MongoQueryExpression mongoQ)
     {
@@ -104,7 +104,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         var select = mongoQ.Select;
-        // A join that can't be translated leaves no scope, and the fallback must not see lookups beside it.
+        // Not over the rows of a join.
         select.PendingGroupLookups = select.HasTerminalOperatorOverEntities || select.JoinScope is not null || mongoQ.Joins.Count > 0
             ? null
             : new PendingProjectionStaging();
@@ -122,7 +122,7 @@ internal static partial class NativeGroupByBinder
 
         select.PendingGroupKey = parts;
         select.PendingGroupKeySelector = keySelector;
-        // The driver would compare the stored documents of the objects.
+        // A refusal of the query names this.
         select.HasDistinctOfOwnedValues |= parts.Exists(part => IsKeyObject(part, out _));
         return true;
     }
@@ -272,8 +272,8 @@ internal static partial class NativeGroupByBinder
         if (TryCreateScope(mongoQ, resultSelector.Parameters[0]) is not { } scope)
             return false;
 
-        // A bare result selector has no member name, so it is projected under the reserved `_v` alias (also the driver's), so a late fallback writes what the shaper
-        // reads. bareLeafAlias is set only once every guard below has admitted the body.
+        // A bare result selector has no member name, so it is projected under the reserved `_v` alias.
+        // bareLeafAlias is set only once every guard below has admitted the body.
         var isBareBody = !resultSelector.Body.TryGetProjectionMembers(out var bindings, allowPositionalConstructorArguments: true);
         if (isBareBody)
         {
@@ -281,8 +281,8 @@ internal static partial class NativeGroupByBinder
         }
 
         // The operators on the groups may read aggregates the Select doesn't project, which get accumulators of their own (also if the Select projects the same one).
-        // An operator that isn't understood leaves the query to the fallback, which runs the operators itself but still reads its rows with the shaper the Select
-        // gets here (without one the placeholder GroupByShaperExpression would reach the compiler).
+        // An operator that isn't understood declines the query, but the Select still gets its shaper here
+        // (without one the placeholder GroupByShaperExpression would reach the compiler).
         var groupOpsResolved = TryResolveGroupOps(mongoQ, scope, select.PendingGroupOps, out var groupOps, out var opAccumulators);
         if (!groupOpsResolved)
         {
@@ -350,7 +350,6 @@ internal static partial class NativeGroupByBinder
                 a => a is { Operator: "$first", Operand: MongoElementRefExpression { Path: MongoElementRefExpression.WholeRootDocumentPath } }))
             return false;
 
-        // The fallback's rows don't have the values that a client conditional reads.
         if (!groupOpsResolved && clientMembers.Count > 0)
             return false;
 
@@ -561,8 +560,7 @@ internal static partial class NativeGroupByBinder
 
     // A nested construction as a member value: each member goes through the same key/accumulator/computed dispatch (TryBindGroupMemberValue), recursing for deeper
     // nesting. Accumulators can only run in $group, so each gets its own top-level field in the shared `accumulators` list, under a synthetic name (a user member
-    // literally named `_nestedAgg1` fails loudly with a duplicate-element error). A decline marks the whole query Fallback, and the
-    // GroupBy route never uses the mixed reader, so grouping is always all-native or all-fallback.
+    // literally named `_nestedAgg1` fails loudly with a duplicate-element error). A decline declines the whole query.
     private static bool TryBindNestedGroupProjectionConstruction(
         MongoQueryExpression mongoQ,
         Expression expr,
@@ -741,13 +739,13 @@ internal static partial class NativeGroupByBinder
             return false;
 
 
-        // Any translatable selector value; TryTranslateValue requires default serialization, so a value-converted member falls back rather than aggregating the raw stored value.
+        // Any translatable selector value; TryTranslateValue requires default serialization, so a value-converted member declines rather than aggregating the raw stored value.
         // EF inlines a GroupBy(key, elementSelector)'s element selector into this lambda.
         if (call.Arguments[1].UnwrapLambdaFromQuote() is not { } selector)
             return false;
 
         if (!TryTranslateAccumulatorOperand(op, ref selector, scope, out var operand))
-            return false; // untranslatable selector shape (e.g. a correlated method call) — fall back
+            return false; // untranslatable selector shape (e.g. a correlated method call)
 
         if (ReducesPossiblyUnmatchedJoinSideToDefault(op, call.Method.ReturnType, selector.Body, operand, scope.Translator, out var readsStrictly)
             || op is "$min" or "$max" && StoredOrdering.IsTimeSpanText(operand))
@@ -803,7 +801,7 @@ internal static partial class NativeGroupByBinder
     /// as a <c>$push</c> accumulator read back as <c>List&lt;T&gt;</c>/<c>T[]</c>. Projection members only: a list isn't a sort key or HAVING operand.
     /// </summary>
     /// <remarks>
-    /// Element order is the <c>$group</c>'s input order, unspecified without a prior sort (as for driver-LINQ's own <c>$push</c>). Declines:
+    /// Element order is the <c>$group</c>'s input order, unspecified without a prior sort. Declines:
     /// <list type="bullet">
     /// <item>A non-scalar element type (whole entity, owned or anonymous type). Lists of whole entities and of objects made from the elements are bound by
     /// <c>TryBindGroupList</c> instead.</item>
@@ -869,7 +867,7 @@ internal static partial class NativeGroupByBinder
         if (scope.Translator.MayMiscomputeAnUnmatchedJoinSide(selector.Body, operand))
             return false;
 
-        // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped, as in driver-LINQ's $push.
+        // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped.
         if (!IsNonNullableValueType(elementType))
             operand = ReadNullSafe(operand);
 
@@ -1124,7 +1122,7 @@ internal static partial class NativeGroupByBinder
                 out var elementCondition))
             return false;
 
-        // Plain member access only; a computed selector falls back. A reducer runs on the stored form, so its operand must be default-serialized (EF-337); a distinct
+        // Plain member access only; a computed selector declines. A reducer runs on the stored form, so its operand must be default-serialized (EF-337); a distinct
         // count needs only injective serialization, which every serializer is.
         if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { Body: MemberExpression } selector
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
@@ -1428,7 +1426,7 @@ internal static partial class NativeGroupByBinder
             // A computed key over a non-nullable field (`x.Rank + 1`) is null when a document omits the field; the flatten is read strictly like the leaf itself (read side only:
             // ThrowsOnMalformedNull flags nothing downstream). One that selects the field itself (`x.Rank > 1 ? -1 : x.Rank`, DefaultOnMalformedMissing) is MISSING there instead:
             // the key part carries a missing marker (MarksMissing; a lone `$group` `_id` sub-key would answer null for MISSING) and the flatten restores MISSING from it, so missing
-            // and null are two groups and read 0 and throw, as driver-LINQ did. A bare stored field (`x.Rank`, `(int)x.Score`) classifies the same way against the type it is read
+            // and null are two groups and read 0 and throw, as in the released versions. A bare stored field (`x.Rank`, `(int)x.Score`) classifies the same way against the type it is read
             // back as (the selector's, recorded as Source), else its key would merge MISSING and null into one null group read as 0.
             var malformedRead = projection.ThrowsOnMalformedNull
                 ? NonNullableValueRead.ThrowOnMalformedNull
@@ -1481,8 +1479,8 @@ internal static partial class NativeGroupByBinder
         };
         // Of a set operation of whole entities it is the combined rows that are projected and grouped.
         select.GroupsSetOperation = select.SetOperation != null;
-        // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join stays a graceful fallback (GroupBy+Join
-        // hard-declines: driver-LINQ returns empty joins). See MongoSelectDefinition.IsDistinct and TranslateJoinCore.
+        // IsDistinct (not IsGroupBy) so the post-group guards keyed on IsGroupBy || IsDistinct apply, while Distinct+Join is an ordinary refusal (GroupBy+Join is a
+        // hard decline). See MongoSelectDefinition.IsDistinct and TranslateJoinCore.
         select.IsDistinct = true;
         foreach (var f in flatten)
             select.AddProjection(f);
@@ -1597,14 +1595,14 @@ internal static partial class NativeGroupByBinder
     /// </summary>
     /// <remarks>
     /// The flatten is read through the property (D-F10): a MISSING element reads <see langword="null"/>, as for a bare
-    /// projection and as driver-LINQ (grouping on the projected document) did, while an explicit BSON null still throws.
+    /// projection and as in the released versions, while an explicit BSON null still throws.
     /// Without the marker a MISSING value reads back as an explicit null and throws. A field under an optional complex
     /// property is MISSING whenever the property is null or absent, which is ordinary data, not a malformed document.
     /// Value types get the marker through <see cref="MongoAggregationExpressionRenderer.ClassifyMalformedFieldRead"/>;
     /// nullable properties read null either way and stay unmarked (missing and null merge, see
     /// <c>NativeMalformedAggregateAndDistinctTests</c>). A root primary key is never missing. Pinned per CLR shape:
-    /// <c>Distinct_over_a_missing_required_string_reads_null_as_main_did</c> and
-    /// <c>Distinct_over_a_required_byte_array_or_string_list_matches_main</c>.
+    /// <c>Distinct_over_a_missing_required_string_reads_null</c> and
+    /// <c>Distinct_over_a_required_byte_array_or_string_list</c>.
     /// </remarks>
     private static bool IsRequiredReferenceTypedFieldKey(MongoExpression keyExpression)
         => keyExpression is MongoFieldExpression { Property: { IsNullable: false } property }
@@ -1648,7 +1646,7 @@ internal static partial class NativeGroupByBinder
 
     /// <summary>
     /// A selector-less Sum/Min/Max/Average directly on a bare-scalar projected <c>Distinct()</c> (<c>Select(o => o.OrderID).Distinct().Max()</c>); the operand is the degenerate
-    /// group's sole key part's flattened alias. <c>Count()</c>/<c>LongCount()</c> are excluded: they're also reachable over multi-member projected Distincts, which stay on fallback.
+    /// group's sole key part's flattened alias. <c>Count()</c>/<c>LongCount()</c> are excluded: they're also reachable over multi-member projected Distincts.
     /// </summary>
     internal static bool TryBindDistinctTerminalAggregate(
         MongoQueryExpression mongoQ, MongoAggregateOperator op, LambdaExpression? selector, Type resultType)

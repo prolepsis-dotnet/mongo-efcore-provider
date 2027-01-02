@@ -26,9 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// materializes it with <see cref="Visitors.ComplexTypeMaterializationBuilder.Build"/>, never through a serializer.
 /// </summary>
 /// <remarks>
-/// Created by <c>MongoProjectionBindingExpressionVisitor</c> for every complex-valued leaf. Being an unknown node to
-/// <c>ProjectionAnalyzer.CanPushDown</c>, it keeps such a projection off the driver-LINQ typed push-down (whose
-/// <c>ComplexTypeSerializer</c> can't deserialize), so a non-native run uses the mixed shaper over whole documents.
+/// Created by <c>MongoProjectionBindingExpressionVisitor</c> for every complex-valued leaf.
 /// </remarks>
 internal sealed class ComplexValueProjectionExpression(
     ProjectionBindingExpression binding, IComplexProperty complexProperty, Expression source)

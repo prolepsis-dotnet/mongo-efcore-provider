@@ -23,7 +23,7 @@ namespace MongoDB.EntityFrameworkCore.Serializers;
 
 /// <summary>
 /// Provides the interface between the EFCore <see cref="ValueConverter"/>
-/// and the MongoDB LINQ provider's <see cref="IBsonDocumentSerializer"/> interface.
+/// and the driver's <see cref="IBsonDocumentSerializer"/> interface.
 /// </summary>
 /// <typeparam name="TActual">The CLR type mapped on the entity by this serializer.</typeparam>
 /// <typeparam name="TStorage">The CLR type being used for storage this serializer.</typeparam>

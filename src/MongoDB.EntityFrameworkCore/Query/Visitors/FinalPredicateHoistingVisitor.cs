@@ -20,9 +20,8 @@ using Microsoft.EntityFrameworkCore.Query;
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
-/// Visit the tree and move any end-of-evaluation predicates we can further up the tree to ensure
-/// that they are translated correctly as we have to remove and post-replay the final predicate
-/// in order to utilize the LINQ V3 provider.
+/// Moves the predicate of a final operator (<c>Count(predicate)</c>) to a <c>Where</c> ahead of it, so that there is one
+/// form to translate.
 /// </summary>
 internal class FinalPredicateHoistingVisitor : ExpressionVisitor
 {
@@ -33,8 +32,7 @@ internal class FinalPredicateHoistingVisitor : ExpressionVisitor
     }
 
     /// <summary>
-    /// Hoist a predicate from a final query-executing method call up one level so
-    /// it can be translated before being passed to the LINQ v3 provider.
+    /// Hoists a predicate from a final query-executing method call up one level, to a <c>Where</c>.
     /// </summary>
     /// <param name="expression">The full LINQ query expression.</param>
     /// <returns>A hoisted version of the LINQ query expression if required, otherwise the original expression.</returns>
