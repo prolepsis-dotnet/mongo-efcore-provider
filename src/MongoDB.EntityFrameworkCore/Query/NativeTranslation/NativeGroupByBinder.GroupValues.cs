@@ -1236,6 +1236,7 @@ internal static partial class NativeGroupByBinder
             => condition switch
             {
                 MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } both => FindPresent(both.Left).Concat(FindPresent(both.Right)),
+                MongoIndexHintExpression hint => FindPresent(hint.Test),
                 MongoBinaryExpression
                     {
                         Operator: MongoBinaryOperator.GreaterThan or MongoBinaryOperator.GreaterThanOrEqual

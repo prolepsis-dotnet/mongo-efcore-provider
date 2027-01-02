@@ -1311,6 +1311,8 @@ Shapers and projections:
     that is stored (`StoredTypeOf`), which a converter can make an array.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
+    never recognize a hint by its shape, because a comparison that is left out selects every document.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
     As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
