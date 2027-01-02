@@ -54,16 +54,18 @@ internal static class ArmServer
         var expected = run();
 
         // The first time, warm up for two batches' time and at least 40 operations. After that the code is compiled, and only the caches are cold.
+        // Slow operations stop at the time limit: they read thousands of rows each, so the code that matters is compiled after one or two.
         var (warmUpMs, warmUpOperations) = WarmedUp.Add(arm) ? (2 * batchMs, 40) : (batchMs / 4, 5);
+        var warmUpLimitMs = 3 * warmUpMs;
         var warmUp = Stopwatch.StartNew();
         var done = 0;
-        while (warmUp.ElapsedMilliseconds < warmUpMs || done < warmUpOperations)
+        while (warmUp.ElapsedMilliseconds < warmUpMs || (done < warmUpOperations && warmUp.ElapsedMilliseconds < warmUpLimitMs))
         {
             run();
             done++;
         }
 
-        var operations = Math.Clamp((int)(done * (double)batchMs / warmUp.Elapsed.TotalMilliseconds), 5, 5000);
+        var operations = Math.Clamp((int)(done * (double)batchMs / warmUp.Elapsed.TotalMilliseconds), 2, 5000);
         var (us, cpuUs, bytes) = (new double[batches], new double[batches], new double[batches]);
         var process = Process.GetCurrentProcess();
         for (var batch = 0; batch < batches; batch++)

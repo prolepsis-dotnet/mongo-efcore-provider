@@ -101,10 +101,16 @@ class Profiler:
         self.js("db.setProfilingLevel(0); db.system.profile.drop(); db.createCollection('system.profile', { capped: true, size: 64 * 1024 * 1024 }); db.setProfilingLevel(2)")
 
     def stop(self, expected):
-        rows = json.loads(self.js("""db.setProfilingLevel(0); JSON.stringify(db.system.profile.find({ op: { $in: ['command', 'query'] } }).sort({ $natural: 1 }).toArray()
+        # mongosh reads the regex option s as the JavaScript flag g, which EJSON then refuses, so regexes are written here.
+        rows = json.loads(self.js("""db.setProfilingLevel(0);
+            const regex = (_, v) => Object.prototype.toString.call(v) === '[object RegExp]' ? `/${v.source}/${v.flags.replace('g', 's')}` : v;
+            const all = db.system.profile.find({ op: { $in: ['command', 'query', 'getmore'] } }).sort({ $natural: 1 }).toArray();
+            // The entry of a query is for its first batch only. The other batches have their own entries, with the same cursor.
+            const total = (p, field) => all.filter(q => q === p || (q.op === 'getmore' && p.cursorid && String(q.cursorid) === String(p.cursorid))).reduce((sum, q) => sum + Number(q[field] || 0), 0);
+            JSON.stringify(all.filter(p => p.op !== 'getmore')
             .filter(p => p.command.aggregate || p.command.find || p.command.count)
             .map(p => ({ stages: p.command.pipeline ? p.command.pipeline.map(s => Object.keys(s)[0]) : [p.command.find ? 'find' : 'count'],
-                pipeline: EJSON.stringify(p.command.pipeline || p.command.filter || {}), plan: p.planSummary, docs: p.docsExamined, keys: p.keysExamined })))""").splitlines()[-1])
+                pipeline: JSON.stringify(p.command.pipeline || p.command.filter || {}, regex), plan: p.planSummary, docs: total(p, 'docsExamined'), keys: total(p, 'keysExamined') })))""").splitlines()[-1])
         # One query for each hash, in the order in which they were asked for.
         if len(rows) != expected: raise SystemExit(f"{expected} hashes made {len(rows)} queries, so the profile can't be assigned to the arms.")
         return rows
@@ -151,13 +157,16 @@ def measure(o):
             results[n]["shapes"][s][arm]["server"] = server
         refused = refusals(results)
         for s, why in refused.items(): print(f"REFUSED {s}: {why}", flush=True)
-        for round_ in range(o.rounds):
-            for s in (s for s in shapes if s not in refused):
-                for n, arm in random.sample(ARMS, len(ARMS)):
-                    before = cpu_times()
-                    turn = programs[n].ask("measure", s, arm, o.batches, o.batch_ms)
-                    results[n]["shapes"][s][arm]["turns"].append({"round": round_, "load": load(before, cpu_times()), **turn})
-            print(f"round {round_ + 1} of {o.rounds}", flush=True)
+        started = time.monotonic()
+        for round_, s in ((r, s) for r in range(o.rounds) for s in shapes if s not in refused):
+            if time.monotonic() - started > o.max_minutes * 60:
+                print(f"STOPPED after {o.max_minutes} minutes, in round {round_ + 1} of {o.rounds}, before {s}", flush=True)
+                break
+            for n, arm in random.sample(ARMS, len(ARMS)):
+                before = cpu_times()
+                turn = programs[n].ask("measure", s, arm, o.batches, o.batch_ms)
+                results[n]["shapes"][s][arm]["turns"].append({"round": round_, "load": load(before, cpu_times()), **turn})
+            if s == [x for x in shapes if x not in refused][-1]: print(f"round {round_ + 1} of {o.rounds}, {time.monotonic() - started:.0f} s", flush=True)
     finally:
         for p in programs.values(): p.stop()
         sh("docker", "rm", "-f", "-v", container, check=False)
@@ -229,6 +238,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--shapes", help="default: all that the official driver's program has")
     ap.add_argument("--rounds", type=int, default=10); ap.add_argument("--batches", type=int, default=4); ap.add_argument("--batch-ms", type=int, default=500)
+    ap.add_argument("--max-minutes", type=float, default=240, help="stop measuring after this time, and keep what there is (default 240)")
     ap.add_argument("--max-load", type=int, default=40, help="highest machine load during a turn, in percent, for times (default 40)")
     ap.add_argument("--out", help="default: official-results/<time>, which git ignores"); ap.add_argument("--join", metavar="FOLDER")
     o = ap.parse_args()

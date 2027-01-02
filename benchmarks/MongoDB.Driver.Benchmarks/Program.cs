@@ -27,7 +27,10 @@ var authors = database.GetCollection<Author>("Authors");
 var inList = Enumerable.Range(0, 200).Select(i => i * 50).ToArray();
 
 var arms = new Dictionary<(string Shape, string Arm), Arm>();
-var notes = new Dictionary<string, string>();
+var notes = new Dictionary<string, string>
+{
+    ["CollectionCountProject"] = "EF counts inside the lookup, so the server answers from the index and doesn't read the articles. The other two fetch every article to count it."
+};
 
 // ----- scalar -----
 Add("CountAll", () => flat.AsQueryable().Count(), n => n);
