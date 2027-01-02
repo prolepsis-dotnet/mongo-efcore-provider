@@ -179,5 +179,17 @@ public class AbsentBitwiseOperandTests(TemporaryDatabaseFixture database) : ICla
         Assert.Equal(1, db.Voyages.Where(v => ~v.Ship!.Bits < 5).ExecuteDelete());
         Assert.Equal([1], db.Voyages.Select(v => v.Id));
     }
+
+    // Negated, a flag that isn't there matches, as `!(v.Ship.Bits < 5)` does, so the document is deleted.
+    [Fact]
+    public void ExecuteDelete_with_a_negated_flag_deletes_the_documents_without_the_value()
+    {
+        using var db = Create();
+        if (db is null)
+            return;
+
+        Assert.Equal(1, db.Voyages.Where(v => !v.Marks.HasFlag(v.Ship!.Marks)).ExecuteDelete());
+        Assert.Equal([2], db.Voyages.Select(v => v.Id));
+    }
 #endif
 }

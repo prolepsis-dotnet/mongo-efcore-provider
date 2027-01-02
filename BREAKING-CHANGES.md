@@ -1403,6 +1403,8 @@ db.Orders.Select(o => new { o.Id, CustomerId = o.Customer.Id }).ToList(); // als
 
 So did a value from the right-hand side of a left join, and a value selected by a conditional (`new { Rank = o.IsPaid ? 0 : o.Customer.Rank }`). `Select(o => o.Customer.Rank).Min()` could return `0` for the same reason.
 
+So did a member of the key if the key is a whole owned object that is not there: `GroupBy(o => o.Address).Select(g => new { g.Key.Floor, N = g.Count() })`.
+
 #### New behavior
 
 The query throws `InvalidOperationException` with the message of reading the `Value` of a `null` `Nullable<T>` ("Nullable object must have a value." up to .NET 10), as it does with EF Core's relational providers. `Select(o => o.Customer.Rank).Min()` and `.Max()` skip the entities that are not there, and throw if there are no others.
@@ -1416,6 +1418,8 @@ The value could not be told from one that is stored in the database.
 #### Mitigations
 
 Cast the value to its nullable type, and supply a default if you want one: `(int?)o.Customer.Rank` or `(int?)o.Customer.Rank ?? 0`.
+
+For a member of the key, test the key: `new { Floor = g.Key == null ? (int?)null : g.Key.Floor, N = g.Count() }`.
 
 ### A filtered `Include` ordered by a key that is stored in another order throws
 
