@@ -2073,6 +2073,35 @@ The previous results were silently wrong. Failing on malformed data is preferred
 
 Documents written by EF Core always hold valid numbers and are unaffected. If other tools wrote non-numeric values to the property, clean them up first, or filter them out of the query. Range, sort and aggregate predicates over these properties can no longer use an index on the field.
 
+### A stored null is read through a value converter that has a value for it
+
+#### Old behavior
+
+A value converter of your own can store a value of a non-nullable property as null. When the entity was loaded, the null was read as the default value of the type, without the converter:
+
+```csharp
+b.Entity<Item>().Property(x => x.Number)
+    .HasConversion(new ValueConverter<int, int?>(v => v == -1 ? null : v, v => v ?? -1));
+
+db.Items.Add(new Item { Id = 1, Number = -1 });     // stored as null
+db.SaveChanges();
+db.Items.AsNoTracking().Single().Number;            // 0
+```
+
+`Select(x => x.Number)` gave `-1`.
+
+#### New behavior
+
+Both give `-1`. This applies if the property is of a non-nullable value type and the converter isn't one of EF Core's own. If the converter throws for a null, as `v => int.Parse(v)` does, the null is read as before.
+
+#### Why
+
+An entity had another value than the one that was saved.
+
+#### Mitigations
+
+None needed, unless your code relies on the default value. In that case return it from the converter.
+
 ### `ToUpper`, `ToLower`, `ToUpperInvariant`, `ToLowerInvariant` and `Substring` of a null or missing string now produce `null`
 
 #### Old behavior

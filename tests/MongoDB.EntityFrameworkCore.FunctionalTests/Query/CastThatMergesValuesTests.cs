@@ -52,6 +52,11 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         ["OrderBy_nullable_then_ascending"] = q => q.OrderBy(x => (double?)x.Maybe).ThenBy(x => x.Id).Select(x => x.Id).AsEnumerable().Cast<object?>(),
         ["Three_keys"] = q => q.OrderBy(x => x.G).ThenBy(x => (double)x.Big).ThenBy(x => x.Id).Select(x => x.Id).AsEnumerable().Cast<object?>(),
         ["Entity_sorted_by_two_keys"] = q => q.OrderBy(x => (double)x.Big).ThenBy(x => x.Id).AsEnumerable().Select(x => (object?)(x.Id, x.Big)),
+        ["After_SelectMany"] = q => q.SelectMany(x => x.Kids, (x, k) => new { x.Id, k.Large }).OrderBy(r => (double)r.Large).ThenByDescending(r => r.Id).Select(r => r.Id)
+            .AsEnumerable().Cast<object?>(),
+        ["Member_of_a_reference"] = q => q.OrderBy(x => (double)x.Parent!.Large).ThenByDescending(x => x.Id).Select(x => x.Id).AsEnumerable().Cast<object?>(),
+        ["Concat_of_a_ulong_stored_as_text"] = q => q.Where(x => x.Id == 1).Select(x => (double)x.UnsignedText).Concat(q.Where(x => x.Id == 1).Select(x => (double)x.UnsignedText))
+            .AsEnumerable().Cast<object?>(),
         ["Max_and_Min"] = q => [q.Max(x => (double)x.Big), q.Min(x => (double)x.Big)],
         ["Subtraction"] = q => q.OrderBy(x => x.Id).Select(x => (double)x.Big - (x.Big - 1)).AsEnumerable().Cast<object?>(),
     };
@@ -88,6 +93,15 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
     }
 
     [Fact]
+    public void Contains_leaves_the_cast_out_as_a_filter_does()
+    {
+        List<string> logs = [];
+        using var db = fixture.Create(logs);
+        Assert.True(db.Rows.Select(x => (double)x.Big).Contains(16777216.0));
+        Assert.Contains(logs, l => l.Contains("{ \"$match\" : { \"Big\" : { \"$eq\" : 16777216.0 } } }"));
+    }
+
+    [Fact]
     public void ExecuteUpdate_stores_the_rounded_number()
     {
         using var db = fixture.Create();
@@ -107,7 +121,22 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         public long? Maybe { get; set; }
         public long AsText { get; set; }
         public long AsDecimal { get; set; }
+        public ulong UnsignedText { get; set; }
         public double Ratio { get; set; }
+        public List<Kid> Kids { get; set; } = [];
+        public int ParentId { get; set; }
+        public Parent? Parent { get; set; }
+    }
+
+    public class Kid
+    {
+        public long Large { get; set; }
+    }
+
+    public class Parent
+    {
+        public int Id { get; set; }
+        public long Large { get; set; }
     }
 
     public class Db(DbContextOptions<Db> options) : DbContext(options)
@@ -118,6 +147,9 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
             => modelBuilder.Entity<Row>(b =>
             {
                 b.Property(x => x.AsText).HasConversion<string>();
+                b.Property(x => x.UnsignedText).HasBsonRepresentation(BsonType.String);
+                b.OwnsMany(x => x.Kids);
+                b.HasOne(x => x.Parent).WithMany().HasForeignKey(x => x.ParentId);
                 b.Property(x => x.AsDecimal).HasBsonRepresentation(BsonType.Decimal128);
             });
     }
@@ -131,7 +163,11 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         ];
 
         private static Row New(int id, long value, bool hasValue = true)
-            => new() { Id = id, Big = value, Maybe = hasValue ? value : null, AsText = value, AsDecimal = value };
+            => new()
+            {
+                Id = id, Big = value, Maybe = hasValue ? value : null, AsText = value, AsDecimal = value, UnsignedText = (ulong)Math.Abs(value), Kids = [new() { Large = value }],
+                ParentId = id, Parent = new() { Id = id, Large = value }
+            };
 
         public override async ValueTask InitializeAsync()
         {

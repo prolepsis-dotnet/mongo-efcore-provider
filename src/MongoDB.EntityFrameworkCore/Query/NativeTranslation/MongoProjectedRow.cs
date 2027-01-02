@@ -98,7 +98,7 @@ internal static class MongoProjectedRowReads
     private static bool HoldsValue<T>(int state, bool nullReadsAsDefault)
         => state == MongoProjectedRowState.NullWithValue && !nullReadsAsDefault && !typeof(T).IsNullableType();
 
-    /// <summary><see cref="BsonBinding.GetScalarProjectionValueAtElement{T}"/>: a missing element reads <c>default</c>, an explicit null of a required property throws.</summary>
+    /// <summary><see cref="BsonBinding.GetScalarProjectionValueAtElement{T}"/>: a missing element reads <c>default</c>, an explicit null of a required property throws if it is no value.</summary>
     public static T? ScalarProjection<T, TValue>(
         int state, TValue? value, string alias, IReadOnlyProperty property, bool nullReadsAsDefault)
     {

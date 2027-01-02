@@ -616,7 +616,8 @@ internal static class BsonBinding
     /// Reads a bare scalar projection leaf from the flat alias in the projected document. Identical to
     /// <see cref="GetPropertyValueAtElement{T}"/> except that a MISSING element of a required property reads
     /// <c>default(T)</c> instead of throwing, as in the released versions. Only the Projection
-    /// route uses this; whole-entity materialization stays strict. An explicit BSON null still throws. A reference-typed
+    /// route uses this; whole-entity materialization stays strict. An explicit BSON null still throws, unless the property's converter reads it as a value
+    /// (<see cref="INullReadingSerializer.ReadsNull"/>). A reference-typed
     /// required leaf (e.g. <c>string</c>) reads <see langword="null"/> for a missing element.
     /// </summary>
     internal static T? GetScalarProjectionValueAtElement<T>(BsonDocument document, string elementName, PropertyReadInfo property)

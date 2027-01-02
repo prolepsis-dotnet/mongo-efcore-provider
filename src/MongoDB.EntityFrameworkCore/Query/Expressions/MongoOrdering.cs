@@ -23,7 +23,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// <param name="KeySelector">The key.</param>
 /// <param name="Ascending">The direction.</param>
 /// <param name="MergesValues">
-/// Whether the query casts the key so that different values can become the same (<see cref="CastMergesValues"/>). The <c>$sort</c> doesn't have the cast.
+/// Whether the query casts the key so that different values can become the same (<see cref="CastMergesValues"/>). The key itself doesn't have the cast until another key follows (<see cref="BeforeAnotherKey"/>).
 /// </param>
 internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool Ascending, bool MergesValues = false)
 {
@@ -54,7 +54,7 @@ internal readonly record struct MongoOrdering(MongoExpression KeySelector, bool 
     /// leaves the cast out, because an index can then serve the <c>$sort</c>.
     /// </summary>
     public MongoOrdering BeforeAnotherKey()
-        => MergesValues && KeySelector is MongoFieldExpression && MongoExpressionTranslator.IsLongToDouble(KeySelector.Type.UnwrapNullableType(), typeof(double))
+        => MergesValues && MongoExpressionTranslator.IsLongToDouble(KeySelector.Type.UnwrapNullableType(), typeof(double))
             ? new MongoOrdering(new MongoConvertExpression(KeySelector, typeof(double)), Ascending)
             : this;
 

@@ -488,9 +488,10 @@ public sealed class BsonSerializerFactory
         var valueConverterSerializerType = typeof(ValueConverterSerializer<,>)
             .MakeGenericType(converter.ModelClrType, converter.ProviderClrType);
 
-        // EF's own converters never see a null.
+        // The converters of EF and of this provider never make a null of a value.
         var isOwnConverter = converter.GetType() is var type
-                             && (type.Assembly != typeof(ValueConverter).Assembly || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueConverter<,>));
+                             && (type.Assembly != typeof(ValueConverter).Assembly && type.Assembly != typeof(BsonSerializerFactory).Assembly
+                                 || type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ValueConverter<,>));
         var mayReadNull = !property.IsNullable && converter.ModelClrType.IsValueType && isOwnConverter;
 
         return (IBsonSerializer?)Activator.CreateInstance(valueConverterSerializerType, converter, typeSerializer, mayReadNull)
