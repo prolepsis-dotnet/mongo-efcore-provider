@@ -1338,7 +1338,7 @@ Customers.{ "$match" : { "_id" : { "$eq" : "ALFKI" } } }
 
         AssertMql(
             """
-Orders.{ "$match" : { "$expr" : false } }
+Orders.{ "$match" : { "_id" : { "$type" : -1 } } }
 """);
     }
 
