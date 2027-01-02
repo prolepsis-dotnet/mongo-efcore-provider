@@ -226,6 +226,105 @@ public class NativeVectorSearchStageTests
             second[0].ToString());
     }
 
+    private const string Action = """{ "Title" : { "$eq" : "Action" } }""";
+    private const string NotAction = """{ "Title" : { "$ne" : "Action" } }""";
+    private const string Published = """{ "is_published" : { "$eq" : true } }""";
+
+    // EF replaces a captured bool beside && or || with its value before translation.
+    private static readonly bool No = false;
+    private static readonly bool Yes = true;
+
+    private static readonly Dictionary<string, (Expression<Func<Book, bool>> Filter, string? Rendered)> PreFiltersWithConstants = new()
+    {
+        ["false_in_or"] = (b => No || b.Title == "Action", Action),
+        ["false_last_in_or"] = (b => b.Title == "Action" || No, Action),
+        ["false_in_a_longer_or"] = (b => b.IsPublished || No || b.Title == "Action", $$"""{ "$or" : [{{Published}}, {{Action}}] }"""),
+        ["true_in_or"] = (b => Yes || b.Title == "Action", null),
+        ["true_in_and"] = (b => Yes && b.Title == "Action", Action),
+        ["true_last_in_and"] = (b => b.Title == "Action" && Yes, Action),
+        ["negated_true_in_or"] = (b => !Yes || b.Title == "Action", Action),
+        ["false_in_negated_or"] = (b => !(No || b.Title == "Action"), NotAction),
+        ["true_in_negated_and"] = (b => !(Yes && b.Title == "Action"), NotAction),
+        ["false_in_negated_and"] = (b => !(No && b.Title == "Action"), null),
+        ["false_in_or_in_and"] = (b => b.IsPublished && (No || b.Title == "Action"), """{ "is_published" : { "$eq" : true }, "Title" : { "$eq" : "Action" } }"""),
+        ["true_in_or_in_and"] = (b => b.IsPublished && (Yes || b.Title == "Action"), Published),
+        ["false_in_and_in_or"] = (b => b.IsPublished || (No && b.Title == "Action"), Published),
+        ["true"] = (b => Yes, null)
+    };
+
+    public static TheoryData<string> PreFilterWithConstantNames => [.. PreFiltersWithConstants.Keys];
+
+    [Theory]
+    [MemberData(nameof(PreFilterWithConstantNames))]
+    public void Pre_filter_is_sent_without_its_constant_conditions(string name)
+    {
+        var (filter, rendered) = PreFiltersWithConstants[name];
+
+        var stage = BuildWithPreFilter(filter);
+
+        Assert.Equal(rendered, stage.TryGetValue("filter", out var sent) ? sent.ToString() : null);
+    }
+
+    private static readonly Dictionary<string, Expression<Func<Book, bool>>> FalsePreFilters = new()
+    {
+        ["false"] = b => No,
+        ["in_and"] = b => No && b.Title == "Action",
+        ["in_and_in_and"] = b => b.IsPublished && (b.Title == "Action" && No),
+        ["true_in_negated_or"] = b => !(Yes || b.Title == "Action"),
+        ["both_sides_of_or"] = b => No || (b.IsPublished && No)
+    };
+
+    public static TheoryData<string> FalsePreFilterNames => [.. FalsePreFilters.Keys];
+
+    [Theory]
+    [MemberData(nameof(FalsePreFilterNames))]
+    public void Pre_filter_that_is_always_false_is_sent_as_nor(string name)
+    {
+        Assert.Equal("""{ "$nor" : [{ }] }""", BuildWithPreFilter(FalsePreFilters[name])["filter"].ToString());
+    }
+
+    [Fact]
+    public void Pre_filter_that_is_only_a_parameter_is_read_per_execution()
+    {
+        using var db = CreateContext();
+        var entityType = db.Model.FindEntityType(typeof(Book))!;
+        var query = new MongoQueryExpression(entityType);
+        query.Select.VectorSearch = VectorSearch(entityType, new MongoParameterExpression("p0", forSerialization: null));
+        var factory = MongoPipelineFactory.Create(new MongoSelectLowerer().Lower(query), new MongoQueryLanguageRenderer());
+
+        foreach (var value in new[] { true, false, true })
+        {
+            var stage = factory.Build(BuildContext(new Dictionary<string, object?> { ["p0"] = value }))[0]["$vectorSearch"].AsBsonDocument;
+
+            Assert.Equal(value ? null : """{ "$nor" : [{ }] }""", stage.TryGetValue("filter", out var sent) ? sent.ToString() : null);
+        }
+    }
+
+    private static BsonDocument BuildWithPreFilter(Expression<Func<Book, bool>> filter)
+    {
+        using var db = CreateContext();
+        var query = new MongoQueryExpression(db.Model.FindEntityType(typeof(Book))!);
+        filter = (Expression<Func<Book, bool>>)new ConditionEvaluator().Visit(filter);
+        var call = (MethodCallExpression)db.Set<Book>()
+            .VectorSearch(b => b.Floats, filter, InputVector, 4, new VectorQueryOptions("FloatsIndex")).Expression;
+        Assert.True(NativeVectorSearchBinder.TryBind(query, call));
+
+        return MongoPipelineFactory
+            .Create(new MongoSelectLowerer().Lower(query), new MongoQueryLanguageRenderer())
+            .Build(BuildContext())[0]["$vectorSearch"].AsBsonDocument;
+    }
+
+    private sealed class ConditionEvaluator : ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+            => node.Member.Name switch
+            {
+                nameof(Yes) => Expression.Constant(true),
+                nameof(No) => Expression.Constant(false),
+                _ => base.VisitMember(node)
+            };
+    }
+
     [Fact]
     public void Runtime_arguments_are_resolved_from_this_executions_query_parameters()
     {
