@@ -81,6 +81,12 @@ internal sealed partial class MongoQueryExpression : Expression
     public bool AllowsComputedLeafBesideDocument { get; set; } = true;
 
     /// <summary>
+    /// Whether the rows are the first entities of groups, without the Includes of their owned data (<c>GroupBy(k).Select(g =&gt; g.First())</c>). Members of
+    /// an owned object can be read from them, but not the owned object itself: EF Core has no shaper for it there.
+    /// </summary>
+    public bool DropsOwnedIncludes { get; set; }
+
+    /// <summary>
     /// The <see cref="Expression"/> captured from the original EF-bound LINQ query.
     /// </summary>
     public Expression? CapturedExpression { get; set; }

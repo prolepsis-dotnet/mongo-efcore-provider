@@ -88,6 +88,10 @@ internal static class QueryLimitations
            + "two entities (compare their keys instead), "
            + "and when a query returns the first entity of a group (select values of it, or its key, and load the entities by their keys).";
 
+    public static string OwnedObjectOfGroupFirst(IReadOnlyEntityType ownedType)
+        => $"The query reads a whole '{ownedType.ClrType.ShortDisplayName()}' of the first entity of a group, which is owned data. Select its members, or the key of "
+           + "the entity, and load the entities by their keys.";
+
     public static string OtherDbSetInLambda(string entityType)
         => $"The query reads 'DbSet<{entityType}>' inside a lambda, which is only supported in some shapes. Use a navigation "
            + "property, or run that query first and use its result.";

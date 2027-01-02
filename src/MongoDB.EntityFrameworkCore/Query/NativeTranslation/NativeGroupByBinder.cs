@@ -359,6 +359,9 @@ internal static partial class NativeGroupByBinder
         // The Select's one value is the group's whole first document (`g.First()`, `$first: "$$ROOT"`): the lowerer replaces the root with it, so the
         // rows are plain entities and there is nothing to flatten.
         select.GroupsToWholeDocument = groupsToWholeDocument;
+        mongoQ.DropsOwnedIncludes |= groupsToWholeDocument
+            && MongoExpressionTranslator.Unwrap(resultSelector.Body) is MethodCallExpression { Arguments: [var firstSource, ..] }
+            && !ReferenceEquals(WithoutOwnedIncludes(firstSource), firstSource);
         if (!groupsToWholeDocument)
         {
             foreach (var projection in flatten)

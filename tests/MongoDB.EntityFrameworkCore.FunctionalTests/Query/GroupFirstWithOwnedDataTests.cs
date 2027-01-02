@@ -66,8 +66,10 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         public int Quantity { get; set; }
     }
 
-    private class BoxContext(DbContextOptions options, string collection) : DbContext(options)
+    private class BoxContext(DbContextOptions options, string collection, bool autoInclude) : DbContext(options)
     {
+        public (string, bool) ModelKey => (collection, autoInclude);
+
         public DbSet<Box> Boxes => Set<Box>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -79,9 +81,18 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
                 b.Property(x => x.Price).HasConversion<string>();
                 b.OwnsOne(x => x.Label, l => l.Property(x => x.Text).HasElementName("txt"));
                 b.OwnsMany(x => x.Lines);
+                b.Navigation(x => x.Label).AutoInclude(autoInclude);
+                b.Navigation(x => x.Lines).AutoInclude(autoInclude);
             });
             modelBuilder.Entity<CrownedBox>().OwnsOne(x => x.Crown);
+            modelBuilder.Entity<CrownedBox>().Navigation(x => x.Crown).AutoInclude(autoInclude);
         }
+    }
+
+    private class ModelCacheKeyFactory : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime)
+            => (((BoxContext)context).ModelKey, designTime);
     }
 
     // The first by Id of each kind is 1, 3 and 4, and the last is 2, 3 and 5.
@@ -159,6 +170,47 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
             AssertRefused(() => rows.Select(b => new[] { b }).ToList());
         }
 
+        Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    // It would be read without its mapping: the element names and the converters of its members.
+    [Fact]
+    public void A_whole_owned_object_is_refused()
+    {
+        using var db = Create();
+
+        foreach (var rows in Groups(db))
+        {
+            AssertOwnedRefused(() => rows.Select(b => b.Label).ToList());
+            AssertOwnedRefused(() => rows.Select(b => new { b.Label }).ToList());
+            AssertOwnedRefused(() => rows.Select(b => new { b.Id, N = new { b.Label } }).ToList());
+            AssertOwnedRefused(() => rows.Select(b => Tuple.Create(b.Id, b.Label)).ToList());
+            AssertOwnedRefused(() => rows.Where(b => b.Rank > 0).Select(b => b.Label).ToList());
+            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => b.Label).Distinct().ToList());
+            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => new { b.Label }).Distinct().ToList());
+            AssertOwnedRefused(() => rows.Select(b => b.Label).First());
+            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => b.Lines).ToList());
+            Assert.Throws<NativeTranslationNotSupportedException>(() => rows.Select(b => new { b.Lines }).ToList());
+        }
+
+        var byTwo = db.Boxes.GroupBy(b => new { b.Kind, b.Rank }).Select(g => g.OrderBy(b => b.Id).First());
+        AssertOwnedRefused(() => byTwo.Select(b => new { b.Kind, b.Label }).ToList());
+        Same(db, q => q.Count(b => b.Label == null));
+    }
+
+    // With AutoInclude off EF Core adds no Include, so this one is the user's.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_Include_of_the_user_is_not_dropped(bool tracking)
+    {
+        using var db = Create(autoInclude: false);
+        db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
+
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Boxes.Include(b => b.Label).GroupBy(b => b.Kind).Select(g => g.OrderBy(b => b.Id).First()).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(
+            () => db.Boxes.Include(b => b.Lines).GroupBy(b => b.Kind).Select(g => g.First()).ToList());
         Assert.Empty(db.ChangeTracker.Entries());
     }
 
@@ -259,12 +311,16 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
         Assert.Contains("the first entity of a group", message);
     }
 
+    private static void AssertOwnedRefused(Action query)
+        => Assert.Contains(
+            "reads a whole 'Label' of the first entity of a group", Assert.Throws<NativeTranslationNotSupportedException>(query).Message);
+
     private string Documents(BoxContext db)
         => string.Join(
             "\n", database.MongoDatabase.GetCollection<BsonDocument>(db.Model.FindEntityType(typeof(Box))!.GetCollectionName())
                 .Find(new BsonDocument()).Sort(new BsonDocument("_id", 1)).ToList());
 
-    private BoxContext Create()
+    private BoxContext Create(bool autoInclude = true)
     {
         var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(GroupFirstWithOwnedDataTests)) + Guid.NewGuid().ToString("N")[..8];
         database.MongoDatabase.GetCollection<BsonDocument>(name).InsertMany(
@@ -281,6 +337,7 @@ public class GroupFirstWithOwnedDataTests(TemporaryDatabaseFixture database) : I
             new DbContextOptionsBuilder<BoxContext>()
                 .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
                 .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning))
-                .Options, name);
+                .ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, ModelCacheKeyFactory>()
+                .Options, name, autoInclude);
     }
 }
