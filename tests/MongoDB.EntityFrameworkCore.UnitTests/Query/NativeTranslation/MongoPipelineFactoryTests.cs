@@ -1007,8 +1007,6 @@ public class MongoPipelineFactoryTests
     [Fact]
     public void Lookup_stage_includes_pipeline_field_when_HasPipeline()
     {
-        // The localField/foreignField+pipeline shape is specific to LookupPipelineKind.CorrelatedReducer;
-        // untagged lookups use let+pipeline (see Lookup_stage_uses_let_pipeline_shape_for_NestedInclude).
         var navigation = ChildrenNavigation();
         var lookup = new LookupExpression(navigation) { PipelineKind = LookupPipelineKind.CorrelatedReducer };
         lookup.PipelineStages.Add(new BsonDocument("$limit", 1));
@@ -1029,10 +1027,8 @@ public class MongoPipelineFactoryTests
     }
 
     [Fact]
-    public void Lookup_stage_uses_let_pipeline_shape_for_NestedInclude()
+    public void Lookup_stage_has_its_key_beside_the_pipeline_for_NestedInclude()
     {
-        // NestedInclude lookups render via LookupExpression.ToLookupStageDocument()'s let+pipeline shape,
-        // not the CorrelatedReducer localField/foreignField+pipeline shape.
         var navigation = ChildrenNavigation();
         var lookup = new LookupExpression(navigation) { PipelineKind = LookupPipelineKind.NestedInclude };
         lookup.PipelineStages.Add(new BsonDocument("$limit", 1));
@@ -1044,13 +1040,10 @@ public class MongoPipelineFactoryTests
 
         Assert.Single(result);
         var lookupDoc = result[0]["$lookup"].AsBsonDocument;
-        Assert.False(lookupDoc.Contains("localField"));
-        Assert.False(lookupDoc.Contains("foreignField"));
-        Assert.Equal("_id", lookupDoc["let"].AsBsonDocument["localField"].AsString.TrimStart('$'));
-        var pipeline = lookupDoc["pipeline"].AsBsonArray;
-        Assert.Equal(2, pipeline.Count);
-        Assert.Equal("$expr", pipeline[0].AsBsonDocument["$match"].AsBsonDocument.GetElement(0).Name);
-        Assert.Equal(new BsonDocument("$limit", 1), pipeline[1]);
+        Assert.False(lookupDoc.Contains("let"));
+        Assert.Equal("_id", lookupDoc["localField"].AsString);
+        Assert.Equal("ParentId", lookupDoc["foreignField"].AsString);
+        Assert.Equal(new BsonArray { new BsonDocument("$limit", 1) }, lookupDoc["pipeline"]);
         Assert.Equal("LookupChild", lookupDoc["from"].AsString);
         Assert.Equal("_lookup_Children", lookupDoc["as"].AsString);
     }

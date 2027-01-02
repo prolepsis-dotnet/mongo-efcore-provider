@@ -383,7 +383,7 @@ Countries.{ "$sort" : { "Name" : 1 } }, { "$lookup" : { "from" : "Animals", "loc
 
         AssertMql(
             """
-Animals.{ "$match" : { "_t" : { "$eq" : "Eagle" } } }, { "$limit" : 2 }, { "$lookup" : { "from" : "Animals", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$EagleId", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["Bird", "Eagle", "Kiwi"] } } }], "as" : "_lookup_Prey" } }
+Animals.{ "$match" : { "_t" : { "$eq" : "Eagle" } } }, { "$limit" : 2 }, { "$lookup" : { "from" : "Animals", "localField" : "_id", "foreignField" : "EagleId", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["Bird", "Eagle", "Kiwi"] } } }], "as" : "_lookup_Prey" } }
 """);
     }
 #else

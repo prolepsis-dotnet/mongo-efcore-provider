@@ -1541,6 +1541,24 @@ The previous results differ from the ones that EF Core defines for these queries
 
 A condition that is there to work around the previous results, such as `o.Customer != null &&` before `<`, does no harm and can stay.
 
+### `Include` and `Join` by a `DateTimeOffset` that is stored as an array compare the whole key
+
+#### Old behavior
+
+For a key with `HasBsonRepresentation(BsonType.Array)`, two times with the same offset matched, whatever the time was. So an `Include` without tracking, or a `Join`, returned other entities as well.
+
+#### New behavior
+
+Only entities with the same key match.
+
+#### Why
+
+The previous results were wrong (#779).
+
+#### Mitigations
+
+None should be needed. Such a `$lookup` compares the key in its `pipeline` now.
+
 ### A null test of an owned collection is no longer ignored
 
 #### Old behavior

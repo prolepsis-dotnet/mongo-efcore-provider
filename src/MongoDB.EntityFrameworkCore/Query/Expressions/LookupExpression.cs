@@ -66,6 +66,7 @@ internal sealed class LookupExpression
         LocalField = GetFieldPath(localKey[0]);
         ForeignField = GetFieldPath(foreignKeyProperties[0]);
         ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(localKey[0]);
+        KeyIsArray = IsKeyArray(localKey[0]) || IsKeyArray(foreignKeyProperties[0]);
         if (localKey.Count > 1)
         {
             // Nothing references a null: the principal's parts always have a value, and $eq answers false for a value and null or nothing.
@@ -258,6 +259,26 @@ internal sealed class LookupExpression
            && (IsIncluded || !(ForceUnwind || IsCountConsumerLookup || PipelineKind is LookupPipelineKind.CorrelatedReducer));
 
     private bool HasInstantKey => ComparesInstants && !ConnectsEntities;
+
+    /// <summary>
+    /// Whether a side of the single key is stored as an array (<see cref="IsKeyArray"/>). <c>localField</c> and <c>foreignField</c> compare the elements of an
+    /// array, so that two keys with one element in common would match. <c>$eq</c> compares the whole values.
+    /// </summary>
+    public bool KeyIsArray { get; init; }
+
+    // Whether the local key can be several values, which the two fields would compare one by one. `o.0` is the field `0` of an object, but also the first
+    // element of an array.
+    private bool IsReadThroughArray
+        => Navigation is { } navigation && IsInOwnedCollection(navigation.DeclaringEntityType)
+           || LocalField.Split('.').Any(name => name.All(char.IsAsciiDigit));
+
+    /// <summary>Whether the value of a key property is stored as an array.</summary>
+    public static bool IsKeyArray(IReadOnlyProperty property)
+        => property.GetBsonRepresentation()?.BsonType == BsonType.Array
+           || BsonSerializerFactory.GetBsonType(property.FindTypeMapping()?.Converter?.ProviderClrType ?? property.ClrType) == BsonType.Array;
+
+    private static bool IsInOwnedCollection(IReadOnlyEntityType type)
+        => type.FindOwnership() is { } ownership && (!ownership.IsUnique || IsInOwnedCollection(ownership.PrincipalEntityType));
 
     // The variables of a key with an instant, and the conditions that match it. The exact instant can't use an index. The range of the documents with
     // its millisecond can, so it goes first; a value in another form is a range of one.
@@ -689,9 +710,8 @@ internal sealed class LookupExpression
     public bool InjectAfterRoot { get; set; }
 
     /// <summary>
-    /// Builds the <c>$lookup</c> stage document: the plain <c>localField</c>/<c>foreignField</c> form, or the pipeline
-    /// form (<c>let</c> + <c>pipeline</c>) when <see cref="HasPipeline"/>. Shared by every construction site so they
-    /// can't drift on shape.
+    /// Builds the <c>$lookup</c> stage document: <c>localField</c> and <c>foreignField</c>, with the stages of the sub-pipeline if it has any, or for a composite key and
+    /// one that excludes null the key in a <c>$match</c> of the pipeline. Shared by every construction site so they can't drift on shape.
     /// </summary>
     /// <param name="renderStage">
     /// Renders a stage of the sub-pipeline. Without it a <see cref="LookupPipelineStage.IsNativeOnly"/> stage throws.
@@ -708,28 +728,16 @@ internal sealed class LookupExpression
             return PipelineLookupStage(NullExcludingLet(), NullExcludingMatch(), renderStage);
         }
 
-        if (!HasPipeline)
-        {
-            return ToKeyedLookupStageDocument([]);
-        }
-
-        if (HasInstantKey)
-        {
-            var (let, match) = InstantKeyLetAndMatch();
-            return PipelineLookupStage(let, match, renderStage);
-        }
-
-        return PipelineLookupStage(
-            new BsonDocument("localField", $"${LocalField}"),
-            new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$localField" }),
-            renderStage);
+        // A lookup with a pipeline has always compared such a key as a whole, and one without has compared each value.
+        var comparesWholeKey = HasPipeline && PipelineKind != LookupPipelineKind.CorrelatedReducer && IsReadThroughArray;
+        return ToKeyedLookupStageDocument(RenderPipelineStages(renderStage), comparesWholeKey: comparesWholeKey);
     }
 
     /// <summary>
     /// The <c>localField</c>/<c>foreignField</c> form with the stages of <paramref name="pipeline"/>, if any, behind the
-    /// <see cref="KeyGuard"/>. This form can use an index on the foreign field.
+    /// <see cref="KeyGuard"/>. This form can use an index on the foreign field. A key that the two fields would compare wrongly is matched in the pipeline instead.
     /// </summary>
-    internal BsonDocument ToKeyedLookupStageDocument(BsonArray pipeline, BsonDocument? let = null)
+    internal BsonDocument ToKeyedLookupStageDocument(BsonArray pipeline, BsonDocument? let = null, bool comparesWholeKey = false)
     {
         var body = new BsonDocument("from", From);
         if (HasInstantKey)
@@ -737,6 +745,11 @@ internal sealed class LookupExpression
             var (keyLet, match) = InstantKeyLetAndMatch();
             (let ??= []).AddRange(keyLet);
             pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", match)));
+        }
+        else if (KeyIsArray || comparesWholeKey)
+        {
+            (let ??= []).Add("localField", $"${LocalField}");
+            pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$localField" }))));
         }
         else
         {
@@ -774,15 +787,7 @@ internal sealed class LookupExpression
             pipeline.Add(guard.ToMatchStage());
         }
 
-        foreach (var stage in PipelineStages)
-        {
-            pipeline.Add(renderStage is not null
-                ? renderStage(stage)
-                : stage is LookupDocumentStage { Document: var document }
-                    ? document
-                    : throw new NativeTranslation.NativeTranslationNotSupportedException(
-                        $"The filter on the included collection '{As}' is only applied by the native translator."));
-        }
+        pipeline.AddRange(RenderPipelineStages(renderStage));
 
         return new BsonDocument("$lookup", new BsonDocument
         {
@@ -792,6 +797,15 @@ internal sealed class LookupExpression
             { "as", As }
         });
     }
+
+    private BsonArray RenderPipelineStages(System.Func<LookupPipelineStage, BsonDocument>? renderStage)
+        => new(PipelineStages.Select(
+            stage => renderStage is not null
+                ? renderStage(stage)
+                : stage is LookupDocumentStage { Document: var document }
+                    ? document
+                    : throw new NativeTranslation.NativeTranslationNotSupportedException(
+                        $"The filter on the included collection '{As}' is only applied by the native translator.")));
 
     // Anonymous-type key equality is member-wise EqualityComparer<T>.Default, so null equals null. Aggregation $eq
     // answers false for null vs missing, so a part that may be null is $ifNull-normalized on both sides.
@@ -910,4 +924,7 @@ internal readonly record struct LookupKeyPair(string LocalField, string ForeignF
 {
     /// <summary>Whether the pair is <see cref="System.DateTimeOffset"/> values; as <see cref="LookupExpression.ComparesInstants"/>.</summary>
     public bool ComparesInstants { get; init; }
+
+    /// <summary>As <see cref="LookupExpression.KeyIsArray"/>. Only read for a key of one pair: several pairs are compared by <c>$eq</c>.</summary>
+    public bool IsArray { get; init; }
 }

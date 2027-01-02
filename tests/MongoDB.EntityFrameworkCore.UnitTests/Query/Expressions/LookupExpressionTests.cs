@@ -110,6 +110,58 @@ public class LookupExpressionTests
         Assert.False(lookup.ToLookupStageDocument()["$lookup"].AsBsonDocument.Contains("pipeline"));
     }
 
+    [Fact]
+    public void A_guard_that_reads_the_parent_keeps_its_variable_beside_the_key()
+    {
+        var lookup = new LookupExpression(GetCustomerOrdersNavigation()) { KeyGuard = LookupKeyGuard.Create("_lookup_A", [(true, "X", true)]) };
+        lookup.PipelineStages.Add(new BsonDocument("$limit", 1));
+
+        Assert.Equal(
+            BsonDocument.Parse(
+                """
+                { $lookup: { from: 'Orders', localField: '_id', foreignField: 'CustomerId', let: { parent: { $ifNull: ['$_lookup_A._id', null] } },
+                  pipeline: [{ $match: { $expr: { $ne: ['$$parent', null] } } }, { $limit: 1 }], as: '_lookup_Orders' } }
+                """),
+            lookup.ToLookupStageDocument());
+    }
+
+    // `Parts.0` is a field of an object, or the first element of an array.
+    [Fact]
+    public void A_key_that_can_be_read_from_an_array_keeps_its_form()
+    {
+        var plain = new LookupExpression(GetCustomerOrdersNavigation()) { LocalField = "Parts.0" };
+        var withPipeline = new LookupExpression(GetCustomerOrdersNavigation()) { LocalField = "Parts.0" };
+        withPipeline.PipelineStages.Add(new BsonDocument("$limit", 1));
+
+        Assert.Equal(
+            BsonDocument.Parse("{ $lookup: { from: 'Orders', localField: 'Parts.0', foreignField: 'CustomerId', as: '_lookup_Orders' } }"),
+            plain.ToLookupStageDocument());
+        Assert.Equal(
+            BsonDocument.Parse(
+                """
+                { $lookup: { from: 'Orders', let: { localField: '$Parts.0' },
+                  pipeline: [{ $match: { $expr: { $eq: ['$CustomerId', '$$localField'] } } }, { $limit: 1 }], as: '_lookup_Orders' } }
+                """),
+            withPipeline.ToLookupStageDocument());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_key_that_is_stored_as_an_array_is_compared_as_a_whole(bool hasPipeline)
+    {
+        var lookup = new LookupExpression(GetCustomerOrdersNavigation()) { KeyIsArray = true };
+        if (hasPipeline)
+            lookup.PipelineStages.Add(new BsonDocument("$limit", 1));
+
+        var document = lookup.ToLookupStageDocument()["$lookup"].AsBsonDocument;
+
+        Assert.False(document.Contains("localField"));
+        Assert.Equal(BsonDocument.Parse("{ localField: '$_id' }"), document["let"]);
+        Assert.Equal(BsonDocument.Parse("{ $match: { $expr: { $eq: ['$CustomerId', '$$localField'] } } }"), document["pipeline"][0]);
+        Assert.Equal(hasPipeline ? 2 : 1, document["pipeline"].AsBsonArray.Count);
+    }
+
     private static Microsoft.EntityFrameworkCore.Metadata.INavigation GetCustomerOrdersNavigation()
     {
         using var db = new SimpleDbContext();
