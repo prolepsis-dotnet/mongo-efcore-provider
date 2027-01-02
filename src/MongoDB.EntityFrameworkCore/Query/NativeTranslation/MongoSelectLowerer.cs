@@ -490,7 +490,7 @@ internal sealed class MongoSelectLowerer
             MongoLookupNullCheckExpression check => IsAtOrUnder(check.LookupAlias, alias),
             MongoSizeExpression size => IsAtOrUnder(size.FieldName, alias),
             // These read nothing but what their operands do.
-            MongoUnaryExpression or MongoConvertExpression or MongoValueTextExpression or MongoBinaryExpression or MongoCoalesceExpression or MongoConditionalExpression
+            MongoUnaryExpression or MongoConvertExpression or MongoValueTextExpression or MongoBinaryExpression or MongoIndexHintExpression or MongoCoalesceExpression or MongoConditionalExpression
                 or MongoInExpression or MongoValueListExpression or MongoRegexExpression or MongoStringCompareExpression
                 => expression.Children.Any(child => MayRead(child, alias)),
             _ => true
