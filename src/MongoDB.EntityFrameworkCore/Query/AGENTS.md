@@ -129,7 +129,7 @@ Scope, joins, grouping:
   EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
   the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
   An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
-  either: it is allowed, and made untracked (`UntrackValueReads`). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
+  either: it is allowed, and made untracked (`UntrackValueReads`). Such a row isn't read in one pass, whose reader tracks every entity of the row (#785). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -1235,8 +1235,11 @@ Shapers and projections:
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
 - **A `$lookup` with one key pair has the key in `localField` and `foreignField`,** also with a `pipeline` (`LookupExpression.ToKeyedLookupStageDocument`). The two compare the elements of an array,
   so a key that is stored as one (`KeyIsArray`, #779) is compared by `$eq` in the pipeline. So are several pairs, an instant, and a null that must match nothing.
-- **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It runs after
-  `EqualsNullRewriter`, and for query filters too (`NormalizeQueryableMethod`). A rewrite that protects a form from EF has to run in both places.
+- **Another spelling of a condition or a value** (`Equals(x, null)`, a member read through an interface, `(bool)x.Flag`) is replaced by a rewrite in the list `FormRewrites.All`. The list runs
+  for the query and, in `NormalizeQueryableMethod` or after navigation expansion, for each query filter. A new rewrite of this kind goes there, with the rewrites that must run before it; the
+  query sees it twice, so the second time has to change nothing. One that adds query parameters runs after the expansion, which adds those of the filters. In test runs `CheckNothingIsLeft` throws a `QueryCheckFailedException` if a form is left at the end.
+- **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It is in that list,
+  after the rewrites that make a `==` of other spellings.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
   non-shadow property, not a sub-document match; `ElementParam` (not `SelfParam`, which enables
   root-entity arms wrong inside `$elemMatch`) marks the element operand. Parameter comparands over all-nullable
