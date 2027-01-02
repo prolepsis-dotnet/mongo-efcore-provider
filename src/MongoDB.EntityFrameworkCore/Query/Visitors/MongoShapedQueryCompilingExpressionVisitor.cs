@@ -162,7 +162,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         if (select.ClientDistinct)
         {
             finished = Expression.Call(
-                typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.Distinct))!.MakeGenericMethod(rowType), finished);
+                typeof(MongoClientOperators).GetMethod(nameof(MongoClientOperators.Distinct))!.MakeGenericMethod(rowType),
+                finished,
+                Expression.Constant(MadeTypeFinder.Find(shapedQueryExpression.ShaperExpression, QueryCompilationContext.Model), typeof(IReadOnlySet<Type>)));
         }
 
         if (select.ClientContains is { } contains)
@@ -192,6 +194,30 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var contextParameter = Expression.Parameter(typeof(QueryContext), "queryContext");
         body = new ParameterReplacer(queryContext, contextParameter).Visit(body);
         return Expression.Constant(Expression.Lambda(body, contextParameter).Compile(), typeof(Func<,>).MakeGenericType(typeof(QueryContext), valueType));
+    }
+
+    // The classes of the objects that a selector makes, which have no identity of their own.
+    private sealed class MadeTypeFinder(IModel model) : System.Linq.Expressions.ExpressionVisitor
+    {
+        private readonly HashSet<Type> _types = [];
+
+        public static HashSet<Type> Find(Expression shaper, IModel model)
+        {
+            var finder = new MadeTypeFinder(model);
+            finder.Visit(shaper);
+            return finder._types;
+        }
+
+        protected override Expression VisitNew(NewExpression node)
+        {
+            if (!node.Type.IsValueType && !typeof(System.Collections.IEnumerable).IsAssignableFrom(node.Type) && ConstructedRowMembers.RowTypeFinder.IsRowType(node.Type, model))
+                _types.Add(node.Type);
+
+            return base.VisitNew(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+            => node is ProjectionBindingExpression ? node : base.VisitExtension(node);
     }
 
     private sealed class ParameterReplacer(ParameterExpression search, ParameterExpression replacement) : System.Linq.Expressions.ExpressionVisitor

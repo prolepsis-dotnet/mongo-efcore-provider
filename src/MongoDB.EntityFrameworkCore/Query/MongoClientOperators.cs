@@ -30,20 +30,22 @@ namespace MongoDB.EntityFrameworkCore.Query;
 /// </summary>
 internal static class MongoClientOperators
 {
-    /// <summary>The rows without repeats, by the result type's default equality (as <c>Enumerable.Distinct</c>).</summary>
-    public static ClientDistinctEnumerable<T> Distinct<T>(IEnumerable<T> source)
-        => new(source);
+    /// <summary>
+    /// The rows without repeats. Objects that the query makes, of <paramref name="madeTypes"/>, are compared by their members, as the server compares them (#752).
+    /// </summary>
+    public static ClientDistinctEnumerable<T> Distinct<T>(IEnumerable<T> source, IReadOnlySet<Type> madeTypes)
+        => new(source, new MadeObjectComparer<T>(madeTypes));
 
     /// <summary>One <see cref="bool"/>: whether the rows hold <paramref name="item"/> (evaluated at enumeration, as the query's parameters are).</summary>
     public static ClientContainsEnumerable<T> Contains<T>(QueryContext queryContext, IEnumerable<T> source, Func<QueryContext, T> item)
         => new(queryContext, source, item);
 }
 
-internal sealed class ClientDistinctEnumerable<T>(IEnumerable<T> source) : IEnumerable<T>, IAsyncEnumerable<T>
+internal sealed class ClientDistinctEnumerable<T>(IEnumerable<T> source, IEqualityComparer<T> comparer) : IEnumerable<T>, IAsyncEnumerable<T>
 {
     public IEnumerator<T> GetEnumerator()
     {
-        var seen = new HashSet<T>();
+        var seen = new HashSet<T>(comparer);
         foreach (var row in source)
         {
             if (seen.Add(row))
@@ -58,7 +60,7 @@ internal sealed class ClientDistinctEnumerable<T>(IEnumerable<T> source) : IEnum
 
     public async IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
-        var seen = new HashSet<T>();
+        var seen = new HashSet<T>(comparer);
         await foreach (var row in ((IAsyncEnumerable<T>)source).WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             if (seen.Add(row))

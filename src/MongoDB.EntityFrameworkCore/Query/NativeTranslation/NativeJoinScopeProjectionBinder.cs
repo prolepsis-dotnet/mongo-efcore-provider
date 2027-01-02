@@ -635,20 +635,41 @@ internal static class NativeJoinScopeProjectionBinder
         clientMembers.Add((memberName, reads));
         return true;
 
-        bool TryCollect(Expression node)
+        // What the client may not read, because a condition ahead of it says no, mustn't fail on the server, which computes it for every row (#753).
+        bool TryCollect(Expression node, bool isGuarded = false)
             => node switch
             {
                 _ when NativeProjectionBinder.IsRowIndependentLeaf(node, rootParam) => true,
                 // The shaper throws for a null. Read as a value of its own, it would be the default of the type.
-                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable),
+                _ when canEvaluate && TryMatchNullableRead(node, out var nullable) => TryCollect(nullable, isGuarded),
                 ConditionalExpression conditional
-                    => (canEvaluate ? TryCollect(conditional.Test) : TryRead(conditional.Test)) && TryCollect(conditional.IfTrue) && TryCollect(conditional.IfFalse),
+                    => (canEvaluate || isGuarded && MayFailOnServer(conditional.Test) ? TryCollect(conditional.Test, isGuarded) : TryRead(conditional.Test))
+                       && TryCollect(conditional.IfTrue, isGuarded: true) && TryCollect(conditional.IfFalse, isGuarded: true),
                 MemberInitExpression memberInit
-                    => TryCollect(memberInit.NewExpression)
-                       && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression)),
-                NewExpression construction => construction.Arguments.All(TryCollect),
-                _ => TryRead(node) || canEvaluate && TryGetClientOperands(node, out var operands) && operands.All(TryCollect)
+                    => TryCollect(memberInit.NewExpression, isGuarded)
+                       && memberInit.Bindings.All(b => b is MemberAssignment assignment && TryCollect(assignment.Expression, isGuarded)),
+                NewExpression construction => construction.Arguments.All(a => TryCollect(a, isGuarded)),
+                _ => isGuarded && MayFailOnServer(node) && TryCollectOperands(node, isGuarded) || TryRead(node) || canEvaluate && TryCollectOperands(node, isGuarded)
             };
+
+        bool TryCollectOperands(Expression node, bool isGuarded)
+            => node is BinaryExpression { Conversion: null, NodeType: ExpressionType.AndAlso or ExpressionType.OrElse or ExpressionType.Coalesce } binary
+                ? TryCollect(binary.Left, isGuarded) && TryCollect(binary.Right, isGuarded: true)
+                : (canEvaluate || node is BinaryExpression { Conversion: null } or UnaryExpression || node is MethodCallExpression { Method.DeclaringType: var type } && type == typeof(Math))
+                  && TryGetClientOperands(node, out var operands) && operands.All(o => TryCollect(o, isGuarded));
+
+        bool MayFailOnServer(Expression node)
+            => TryTranslateJoinedValue(mongoQ, rootParam, node, out var value)
+               && value.AnyNode(n => n is MongoBinaryExpression
+                                     {
+                                         Operator: MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide or MongoBinaryOperator.Modulo,
+                                         Right: not MongoConstantExpression
+                                     }
+                                     or MongoMathExpression
+                                     {
+                                         Function: MongoMathFunction.Sqrt or MongoMathFunction.Ln or MongoMathFunction.Log10 or MongoMathFunction.Log2 or MongoMathFunction.LogNewBase
+                                             or MongoMathFunction.Acos or MongoMathFunction.Acosh or MongoMathFunction.Asin or MongoMathFunction.Atanh or MongoMathFunction.Pow
+                                     });
 
         bool TryRead(Expression node)
         {
