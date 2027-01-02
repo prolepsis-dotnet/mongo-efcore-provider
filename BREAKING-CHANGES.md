@@ -1541,6 +1541,33 @@ The previous results differ from the ones that EF Core defines for these queries
 
 A condition that is there to work around the previous results, such as `o.Customer != null &&` before `<`, does no harm and can stay.
 
+### A null test of an owned collection is no longer ignored
+
+#### Old behavior
+
+In some models `o.Lines == null` over an owned collection was `false` for every document, and `o.Lines != null` was `true` for every document. So this deleted all orders:
+
+```csharp
+db.Orders.Where(o => o.Lines != null).ExecuteDelete();
+```
+
+It happened if `Lines` is declared in a base class that isn't in the model, or in a class that is owned in several places, if the test is made through an interface or with `object.Equals(o.Lines, null)`,
+and in every query filter: `HasQueryFilter(o => o.Lines != null)` left nothing out.
+
+#### New behavior
+
+The test finds the documents where the collection is null or missing, as `o.Lines == null` did before for a collection that is declared in the class of the entity.
+
+A collection of related entities that aren't owned (`c.Orders`) is never null, as before. `ExecuteDelete` and `ExecuteUpdate` with a null test of one throw now in these spellings too, as they did for `c.Orders == null`.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+None should be needed. Look at query filters with such a test: they take effect now.
+
 ### A comparison with an entity in a variable compares the keys, also in a `Select`
 
 #### Old behavior
