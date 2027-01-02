@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 #if !EF11
 using Xunit.Abstractions;
@@ -597,11 +596,11 @@ Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }
 
         AssertMql(
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }, { "ReportsTo" : { "$eq" : null } }] } }
             """,
             //
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "ReportsTo" : { "$eq" : null } }, { "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }] } }
             """);
     }
 

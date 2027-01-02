@@ -322,7 +322,7 @@ public class SetOperationStoredNumberTests(SetOperationStoredNumberTests.Fixture
                 db.Entities.AddRange(Readings());
                 db.SaveChanges();
 
-                var first = Raw(collection).Find(d => d["_id"] == 1).Single();
+                var first = Raw(collection).Find(new BsonDocument("_id", 1)).Single();
                 Assert.Equal(
                     [BsonType.Int32, BsonType.Int64, BsonType.Double, BsonType.Decimal128, BsonType.Decimal128, BsonType.Double, BsonType.Int32],
                     new[] { "Plain", "AsLong", "AsDouble", "AsDecimal", "BigAsDecimal", "BigAsDouble", "BigAsInt" }.Select(n => first[n].BsonType));
