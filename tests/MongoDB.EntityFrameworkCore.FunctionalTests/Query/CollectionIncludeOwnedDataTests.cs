@@ -187,7 +187,7 @@ public class CollectionIncludeOwnedDataTests(TemporaryDatabaseFixture database) 
 
     private BsonDocument[] Stored(string suffix)
         => Collections.SelectMany(c => database.MongoDatabase.GetCollection<BsonDocument>(c + suffix)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"])).ToArray();
+            .Find(new BsonDocument()).ToList().OrderBy(d => d["_id"])).ToArray();
 
     private string Seed()
     {

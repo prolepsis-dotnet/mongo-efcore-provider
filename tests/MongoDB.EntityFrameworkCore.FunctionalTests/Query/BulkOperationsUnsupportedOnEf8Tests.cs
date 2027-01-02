@@ -94,7 +94,7 @@ public class BulkOperationsUnsupportedOnEf8Tests(TemporaryDatabaseFixture databa
                 Assert.Throws<InvalidOperationException>(() => db.Entities.OrderBy(w => w.Home.City).Take(1).ExecuteDelete()).Message);
         }
 
-        Assert.Equal(seed.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
+        Assert.Equal(seed.ToJson(), raw.Find(new BsonDocument()).Single().ToJson());
     }
 }
 

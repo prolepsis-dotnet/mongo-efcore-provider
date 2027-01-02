@@ -69,7 +69,7 @@ public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<
         });
 
     private static Dictionary<string, int> Quantities(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Label"].AsString, d => d["Quantity"].AsInt32);
+        => raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Label"].AsString, d => d["Quantity"].AsInt32);
 
     // One compiled query, run twice with different captured values: the filter and the value are read per execution, not baked into the
     // template built when the query was compiled.

@@ -390,7 +390,7 @@ public class NativeServerClockTests(TemporaryDatabaseFixture database) : IClassF
         using var db = CreateContext(collection);
 
         Assert.Equal(4, db.Entities.Where(x => x.Days < Math.Max(DateTime.UtcNow.Year, 2000)).ExecuteDelete());
-        Assert.Equal(1, Documents(collection).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, Documents(collection).CountDocuments(new BsonDocument()));
     }
 
     [Fact]

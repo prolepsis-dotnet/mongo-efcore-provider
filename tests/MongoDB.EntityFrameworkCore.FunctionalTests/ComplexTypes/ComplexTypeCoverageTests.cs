@@ -83,7 +83,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var stored = Raw(collection).Find(new BsonDocument()).Single();
         Assert.Equal("Oslo", stored["Address"]["City"].AsString);
         Assert.Equal(2, stored["Address"]["Floor"].AsInt32);
 
@@ -106,7 +106,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        Assert.Equal("Bergen", Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Address"]["City"].AsString);
+        Assert.Equal("Bergen", Raw(collection).Find(new BsonDocument()).Single()["Address"]["City"].AsString);
     }
 
 #if !EF8 && !EF9
@@ -153,7 +153,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var raw = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal(2, raw["rex"]["Toys"].AsBsonArray.Count);
         Assert.Equal("ball", raw["rex"]["Toys"][0]["Name"].AsString);
         Assert.Empty(raw["fido"]["Toys"].AsBsonArray);
@@ -290,7 +290,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
     public void Optional_nullable_struct_complex_property_null_to_value_to_null_and_bulk_set_to_null()
     {
         var collection = database.NewCollection<PinHolder>(Unique(nameof(Optional_nullable_struct_complex_property_null_to_value_to_null_and_bulk_set_to_null)));
-        BsonValue Pin() => Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Pin"];
+        BsonValue Pin() => Raw(collection).Find(new BsonDocument()).Single()["Pin"];
 
         using (var db = Context(collection, ConfigurePinHolder))
         {

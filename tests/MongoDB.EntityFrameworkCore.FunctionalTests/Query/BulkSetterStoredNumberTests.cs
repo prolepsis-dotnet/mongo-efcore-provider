@@ -98,7 +98,7 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static List<BsonValue?> Stored(IMongoCollection<BsonDocument> raw, string path)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList()
+        => raw.Find(new BsonDocument()).Sort("{ _id: 1 }").ToList()
             .Select(d => path.Split('.').Aggregate<string, BsonValue?>(d, (value, name) => value?.AsBsonDocument.GetValue(name, null))).ToList();
 
     private static BsonValue ToBson(object? value)

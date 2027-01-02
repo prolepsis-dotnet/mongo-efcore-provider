@@ -73,7 +73,7 @@ public class ComplexTypeRequiredNullTests(TemporaryDatabaseFixture database)
 
             await AssertRefused(db, property, async);
 
-            Assert.Equal(0, collection.Raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(0, collection.Raw.CountDocuments(new BsonDocument()));
         }
     }
 

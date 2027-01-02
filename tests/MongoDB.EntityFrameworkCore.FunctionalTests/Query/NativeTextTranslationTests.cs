@@ -291,7 +291,7 @@ public class NativeTextTranslationTests(TemporaryDatabaseFixture database) : ICl
             Assert.ThrowsAny<InvalidOperationException>(() => update.Compile()(db.Entities));
         }
 
-        Assert.All(raw.Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal("", d["Out"].AsString));
+        Assert.All(raw.Find(new BsonDocument()).ToList(), d => Assert.Equal("", d["Out"].AsString));
     }
 
     [Fact]

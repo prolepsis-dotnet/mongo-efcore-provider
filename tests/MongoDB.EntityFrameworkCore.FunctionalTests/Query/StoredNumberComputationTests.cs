@@ -179,7 +179,7 @@ public class StoredNumberComputationTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, db.Entities.ExecuteUpdate(s => s
             .SetProperty(e => e.Count, e => e.Count / 2)));
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Seq"]).ToList();
+        var stored = Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["Seq"]).ToList();
         Assert.Equal([new BsonDouble(4), new BsonDouble(5), new BsonDouble(50)], stored.Select(d => d["Count"]));
     }
 #endif

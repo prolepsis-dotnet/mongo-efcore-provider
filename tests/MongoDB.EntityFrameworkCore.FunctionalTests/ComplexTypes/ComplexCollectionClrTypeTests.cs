@@ -118,14 +118,14 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
             if (bulkServed)
             {
                 Assert.Equal(1, db.Entities.Where(h => h.Items.Any(i => i.Label == "y")).ExecuteUpdate(s => s.SetProperty(h => h.Name, h => h.Name + "!")));
-                Assert.Equal(["a", "b!"], raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+                Assert.Equal(["a", "b!"], raw.Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
             }
             else
             {
                 var ex = Assert.Throws<InvalidOperationException>(() =>
                     db.Entities.Where(h => h.Items.Any(i => i.Label == "y")).ExecuteUpdate(s => s.SetProperty(h => h.Name, h => h.Name + "!")));
                 Assert.Contains(BulkRefused, ex.FullMessage());
-                Assert.Equal(["a", "b"], raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+                Assert.Equal(["a", "b"], raw.Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
             }
         }
     }

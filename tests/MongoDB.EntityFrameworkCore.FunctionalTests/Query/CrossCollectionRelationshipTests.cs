@@ -119,8 +119,8 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
             db.SaveChanges();
         }
 
-        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(ordersName).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(ordersName).CountDocuments(new BsonDocument()));
+        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(new BsonDocument()));
     }
 
     [Fact]
@@ -151,7 +151,7 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
         var rawOrder = database.MongoDatabase.GetCollection<BsonDocument>(ordersName)
             .Find(Builders<BsonDocument>.Filter.Eq("_id", orderId)).Single();
         Assert.True(!rawOrder.Contains("cust_id") || rawOrder["cust_id"].IsBsonNull);
-        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(new BsonDocument()));
     }
 
     [Fact]
@@ -176,8 +176,8 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
             Assert.ThrowsAny<Exception>(() => db.SaveChanges());
         }
 
-        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-        Assert.Equal(1, database.MongoDatabase.GetCollection<BsonDocument>(ordersName).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(new BsonDocument()));
+        Assert.Equal(1, database.MongoDatabase.GetCollection<BsonDocument>(ordersName).CountDocuments(new BsonDocument()));
     }
 
     [Fact]

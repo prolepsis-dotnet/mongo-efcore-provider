@@ -61,7 +61,7 @@ public class ExecuteUpdateSetterShapeTests(TemporaryDatabaseFixture database)
         var updated = db.Entities.ExecuteUpdate(s => s.SetProperty(o => o.Status, (string?)null));
 
         Assert.Equal(1, updated);
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var raw = Raw(collection).Find(new BsonDocument()).Single();
         Assert.True(raw.Contains("Status"));
         Assert.Equal(BsonType.Null, raw["Status"].BsonType);
         Assert.Null(db.Entities.Single().Status);
@@ -119,7 +119,7 @@ public class ExecuteUpdateSetterShapeTests(TemporaryDatabaseFixture database)
         var updated = db.Entities.ExecuteUpdate(s => s.SetProperty(o => o.Quantity, o => o.Quantity + 1));
 
         Assert.Equal(1, updated);
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var raw = Raw(collection).Find(new BsonDocument()).Single();
         Assert.True(raw.Contains("Quantity"), "the field is written, not left absent");
         Assert.Equal(BsonType.Null, raw["Quantity"].BsonType);
     }

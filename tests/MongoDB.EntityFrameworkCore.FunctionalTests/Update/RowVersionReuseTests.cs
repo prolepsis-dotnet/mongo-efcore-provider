@@ -310,7 +310,7 @@ public class RowVersionReuseTests(TemporaryDatabaseFixture database) : IClassFix
 
         Assert.Equal(["update", "find"], commands.Select(c => c.GetElement(0).Name));
         var (update, find) = (commands.First(), commands.Last());
-        var ids = database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList()
+        var ids = database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(new BsonDocument()).ToList()
             .Select(d => d["_id"]).Order();
         Assert.Equal(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(ids))), find["filter"]);
         Assert.Equal(update["lsid"], find["lsid"]);
