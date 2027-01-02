@@ -1837,6 +1837,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
         // OwnedDistinctRewriter left it: a refusal of the query names it.
         mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
+        if (mongoQ.Select.HoldsClientValuesForDistinct)
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable(QueryLimitations.ValuesOfClient(nameof(Queryable.Distinct)));
+            return source;
+        }
         if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
             || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
             mongoQ.Select.MarkNotNativelyRepresentable(
@@ -1907,12 +1912,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             var projected = new MongoQueryExpression(mongoQ.CollectionExpression.EntityType);
             if (!NativeProjectionBinder.TryPopulateNativeProjection(projected, selector)
                 || projected.Lookups.Count > 0
-                // The client would make other values of what the server compares.
-                || projected.Select.HasStringSequenceProjectionLeaf
+                || projected.Select.HoldsClientValuesForDistinct
+                // The client doesn't finish this Distinct.
                 || projected.Select.HasClientCaseMappingProjectionLeaf
-                || projected.Select.HasClientEvaluatedProjectionLeaf
-                || projected.Select.HasClientWrappedWholeEntityShaper
-                || projected.Select.HasComplexValueProjectionLeaf)
+                || projected.Select.HasClientEvaluatedProjectionLeaf)
                 return null;
 
             values = [];
@@ -1990,7 +1993,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var select = mongoQ.Select;
 
         // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
-        if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
+        if (select.IsProjectedSetOpOutput)
         {
             if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
                 return false;

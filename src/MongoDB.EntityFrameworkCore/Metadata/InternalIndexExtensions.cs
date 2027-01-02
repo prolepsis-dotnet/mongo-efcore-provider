@@ -211,7 +211,7 @@ internal static class InternalIndexExtensions
         // The configured instance belongs to the caller and may be shared by several indexes, so set defaults on a copy.
         var configuredOptions = index.GetCreateIndexOptions();
         var options = configuredOptions == null
-            ? new CreateIndexOptions<BsonDocument>()
+            ? new CreateIndexOptions()
             : (CreateIndexOptions)MemberwiseCloneMethod.Invoke(configuredOptions, null)!;
         options.Name ??= index.Name!;
         options.Unique ??= index.IsUnique;

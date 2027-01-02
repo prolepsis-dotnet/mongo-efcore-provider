@@ -31,7 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// array must run after the <c>$lookup</c> but <see cref="MongoSelectDefinition.PipelineOps"/> are emitted before it, so the
 /// commit flips to <see cref="MongoSelectDefinition.PostJoinOps"/> exactly as the count-comparison binder does
 /// (<see cref="MongoSelectDefinition.MarkReferenceCollectionCountPredicateConfirmed"/>), which also makes
-/// <see cref="MongoSelectDefinition.Route"/> decline a later unwind.
+/// <see cref="MongoSelectDefinition.Route"/> decline a later unwind that has a <c>$lookup</c>.
 /// </remarks>
 internal static class NativeReferencedCollectionBinder
 {
