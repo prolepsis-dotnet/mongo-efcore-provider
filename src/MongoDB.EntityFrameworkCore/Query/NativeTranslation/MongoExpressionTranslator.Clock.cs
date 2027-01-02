@@ -286,7 +286,10 @@ internal sealed partial class MongoExpressionTranslator
 
         if (!RuntimeClock.IsClosed(amount))
         {
-            return !RuntimeClock.ContainsClock(amount) && TranslateOperand(amount, allowNumericWidening: true) is { } computed
+            // The server would add what is stored for a converted number.
+            return !RuntimeClock.ContainsClock(amount)
+                   && TranslateOperand(amount, allowNumericWidening: true) is { } computed
+                   && AllFieldsDefaultSerialized(computed)
                 ? Add(computed)
                 : null;
         }
