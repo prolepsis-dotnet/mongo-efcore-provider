@@ -42,6 +42,15 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         public int? ManagerId { get; set; }
         public Person? Manager { get; set; }
         public List<Order> Orders { get; set; } = [];
+
+        // For the indexer property "Nick".
+        private object? _nick;
+
+        public object? this[string name]
+        {
+            get => _nick;
+            set => _nick = value;
+        }
     }
 
     public class Home
@@ -149,6 +158,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             mb.Entity<Person>(b =>
             {
                 b.ToCollection(Collections[0]);
+                b.IndexerProperty<string?>("Nick");
                 b.OwnsOne(p => p.Home, h => h.OwnsOne(x => x.Geo));
                 b.OwnsMany(p => p.Tags, t => t.OwnsOne(x => x.At));
                 b.HasOne(p => p.Manager).WithMany().HasForeignKey(p => p.ManagerId);
@@ -184,11 +194,11 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
     [
         [
             """
-            { _id: 1, Name: 'ann', Team: 'x', ManagerId: null, Home: { City: 'Oslo', Geo: { Lat: 59 } },
+            { _id: 1, Name: 'ann', Nick: 'annie', Team: 'x', ManagerId: null, Home: { City: 'Oslo', Geo: { Lat: 59 } },
               Tags: [{ Name: 't1', At: null }, { Name: 't2', At: { Lat: 2 } }] }
             """,
-            "{ _id: 2, Name: 'bob', Team: 'x', ManagerId: 1, Home: { City: 'Rome', Geo: { Lat: 41 } }, Tags: [{ Name: 't3', At: { Lat: 3 } }] }",
-            "{ _id: 3, Name: 'cat', Team: 'y', ManagerId: 1, Home: { City: 'Bonn', Geo: { Lat: 50 } }, Tags: [{ Name: 't4', At: { Lat: 4 } }] }"
+            "{ _id: 2, Name: 'bob', Nick: null, Team: 'x', ManagerId: 1, Home: { City: 'Rome', Geo: { Lat: 41 } }, Tags: [{ Name: 't3', At: { Lat: 3 } }] }",
+            "{ _id: 3, Name: 'cat', Nick: null, Team: 'y', ManagerId: 1, Home: { City: 'Bonn', Geo: { Lat: 50 } }, Tags: [{ Name: 't4', At: { Lat: 4 } }] }"
         ],
         ["{ _id: 1, Name: 'o1', CustomerId: 1 }", "{ _id: 2, Name: 'o2', CustomerId: 1 }", "{ _id: 3, Name: 'o3', CustomerId: 2 }"],
         ["{ _id: 1, _t: 'Truck', Name: 'v1', Cargo: { City: 'Kiel', Geo: { Lat: 54 } } }", "{ _id: 2, _t: 'Bike', Name: 'v2' }"],
@@ -431,6 +441,10 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         db.People.Where(p => p.Id == 2).Select(p => new Labeled(p.Name, p.Manager!)).ToList();
 
         Assert.Equal(1, Assert.Single(db.ChangeTracker.Entries<Person>()).Entity.Id);
+
+        db.ChangeTracker.Clear();
+        Assert.Equal(["annie", "", ""], db.People.OrderBy(p => p.Id).Select(p => p["Nick"]).ToList().Select(n => $"{n}"));
+        Assert.Empty(db.ChangeTracker.Entries());
     }
 
     // It returns no entity, but a tracking query keeps every row that it compares.

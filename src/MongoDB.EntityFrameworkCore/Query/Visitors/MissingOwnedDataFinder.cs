@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// </summary>
 /// <remarks>
 /// It looks at the shaper and the model only, so it holds for every operator. A navigation that is ignored isn't in the model, and one with AutoInclude off
-/// isn't expected. An entity that the shaper makes only to read a property or to test it for null (<see cref="IsValueRead"/>) has no Includes either, and is
+/// isn't expected. An entity that the shaper makes only to read a property or to test it for null (<see cref="FindEntityOfValueRead"/>) has no Includes either, and is
 /// allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker.
 /// </remarks>
 internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.ExpressionVisitor
@@ -48,7 +48,7 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
 
     /// <summary>Makes the entities that <paramref name="shaper"/> only reads a value of without tracking them: they lack their owned data.</summary>
     public static Expression UntrackValueReads(Expression shaper)
-        => new ValueReadUntracker().Visit(shaper);
+        => new ValueReadUntracker().Visit(shaper)!;
 
     protected override Expression VisitExtension(Expression node)
     {
@@ -87,13 +87,18 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     }
 
     protected override Expression VisitMember(MemberExpression node)
-        => IsValueRead(node) ? node : base.VisitMember(node);
+        => FindEntityOfValueRead(node) != null ? node : base.VisitMember(node);
 
     protected override Expression VisitBinary(BinaryExpression node)
-        => IsValueRead(node) ? node : base.VisitBinary(node);
+        => FindEntityOfValueRead(node) != null ? node : base.VisitBinary(node);
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
+        if (FindEntityOfValueRead(node) != null)
+        {
+            return node;
+        }
+
         if (node.Method.DeclaringType == typeof(Enumerable))
         {
             switch (node)
@@ -144,18 +149,22 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         => entityType.GetNavigations().Concat(entityType.GetDerivedNavigations())
             .Where(navigation => navigation.IsEmbedded() && navigation.IsEagerLoaded);
 
-    // EF Core adds no Includes to an entity in these places (IncludeExpandingExpressionVisitor), because other providers read a column there.
-    private static bool IsValueRead(Expression node)
+    // The type of the entity that the node only reads a property of, or tests for null. EF Core adds no Includes to an entity in these places
+    // (IncludeExpandingExpressionVisitor), because other providers read a column there.
+    private static IEntityType? FindEntityOfValueRead(Expression node)
         => node switch
         {
             MemberExpression { Expression: { } entity } member
-                => FindEntityType(entity) is { } entityType
-                   && (entityType.FindProperty(member.Member) != null
-                       || entityType.GetDerivedTypes().Any(derived => derived.FindProperty(member.Member) != null)),
+                => FindEntityType(entity) is { } entityType && HasProperty(entityType, member.Member.Name) ? entityType : null,
+            MethodCallExpression { Method.Name: "get_Item", Object: { } entity, Arguments: [ConstantExpression { Value: string name }] }
+                => FindEntityType(entity) is { } entityType && HasProperty(entityType, name) ? entityType : null,
             BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
-                => IsNull(test.Right) && FindEntityType(test.Left) != null || IsNull(test.Left) && FindEntityType(test.Right) != null,
-            _ => false
+                => IsNull(test.Right) ? FindEntityType(test.Left) : IsNull(test.Left) ? FindEntityType(test.Right) : null,
+            _ => null
         };
+
+    private static bool HasProperty(IEntityType entityType, string name)
+        => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null);
 
     private static bool IsNull(Expression node)
         => node.RemoveConvert() is ConstantExpression { Value: null } or DefaultExpression;
@@ -165,14 +174,9 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
 
     private sealed class ValueReadUntracker : System.Linq.Expressions.ExpressionVisitor
     {
-        protected override Expression VisitMember(MemberExpression node)
-            => IsValueRead(node) && OwnedNavigations(FindEntityType(node.Expression!)!).Any()
+        public override Expression? Visit(Expression? node)
+            => node != null && FindEntityOfValueRead(node) is { } entityType && OwnedNavigations(entityType).Any()
                 ? MongoQueryContext.RunUntracked(node)
-                : base.VisitMember(node);
-
-        protected override Expression VisitBinary(BinaryExpression node)
-            => IsValueRead(node) && OwnedNavigations((FindEntityType(node.Left) ?? FindEntityType(node.Right))!).Any()
-                ? MongoQueryContext.RunUntracked(node)
-                : base.VisitBinary(node);
+                : base.Visit(node);
     }
 }
