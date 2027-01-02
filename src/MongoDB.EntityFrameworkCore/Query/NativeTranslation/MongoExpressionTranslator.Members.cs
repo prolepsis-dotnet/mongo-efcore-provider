@@ -158,9 +158,7 @@ internal sealed partial class MongoExpressionTranslator
             return true;
         }
 
-        var scopeType = outerScope?.EntityType ?? ResolveScopeEntityType(param);
-
-        var resolved = scopeType.FindProperty(memberName);
+        var resolved = (outerScope?.EntityType ?? ResolveScopeEntityType(param))?.FindProperty(memberName);
         if (resolved is null || !IsStored(resolved))
             return false;
 
@@ -377,7 +375,9 @@ internal sealed partial class MongoExpressionTranslator
         if (!isOuter && (DistinctAliasScope is not null || ElementValue is not null))
             return false;
 
-        var scopeType = (joinedScope ?? outerScope)?.EntityType ?? ResolveScopeEntityType(parameter);
+        if (((joinedScope ?? outerScope)?.EntityType ?? ResolveScopeEntityType(parameter)) is not { } scopeType)
+            return false;
+
         var byElement = scopeType.GetProperties()
             .Where(p => !p.IsCompositeKeyPart() && p.GetElementName() == elementName)
             .ToList();
@@ -408,14 +408,22 @@ internal sealed partial class MongoExpressionTranslator
     /// share a CLR name with different element names). Sound because a derived parameter type only reaches here after
     /// OfType records the discriminator conjunct; <c>Cast&lt;TDerived&gt;</c> declines at the gate. A cast in the body,
     /// <c>((Derived)e).Member</c>, is <see cref="TryGetDowncastRow"/>'s.
-    private ITypeBase ResolveScopeEntityType(ParameterExpression param)
-        => _outerScopes is null
-           && ReferenceEquals(param, SelfParam ?? RowParam)
-           && param.Type != _scopeType.ClrType
-           && _scopeType is IEntityType entityScope
-           && entityScope.GetDerivedTypes().FirstOrDefault(t => t.ClrType == param.Type) is { } derived
+    /// Null for a row of another class: a joined pair, or an object that the query makes. Its members can have the names of the entity's
+    /// (<c>Inner</c> and <c>Outer</c> are EF Core's for a joined pair), and would be read from the wrong place.
+    private ITypeBase? ResolveScopeEntityType(ParameterExpression param)
+    {
+        var type = param.Type.UnwrapNullableType();
+        if (!type.IsAssignableFrom(_scopeType.ClrType) && !_scopeType.ClrType.IsAssignableFrom(type))
+            return null;
+
+        return _outerScopes is null
+               && ReferenceEquals(param, SelfParam ?? RowParam)
+               && param.Type != _scopeType.ClrType
+               && _scopeType is IEntityType entityScope
+               && entityScope.GetDerivedTypes().FirstOrDefault(t => t.ClrType == param.Type) is { } derived
             ? derived
             : _scopeType;
+    }
 
     /// Resolves <paramref name="node"/> via <see cref="TryResolveMember"/> to a field reference, declining an
     /// outer-scoped member (two-scope mode).
@@ -750,7 +758,7 @@ internal sealed partial class MongoExpressionTranslator
     /// Callers resolve the names with <see cref="StructuralPath.TryResolve"/>, which joins each hop's own element name
     /// relative to <paramref name="scopeType"/>, never the root-relative <see cref="MongoEntityTypeExtensions.GetDocumentPath"/>
     /// (double-prefix in a nested element scope), hence no <c>IsDocumentRoot</c> guard in this family. Any parameter root
-    /// that isn't a known outer document is this translator's own, because every other enclosing parameter is declined or routed earlier
+    /// that isn't a known outer document, and can be of its type (<see cref="ResolveScopeEntityType"/>), is this translator's own, because every other enclosing parameter is declined or routed earlier
     /// (<see cref="ReferencesEnclosingScope"/>, <see cref="TryGetEnclosingScopes"/>, <see cref="NativeSelectManyBinder"/>).
     /// </remarks>
     private bool TryBeginOwnedHopWalk(
@@ -814,7 +822,7 @@ internal sealed partial class MongoExpressionTranslator
         names = hopNames;
         scopeType = derivedType ?? (joinedScope ?? outerScope)?.EntityType ?? ResolveScopeEntityType(rootParam);
         scopePath = (joinedScope ?? outerScope)?.Path;
-        return true;
+        return scopeType is not null;
     }
 
     private static bool IsNullableValue(Expression node)

@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -485,6 +486,69 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
 
         Assert.Equal(["B"], db.Docs.VectorSearch(e => e.Embedding, e => e.Price == 20, QueryVector, limit: 4).ToList().Select(e => e.Label));
         Assert.Equal(["A", "C"], db.Docs.VectorSearch(e => e.Embedding, e => e.Price == 9 || e.Price == 10, QueryVector, limit: 4).ToList().Select(e => e.Label));
+    }
+
+    [AtlasFact]
+    public void Pre_filter_is_sent_without_conditions_that_are_false_or_true()
+    {
+        foreach (var on in new[] { false, true, false })
+        {
+            var label = "C";
+            const string isC = "\"filter\" : { \"Label\" : { \"$eq\" : \"C\" } }";
+
+            Assert.Equal(on ? ["A", "B", "C", "D"] : ["C"], Search(e => on || e.Label == label, on ? null : isC));
+            Assert.Equal(on ? ["C"] : ["A", "B", "C", "D"], Search(e => !on || e.Label == label, on ? isC : null));
+            Assert.Equal(on ? ["B", "C", "E"] : ["C"], Search(e => e.Flag && (on || e.Label == label), "\"filter\" : { \"Flag\""));
+            Assert.Equal(on ? ["A", "B", "D", "E"] : ["A", "B", "C", "D"], Search(e => !(on && e.Label == label), on ? "$ne" : null));
+        }
+
+        IEnumerable<string> Search(Expression<Func<VectorDoc, bool>> filter, string? sent)
+        {
+            using var db = CreateContext(out var spyLogger);
+            var labels = db.Docs.VectorSearch(e => e.Embedding, filter, QueryVector, limit: 4).ToList().Select(e => e.Label);
+
+            var mql = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
+            if (sent == null)
+                Assert.DoesNotContain("\"filter\"", mql);
+            else
+                Assert.Contains(sent, mql);
+
+            return labels;
+        }
+    }
+
+    [AtlasTheory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Pre_filter_that_is_false_gives_no_rows(bool async, bool exact)
+    {
+        var (on, label) = (false, "C");
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        var options = new VectorQueryOptions(Exact: exact);
+        using var db = CreateContext(loggerFactory);
+        var beside = db.Docs.VectorSearch(e => e.Embedding, e => on && e.Label == label, QueryVector, limit: 4, options);
+        var alone = db.Docs.VectorSearch(e => e.Embedding, e => on, QueryVector, limit: 4, options);
+
+        foreach (var query in new[] { beside, alone })
+        {
+            Assert.Empty(async ? await query.ToListAsync() : query.ToList());
+            Assert.Empty(async ? await query.AsNoTracking().Select(e => e.Label).ToListAsync() : query.AsNoTracking().Select(e => e.Label).ToList());
+            Assert.Null(async ? await query.FirstOrDefaultAsync() : query.FirstOrDefault());
+            Assert.Equal(0, async ? await query.CountAsync() : query.Count());
+            Assert.False(async ? await query.AnyAsync() : query.Any());
+            Assert.True(async ? await query.AllAsync(e => e.Flag) : query.All(e => e.Flag));
+        }
+
+        var logged = spyLogger.GetLogMessagesByEventId(MongoEventId.ExecutedMqlQuery);
+        Assert.Equal(12, logged.Count);
+        Assert.All(logged, mql => Assert.Contains("\"filter\" : { \"$nor\" : [{ }] }", mql));
+
+        // The same queries, from the cache for the condition that stands alone.
+        on = true;
+        Assert.Equal(["C"], beside.ToList().Select(e => e.Label));
+        Assert.Equal(["A", "B", "C", "D"], alone.ToList().Select(e => e.Label));
     }
 
     private static readonly object SeedLock = new();
