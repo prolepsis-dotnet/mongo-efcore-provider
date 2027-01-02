@@ -140,7 +140,7 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 
     // Fails: Two documents with a null in a unique index collide (the converter maps the nullable value to null) EF-X207
     public override Task Can_query_and_update_with_nullable_converter_on_unique_index()
-        => SpecFails.Async<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_query_and_update_with_nullable_converter_on_unique_index(), "duplicate key");
+        => SpecFails.Async<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_query_and_update_with_nullable_converter_on_unique_index(), "duplicate key");
 
     public override Task Can_query_custom_type_not_mapped_by_default_equality(bool async)
         => base.Can_query_custom_type_not_mapped_by_default_equality(async);

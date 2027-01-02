@@ -1,5 +1,5 @@
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Driver;
+using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Benchmarks;
 
 if (args.Contains("--server-only-articles"))

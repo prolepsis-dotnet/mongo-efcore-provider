@@ -76,7 +76,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     private static readonly Type[] AllowedQueryableExtensions =
-        [typeof(Queryable), typeof(MongoQueryableExtensions), typeof(Driver.Linq.MongoQueryable)];
+        [typeof(Queryable), typeof(MongoQueryableExtensions), typeof(MongoDB.Whippet.Linq.MongoQueryable)];
 
 
     /// <summary>
@@ -1344,7 +1344,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             _found |= node.Method.DeclaringType == typeof(Queryable)
                       || node.Method.DeclaringType == typeof(EntityFrameworkQueryableExtensions)
                       || node.Method.DeclaringType == typeof(EF)
-                      || node.Method.DeclaringType == typeof(MongoDB.Driver.Mql)
+                      || node.Method.DeclaringType == typeof(MongoDB.Whippet.Mql)
                       || node.Arguments.Any(a => typeof(DbFunctions).IsAssignableFrom(a.Type));
             return base.VisitMethodCall(node);
         }

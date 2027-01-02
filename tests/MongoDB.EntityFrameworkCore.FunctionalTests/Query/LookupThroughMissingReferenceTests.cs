@@ -228,7 +228,7 @@ public class LookupThroughMissingReferenceTests(TemporaryDatabaseFixture databas
         var logs = new List<string>();
         using var db = Setup(logs.Add);
         var cards = database.OpenCollection(db.CardsCollection);
-        cards.Indexes.CreateOne(new Driver.CreateIndexModel<BsonDocument>(new BsonDocument("CustomerId", 1)));
+        cards.Indexes.CreateOne(new MongoDB.Whippet.CreateIndexModel<BsonDocument>(new BsonDocument("CustomerId", 1)));
 
         _ = db.Orders.Select(o => new { o.Id, Card = (int?)o.Customer!.Card!.Id }).ToList();
 

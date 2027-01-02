@@ -2,8 +2,8 @@ using System.Diagnostics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Linq;
+using MongoDB.Whippet;
+using MongoDB.Whippet.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 
@@ -46,7 +46,7 @@ internal static class ProfileHarness
         if (args.Contains("--print-commands"))
         {
             var seen = new HashSet<string>();
-            settings.ClusterConfigurator = b => b.Subscribe<MongoDB.Driver.Core.Events.CommandStartedEvent>(e =>
+            settings.ClusterConfigurator = b => b.Subscribe<MongoDB.Whippet.Core.Events.CommandStartedEvent>(e =>
             {
                 if (e.CommandName is "aggregate" or "find" && seen.Add(e.Command.ToJson()))
                     Console.WriteLine("COMMAND " + e.Command.ToJson());

@@ -1496,7 +1496,7 @@ internal sealed partial class MongoExpressionTranslator
                 return regexIsMatchResult;
 
             case MethodCallExpression { Method.DeclaringType: var mqlDeclaring } presenceCall
-                when mqlDeclaring == typeof(MongoDB.Driver.Mql)
+                when mqlDeclaring == typeof(MongoDB.Whippet.Mql)
                      && TryTranslateFieldPresence(presenceCall, out var fieldPresence):
                 return fieldPresence;
 

@@ -235,7 +235,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Other unexpected exception from query execution EF-X605
     public override Task Can_insert_many_to_many_composite_additional_pk_with_navs(bool async)
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_additional_pk_with_navs(async));
+        => SpecFails.ThrowsAsync<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_additional_pk_with_navs(async));
 #endif
 #else
     // Fails: InvalidOperationException from query execution or materialization EF-X604
@@ -277,11 +277,11 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #if EF11
     // Fails (some data rows): Bulk write failure (duplicate _id) when saving entities with default int keys EF-X105
     public override Task Can_insert_many_to_many_composite_with_navs_unidirectional(bool async)
-        => SpecFails.AsyncSomeRows<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_with_navs_unidirectional(async), string.Empty);
+        => SpecFails.AsyncSomeRows<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_with_navs_unidirectional(async), string.Empty);
 #else
     // Fails: Other unexpected exception from query execution EF-X605
     public override Task Can_insert_many_to_many_composite_with_navs_unidirectional(bool async)
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_with_navs_unidirectional(async));
+        => SpecFails.ThrowsAsync<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_composite_with_navs_unidirectional(async));
 #endif
 #else
     public override Task Can_insert_many_to_many_composite_with_navs_unidirectional(bool async)
@@ -386,7 +386,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Other unexpected exception from query execution EF-X605
     public override Task Can_insert_many_to_many_shared_with_payload_unidirectional(bool async)
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_shared_with_payload_unidirectional(async));
+        => SpecFails.ThrowsAsync<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_insert_many_to_many_shared_with_payload_unidirectional(async));
 #endif
 #else
     // Fails: Other unexpected exception from query execution EF-X605
@@ -523,7 +523,7 @@ public class ManyToManyTrackingMongoTest(ManyToManyTrackingMongoTest.ManyToManyT
 #else
     // Fails: Other unexpected exception from query execution EF-X605
     public override Task Can_replace_dependent_with_many_to_many(bool createNewCollection, bool async)
-        => SpecFails.ThrowsAsync<global::MongoDB.Driver.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_replace_dependent_with_many_to_many(createNewCollection, async));
+        => SpecFails.ThrowsAsync<global::MongoDB.Whippet.MongoBulkWriteException<global::MongoDB.Bson.BsonDocument>>(() => base.Can_replace_dependent_with_many_to_many(createNewCollection, async));
 #endif
 #else
     // Fails: InvalidOperationException from query execution or materialization EF-X604
