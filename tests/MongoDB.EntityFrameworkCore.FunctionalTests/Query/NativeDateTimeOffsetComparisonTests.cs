@@ -350,8 +350,7 @@ public class NativeDateTimeOffsetComparisonTests(TemporaryDatabaseFixture databa
     public void An_index_on_the_property_is_used()
     {
         var collection = Seed();
-        collection.Indexes.CreateOne(
-            new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("Value")));
+        collection.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(new BsonDocument("Value", 1)));
         var probe = Base.ToOffset(TimeSpan.FromHours(9));
         var messages = new List<string>();
         using var db = CreateContext(collection, messages.Add);

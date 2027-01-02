@@ -127,7 +127,7 @@ internal sealed partial class MongoQueryLanguageRenderer
             MongoBinaryExpression comparison when IsElementComparison(comparison)
                 => tests.TryAdd(ComparisonOperatorName(comparison.Operator), comparison),
             // The ends of a range are never a plain null for an ordering.
-            MongoIndexHintExpression { Test: { Left: MongoCurrentElementExpression } range }
+            MongoIndexHintExpression { Test: MongoBinaryExpression { Left: MongoCurrentElementExpression } range }
                 => tests.TryAdd(ComparisonOperatorName(range.Operator), range),
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoBinaryExpression comparison }
                 when IsElementComparison(comparison)

@@ -1341,6 +1341,9 @@ internal sealed partial class MongoExpressionTranslator
                     return new MongoInExpression(fieldExpr2, valuesNode, negated: false);
                 }
 
+                if (TryTranslateRowInList(collectionExpr, itemExpr, out var rowInList))
+                    return rowInList;
+
                 // A constructed Tuple/ValueTuple needle over entity fields (`ids.Contains(new Tuple<int, int>(o.OrderID,
                 // o.ProductID))`) renders as an MQL array, like the tuple-equality operand. Only a query-PARAMETER haystack
                 // is admitted: its elements serialize through the driver's tuple serializer (one BSON array per tuple, see
@@ -1589,6 +1592,8 @@ internal sealed partial class MongoExpressionTranslator
                         _comparesStoredInstant |= elementTranslator._comparesStoredInstant;
                         if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                             return null;
+
+                        elementTranslator.ElementParam = elementLambda.Parameters[0];
                     }
                 }
 
@@ -1600,6 +1605,8 @@ internal sealed partial class MongoExpressionTranslator
                     // $elemMatch can't express it (two fields of the element, a computed value, a cast): the aggregation form can.
                     if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                         return null;
+
+                    elementTranslator.ElementParam = elementLambda.Parameters[0];
                 }
 
                 if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))

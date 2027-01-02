@@ -19,17 +19,17 @@ using System.Collections.Generic;
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
-/// A comparison that lets the query dialect use an index, beside an exact test that implies it: one end of the range over a stored
-/// <see cref="DateTimeOffset"/> document, next to the comparison of its instant.
+/// A test that lets the query dialect use an index, beside an exact test that implies it: one end of the range over a stored
+/// <see cref="DateTimeOffset"/> document, next to the comparison of its instant, or an <c>$elemMatch</c> with such ranges, next to the exact quantifier.
 /// </summary>
 /// <remarks>
 /// It never decides whether a document matches, so the aggregation dialect leaves it out (it renders <see langword="true"/>). Only the code that
 /// builds the exact test beside it may create one. A comparison that merely looks like such a range is a <see cref="MongoBinaryExpression"/>, and is
 /// always rendered.
 /// </remarks>
-internal sealed class MongoIndexHintExpression(MongoBinaryExpression test) : MongoExpression
+internal sealed class MongoIndexHintExpression(MongoExpression test) : MongoExpression
 {
-    public MongoBinaryExpression Test { get; } = test;
+    public MongoExpression Test { get; } = test;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children
