@@ -30,97 +30,171 @@ using MongoDB.EntityFrameworkCore.Serializers;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// <see cref="MongoExpressionTranslator"/> — constructed-tuple equality/inequality
-/// (<c>new Tuple&lt;string&gt;(c.City) == new Tuple&lt;string&gt;("London")</c>, plus <c>ValueTuple</c>,
-/// multi-member, <c>!=</c> and <c>Tuple.Create(...)</c> spellings), and equality of two constructed objects
-/// (<c>new { c.City } == new { City = "London" }</c>).
+/// <see cref="MongoExpressionTranslator"/> — equality of an object that the query makes, a tuple or an object with named members, with another one or
+/// with a captured one: <c>new Tuple&lt;string&gt;(c.City) == tuple</c>, <c>new { c.City } != new { City = "London" }</c>, <c>new { c.City }.Equals(row)</c>.
 /// </summary>
 /// <remarks>
-/// Each tuple or object becomes an MQL array of its elements compared with <c>$eq</c>/<c>$ne</c>. In an array a missing field is null, and in a
-/// document it is left out. A <see cref="DateTimeOffset"/> becomes its instant. A
-/// <c>Tuple.Create(a, b)</c> with no free reference to the query source is funcletized by EF into a
-/// <see cref="ConstantExpression"/> holding the whole <see cref="ITuple"/>; a whole-tuple query parameter is handled
-/// defensively by per-element <see cref="MongoParameterExpression"/>s that <see cref="MongoPipelineFactory"/> indexes
-/// positionally at execution.
+/// Two such objects are equal if their members are, for <c>==</c> too, where C# compares the references. Each becomes an MQL array of its members, compared
+/// with <c>$eq</c>/<c>$ne</c>. In an array a missing field is null, and in a document it is left out. A <see cref="DateTimeOffset"/> becomes its
+/// instant. EF turns an object without a reference to the row into one constant or parameter, whose members are read one by one, a parameter's for each execution.
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator
 {
-    // True with no result refuses the comparison.
-    private bool TryTranslateTupleEquality(BinaryExpression be, out MongoExpression? result)
+    // Passes over (returns false) unless the query makes one of the objects. True with no result refuses the comparison.
+    private bool TryTranslateObjectEquality(Expression left, Expression right, bool isNotEqual, out MongoExpression? result)
     {
         result = null;
-
-        if (be.Left.Type != be.Right.Type)
-            return false;
-
-        MongoExpression[] leftElements, rightElements;
-        if (IsTupleType(be.Left.Type))
-        {
-            if (!TryDecomposeTupleOperand(be.Left, out leftElements)
-                || !TryDecomposeTupleOperand(be.Right, out rightElements)
-                || leftElements.Length != rightElements.Length)
-            {
-                return false;
-            }
-        }
-        else if (be.NodeType != ExpressionType.Equal
-                 || !be.Left.TryGetProjectionMembers(out var leftMembers)
-                 || !be.Right.TryGetProjectionMembers(out var rightMembers)
-                 || !leftMembers.Select(m => m.MemberName).SequenceEqual(rightMembers.Select(m => m.MemberName))
-                 || !TryTranslateTupleArguments([.. leftMembers.Select(m => m.Value)], out leftElements)
-                 || !TryTranslateTupleArguments([.. rightMembers.Select(m => m.Value)], out rightElements))
+        (left, right) = (Unwrap(left.RemoveObjectConvert()), Unwrap(right.RemoveObjectConvert()));
+        if (left.Type != right.Type
+            || !IsMadeByQuery(left) && !IsMadeByQuery(right)
+            || left is ConstantExpression { Value: null } || right is ConstantExpression { Value: null })
         {
             return false;
         }
 
-        if (!TryCompareByInstant(leftElements, rightElements))
+        var captured = new List<Expression>();
+        if (TranslateMembers(left, right, captured) is not var (leftMembers, rightMembers))
             return true;
 
-        // A constant/parameter element whose CLR type BsonValue.Create rejects (Guid, ...) must serialize through
-        // the property it is compared with; with no such counterpart the whole comparison declines.
-        if (!TryRebindUnserializableElements(leftElements, rightElements)
-            || !TryRebindUnserializableElements(rightElements, leftElements))
+        // An array element renders as the stored value, so a converted member would be compared in another form than the other side's.
+        if (!AllFieldsDefaultSerialized(leftMembers) || !AllFieldsDefaultSerialized(rightMembers))
+            return true;
+
+        result = new MongoBinaryExpression(isNotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal, leftMembers, rightMembers);
+
+        // Nothing that the query makes equals a captured object that is null.
+        foreach (var value in captured)
         {
-            return false;
+            result = new MongoBinaryExpression(
+                isNotEqual ? MongoBinaryOperator.OrElse : MongoBinaryOperator.AndAlso,
+                CreateRuntimeParameter(Expression.MakeBinary(isNotEqual ? ExpressionType.Equal : ExpressionType.NotEqual, Expression.Convert(value, typeof(object)), Expression.Constant(null)), null),
+                result);
         }
 
-        var leftTuple = new MongoTupleExpression(leftElements);
-        var rightTuple = new MongoTupleExpression(rightElements);
-
-        // A tuple element renders through the raw $expr field path with no serializer, so a converted member
-        // would compare in stored form rather than model form.
-        if (!AllFieldsDefaultSerialized(leftTuple) || !AllFieldsDefaultSerialized(rightTuple))
-            return false;
-
-        result = new MongoBinaryExpression(
-            be.NodeType == ExpressionType.NotEqual ? MongoBinaryOperator.NotEqual : MongoBinaryOperator.Equal,
-            leftTuple,
-            rightTuple);
         return true;
     }
 
-    // Replaces, in place, each pair of dates by their instants, also in objects within the objects. False for a date that has no stored form to read
-    // the instant from, such as `x.Sent.AddDays(1)`: it would be compared with a stored document.
+    /// <summary>Whether <paramref name="node"/> makes a tuple or an object whose members are known.</summary>
+    internal static bool IsMadeByQuery(Expression node)
+        => node is NewExpression && IsTupleType(node.Type)
+           || node is MethodCallExpression call && IsTupleCreateCall(call)
+           || node.TryGetProjectionMembers(out _);
+
+    private (MongoTupleExpression Left, MongoTupleExpression Right)? TranslateMembers(Expression left, Expression right, List<Expression> captured)
+    {
+        if (MembersOf(left, captured) is not { } leftMembers
+            || MembersOf(right, captured) is not { } rightMembers
+            || !leftMembers.Select(m => m.Name).SequenceEqual(rightMembers.Select(m => m.Name)))
+        {
+            return null;
+        }
+
+        var leftElements = new MongoExpression[leftMembers.Count];
+        var rightElements = new MongoExpression[leftMembers.Count];
+        for (var i = 0; i < leftElements.Length; i++)
+        {
+            var (leftValue, rightValue) = (Unwrap(leftMembers[i].Value), Unwrap(rightMembers[i].Value));
+            if (leftValue.Type == rightValue.Type && (IsMadeByQuery(leftValue) || IsMadeByQuery(rightValue)))
+            {
+                if (TranslateMembers(leftValue, rightValue, captured) is not var (leftNested, rightNested))
+                    return null;
+
+                (leftElements[i], rightElements[i]) = (leftNested, rightNested);
+            }
+            else if (TranslateMember(leftMembers[i].Value) is { } leftElement && TranslateMember(rightMembers[i].Value) is { } rightElement)
+            {
+                (leftElements[i], rightElements[i]) = (leftElement, rightElement);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        // A constant/parameter element whose CLR type BsonValue.Create rejects (Guid, ...) must serialize through
+        // the property it is compared with; with no such counterpart the whole comparison declines.
+        return TryCompareByInstant(leftElements, rightElements)
+               && TryRebindUnserializableElements(leftElements, rightElements)
+               && TryRebindUnserializableElements(rightElements, leftElements)
+            ? (new MongoTupleExpression(leftElements), new MongoTupleExpression(rightElements))
+            : null;
+
+        // A member of a captured object is read for each execution.
+        MongoExpression? TranslateMember(Expression value)
+            => Unwrap(value) is ConditionalExpression && RuntimeClock.IsClosed(value) ? CreateRuntimeParameter(value, null) : TranslateOperand(value);
+    }
+
+    /// <summary>
+    /// The members of an object that the query makes, or of a tuple or anonymous object that is known before the query runs; null for anything else.
+    /// Each captured object that can be null is added to <paramref name="captured"/>; its members are then read as their defaults.
+    /// </summary>
+    private static List<(string Name, Expression Value)>? MembersOf(Expression node, List<Expression> captured)
+    {
+        if (node.TryGetProjectionMembers(out var members))
+            return [.. members];
+
+        var type = node.Type;
+        var arguments = node switch
+        {
+            NewExpression made when IsTupleType(type) => made.Arguments,
+            MethodCallExpression call when IsTupleCreateCall(call) => call.Arguments,
+            _ => null
+        };
+        if (arguments is not null)
+        {
+            // The last argument of `new Tuple<T1, .., T7, TRest>(..)` is a tuple with the rest of the items.
+            List<Expression> items = [.. arguments];
+            if (node is NewExpression && items.Count == 8)
+            {
+                if (MembersOf(Unwrap(items[7]), captured) is not { } rest)
+                    return null;
+
+                items = [.. items.Take(7), .. rest.Select(m => m.Value)];
+            }
+
+            return [.. items.Select((item, i) => ("Item" + (i + 1), item))];
+        }
+
+        if (!RuntimeClock.IsClosed(node) || !IsTupleType(type) && !MongoElementSelectorRewriter.IsAnonymousType(type))
+            return null;
+
+        var constant = (node as ConstantExpression)?.Value;
+        if (constant is null && !type.IsValueType)
+            captured.Add(node);
+
+        return IsTupleType(type)
+            ? [.. ItemTypes(type).Select((t, i) => ("Item" + (i + 1), Read(
+                t, Expression.Convert(Expression.Property(Expression.Convert(node, typeof(ITuple)), "Item", Expression.Constant(i)), t))))]
+            : [.. type.GetConstructors()[0].GetParameters().Select(p => (p.Name!, Read(p.ParameterType, Expression.Property(node, p.Name!))))];
+
+        Expression Read(Type memberType, Expression read)
+            => constant is not null
+                ? Expression.Constant(Expression.Lambda(read).Compile().DynamicInvoke(), memberType)
+                : Expression.Condition(
+                    type.IsValueType ? Expression.Constant(false) : Expression.ReferenceEqual(Expression.Convert(node, typeof(object)), Expression.Constant(null)),
+                    Expression.Default(memberType), read);
+    }
+
+    // The types of the items as ITuple numbers them: Tuple<T1, .., T7, TRest> has the rest of its items in another tuple.
+    private static List<Type> ItemTypes(Type type)
+    {
+        var types = type.GetGenericArguments();
+        return types.Length == 8 && IsTupleType(types[7]) ? [.. types.Take(7), .. ItemTypes(types[7])] : [.. types];
+    }
+
+    // Replaces, in place, each pair of dates by their instants. False for a date that has no stored form to read the instant from, such as
+    // `x.Sent.AddDays(1)`: it would be compared with a stored document.
     private bool TryCompareByInstant(MongoExpression[] left, MongoExpression[] right)
     {
         for (var i = 0; i < left.Length; i++)
         {
-            if (left[i] is MongoDocumentConstructionExpression leftObject && right[i] is MongoDocumentConstructionExpression rightObject
-                && leftObject.Members.Select(m => m.MemberName).SequenceEqual(rightObject.Members.Select(m => m.MemberName)))
-            {
-                MongoExpression[] leftElements = [.. leftObject.Members.Select(m => m.Value)], rightElements = [.. rightObject.Members.Select(m => m.Value)];
-                if (!TryCompareByInstant(leftElements, rightElements))
-                    return false;
+            if (!IsDate(left[i]) && !IsDate(right[i]))
+                continue;
 
-                (left[i], right[i]) = (new MongoTupleExpression(leftElements), new MongoTupleExpression(rightElements));
-            }
-            else if (IsDate(left[i]) || IsDate(right[i]))
-            {
-                if (TryGetInstant(left[i]) is not { } leftInstant || TryGetInstant(right[i]) is not { } rightInstant)
-                    return false;
+            if (TryGetInstant(left[i]) is not { } leftInstant || TryGetInstant(right[i]) is not { } rightInstant)
+                return false;
 
-                (left[i], right[i]) = (leftInstant, rightInstant);
-            }
+            (left[i], right[i]) = (leftInstant, rightInstant);
         }
 
         return true;
@@ -177,11 +251,12 @@ internal sealed partial class MongoExpressionTranslator
         if (IsTupleType(item.Type))
         {
             // The tuple serializer writes the others, except for the last item of a longer one, which it puts in an array of its own.
-            members = TupleItems(item.Type);
-            if (members.Count < 8 && !members.Exists(m => HasDate(m.Type)))
+            var types = ItemTypes(item.Type);
+            if (types.Count < 8 && !types.Exists(HasDate))
                 return false;
 
-            if (!TryDecomposeTupleOperand(item, out elements) || elements.Length != members.Count)
+            members = [.. types.Select((t, i) => (t, (Func<object, object?>)(tuple => ((ITuple)tuple)[i])))];
+            if (!TryTranslateTupleItems(item, out elements) || elements.Length != members.Count)
                 return true;
         }
         else if (MongoElementSelectorRewriter.IsAnonymousType(item.Type) && item.TryGetProjectionMembers(out var values))
@@ -219,20 +294,6 @@ internal sealed partial class MongoExpressionTranslator
         static bool HasDate(Type type)
             => type.UnwrapNullableType() == typeof(DateTimeOffset)
                || (IsTupleType(type) || MongoElementSelectorRewriter.IsAnonymousType(type)) && type.GetGenericArguments().Any(HasDate);
-
-        // Tuple<T1, .., T7, TRest> has the rest of its items in another tuple. ITuple numbers them all.
-        static List<(Type, Func<object, object?>)> TupleItems(Type type)
-        {
-            var types = type.GetGenericArguments().ToList();
-            while (types.Count > 0 && types.Count % 7 == 1 && types.Count > 7 && IsTupleType(types[^1]))
-            {
-                var rest = types[^1].GetGenericArguments();
-                types.RemoveAt(types.Count - 1);
-                types.AddRange(rest);
-            }
-
-            return [.. types.Select((t, i) => (t, (Func<object, object?>)(tuple => ((ITuple)tuple)[i])))];
-        }
 
         static List<(Type, Func<object, object?>)> ObjectMembers(Type type, IEnumerable<string> names)
             => [.. names.Select(name => type.GetProperty(name)!).Select(p => (p.PropertyType, (Func<object, object?>)p.GetValue))];
@@ -338,46 +399,13 @@ internal sealed partial class MongoExpressionTranslator
     private static bool IsTupleType(Type type)
         => typeof(ITuple).IsAssignableFrom(type);
 
-    private bool TryDecomposeTupleOperand(Expression operand, out MongoExpression[] elements)
+    // The items of a tuple that the query makes.
+    private bool TryTranslateTupleItems(Expression tuple, out MongoExpression[] elements)
     {
-        switch (operand)
-        {
-            case NewExpression newTuple:
-                return TryTranslateTupleArguments(newTuple.Arguments, out elements);
-
-            case MethodCallExpression call when IsTupleCreateCall(call):
-                return TryTranslateTupleArguments(call.Arguments, out elements);
-
-            // A funcletized Tuple.Create(...) (the common shape).
-            case ConstantExpression { Value: ITuple tupleValue }:
-            {
-                var constantElements = new MongoExpression[tupleValue.Length];
-                for (var i = 0; i < tupleValue.Length; i++)
-                    constantElements[i] = new MongoConstantExpression(tupleValue[i], forSerialization: null);
-
-                elements = constantElements;
-                return true;
-            }
-
-            default:
-                // Defensive: a whole-tuple query parameter; MongoPipelineFactory extracts each ArrayElementIndex from the ITuple.
-                if (NativeQueryParameter.TryGetQueryParameterName(operand, out var parameterName))
-                {
-                    var elementTypes = operand.Type.GetGenericArguments();
-                    var parameterElements = new MongoExpression[elementTypes.Length];
-                    for (var i = 0; i < elementTypes.Length; i++)
-                    {
-                        parameterElements[i] = new MongoParameterExpression(
-                            parameterName, forSerialization: null, arrayElementIndex: i, valueType: elementTypes[i]);
-                    }
-
-                    elements = parameterElements;
-                    return true;
-                }
-
-                elements = [];
-                return false;
-        }
+        elements = [];
+        return IsMadeByQuery(tuple)
+               && MembersOf(tuple, []) is { } items
+               && TryTranslateTupleArguments([.. items.Select(m => m.Value)], out elements);
     }
 
     private bool TryTranslateTupleArguments(
@@ -399,6 +427,10 @@ internal sealed partial class MongoExpressionTranslator
         elements = translated;
         return true;
     }
+
+    // The `Equals` of these types compares the members. That of another class that the query makes compares the references, or is the user's own.
+    private static bool ComparesByMembers(Type type)
+        => IsTupleType(type) || MongoElementSelectorRewriter.IsAnonymousType(type);
 
     private static bool IsTupleCreateCall(MethodCallExpression call)
         => call.Method is { IsStatic: true, IsGenericMethod: true, Name: nameof(Tuple.Create) }
