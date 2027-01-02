@@ -639,7 +639,34 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// has the one that the key selector casts.
     /// </summary>
     internal static IReadOnlySet<Type> TypesOfObject(Expression value, MongoSelectDefinition select)
-        => StoredSerialization.TypesOfObject(ReplaceGroupKey(value, select, out _));
+        => StoredSerialization.TypesOfObject(
+            select is { GroupKeyOverEarlierRows: { } overEarlierRows, PendingGroupKeySelector: { } keySelector }
+            && FindCounterpart(keySelector.Body, overEarlierRows.Body, value) is { } written
+                ? written
+                : ReplaceGroupKey(value, select, out _, select.GroupKeyOverEarlierRows));
+
+    // `(object)o.Level` for the `x.P` of a whole key `new { x.P, x.Rank }`, which is read member by member.
+    private static Expression? FindCounterpart(Expression key, Expression written, Expression value)
+        => ExpressionEqualityComparer.Instance.Equals(key, value) ? written
+            : key.TryGetProjectionMembers(out var members) && written.TryGetProjectionMembers(out var writtenMembers)
+                ? members.Zip(writtenMembers, (m, w) => FindCounterpart(m.Value, w.Value, value)).FirstOrDefault(found => found is not null)
+                : null;
+
+    /// <summary>
+    /// The key of a grouping of rows that an earlier <c>Select</c> made, with what it made in the place of their members: <c>(object)o.Level</c> for <c>x.P</c>.
+    /// </summary>
+    private static Expression WriteOutKeyOfRows(ShapedQueryExpression source, LambdaExpression keySelector)
+    {
+        var mongo = (MongoQueryExpression)source.QueryExpression;
+        var key = ReplacingExpressionVisitor.Replace(keySelector.Parameters[0], source.ShaperExpression, keySelector.Body);
+        return ReplaceGroupKey(new ProjectedValueInliner(mongo).Visit(key), mongo.Select, out _);
+    }
+
+    private sealed class ProjectedValueInliner(MongoQueryExpression mongo) : ExpressionVisitor
+    {
+        protected override Expression VisitExtension(Expression node)
+            => node is ProjectionBindingExpression && mongo.GetProjected(node) is var value && value.Type == node.Type ? value : node;
+    }
 
     /// <summary>
     /// Whether <paramref name="value"/>, which <paramref name="select"/> projects as an <see cref="object"/> under <paramref name="alias"/> (null for a bare one),
@@ -661,10 +688,12 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// <summary>
     /// <paramref name="value"/> with what the rows are grouped by in the place of <c>g.Key</c>, which doesn't tell what its key selector casts.
     /// </summary>
-    private static Expression ReplaceGroupKey(Expression value, MongoSelectDefinition select, out bool hasUnknownKey)
+    private static Expression ReplaceGroupKey(
+        Expression value, MongoSelectDefinition select, out bool hasUnknownKey, LambdaExpression? keyOverEarlierRows = null)
     {
         // The key of a grouping of other rows than documents is made of what an earlier stage gives.
-        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
+        var keys = new GroupKeyReplacer(
+            select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : keyOverEarlierRows);
         var replaced = keys.Visit(value);
         hasUnknownKey = keys.HasUnknownKey;
         return replaced;
