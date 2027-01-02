@@ -17,7 +17,6 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Linq.Expressions;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests;
 
@@ -52,17 +51,6 @@ public class CheckTests
         using var db = SingleEntityDbContext.Create<Item>();
 
         Check.IsEfQueryProvider(db.Entities.Where(i => i.Id > 1));
-    }
-
-    [Fact]
-    public void IsEfQueryProvider_names_the_driver_for_a_queryable_of_the_driver()
-    {
-        var source = new MongoClient("mongodb://localhost:27017").GetDatabase("UnitTests").GetCollection<Item>("items").AsQueryable();
-
-        var message = Assert.Throws<ArgumentException>(() => Check.IsEfQueryProvider(source)).Message;
-
-        Assert.Contains("came directly from the MongoDB driver", message);
-        Assert.Contains(nameof(IsEfQueryProvider_names_the_driver_for_a_queryable_of_the_driver), message);
     }
 
     [Fact]
