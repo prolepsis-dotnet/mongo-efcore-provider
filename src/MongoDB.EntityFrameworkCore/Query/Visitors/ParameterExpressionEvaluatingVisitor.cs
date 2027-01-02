@@ -40,6 +40,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// (<c>x.IsActive &amp;&amp; x.City == c.Address.City</c>) can't prevent that, because the value is evaluated before there are rows. Nor can a check in an
 /// earlier <c>Where</c>.
 /// </para>
+/// <para>
+/// A list that is written in the query and filtered without the row, as in <c>new[] { "a", "b" }.Where(n => IsAllowed(n)).Contains(x.Name)</c>, is such a
+/// value too, although it reads no parameter: what the filter calls can give something else each time. It isn't evaluated while the query is compiled.
+/// </para>
 /// </remarks>
 internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
 {
@@ -319,12 +323,14 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
     }
 
     /// <summary>
-    /// Finds the expressions that compute something from at least one query parameter and from nothing that belongs to a row.
+    /// Finds the expressions that compute something from at least one query parameter, or filter a list that is written in the query, and read nothing that
+    /// belongs to a row.
     /// </summary>
     private sealed class EvaluatableExpressionFinder(IModel model, IEvaluatableExpressionFilter filter, bool onlyMembersOfValues) : ExpressionVisitor
     {
         private readonly HashSet<Expression> _found = new(ReferenceEqualityComparer.Instance);
         private readonly HashSet<Expression> _evaluated = new(ReferenceEqualityComparer.Instance);
+        private readonly HashSet<Expression> _filteredLists = new(ReferenceEqualityComparer.Instance);
 
         // What is known about the subtree being visited.
         private bool _canEvaluate = true;
@@ -366,7 +372,11 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
             }
             else
             {
+                if (FilteredListOf(node) is { } filteredList)
+                    _filteredLists.Add(filteredList);
+
                 base.Visit(node);
+                _readsQueryParameter |= _filteredLists.Contains(node);
                 if (node is LambdaExpression lambda)
                     _freeVariables.ExceptWith(lambda.Parameters);
 
@@ -395,6 +405,15 @@ internal sealed class ParameterExpressionEvaluatingVisitor : ExpressionVisitor
 
             return node;
         }
+
+        // `new[] { .. }.Where(..)` in `new[] { .. }.Where(..).Contains(x)`, which is translated to an `$in` with a plain list.
+        private static Expression? FilteredListOf(Expression node)
+            => node is MethodCallExpression { Method: { Name: nameof(Enumerable.Contains) } contains, Arguments: [MethodCallExpression { Method.IsGenericMethod: true } where, _] }
+               && contains.DeclaringType == typeof(Enumerable)
+               && where.Method.GetGenericMethodDefinition() == EnumerableMethods.Where
+               && where.Arguments[0] is ConstantExpression or NewArrayExpression { NodeType: ExpressionType.NewArrayInit }
+                ? where
+                : null;
 
         // The translators don't know the object, so they can't compare it.
         private bool IsNullCheckOfObject(Expression node)

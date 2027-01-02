@@ -21,8 +21,8 @@ using MongoDB.Bson;
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
-/// A closed <c>Where</c> over a local collection that is the source of <c>Contains</c> is folded into a plain collection
-/// (<c>LocalCollectionFilterFoldingVisitor</c>). The filter must run per execution for every kind of source: a closed
+/// A closed <c>Where</c> over a local collection that is the source of <c>Contains</c> becomes a parameter with the filtered collection
+/// (<c>ParameterExpressionEvaluatingVisitor</c>). The filter must run per execution for every kind of source: a closed
 /// predicate can still call user code that reads mutable state, and a compile-time fold would bake the first answer into
 /// the cached plan. Clock-reading predicates are covered in <see cref="NonDeterministicFunctionTests"/>.
 /// </summary>
@@ -152,5 +152,40 @@ public class LocalCollectionFilterFoldingTests(TemporaryDatabaseFixture database
         {
             Assert.Equal([2], Run(db.Entities.Where(r => !new[] { "WA", "OR", "CA" }.Where(e => e != "OR").Contains(r.Region))));
         }
+    }
+
+    [Fact]
+    public void Filter_with_a_lambda_inside_selects_the_matching_rows()
+    {
+        var (db, _) = CreateContext("cl");
+        using (db)
+        {
+            Assert.Equal([1], Run(db.Entities.Where(r => new[] { "WA", "OR" }.Where(e => new[] { "WA", "CA" }.Any(x => x == e)).Contains(r.Region))));
+        }
+    }
+
+    [Fact]
+    public void Filter_that_reads_the_row_selects_the_matching_rows()
+    {
+        var (db, _) = CreateContext("cr");
+        using (db)
+        {
+            Assert.Equal([1, 2], Run(db.Entities.Where(r => new[] { "WA", "OR" }.Where(e => e == r.Region).Contains(r.Region))));
+        }
+    }
+
+    [Fact]
+    public void Random_value_in_the_filter_or_in_the_collection_is_refused()
+    {
+        var (db, _) = CreateContext("cg");
+        using (db)
+        {
+            AssertRefused(db.Entities.Where(r => new[] { "WA", "OR" }.Where(e => e != Guid.NewGuid().ToString()).Contains(r.Region)));
+            AssertRefused(db.Entities.Where(r => new[] { "WA", Guid.NewGuid().ToString() }.Where(e => e != "OR").Contains(r.Region)));
+            AssertRefused(db.Entities.Where(r => new[] { "WA", Guid.NewGuid().ToString() }.Contains(r.Region)));
+        }
+
+        static void AssertRefused(IQueryable<Row> query)
+            => Assert.Contains("Guid.NewGuid", Assert.Throws<InvalidOperationException>(() => Run(query)).Message);
     }
 }

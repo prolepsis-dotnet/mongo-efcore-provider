@@ -57,7 +57,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         query = _forms.ApplyAtStart(query);
         query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
-        query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
         query = ParameterExpressionEvaluatingVisitor.Evaluate(query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter);
         query = InnerSelectHoistingVisitor.Hoist(query);
         query = GroupByResultSelectorRewriter.Rewrite(query);

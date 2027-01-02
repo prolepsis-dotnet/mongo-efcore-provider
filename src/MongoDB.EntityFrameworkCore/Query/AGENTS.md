@@ -914,10 +914,9 @@ Rendering (null/missing/dialect semantics):
   (`1.0m == 1m` as text, a converter of the user's: `ComparesUnlikeClient`); a list of a group, whose elements
   are not there, declines, and so does a bulk setter, unless it chooses between values for a property stored in another form (`TryTranslateInStoredForm`).
   An array operator is asked for its parts: a position, an item to look for or a list in the query is of the row, a predicate is a filter.
-- **Local-collection folding never evaluates the filter at compile time** (`LocalCollectionFilterFoldingVisitor`). Every
-  source, constant included, becomes a runtime parameter filtered per execution. A non-deterministic call is not folded
-  at all, nor is a filter that reads the clock, which the server applies. The fold runs in the preprocessor, so a compile-time fold would bake a clock reading, or the answer
-  of user code over mutable state (`e => Policy.IsAllowed(e)`, which passes the closed-predicate check), into the cached plan.
+- **A filtered list that is written in the query** (`new[] { .. }.Where(..).Contains(x)`) is filtered once per execution, and never while the query is compiled: `ParameterExpressionEvaluatingVisitor`
+  makes a parameter of it, although it reads none. What the filter calls can change (`e => Policy.IsAllowed(e)`), and the compiled query is cached. One that reads the clock is filtered by
+  the server, and one with a random value is refused.
 - **A non-deterministic call must stay in the tree for `NonDeterministicCalls` to refuse it.** EF's default filter only keeps
   `Random.Next` and `Guid.NewGuid`; `MongoEvaluatableExpressionFilter` keeps every call `IsNonDeterministic` recognizes
   (`NextDouble`, `NextSingle`, `NextInt64`, `Guid.CreateVersion7`), or EF parameterizes it and every row shares one value (EF-464).

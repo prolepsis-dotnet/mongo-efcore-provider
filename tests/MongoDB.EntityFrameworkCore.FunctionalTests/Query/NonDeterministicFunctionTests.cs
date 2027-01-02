@@ -271,8 +271,8 @@ public class NonDeterministicFunctionTests(TemporaryDatabaseFixture database)
                 b.LogTo(_ => onCompilation(), [CoreEventId.QueryCompilationStarting]);
         });
 
-    // F12: a closed Where over a local collection that is the argument of Contains is folded into a plain collection
-    // (LocalCollectionFilterFoldingVisitor). A predicate reading the clock must be evaluated per EXECUTION, not once
+    // F12: a closed Where over a local collection that is the argument of Contains becomes a parameter with the filtered collection
+    // (ParameterExpressionEvaluatingVisitor). A predicate reading the clock must be evaluated per EXECUTION, not once
     // while compiling and baked into the cached plan. Captured array first (EF parameterizes it).
     private static List<int> FoldedCaptured(SingleEntityDbContext<Row> db, DateTime[] candidates)
         => db.Entities.Where(r => candidates.Where(d => d < DateTime.UtcNow).Contains(r.Created))
