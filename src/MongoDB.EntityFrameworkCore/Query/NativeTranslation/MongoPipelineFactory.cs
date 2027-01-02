@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -488,7 +489,7 @@ internal sealed class MongoPipelineFactory
         {
             key.Add(
                 "k" + key.ElementCount,
-                TryRenderInstantKey(value.ServerExpression, placeholders) is { } instants ? instants
+                TryRenderEqualityKey(value.ServerExpression, placeholders, EqualityKeys.TextOfNumber(value.Expression)) is { } instants ? instants
                     : value.Expression is MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
                     ? MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path)
                       ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared.")
@@ -558,7 +559,7 @@ internal sealed class MongoPipelineFactory
                     owner = owner[name].AsBsonDocument;
                 }
 
-                owner.Add(names[^1], TryRenderInstantKey(part.FieldRef, placeholders) ?? TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders));
+                owner.Add(names[^1], TryRenderEqualityKey(part.FieldRef, placeholders, part.StoredProperty) ?? TryRenderKeyObject(part) ?? RenderCompositeKeyPart(part.FieldRef, placeholders));
                 if (part.MarksMissing)
                 {
                     // `$type` answers "missing" only for MISSING (an explicit null is "null"); see MarksMissing.
@@ -574,7 +575,7 @@ internal sealed class MongoPipelineFactory
         {
             // A constant/parameter key part is $literal-wrapped: a "$"-prefixed string as _id (or an _id sub-field)
             // would otherwise be read as a field path and silently group by that field.
-            id = TryRenderInstantKey(grouping.Key[0].FieldRef, placeholders) ?? TryRenderKeyObject(grouping.Key[0]) ?? MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
+            id = TryRenderEqualityKey(grouping.Key[0].FieldRef, placeholders, grouping.Key[0].StoredProperty) ?? TryRenderKeyObject(grouping.Key[0]) ?? MongoAggregationExpressionRenderer.RenderBranch(grouping.Key[0].FieldRef, placeholders);
         }
 
         var group = new BsonDocument { { "_id", id } };
@@ -590,7 +591,7 @@ internal sealed class MongoPipelineFactory
         for (var i = 0; i < grouping.Key.Count; i++)
         {
             var part = grouping.Key[i];
-            if (InstantKeys.HasInstant(part.FieldRef))
+            if (EqualityKeys.IsComparedByKey(part))
             {
                 group.Add(
                     MongoGroupKeyValuesStage.FieldName(grouping, i),
@@ -601,13 +602,13 @@ internal sealed class MongoPipelineFactory
         return new BsonDocument("$group", group);
     }
 
-    // The first stored value of each group in the place of the instant that it was grouped by.
+    // The first stored value of each group in the place of the instant or the number that it was grouped by.
     private static BsonDocument RenderGroupKeyValues(MongoGrouping grouping)
     {
         var values = new BsonDocument();
         for (var i = 0; i < grouping.Key.Count; i++)
         {
-            if (InstantKeys.HasInstant(grouping.Key[i].FieldRef))
+            if (EqualityKeys.IsComparedByKey(grouping.Key[i]))
             {
                 values.Add(
                     grouping.IsCompositeKey ? "_id." + grouping.Key[i].Name : "_id",
@@ -618,22 +619,26 @@ internal sealed class MongoPipelineFactory
         return new BsonDocument("$set", values);
     }
 
-    // A value with a DateTimeOffset in it as it is compared, by the instant, or null for any other value.
-    private static BsonValue? TryRenderInstantKey(MongoExpression value, PlaceholderTable placeholders)
+    // A value with a DateTimeOffset or the text of a number in it as it is compared, by the instant or the number, or null for any other value.
+    // storedAs: the property of a value that isn't the field itself.
+    private static BsonValue? TryRenderEqualityKey(MongoExpression value, PlaceholderTable placeholders, IProperty? storedAs = null)
     {
-        if (!InstantKeys.HasInstant(value))
+        if (EqualityKeys.TextOfNumber(value) is not null || storedAs is not null && StoredValueConversion.HasSeveralTexts(storedAs))
+            return MongoAggregationExpressionRenderer.RenderBranch(new MongoConvertExpression(value, value.Type), placeholders);
+
+        if (!EqualityKeys.IsComparedByKey(value))
             return null;
 
         return value switch
         {
             MongoElementRefExpression { OwnedValue: { } owned, Path: var path }
-                => MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path, byInstant: true)
+                => MongoAggregationExpressionRenderer.TryRenderOwnedContents(owned, path, asKey: true)
                    ?? throw new NativeTranslationNotSupportedException("The members of an owned object can't be compared."),
             MongoDocumentConstructionExpression construction
                 when MongoAggregationExpressionRenderer.RenderBranch(construction, placeholders) is BsonDocument document
                 => MongoAggregationExpressionRenderer.RewriteMembers(
                     construction, document,
-                    (member, rendered, _) => TryRenderInstantKey(member, placeholders) ?? MissingKeyPartAsNull(member, rendered)),
+                    (member, rendered, _) => TryRenderEqualityKey(member, placeholders) ?? MissingKeyPartAsNull(member, rendered)),
             _ => MongoAggregationExpressionRenderer.RenderBranch(new MongoInstantExpression(value, isKey: true), placeholders)
         };
     }
