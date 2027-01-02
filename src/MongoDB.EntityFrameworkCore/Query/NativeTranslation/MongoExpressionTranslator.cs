@@ -1053,7 +1053,8 @@ internal sealed partial class MongoExpressionTranslator
             // Comparison of an object or a tuple that the query makes; must precede ordinary comparison for the same reason. See
             // MongoExpressionTranslator.TupleEquality.cs.
             case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } objectEq
-                when TryTranslateObjectEquality(objectEq.Left, objectEq.Right, objectEq.NodeType == ExpressionType.NotEqual, out var objectEquality):
+                when TryTranslateObjectEquality(
+                    objectEq.Left, objectEq.Right, objectEq.NodeType == ExpressionType.NotEqual, out var objectEquality, objectEq.Method):
                 return objectEquality;
 
             case MethodCallExpression { Method.Name: nameof(object.Equals), Object: { } objectReceiver, Arguments: [var objectArgument] }

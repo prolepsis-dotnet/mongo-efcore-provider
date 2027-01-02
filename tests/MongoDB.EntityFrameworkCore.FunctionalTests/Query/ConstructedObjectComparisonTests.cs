@@ -165,6 +165,71 @@ public class ConstructedObjectComparisonTests(TemporaryDatabaseFixture database)
         Assert.Equal(
             [(1, true), (2, false), (3, false), (4, false), (5, false)],
             Run(q => q.Select(x => new { Item = x, Same = new { x.Name, x.Number } == row })).Select(x => (x.Item.Id, x.Same)));
+        Assert.Equal([1, 2, 2, 2, 2], Run(q => q.Select(x => new { Item = x, Same = new { x.Name, x.Number } == row ? 1 : 2 })).Select(x => x.Same));
+        Assert.Equal([true, false, false, false, false], Run(q => q.Select(x => new { Item = x, In = new { Same = new { x.Name, x.Number } == row } })).Select(x => x.In.Same));
+    }
+
+    // The client computes one member of the result, and must not compare the objects there.
+    [Fact]
+    public void Beside_a_value_that_only_the_client_has_it_is_refused()
+    {
+        var row = new { Name = (string?)"a", Number = 1 };
+
+        Assert.Multiple(
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), Same = new { x.Name, x.Number } == row })),
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), Same = !(new { x.Name, x.Number } != row) })),
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), In = new { Same = new { x.Name, x.Number } == row } })),
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), Same = new { x.Name, x.Number } == row ? 1 : 2 })),
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), Same = new Tuple<string?>(x.Name) == new Tuple<string?>("a") })),
+            () => Refused(q => q.Select(x => new { A = Local(x.Name), Item = x, Same = new { x.Name, x.Number } == row })),
+            () => Refused(q => q.Select(x => Local(new { x.Name, x.Number } == row ? "1" : "0"))));
+    }
+
+    private static string? Local(string? value)
+        => value;
+
+    // A class can have an operator of its own, which the server doesn't know.
+    [Fact]
+    public void An_operator_of_the_class_is_not_replaced_by_a_comparison_of_the_members()
+    {
+        Assert.Multiple(
+            () => Refused(q => q.Where(x => new Tag { Name = x.Name } == new Tag { Name = "A" })),
+            () => Refused(q => q.Where(x => new Tag { Name = x.Name } != new Tag { Name = "A" })),
+            () => Refused(q => q.Where(x => new Tag(x.Name) == new Tag("A"))),
+            () => Refused(q => q.Where(x => new OwnEquals { Name = x.Name } == new OwnEquals { Name = "A" })),
+            () => Filter([1, 3], q => q.Where(x => new Plain { Name = x.Name } == new Plain { Name = "a" })),
+            () => Filter([2, 4, 5], q => q.Where(x => new Plain { Name = x.Name } != new Plain { Name = "a" })),
+            () => Assert.Equal([true, false, true, false, false], Run(q => q.Select(x => new Plain { Name = x.Name } == new Plain { Name = "a" }))),
+            () => Assert.Equal([true, false, true, false, false], Run(q => q.Select(x => new OwnEquals { Name = x.Name } == new OwnEquals { Name = "A" }))),
+            () => Assert.Equal([true, false, true, false, false], Run(q => q.Select(x => new Tag { Name = x.Name } == new Tag { Name = "A" }))));
+    }
+
+    public class Tag
+    {
+        public Tag()
+        {
+        }
+
+        public Tag(string? name)
+            => Name = name;
+
+        public string? Name { get; set; }
+        public static bool operator ==(Tag? left, Tag? right) => string.Equals(left?.Name, right?.Name, StringComparison.OrdinalIgnoreCase);
+        public static bool operator !=(Tag? left, Tag? right) => !(left == right);
+        public override bool Equals(object? obj) => obj is Tag other && this == other;
+        public override int GetHashCode() => 0;
+    }
+
+    public record Plain
+    {
+        public string? Name { get; set; }
+    }
+
+    public record OwnEquals
+    {
+        public string? Name { get; set; }
+        public virtual bool Equals(OwnEquals? other) => string.Equals(Name, other?.Name, StringComparison.OrdinalIgnoreCase);
+        public override int GetHashCode() => 0;
     }
 
     // The rows come from the server, and the client would compare the references.

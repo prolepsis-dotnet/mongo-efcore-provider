@@ -19,6 +19,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.EntityFrameworkCore;
@@ -40,16 +41,27 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator
 {
-    // Passes over (returns false) unless the query makes one of the objects. True with no result refuses the comparison.
-    private bool TryTranslateObjectEquality(Expression left, Expression right, bool isNotEqual, out MongoExpression? result)
+    // Passes over (returns false) unless the query makes one of the objects, and the other one too or it is captured. So not for a property with a converter
+    // that is compared with `new Key { .. }`. True with no result refuses the comparison.
+    private bool TryTranslateObjectEquality(
+        Expression left, Expression right, bool isNotEqual, out MongoExpression? result, MethodInfo? comparison = null)
     {
         result = null;
         (left, right) = (Unwrap(left.RemoveObjectConvert()), Unwrap(right.RemoveObjectConvert()));
         if (left.Type != right.Type
             || !IsMadeByQuery(left) && !IsMadeByQuery(right)
+            || !IsMadeOrCaptured(left) || !IsMadeOrCaptured(right)
             || left is ConstantExpression { Value: null } || right is ConstantExpression { Value: null })
         {
             return false;
+        }
+
+        // The server doesn't know what an operator of the user's does. That of a record is generated, and calls the `Equals` of the record, which is
+        // generated too unless the user wrote it.
+        if (comparison is not null
+            && !(IsGenerated(comparison) && left.Type.GetMethod(nameof(Equals), [left.Type]) is { } equals && IsGenerated(equals)))
+        {
+            return true;
         }
 
         var captured = new List<Expression>();
@@ -73,6 +85,12 @@ internal sealed partial class MongoExpressionTranslator
 
         return true;
     }
+
+    private static bool IsMadeOrCaptured(Expression node)
+        => IsMadeByQuery(node) || RuntimeClock.IsClosed(node);
+
+    private static bool IsGenerated(MethodInfo method)
+        => method.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false);
 
     /// <summary>Whether <paramref name="node"/> makes a tuple or an object whose members are known.</summary>
     internal static bool IsMadeByQuery(Expression node)
@@ -157,7 +175,8 @@ internal sealed partial class MongoExpressionTranslator
             return [.. items.Select((item, i) => ("Item" + (i + 1), item))];
         }
 
-        if (!RuntimeClock.IsClosed(node) || !IsTupleType(type) && !MongoElementSelectorRewriter.IsAnonymousType(type))
+        // Of a captured object of another class it isn't known which members make it equal.
+        if (!RuntimeClock.IsClosed(node) || !ComparesByMembers(type))
             return null;
 
         var constant = (node as ConstantExpression)?.Value;

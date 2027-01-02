@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// Refuses <c>==</c> and <c>!=</c> of tuples, anonymous objects and other objects that the query makes, in the part of a <c>Select</c> that the client
 /// evaluates (#730). The server compares them by their members, as in a filter. The client would compare the references, which are always different.
 /// </summary>
-/// <remarks>Their <c>Equals</c> compares the members in C# too, so the client can answer it.</remarks>
+/// <remarks>Their <c>Equals</c> compares the members in C# too, and so does the operator of a record, so the client can answer these. An operator of the user's is for the client only.</remarks>
 internal sealed class ClientObjectComparisonRefuser(Expression? query) : ExpressionVisitor
 {
     protected override Expression VisitExtension(Expression node)
@@ -35,7 +35,7 @@ internal sealed class ClientObjectComparisonRefuser(Expression? query) : Express
             : base.VisitExtension(node);
 
     protected override Expression VisitBinary(BinaryExpression node)
-        => node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && IsComparisonOfObjects(node)
+        => node.NodeType is ExpressionType.Equal or ExpressionType.NotEqual && node.Method is null && IsComparisonOfObjects(node)
             ? throw QueryRefusal.Explicit(
                 query,
                 $"Objects of type '{node.Left.Type.ShortDisplayName()}' can't be compared in this part of a 'Select', which doesn't run on the server. "
@@ -47,7 +47,7 @@ internal sealed class ClientObjectComparisonRefuser(Expression? query) : Express
     {
         var (left, right) = node switch
         {
-            BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual, Method: null } comparison => (comparison.Left, comparison.Right),
+            BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } comparison => (comparison.Left, comparison.Right),
             MethodCallExpression { Method.Name: nameof(Equals), Object: { } receiver, Arguments: [var argument] } => (receiver, argument),
             MethodCallExpression { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] } => (first, second),
             _ => (null, null)
