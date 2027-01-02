@@ -841,6 +841,14 @@ internal sealed class MongoSelectDefinition
         => IsGroupBy && !IsDistinct && Grouping != null;
 
     /// <summary>
+    /// <see cref="IsKeyedGroupOutput"/>, unless the rows are whole documents (<see cref="GroupsToWholeDocument"/>): the rows have the aliases of
+    /// <see cref="Projection"/>.
+    /// </summary>
+    [MemberNotNullWhen(true, nameof(Grouping))]
+    internal bool IsFlattenedKeyedGroupOutput
+        => IsKeyedGroupOutput && !GroupsToWholeDocument;
+
+    /// <summary>
     /// <see langword="true"/> when a set op is the only thing done so far (no grouping/distinct/unwind/projection);
     /// relaxes the post-terminal guards for operators after a set op. Flips once a trailing projection is populated.
     /// </summary>
@@ -958,6 +966,12 @@ internal sealed class MongoSelectDefinition
     internal bool HasStringSequenceProjectionLeaf { get; set; }
 
     /// <summary>
+    /// <see langword="true"/> when one of those leaves is a new list or array (<c>e.City.ToList()</c>), which is equal to no other.
+    /// <c>e.City.AsEnumerable()</c> is the string itself, which is equal by its text.
+    /// </summary>
+    internal bool HasCharacterListProjectionLeaf { get; set; }
+
+    /// <summary>
     /// <see langword="true"/> when a <see cref="Projection"/> leaf is the receiver of a client-reapplied
     /// <c>ToLower</c>/<c>ToUpper</c>: the projected document holds the raw receiver, so a later operator reading
     /// projected values must decline natively (see <c>IsProjectedValueFreeOperator</c>).
@@ -999,7 +1013,7 @@ internal sealed class MongoSelectDefinition
     /// The projected document holds the STORED form (element order, unmapped elements, null vs missing members), not the
     /// CLR value. It feeds <see cref="HasComplexValueShaperLeaf"/> (one predicate, set after every <c>TranslateSelect</c>
     /// arm), through which every value-reading later operator is refused; see that property. This native
-    /// flag also keeps such a projection out of a native set operation (<c>IsPlainProjectedSelect</c>) as defence in depth.
+    /// flag also keeps such a projection out of a native set operation (<see cref="HoldsClientValuesForSetOperation"/>) as defence in depth.
     /// </remarks>
     internal bool HasComplexValueProjectionLeaf { get; set; }
 
@@ -1012,6 +1026,35 @@ internal sealed class MongoSelectDefinition
     /// because the server would compare or combine the stored subdocuments.
     /// </summary>
     internal bool HasComplexValueShaperLeaf { get; set; }
+
+    /// <summary>
+    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that <c>Distinct</c> can't compare them there. Not for a change of
+    /// case, whose <c>Distinct</c> the client finishes (<see cref="ClientDistinct"/>), nor a value that is the same for every row
+    /// (<see cref="HasClientEvaluatedProjectionLeaf"/>), which makes no difference.
+    /// </summary>
+    internal bool HoldsClientValuesForDistinct
+        => HoldsClientValues
+           // Any sequence of characters, because a GroupBy by one after the Distinct can't be read. Only the second flag is handed on from the second operand of
+           // a set operation.
+           || HasStringSequenceProjectionLeaf
+           || HasCharacterListProjectionLeaf;
+
+    /// <summary>
+    /// Whether the rows have a value that the server doesn't hold as the query sees it, so that a set operation can't combine them there.
+    /// <c>Concat</c> compares nothing, but reads all rows through the first operand's shaper.
+    /// </summary>
+    internal bool HoldsClientValuesForSetOperation(MongoSetOperationKind kind)
+        => HoldsClientValues
+           || HasClientCaseMappingProjectionLeaf
+           || HasClientEvaluatedProjectionLeaf
+           || HasCharacterListProjectionLeaf && kind != MongoSetOperationKind.Concat;
+
+    // What neither of them can have. Add a new kind of value that the client makes here, or above if one of them can.
+    private bool HoldsClientValues
+        => HasComplexValueProjectionLeaf
+           || HasClientConditionalProjectionLeaf
+           || HasClientWrappedWholeEntityShaper
+           || EvaluatesProjectionOnClient;
 
     private HashSet<string>? _clientConditionalMembers;
 

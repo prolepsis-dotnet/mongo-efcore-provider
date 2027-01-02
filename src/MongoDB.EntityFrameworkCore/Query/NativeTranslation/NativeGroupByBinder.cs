@@ -1391,12 +1391,10 @@ internal static partial class NativeGroupByBinder
     internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ, Expression shaper)
     {
         var select = mongoQ.Select;
-        if (select is { IsKeyedGroupOutput: true, Cardinality: null })
+        // The rows of a group of whole documents are entities: what is projected from them is grouped like a projection of the collection.
+        var projectsGroupedDocuments = select is { GroupsToWholeDocument: true, PriorStage: null };
+        if (select is { IsFlattenedKeyedGroupOutput: true, Cardinality: null })
             return TryBindDistinctOfGroups(select);
-
-        // A string-sequence leaf pushes down the raw string and applies the .NET call in the shaper, so a $group would dedupe the underlying strings, not the projected values.
-        if (select.HasStringSequenceProjectionLeaf)
-            return false;
 
         // An owned-array or owned-reference entity leaf forces the owner _id into the projected document (NativeProjectionBinder), so a $group would dedup by owner identity;
         // same reason IsPlainProjectedSelect declines it as a set-op operand.
@@ -1407,7 +1405,7 @@ internal static partial class NativeGroupByBinder
         // - A projected-operand set op (OperandsProjected): Projection is operand-1's own, emitted before the set-op stage, so converting it would corrupt that operand. Keep
         //   narrow: a whole-entity set op's trailing projection (Union(A,B).Select(p).Distinct()) converts safely.
         // A bare projection is admitted (ApplyProjection's alias override also fires when IsDistinct is set). Source-side paging/ordering in PipelineOps is emitted before the $group.
-        if (select.Projection.Count == 0 || select.Grouping != null || select.Cardinality != null
+        if (select.Projection.Count == 0 || select.Grouping != null && !projectsGroupedDocuments || select.Cardinality != null
             || select.SetOperation is { OperandsProjected: true })
             return false;
 
@@ -1472,6 +1470,9 @@ internal static partial class NativeGroupByBinder
         }
 
         select.ClearProjections();
+        // After the projections are cleared: the key reads the documents, so the earlier stage has nothing to project.
+        if (projectsGroupedDocuments)
+            select.MoveRowsToPriorStage();
         select.Grouping = new MongoGrouping(keyParts, [])
         {
             HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
@@ -1498,8 +1499,6 @@ internal static partial class NativeGroupByBinder
     {
         if (select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
-            // The shaper makes the values that would be compared.
-            || select.HasClientConditionalProjectionLeaf
             || select.Projection.Count == 0)
             return false;
 

@@ -354,7 +354,7 @@ public class MongoDatabaseWrapper : Database
 
             if (MayHaveUnstoredRowVersions(batch, result, out var updates))
             {
-                var stored = result.MatchedCount == 0 ? [] : FindDocuments(collection, session, updates).ToList();
+                var stored = result.MatchedCount == 0 ? [] : FindDocuments(collection, session, updates);
                 ForgetUnstoredRowVersions(updates, stored, result.MatchedCount, tokensBefore);
             }
         }
@@ -383,7 +383,7 @@ public class MongoDatabaseWrapper : Database
             {
                 var stored = result.MatchedCount == 0
                     ? []
-                    : await FindDocuments(collection, session, updates).ToListAsync(cancellationToken).ConfigureAwait(false);
+                    : await FindDocumentsAsync(collection, session, updates, cancellationToken).ConfigureAwait(false);
                 ForgetUnstoredRowVersions(updates, stored, result.MatchedCount, tokensBefore);
             }
         }
@@ -400,10 +400,25 @@ public class MongoDatabaseWrapper : Database
         return result.MatchedCount < updates.Count && updates.Any(u => u.RowVersions.Any());
     }
 
-    private static IFindFluent<BsonDocument, BsonDocument> FindDocuments(
+    private static List<BsonDocument> FindDocuments(
         IMongoCollection<BsonDocument> collection, IClientSessionHandle session, IEnumerable<MongoUpdate> updates)
-        => collection.WithReadPreference(ReadPreference.Primary)
-            .Find(session, Builders<BsonDocument>.Filter.In("_id", updates.Select(u => u.DocumentId)));
+    {
+        using var cursor = collection.WithReadPreference(ReadPreference.Primary)
+            .FindSync<BsonDocument>(session, DocumentsFilter(updates));
+        return cursor.ToList();
+    }
+
+    private static async Task<List<BsonDocument>> FindDocumentsAsync(
+        IMongoCollection<BsonDocument> collection, IClientSessionHandle session, IEnumerable<MongoUpdate> updates,
+        CancellationToken cancellationToken)
+    {
+        using var cursor = await collection.WithReadPreference(ReadPreference.Primary)
+            .FindAsync<BsonDocument>(session, DocumentsFilter(updates), options: null, cancellationToken).ConfigureAwait(false);
+        return await cursor.ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static BsonDocument DocumentsFilter(IEnumerable<MongoUpdate> updates)
+        => new("_id", new BsonDocument("$in", new BsonArray(updates.Select(u => u.DocumentId))));
 
     // The result of a bulk write says how many updates matched, not which, so that is worked out from the documents. The version alone does
     // not tell: the other writer has usually stored the same one. If that gives another number than the server did (someone else stored

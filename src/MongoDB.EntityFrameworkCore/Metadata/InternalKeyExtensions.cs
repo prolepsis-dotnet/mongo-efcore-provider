@@ -48,6 +48,6 @@ internal static class InternalKeyExtensions
             doc.Add(string.Join('.', path.Append(property.GetElementName())), 1);
         }
 
-        return new CreateIndexModel<BsonDocument>(doc, new CreateIndexOptions<BsonDocument> { Name = indexName, Unique = true });
+        return new CreateIndexModel<BsonDocument>(doc, new CreateIndexOptions { Name = indexName, Unique = true });
     }
 }
