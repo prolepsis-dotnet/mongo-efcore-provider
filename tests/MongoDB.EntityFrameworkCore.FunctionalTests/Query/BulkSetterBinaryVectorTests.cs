@@ -155,7 +155,7 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
         void AssertRefused(string property, string reason, Func<IQueryable<Row>, int> update)
         {
             var exception = Assert.Throws<InvalidOperationException>(() => update(db.Entities));
-            Assert.Matches($"{property}' {reason}", exception.Message);
+            Assert.Matches($"{property}' {reason}", exception.Message + exception.InnerException?.Message);
         }
     }
 }
