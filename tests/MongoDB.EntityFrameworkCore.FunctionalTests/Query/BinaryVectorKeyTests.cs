@@ -135,6 +135,19 @@ public class BinaryVectorKeyTests(TemporaryDatabaseFixture database) : IClassFix
     [Fact] public void Plain_array() => Check(r => r.Plain);
     [Fact] public void Plain_memory() => Check(r => r.PlainMemory);
 
+    [Fact]
+    public void Distinct_of_a_vector_under_a_cast()
+    {
+        using var db = Seed();
+
+        Assert.Equal(
+            [1f, 3f],
+            db.Entities.Select(r => (Memory<float>?)r.FloatMemory).Distinct().AsEnumerable().Select(m => m!.Value.Span[0]).Order());
+        Assert.Equal(
+            [1f, 3f],
+            db.Entities.Select(r => (object)r.Floats).Distinct().AsEnumerable().Select(v => Assert.IsType<float[]>(v)[0]).Order());
+    }
+
     private void Check<T>(Expression<Func<Row, T>> selector)
     {
         using var db = Seed();
