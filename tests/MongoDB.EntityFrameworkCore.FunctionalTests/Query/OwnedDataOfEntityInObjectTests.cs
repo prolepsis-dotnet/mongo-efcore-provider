@@ -501,7 +501,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
     public void Entity_after_a_row_that_cannot_be_read_is_tracked()
     {
         var people = _database.MongoDatabase.GetCollection<BsonDocument>(Collections[0]);
-        people.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 1), Builders<BsonDocument>.Update.Set("ManagerId", "text"));
+        people.UpdateOne(new BsonDocument("_id", 1), new BsonDocument("$set", new BsonDocument("ManagerId", "text")));
 
         using var db = CreateContext();
         using var rows = db.People.OrderBy(p => p.Id).Select(p => new Labeled(p.ManagerId, p)).AsEnumerable().GetEnumerator();
