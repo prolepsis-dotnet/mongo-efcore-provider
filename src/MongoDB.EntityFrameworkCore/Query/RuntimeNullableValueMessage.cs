@@ -19,7 +19,7 @@ namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
 /// The text the runtime puts on the exception for reading <c>.Value</c> of a null <see cref="Nullable{T}"/>. The native read side
-/// throws it where driver-LINQ (via the compiled <c>.Value</c>) did, so the two answer with the same message. It was
+/// throws it where the compiled <c>.Value</c> would. It is
 /// "Nullable object must have a value." up to .NET 10 and is worded differently from .NET 11, so take it from the runtime.
 /// </summary>
 internal static class RuntimeNullableValueMessage

@@ -290,8 +290,8 @@ internal sealed class MongoPipelineFactory
     /// </summary>
     /// <remarks>
     /// Deferred because <c>exact</c>/<c>numCandidates</c> and the index depend on runtime <c>VectorQueryOptions</c>.
-    /// <see cref="VectorSearchStageBuilder.BuildStage"/> derives <c>numCandidates</c> from <c>limit</c> as the driver does on
-    /// the driver-LINQ path. The pre-filter is deep-cloned per execution because substitution rewrites sentinels in place.
+    /// <see cref="VectorSearchStageBuilder.BuildStage"/> derives <c>numCandidates</c> from <c>limit</c> if the options
+    /// don't have it. The pre-filter is deep-cloned per execution because substitution rewrites sentinels in place.
     /// </remarks>
     private static Func<MongoNativeBuildContext, BsonDocument> CreateVectorSearchBuilder(
         MongoVectorSearch search,
@@ -310,8 +310,7 @@ internal sealed class MongoPipelineFactory
             var limit = (int)ResolveVectorSearchArgument(search.LimitArgument, context.ParameterValues)!;
             var options = (VectorQueryOptions?)ResolveVectorSearchArgument(search.OptionsArgument, context.ParameterValues);
 
-            // Shared with the driver-LINQ bridge so member/index resolution and its exceptions/warnings
-            // (VectorSearchNeedsIndex) surface identically on both paths.
+            // Member and index resolution, with its exceptions and warning (VectorSearchNeedsIndex).
             var resolved = VectorSearchStageBuilder.Resolve(
                 entityType, entityType.ClrType, search.PropertyLambda, options, context.QueryLogger);
 
@@ -1024,8 +1023,7 @@ internal sealed class MongoPipelineFactory
 
     /// <summary>
     /// MongoDB rejects <c>$limit: 0</c>, but <c>Take(0)</c> must return empty, so it is rewritten to an
-    /// always-false <c>$match</c> (an impossible <c>$type</c>), as the driver-LINQ bridge does
-    /// (<c>MongoEFToLinqTranslatingExpressionVisitor.TryRewriteZeroTake</c>). Negative <c>$limit</c> or
+    /// always-false <c>$match</c> (an impossible <c>$type</c>). Negative <c>$limit</c> or
     /// <c>$skip</c> throws <see cref="ArgumentOutOfRangeException"/> client-side.
     /// </summary>
     // Marks a $skip that is an ElementAtOrDefault index; NormalizePagingStages removes it, so it never reaches the server.
@@ -1093,6 +1091,12 @@ internal sealed class MongoPipelineFactory
         for (var i = 0; i < doc.ElementCount; i++)
         {
             var element = doc.GetElement(i);
+
+            // A filter with a condition that is false in this execution matches nothing, whatever stands beside it. Servers before 8.3 don't use
+            // an index for an $or with a constant $expr in it, but do with this filter.
+            if (element.Name == "$expr" && ParameterCondition(element.Value, parameterValues) == false)
+                return MongoQueryLanguageRenderer.AlwaysFalseFilter();
+
             var newValue = SubstituteValue(element.Value, parameterValues);
             if (ReferenceEquals(newValue, element.Value))
                 continue;
@@ -1110,6 +1114,14 @@ internal sealed class MongoPipelineFactory
 
         return doc;
     }
+
+    // The value in this execution of an expression that is a bool parameter or a negated one; null if it is anything else. A bool that isn't a
+    // parameter can be data: `x.Flags == EF.Constant(flags)` with a key "$expr" in the dictionary.
+    private bool? ParameterCondition(BsonValue expression, IReadOnlyDictionary<string, object?> parameterValues)
+        => PlaceholderTable.TryGetPlaceholderIndex(expression, out _) ? (SubstituteValue(expression, parameterValues) as BsonBoolean)?.Value
+            : expression is BsonDocument { ElementCount: 1 } not && not.TryGetValue("$not", out var operand) && operand is BsonArray { Count: 1 } operands
+                ? !ParameterCondition(operands[0], parameterValues)
+                : null;
 
     /// <summary>Whether <paramref name="sentinel"/> stands for a parameter whose value is null in this execution.</summary>
     /// <remarks>
@@ -1225,6 +1237,9 @@ internal sealed class MongoPipelineFactory
                     continue;
                 }
 
+                if (!entityMemberProperty.DeclaringType.ClrType.IsInstanceOfType(element))
+                    continue; // another object in a list of object or of an interface
+
                 // An entity without a key is equal to no document, also to none at all, which a null item is.
                 if (getter.GetClrValue(element) is { } key)
                     array.Add(Serialize(key));
@@ -1267,7 +1282,7 @@ internal sealed class MongoPipelineFactory
         // passes through verbatim. Matches MongoQueryLanguageRenderer.RenderRegex's constant branch.
         if (regexKind is not null)
         {
-            // A null parameter is only known per execution, after translation, so it can't fall back (a literal null
+            // A null parameter is only known per execution, after translation (a literal null
             // is folded earlier, in MongoExpressionTranslator). Match nothing rather than throwing from Regex.Escape.
             // For StartsWith/EndsWith/Contains this is what EF relational does, and the negation matches every row. A
             // null Regex.IsMatch pattern gets the same, but there EF's negated form returns no rows (NOT NULL is

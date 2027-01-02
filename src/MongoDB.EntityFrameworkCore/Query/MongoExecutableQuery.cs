@@ -15,38 +15,29 @@
 
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 
 namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
 /// Internal use only.
-/// A query ready to be executed by the MongoDB LINQ provider.
+/// A query ready to be executed as a native aggregation pipeline.
 /// </summary>
-/// <param name="Query">A LINQ query <see cref="Expression"/> compatible with the MongoDB LINQ provider.</param>
 /// <param name="Cardinality">Whether many or a single result are expected (or enforced) as a <see cref="ResultCardinality"/>.</param>
-/// <param name="Provider">
-/// The MongoDB V3 LINQ <see cref="IMongoQueryProvider"/> that will execute this query, or <see langword="null"/> for a query that runs
-/// as a native pipeline (<see cref="NativePipeline"/>), which uses no driver LINQ at all.
-/// </param>
 /// <param name="CollectionNamespace">The <see cref="CollectionNamespace"/> this query will run against.</param>
 /// <param name="AdditionalState">Any additional state gathered by query translation for use later.</param>
 public record MongoExecutableQuery(
-    Expression Query,
     ResultCardinality Cardinality,
-    IMongoQueryProvider? Provider,
     CollectionNamespace CollectionNamespace,
     ReadOnlyDictionary<string, object> AdditionalState)
 {
     internal const string VectorQueryProperty = nameof(VectorQueryProperty);
     internal const string VectorQueryIndexName = nameof(VectorQueryIndexName);
 
-    /// <summary>When set, the query is executed as this native aggregation pipeline instead of via the LINQ <see cref="Provider"/>.</summary>
+    /// <summary>The aggregation pipeline that the query is executed as.</summary>
     internal IReadOnlyList<BsonDocument>? NativePipeline { get; init; }
 
     /// <summary>The session for native pipeline execution (the ambient transaction's session, if any).</summary>

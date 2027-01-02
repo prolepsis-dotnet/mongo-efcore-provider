@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// A per-field conjunction rather than <c>_id: { $in: [documents] }</c>: a sub-document match is order-sensitive and
-/// would differ from driver-LINQ on documents written with another key order. The parameter's length isn't known at
+/// would miss documents written with another key order. The parameter's length isn't known at
 /// compile time, so the clause array is built per execution (<c>CompositeKeyClauses</c>).
 /// </remarks>
 internal sealed class MongoCompositeKeyInExpression : MongoExpression

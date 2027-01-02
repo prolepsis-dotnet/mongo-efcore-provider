@@ -35,8 +35,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <summary>
 /// Translates an EF Core predicate, key-selector, or value lambda body into a dialect-agnostic
 /// <see cref="MongoExpression"/> tree. Query parameters become <see cref="MongoParameterExpression"/> placeholders
-/// resolved per execution. Returns <see langword="false"/> (never throws) for any unsupported shape so callers can fall
-/// back to driver-LINQ.
+/// resolved per execution. Returns <see langword="false"/> (never throws) for any unsupported shape so callers can
+/// decline.
 /// </summary>
 internal sealed partial class MongoExpressionTranslator
 {
@@ -310,7 +310,7 @@ internal sealed partial class MongoExpressionTranslator
                         utcField.ElementName + ".DateTime", typeof(DateTime), nullSafe: utcField.NullSafe, valueProperty: utcField.Property);
                     return true;
 
-                // LocalDateTime depends on the executing machine's time zone: decline, so the driver-LINQ bridge rejects it.
+                // LocalDateTime depends on the executing machine's time zone: decline.
                 case nameof(DateTimeOffset.DateTime):
                     if (receiverExpr is not MongoFieldExpression localField)
                         return false;
@@ -332,7 +332,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         // The server extracts the part from the stored UTC instant, but a Local-kind property materializes as local
-        // time, so Hour/Date/Year... would silently disagree with the C# value (EF-459). Decline; driver-LINQ throws.
+        // time, so Hour/Date/Year... would silently disagree with the C# value (EF-459). Decline.
         if (NativeDateTimeKindReadBack.ReferencesKindSensitiveProperty(receiverExpr))
             return false;
 
@@ -519,7 +519,7 @@ internal sealed partial class MongoExpressionTranslator
         return false;
     }
 
-    // Only the overloads recognised by TryGetDateAddShape map onto $dateAdd; Add(TimeSpan) falls through to driver-LINQ.
+    // Only the overloads recognised by TryGetDateAddShape map onto $dateAdd; Add(TimeSpan) declines.
     // isPartRead: a part is taken from the result, so the start is what it shows and not an instant.
     private bool TryTranslateDateAdd(
         Expression node, bool allowNumericWidening, [NotNullWhen(true)] out MongoExpression? result, bool isPartRead = false, bool isDay = false)
@@ -673,8 +673,8 @@ internal sealed partial class MongoExpressionTranslator
         [nameof(DateTime.AddMilliseconds)] = MongoDateAddUnit.Millisecond
     };
 
-    // Mirrors MongoEFToLinqTranslatingExpressionVisitor.DateTimeOffsetComponentMembers minus TimeOfDay, which is only
-    // a projection leaf (TryTranslateTimeOfDayLeaf; see MongoDatePart); also applies to plain DateTime receivers.
+    // TimeOfDay is absent: it is only a projection leaf (TryTranslateTimeOfDayLeaf; see MongoDatePart).
+    // Also applies to plain DateTime receivers.
     private static readonly Dictionary<string, MongoDatePart> DatePartsByMemberName = new()
     {
         [nameof(DateTime.Year)] = MongoDatePart.Year,
@@ -816,10 +816,9 @@ internal sealed partial class MongoExpressionTranslator
             : node;
 
     // Whether every reachable field uses its property's default BSON serialization (no converter, no non-default
-    // BsonRepresentation), or is only compared with a field that is stored alike or a value serialized like it; the shared predicate behind the truthiness and raw-operator guards in both renderers. Don't use
-    // it to reject at translate time in TranslateOperand's filtered-count arm: that surfaces as an
-    // InvalidOperationException from NativeProjectionBinder in every mode, whereas the render-time
-    // NativeTranslationNotSupportedException lets TryBuildPipeline fall back.
+    // BsonRepresentation), or is only compared with a field that is stored alike or a value serialized like it; the shared predicate behind the truthiness and raw-operator guards in both renderers.
+    // TranslateOperand's filtered-count arm doesn't check it: the renderer throws NativeTranslationNotSupportedException for such
+    // a predicate, which refuses the query.
     internal static bool AllFieldsDefaultSerialized(MongoExpression expr)
         => expr switch
         {
@@ -1141,7 +1140,7 @@ internal sealed partial class MongoExpressionTranslator
                 when TranslateEqualsBoxedParameter(boxedEqualsCall.Object!, boxedEqualsCall.Arguments[0]) is { } boxedEquals:
                 return boxedEquals;
 
-            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): always false in C#; folds to a constant, mirroring the driver-LINQ bridge
+            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): always false in C#; folds to a constant
             // (ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch). Scoped to exact-equality primitives since
             // an arbitrary Equals(object) override may legitimately compare across types.
             case MethodCallExpression
@@ -1154,7 +1153,7 @@ internal sealed partial class MongoExpressionTranslator
 
             // Static object.Equals(a, b): both arguments are always boxed. Peel exactly one Convert-to-object layer each (RemoveObjectConvert,
             // unlike Unwrap, leaves widenings intact) and require matching types; a mismatched exact-equality pair
-            // folds to false, anything else declines. Mirrors the driver-LINQ bridge's static-Equals case.
+            // folds to false, anything else declines.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: null, Arguments.Count: 2
@@ -1710,8 +1709,7 @@ internal sealed partial class MongoExpressionTranslator
     /// <c>$filter</c> of <c>Count(pred)</c>) sees a null element as an element whose members are all MISSING; the
     /// translator reads each member <see cref="MongoFieldExpression.NullSafe"/> (<see cref="ScopeField"/>) so
     /// it answers as null (<c>$ifNull</c>, the relational null guard), and quantifiers and filtered counts agree with each
-    /// other and with C#. Driver-LINQ keeps the raw MISSING semantics in that scope and answers such rows differently
-    /// (pinned per mode). An owned collection keeps <c>$elemMatch</c> (index-usable): EF never stores a null owned
+    /// other and with C#. An owned collection keeps <c>$elemMatch</c> (index-usable): EF never stores a null owned
     /// element.
     /// </remarks>
     private static bool RequiresAggregationElementScope(ITypeBase elementType)
@@ -1787,7 +1785,7 @@ internal sealed partial class MongoExpressionTranslator
     // as an explicit MongoConvertExpression, gated by CanFallThroughToExpr; a relational comparison there also gets a
     // MongoNumericTypeBracketExpression conjunct (NeedsNumericTypeBracket), since bare $expr doesn't type-bracket
     // null/missing the way the query dialect does. By design a narrowing cast against a constant ((int)x.D > 0) returns
-    // the CLR answer, which differs from driver-LINQ (it drops the cast); pinned by NativeCastTests.
+    // the CLR answer, which the released versions don't (they drop the cast); pinned by NativeCastTests.
     private bool IsConstructedByGroupedSelect(BinaryExpression nullCheck)
         => ProjectedAliasScope is { IsSetOperation: false } groups
            && (Unwrap(nullCheck.Right) is ConstantExpression { Value: null } ? Unwrap(nullCheck.Left)
@@ -1874,7 +1872,7 @@ internal sealed partial class MongoExpressionTranslator
             return clockTimeComparison;
 
         // A DateTimeOffset .DateTime/.Date is a UTC-labelled wall-clock value, so an Unspecified-kind DateTime on the other side
-        // must be taken as-is rather than converted from the host time zone (EF-473). Only the driver-LINQ bridge does that.
+        // must be taken as-is rather than converted from the host time zone (EF-473). Decline.
         if (IsRelationalOrEquality(nodeType)
             && IsDateTimeOffsetWallClockMember(leftUnwrapped) != IsDateTimeOffsetWallClockMember(rightUnwrapped))
         {
@@ -1888,7 +1886,7 @@ internal sealed partial class MongoExpressionTranslator
             return offsetComparison;
 
         // Entity-typed operand vs literal null (`c == null`, owned `b.Address == null`). Only a literal null: a captured
-        // entity instance has no BsonValue mapping and must decline to driver-LINQ. Both sides are resolved
+        // entity instance has no BsonValue mapping and must decline. Both sides are resolved
         // unconditionally so both out locals are assigned.
         var isLeftEntityTyped = TryResolveEntityTypedOperand(leftUnwrapped, out var leftEntityRef);
         var isRightEntityTyped = TryResolveEntityTypedOperand(rightUnwrapped, out var rightEntityRef);
@@ -2226,7 +2224,7 @@ internal sealed partial class MongoExpressionTranslator
     // comparison. {UnitPrice: {$lt: 100}} excludes null/missing (type bracketing), but $expr compares by BSON total
     // order, where null (and $toInt of a missing element) sorts below every number. All four operators get it so the
     // result is exact, not coincidentally correct for >/>=. Non-nullable properties too: a missing element violates the
-    // model, but the query dialect (and so driver-LINQ) still excludes that row, and a projection or Count never
+    // model, but the query dialect still excludes that row, and a projection or Count never
     // materializes the entity to reject it. Only removes non-numeric rows, so it can't change the CLR answer over
     // well-formed documents. Equality never needs it.
     private static bool NeedsNumericTypeBracket(ExpressionType comparisonNodeType)
@@ -2259,8 +2257,8 @@ internal sealed partial class MongoExpressionTranslator
 
     // `x.P.ToString() ==/!= value` where P is stored as the string its ToString() produces: a non-nullable property with
     // EF's built-in Guid/Number/EnumToStringConverter and no BsonRepresentation. A floating-point number is formatted by
-    // the converter with the invariant culture where ToString() uses the current one; the stored form is what the driver
-    // compared too, so the culture is not replicated (as for ordinal string comparisons).
+    // the converter with the invariant culture where ToString() uses the current one; the stored form is what is
+    // compared, so the culture is not replicated (as for ordinal string comparisons).
     private MongoBinaryExpression? TryTranslateStoredToStringComparison(Expression call, Expression value, ExpressionType nodeType)
     {
         if (call is not MethodCallExpression { Method.Name: nameof(ToString), Object: { } receiver, Arguments.Count: 0 }
@@ -2516,7 +2514,7 @@ internal sealed partial class MongoExpressionTranslator
         };
 
     // One operand of a field-to-field/arithmetic comparison ($expr) or a computed value. By default a numeric cast
-    // becomes an explicit $toX, matching the driver; TryTranslateValue passes allowNumericWidening: MongoDB arithmetic
+    // becomes an explicit $toX; TryTranslateValue passes allowNumericWidening: MongoDB arithmetic
     // acts on the raw numeric value, so unwrapping a widening (never narrowing) conversion reproduces C#'s promotion.
     // Not that of whole numbers to decimal: see ExactDecimal.
     private MongoExpression? TranslateOperand(Expression node, bool allowNumericWidening = false)
@@ -2547,7 +2545,7 @@ internal sealed partial class MongoExpressionTranslator
             if (fromType != toType && toType != typeof(object) && !IsCheckedNarrowing(unary)
                 && !(allowNumericWidening && IsWideningNumericConvert(fromType, toType)))
             {
-                // A type-changing cast becomes $toX, as the driver emits; an unrenderable target declines.
+                // A type-changing cast becomes $toX; an unrenderable target declines.
                 if (MongoConvertExpression.ToOperatorFor(toType) is null)
                     return null;
 
@@ -2571,7 +2569,7 @@ internal sealed partial class MongoExpressionTranslator
                     return null;
 
                 // An enum field's cast to its underlying type relabels the stored integer (identity-like): stage the
-                // field bare, as the driver does, so a MISSING field stays MISSING (driver-LINQ read default) rather
+                // field bare, so a MISSING field stays MISSING (and reads as default) rather
                 // than $toInt's null. A computed enum (`(int)o.OrderDate.DayOfWeek`) keeps its $toInt, and so does one stored as another type of number.
                 // An enum constant or parameter is written as that number too, so it can be the operand of a query operator.
                 return converted is MongoFieldExpression or MongoOuterFieldExpression && IsEnumUnderlyingRelabel(fromType, toType) && AllFieldsDefaultSerialized(converted)
@@ -2781,11 +2779,8 @@ internal sealed partial class MongoExpressionTranslator
                 return null;
             }
 
-            // Deliberately no renderability or AllFieldsDefaultSerialized gate: a translate-time decline sends a
-            // projection leaf (Select(b => new { N = b.Posts.Count(pred) })) to the generic fall-through, which throws
-            // InvalidOperationException in every mode including DriverLinq. Admitting it lets an unrenderable
-            // predicate throw NativeTranslationNotSupportedException at render time, which TryBuildPipeline turns into
-            // a driver-LINQ fallback. No alias hazard: a computed count leaf registers no alias override.
+            // No renderability or AllFieldsDefaultSerialized gate: an unrenderable predicate throws
+            // NativeTranslationNotSupportedException when the pipeline is built, which refuses the query.
             return new MongoFilteredSizeExpression(arrayPath, elementPredicate, node.Type);
         }
 
@@ -2835,7 +2830,7 @@ internal sealed partial class MongoExpressionTranslator
             return new MongoBinaryExpression(arithOp, ExactDecimal.EnsureLeft(arithOp, left, right, arith.Type), right);
         }
 
-        // Unary minus → $subtract:[0, x], matching the driver's shape. Numeric only, so e.g. TimeSpan negation
+        // Unary minus → $subtract:[0, x]. Numeric only, so e.g. TimeSpan negation
         // still declines.
         if (node is UnaryExpression { NodeType: ExpressionType.Negate or ExpressionType.NegateChecked } negate
             && IsNumericType(negate.Type))
@@ -2925,7 +2920,7 @@ internal sealed partial class MongoExpressionTranslator
     private MongoExpression? TranslateConcatOperand(Expression operand, bool allowNumericWidening, bool inInterfaceChoice = false)
     {
         // $toString over a stored DateTimeOffset renders its {DateTime, Ticks, Offset} sub-document as BSON JSON
-        // (EF-217). Shared with the driver-LINQ bridge, which throws for the same operand.
+        // (EF-217).
         if (Visitors.MongoProjectionBindingExpressionVisitor.IsDateTimeOffsetValue(operand))
             return null;
 
@@ -3085,8 +3080,8 @@ internal sealed partial class MongoExpressionTranslator
     // identity-like, or decline (returns true to decline). toleratedWideningTarget is the outermost absorbed widening
     // target; isIdentityLikeConvert is set only when no widening layer was absorbed (widening wins, e.g.
     // (object)(double)x.I), since the two demand opposite constant serialization (see ConstantSerializationContext).
-    // Absorbing a widening cast matches the driver, which drops it on the query-dialect path. It isn't always
-    // value-preserving (long/ulong -> double above 2^53), an accepted divergence pinned by
+    // Absorbing a widening cast keeps the comparison in the query dialect. It isn't always value-preserving
+    // (long/ulong -> double above 2^53), an accepted divergence pinned by
     // NativeCastTests.Widening_long_to_double_cast_above_2_53_diverges_from_in_memory_linq.
     private static bool HasNumericConvert(
         Expression operand, Type propertyClrType, out Type? toleratedWideningTarget, out bool isIdentityLikeConvert)
@@ -3170,7 +3165,7 @@ internal sealed partial class MongoExpressionTranslator
     }
 
     // The IsIdentityLikeConvert case of an enum to its exact underlying type ((int)x.Status): a default-serialized enum
-    // stores that integer, so the driver doesn't render $toX. Shared by the translator (stages the cast bare), the
+    // stores that integer, so there is no $toX. Shared by the translator (stages the cast bare), the
     // projection read side (reads it like an identity cast) and the malformed-value classifier.
     internal static bool IsEnumUnderlyingRelabel(Type fromType, Type toType)
     {

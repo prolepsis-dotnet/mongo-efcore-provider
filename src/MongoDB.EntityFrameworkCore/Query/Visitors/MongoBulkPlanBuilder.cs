@@ -21,7 +21,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using MongoDB.EntityFrameworkCore.Extensions;
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 #if !EF8
@@ -34,7 +33,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -52,30 +50,6 @@ internal static class MongoBulkPlanBuilder
     /// <summary>Builds the plan for a bulk delete or update: filter, update and target-id queries are translated at execution time; only the definitions cross to the executor.</summary>
     internal static MongoBulkPlan Create(
         IReadOnlyEntityType entityType, BsonSerializerFactory bsonSerializerFactory, MongoNonQueryExpression nonQuery)
-        => (MongoBulkPlan)InvokeUnwrapped(
-            CreateBulkPlanMethodInfo.MakeGenericMethod(entityType.ClrType), [entityType, bsonSerializerFactory, nonQuery])!;
-
-    // MethodInfo.Invoke wraps whatever the target throws in TargetInvocationException, whose message ("Exception has been thrown by the
-    // target of an invocation") hides the real failure (e.g. the driver's "Expression not supported: ..."). Rethrow the original.
-    private static object? InvokeUnwrapped(MethodInfo method, object?[] arguments)
-    {
-        try
-        {
-            return method.Invoke(null, arguments);
-        }
-        catch (TargetInvocationException exception) when (exception.InnerException != null)
-        {
-            ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-            throw;
-        }
-    }
-
-    // Generic over TSource so the deferred translation delegates close over the correctly-typed serializer/queryable;
-    // invoked once via reflection from VisitNonQuery. Only the resulting definitions cross to the executor.
-    private static MongoBulkPlan CreateBulkPlan<TSource>(
-        IReadOnlyEntityType entityType,
-        BsonSerializerFactory bsonSerializerFactory,
-        MongoNonQueryExpression nonQuery)
     {
         var isUpdate = nonQuery.Kind == MongoNonQueryExpression.OperationKind.Update;
         var isTwoPhase = nonQuery.Strategy == MongoNonQueryExpression.BulkStrategy.TwoPhase;
@@ -134,7 +108,7 @@ internal static class MongoBulkPlanBuilder
     /// <summary>
     /// Refuses, before any document is written, the shapes a bulk operation would get wrong: text the server forms differently from .NET
     /// (<see cref="BulkTextFormRefusal"/>), and a read of a complex collection's element whose reading is not pinned for a null
-    /// element (the strict allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
+    /// element (the allow-list of <c>ComplexElementNullGuardRefusal</c>; a no-op on EF9, which has no complex collections). Runs
     /// in <c>BuildFilter</c> and <c>BuildTargetIdQuery</c>, one of which <c>MongoBulkOperationExecutor</c> calls before anything else
     /// for every plan (and before <c>BuildUpdate</c>), with this execution's parameter values.
     /// </summary>
@@ -173,10 +147,9 @@ internal static class MongoBulkPlanBuilder
 #endif
     }
 
-    // Bulk filter/update are translated at execution time. A shape that slipped past compile-time validation makes the driver throw a raw
-    // ExpressionNotSupportedException/ArgumentException: convert those to EF's non-query translation failure. InvalidOperationException
-    // is left as-is (it already carries that message or the cross-DbSet rejection), except the native translator's own, which doesn't
-    // say for which operation.
+    // The filter, update and target pipeline are built at execution time. What goes wrong there is converted to EF's non-query translation
+    // failure. An InvalidOperationException is left as-is (it already carries that message), except the native translator's own, which
+    // doesn't say for which operation.
     internal static T TranslateBulkOrThrow<T>(MongoNonQueryExpression nonQuery, QueryContext queryContext, Func<T> translate)
     {
         try
@@ -189,8 +162,8 @@ internal static class MongoBulkPlanBuilder
         }
     }
 
-    // The driver's own exceptions print the failing LINQ expression with its constants and captured values inlined ("... Where(x => x.Ssn ==
-    // "123-45-6789")"), and an exception message is often logged or shown. EF masks constants in the expression it prints, so unless
+    // An exception of the driver can hold constants and captured values in its message, and an exception message is often logged or shown.
+    // EF masks constants in the expression it prints, so unless
     // sensitive-data logging is on (the switch that governs the bulk Command) the driver's text is kept with its string and numeric literals
     // masked, and the raw exception is not attached. The provider's own refusals print shapes through ExpressionShapePrinter and are kept.
     private static InvalidOperationException TranslationFailedFrom(MongoNonQueryExpression nonQuery, Exception exception, QueryContext queryContext)
@@ -245,7 +218,7 @@ internal static class MongoBulkPlanBuilder
             new Dictionary<string, object>());
 
     /// <summary>
-    /// The update of a natively rendered plan: the same <c>$set</c> document of serialized values as the bridge builds, or, when a
+    /// The update of a natively rendered plan: a <c>$set</c> document of serialized values, or, when a
     /// setter reads the document, a one-stage update pipeline whose self-referencing values are the native translator's aggregation
     /// expressions (constants stay <c>$literal</c>-wrapped, as a <c>$</c>-prefixed string would otherwise read as a field path).
     /// </summary>
@@ -314,8 +287,7 @@ internal static class MongoBulkPlanBuilder
 
     /// <summary>
     /// Evaluates a setter value expression (constant, captured closure, or query parameter) to a CLR value.
-    /// Unlike <c>MongoEFToLinqTranslatingExpressionVisitor.TryEvaluateToConstant</c>, this method intentionally
-    /// lets compile-and-evaluate failures propagate as exceptions — throwing on an un-evaluatable setter value
+    /// Compile-and-evaluate failures propagate as exceptions: throwing on an un-evaluatable setter value
     /// is preferable to silently writing null.
     /// </summary>
     private static object? EvaluateToConstant(QueryContext queryContext, MongoNonQueryExpression.Setter setter)
@@ -371,9 +343,8 @@ internal static class MongoBulkPlanBuilder
     }
 
     /// <summary>
-    /// Rebinds the parameters in a translated self-referencing setter body to the shared entity parameter, so the assembled value
-    /// lambda has exactly one parameter as the renderer requires. Rebinding is by type rather than identity because translation
-    /// through <c>MongoEFToLinqTranslatingExpressionVisitor</c> discards the original parameter identity, which is only
+    /// Rebinds the parameters in a self-referencing setter body to the shared entity parameter, so the assembled value
+    /// lambda has exactly one parameter as the renderer requires. Rebinding is by type rather than identity, which is only
     /// sound while the body has exactly one parameter of the entity type. A second one is rejected rather than merged, because
     /// merging renders a wrong update with no error: <c>SetProperty(e =&gt; e.Rank, e =&gt; e.DirectReports.Max(r =&gt; r.Rank))</c> over a
     /// self-referencing navigation has two <c>Employee</c> parameters, and collapsing them degenerates the update to a no-op.
@@ -418,12 +389,5 @@ internal static class MongoBulkPlanBuilder
         protected override Expression VisitParameter(ParameterExpression node)
             => node.Type == target.Type ? target : base.VisitParameter(node);
     }
-
-    private static readonly MethodInfo CreateBulkPlanMethodInfo =
-        typeof(MongoBulkPlanBuilder)
-            .GetTypeInfo()
-            .DeclaredMethods
-            .Single(m => m.Name == nameof(CreateBulkPlan));
-
 }
 #endif

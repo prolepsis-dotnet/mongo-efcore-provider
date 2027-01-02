@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// EF Core has no provider-agnostic rewrite for <see cref="object.GetType"/> comparisons (cf. relational's
 /// <c>ProcessGetType</c>). Without a hierarchy <c>GetType()</c> always equals the entity's CLR type, so the comparison
-/// folds to a constant (avoiding EF-202: driver-LINQ matched every row for <c>GetType() == typeof(Unrelated)</c>). A TPH
+/// folds to a constant (EF-202). A TPH
 /// hierarchy takes <see cref="MongoDiscriminatorPredicate"/>.
 /// </remarks>
 internal sealed partial class MongoExpressionTranslator

@@ -208,7 +208,6 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <summary>
     /// Rewrites <c>Count()</c>, <c>LongCount()</c> and <c>Any()</c> over a <c>byte[]</c> to its <c>Length</c>. It is stored as binary data, and
     /// not as an array, so the length is the only one of these that a query can read (#297).
-    /// In every mode: the driver translates none of them, and the bridge refuses a length (<see cref="StoredFormRefusals"/>).
     /// </summary>
     private sealed class ByteArrayLengthRewriter : ExpressionVisitor
     {
@@ -268,8 +267,7 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <remarks>
     /// Relational providers add the discriminator condition when they create the root query; this provider's
     /// <c>MongoQueryExpression</c> reads the whole collection. Expressing the narrowing as <c>OfType</c> reuses the one
-    /// discriminator predicate (<c>MongoDiscriminatorPredicate</c>) in every mode, including the driver-LINQ fallback, which
-    /// works from the captured EF chain and never sees the native <c>$match</c>. Applies wherever a root appears (a join
+    /// discriminator predicate (<c>MongoDiscriminatorPredicate</c>). Applies wherever a root appears (a join
     /// side, a subquery), because it rewrites the root node itself.
     /// </remarks>
     private sealed class DerivedEntityRootNarrower : ExpressionVisitor

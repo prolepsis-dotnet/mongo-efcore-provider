@@ -413,7 +413,7 @@ internal static class BsonBinding
             if (!current.TryGetValue(path[i], out var segmentValue) || segmentValue is not BsonDocument segmentDocument)
             {
                 // Absent intermediate segment = unmatched left-outer join row. Dispatch on whether T can hold absence
-                // (as GetElementValue{T} does), not property.IsNullable, or the DriverLinq leg throws where Native yields null.
+                // (as GetElementValue{T} does), not property.IsNullable, or a nullable read of a required property throws.
                 if (typeof(T).IsNullableType())
                 {
                     return default;
@@ -611,18 +611,17 @@ internal static class BsonBinding
     /// <summary>
     /// Reads a bare scalar projection leaf from the flat alias in the projected document. Identical to
     /// <see cref="GetPropertyValueAtElement{T}"/> except that a MISSING element of a required property reads
-    /// <c>default(T)</c> instead of throwing, as driver-LINQ's <c>$project</c> push-down did. Only the Projection
+    /// <c>default(T)</c> instead of throwing, as in the released versions. Only the Projection
     /// route uses this; whole-entity materialization stays strict. An explicit BSON null still throws. A reference-typed
-    /// required leaf (e.g. <c>string</c>) reads <see langword="null"/> for a missing element, deliberately mirroring
-    /// the driver.
+    /// required leaf (e.g. <c>string</c>) reads <see langword="null"/> for a missing element.
     /// </summary>
     internal static T? GetScalarProjectionValueAtElement<T>(BsonDocument document, string elementName, PropertyReadInfo property)
     {
         // As GetPropertyValueAtElement: the value lives at the flat alias, not the property's original element path.
         //
         // Check the RAW element: for a value-typed T the deserialized value is never null, so a post-read null check
-        // can't see an explicit BSON null (driver-LINQ throws FormatException for it). Except through the driver's
-        // BooleanSerializer, which reads null as false, as driver-LINQ did (this mirrors the driver; a value-converted
+        // can't see an explicit BSON null. Except through the driver's
+        // BooleanSerializer, which reads null as false (a value-converted
         // bool has a ValueConverterSerializer, not a BooleanSerializer, so it takes the throwing branch; see
         // MongoAggregationExpressionRenderer.DriverReadsNullAsDefault).
         TryGetAliasValue(document, elementName, out var raw);

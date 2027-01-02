@@ -36,9 +36,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// "10" &lt; "100" &lt; "9"; <c>$sum</c> ignores it). Equality is never gated: the constant is serialized through the property's
 /// serializer, which is injective.
 /// <para>
-/// <see cref="PreservesClrOrdering"/> is shared by the native translator's declines and the driver-LINQ bridge's refusal
-/// (<c>MongoEFToLinqTranslatingExpressionVisitor.ThrowIfStoredOrderingDiffers</c>); declining alone would only move the query to the
-/// driver, which is wrong the same way. Native aggregates stay stricter (<see cref="StoredSerialization.HasDefaultKeySerialization"/>):
+/// <see cref="PreservesClrOrdering"/> is shared by the native translator's declines and the message that a refusal gets
+/// (<see cref="StoredFormRefusals"/>). Native aggregates stay stricter (<see cref="StoredSerialization.HasDefaultKeySerialization"/>):
 /// their result is read back through a generic serializer, not the property's.
 /// </para>
 /// <para>
@@ -77,7 +76,7 @@ internal static class StoredOrdering
            || ClassifyNumericConversion(property) == NumericConversion.Widening;
 
     /// <summary>
-    /// <see cref="PreservesClrOrderingForAggregateAndSort"/> without a model declaration (EF-472). The driver-LINQ bridge uses it for
+    /// <see cref="PreservesClrOrderingForAggregateAndSort"/> without a model declaration (EF-472). <see cref="StoredFormRefusals"/> uses it for
     /// <c>Sum</c>/<c>Average</c> (a declared order-preserving converter says nothing about the sum of the stored values: <c>v =&gt; v * 2</c>
     /// sums to twice the answer) and for any key that mixes the property with another value, where only a bare read is declared safe.
     /// </summary>
@@ -121,8 +120,7 @@ internal static class StoredOrdering
 
     /// <summary>
     /// Native query-dialect comparison: <see cref="PreservesClrOrdering"/> plus integral narrowing, provided the constant is serialized by
-    /// its CLR type (<see cref="ConstantsSerializeByClrType"/>) so it cannot wrap. The driver-LINQ bridge keeps <see cref="PreservesClrOrdering"/>
-    /// since it serializes the constant through the converter.
+    /// its CLR type (<see cref="ConstantsSerializeByClrType"/>) so it cannot wrap.
     /// </summary>
     internal static bool PreservesClrOrderingForNativeComparison(IProperty property)
         => PreservesClrOrdering(property) || ClassifyNumericConversion(property) == NumericConversion.IntegralNarrowing;
@@ -207,8 +205,8 @@ internal static class StoredOrdering
     /// <summary>
     /// Whether the stored value is exactly what <c>ToString()</c> of the CLR value produces: a non-nullable property with EF's built-in
     /// Guid/Number/EnumToStringConverter and no <c>BsonRepresentation</c>. So <c>x.P.ToString()</c> is the stored field itself. (A floating-point
-    /// number is formatted by the converter with the invariant culture where <c>ToString()</c> uses the current one; the stored form is what the
-    /// driver compared too.) Shared by the native stored-<c>ToString</c> comparison and the driver-LINQ bridge's computation refusal (EF-465).
+    /// number is formatted by the converter with the invariant culture where <c>ToString()</c> uses the current one; the stored form is what is
+    /// compared.) Shared by the native stored-<c>ToString</c> comparison and the refusal of a computation over a stored value (EF-465).
     /// </summary>
     internal static bool IsStoredAsToString(IProperty property)
     {

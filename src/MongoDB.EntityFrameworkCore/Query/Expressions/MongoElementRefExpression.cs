@@ -34,16 +34,15 @@ internal sealed class MongoElementRefExpression(
     /// </summary>
     /// <remarks>
     /// Shared by <c>NativeProjectionBinder.TryTranslateLeaf</c> (emit) and
-    /// <c>MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias</c> (read). If they drift, only
-    /// <c>DriverLinq</c> mode fails (<c>Field 'c' required but not present</c>), which a default run would miss.
+    /// <c>MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias</c> (read).
     /// </remarks>
     internal const string WholeRootDocumentPath = "$ROOT";
 
     /// <summary>
     /// Whether <paramref name="expression"/> is the whole current document (<see cref="WholeRootDocumentPath"/>), a whole-root-entity
     /// projection leaf. The one predicate for the emit side (<c>NativeProjectionBinder</c>'s sibling-readability check) and the read side
-    /// (<c>MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias</c>, which reads such a leaf as the document itself on the
-    /// fallback route).
+    /// (<c>MongoProjectionBindingRemovingExpressionVisitor.IsWholeRootEntityAlias</c>, which reads such a leaf as the document itself where
+    /// the documents are not projected).
     /// </summary>
     internal static bool IsWholeRootDocument(MongoExpression? expression)
         => expression is MongoElementRefExpression { Path: WholeRootDocumentPath };
