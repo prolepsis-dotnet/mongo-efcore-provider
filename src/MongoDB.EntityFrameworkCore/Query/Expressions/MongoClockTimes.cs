@@ -115,15 +115,23 @@ internal static class MongoClockTimes
     /// <summary>
     /// What a conditional or coalesce of <paramref name="left"/> and <paramref name="right"/> is. Not a clock time if one is a value, which is an instant until it is compared.
     /// </summary>
+    /// <remarks>Each side is asked once: with more, the time doubles for each further <c>?:</c> in a chain.</remarks>
     internal static MongoComputedTime Combine(MongoExpression left, MongoExpression right)
-        => !MongoDatePartExpression.IsClockTime(left) && !MongoDatePartExpression.IsClockTime(right) || !IsReadAlike(left) || !IsReadAlike(right)
-            ? MongoComputedTime.None
-            : IsClockTimeOrNull(left) && IsClockTimeOrNull(right)
-                ? MongoComputedTime.ClockTime
-                : MongoComputedTime.ClockTimeOrStoredDate;
+    {
+        var leftTime = MongoDatePartExpression.ComputedTimeOf(left);
+        var rightTime = MongoDatePartExpression.ComputedTimeOf(right);
 
-    private static bool IsClockTimeOrNull(MongoExpression date)
-        => IsNull(date) || MongoDatePartExpression.ComputedTimeOf(date) is MongoComputedTime.ClockTime or MongoComputedTime.ConstructedDate;
+        // The renderer refuses it where only one of the values is a constructed date (MongoConstructedDateExpression.IsMisreadBy).
+        if (leftTime == MongoComputedTime.ConstructedDate || rightTime == MongoComputedTime.ConstructedDate)
+            return MongoComputedTime.ConstructedDate;
+
+        if (!MongoDatePartExpression.IsClockTime(leftTime) && !MongoDatePartExpression.IsClockTime(rightTime) || !IsReadAlike(left) || !IsReadAlike(right))
+            return MongoComputedTime.None;
+
+        return (leftTime == MongoComputedTime.ClockTime || IsNull(left)) && (rightTime == MongoComputedTime.ClockTime || IsNull(right))
+            ? MongoComputedTime.ClockTime
+            : MongoComputedTime.ClockTimeOrStoredDate;
+    }
 
     private static bool IsNull(MongoExpression date)
         => date is MongoConstantExpression { Value: null } or MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath };

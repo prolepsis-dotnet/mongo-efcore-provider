@@ -111,15 +111,8 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
             MongoArrayReduceExpression { Element: { } reduced } => reduced.ComputedTime,
             MongoMappedArrayReduceExpression reduce => ComputedTimeOf(reduce.ResultExpression ?? reduce.ElementExpression),
             MongoElementRefExpression element => element.ComputedTime,
-            MongoDateAddExpression moved when IsClockTime(moved.StartDate) => ComputedTimeOf(moved.StartDate),
-            MongoDatePartExpression { Part: MongoDatePart.Date } date when IsClockTime(date.Operand) => ComputedTimeOf(date.Operand),
-            // The renderer refuses it where only one of the values is a constructed date (MongoConstructedDateExpression.IsMisreadBy).
-            MongoConditionalExpression conditional
-                when ComputedTimeOf(conditional.IfTrue) == MongoComputedTime.ConstructedDate
-                     || ComputedTimeOf(conditional.IfFalse) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
-            MongoCoalesceExpression coalesce
-                when ComputedTimeOf(coalesce.Left) == MongoComputedTime.ConstructedDate
-                     || ComputedTimeOf(coalesce.Right) == MongoComputedTime.ConstructedDate => MongoComputedTime.ConstructedDate,
+            MongoDateAddExpression moved => ComputedTimeOf(moved.StartDate) is var start && IsClockTime(start) ? start : MongoComputedTime.None,
+            MongoDatePartExpression { Part: MongoDatePart.Date } date => ComputedTimeOf(date.Operand) is var day && IsClockTime(day) ? day : MongoComputedTime.None,
             MongoConditionalExpression conditional => MongoClockTimes.Combine(conditional.IfTrue, conditional.IfFalse),
             MongoCoalesceExpression coalesce => MongoClockTimes.Combine(coalesce.Left, coalesce.Right),
             _ => MongoComputedTime.None
@@ -134,7 +127,10 @@ internal sealed class MongoDatePartExpression(MongoExpression operand, MongoDate
     /// the clock time that it shows (<see cref="MongoParameterExpression.IsClockTime"/>), not as an instant.
     /// </summary>
     internal static bool IsClockTime(MongoExpression node)
-        => ComputedTimeOf(node) is MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime or MongoComputedTime.ClockTimeOrStoredDate;
+        => IsClockTime(ComputedTimeOf(node));
+
+    internal static bool IsClockTime(MongoComputedTime time)
+        => time is MongoComputedTime.ConstructedDate or MongoComputedTime.ClockTime or MongoComputedTime.ClockTimeOrStoredDate;
 
     /// <inheritdoc />
     public override IEnumerable<MongoExpression> Children

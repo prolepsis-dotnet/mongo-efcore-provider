@@ -90,6 +90,72 @@ internal static class MongoProjectionStreamingPlanner
     private static readonly MethodInfo StreamedListMethod = typeof(MongoProjectedRowReads).GetMethod(nameof(MongoProjectedRowReads.StreamedList))!;
     private static readonly MethodInfo StreamedEntityMethod = typeof(MongoProjectedRowReads).GetMethod(nameof(MongoProjectedRowReads.StreamedEntity))!;
 
+    // Finds an entity that is read only behind a condition.
+    private sealed class GuardedEntityFinder(ParameterExpression bsonDoc) : System.Linq.Expressions.ExpressionVisitor
+    {
+        private readonly HashSet<string> _always = [];
+        private readonly HashSet<string> _guarded = [];
+        private bool _isGuarded;
+
+        public static bool Find(Expression shaperBody, ParameterExpression bsonDoc)
+        {
+            var finder = new GuardedEntityFinder(bsonDoc);
+            finder.Visit(shaperBody);
+            return !finder._guarded.IsSubsetOf(finder._always);
+        }
+
+        protected override Expression VisitConditional(ConditionalExpression node)
+        {
+            Visit(node.Test);
+            VisitGuarded(node.IfTrue);
+            VisitGuarded(node.IfFalse);
+            return node;
+        }
+
+        protected override Expression VisitBinary(BinaryExpression node)
+        {
+            if (node.NodeType is not (ExpressionType.Coalesce or ExpressionType.AndAlso or ExpressionType.OrElse))
+            {
+                return base.VisitBinary(node);
+            }
+
+            Visit(node.Left);
+            VisitGuarded(node.Right);
+            return node;
+        }
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (node.Method.Name == StreamedValueName && node.Arguments is [var document, ConstantExpression { Value: string alias }, ..] && document == bsonDoc)
+            {
+                (_isGuarded ? _guarded : _always).Add(alias);
+                return node;
+            }
+
+            return base.VisitMethodCall(node);
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            if (node is not MongoStreamedIncludeExpression include)
+            {
+                return base.VisitExtension(node);
+            }
+
+            Visit(include.Entity);
+            Visit(include.Related);
+            return node;
+        }
+
+        private void VisitGuarded(Expression node)
+        {
+            var outer = _isGuarded;
+            _isGuarded = true;
+            Visit(node);
+            _isGuarded = outer;
+        }
+    }
+
     /// <summary>
     /// Plans the streaming form of <paramref name="shaperBody"/>, a DOM shaper over <paramref name="bsonDoc"/>, or returns
     /// <see langword="null"/> when it reads the document in any way the planner does not take over.
@@ -111,6 +177,12 @@ internal static class MongoProjectionStreamingPlanner
 
         // A tracked query's entity slots were constructed with their tracking deferred: the row carries it (see below).
         var tracksEntities = trackedQuery && slots.Any(s => s.IsEntity);
+        // The row reader makes every entity of the row, and would track one that the selector doesn't take: `e.Manager ?? e` (#751).
+        if (tracksEntities && GuardedEntityFinder.Find(shaperBody, bsonDoc))
+        {
+            return null;
+        }
+
         var statesType = slots.Count <= 16 ? typeof(uint) : typeof(ulong);
         var rowType = (tracksEntities ? typeof(MongoTrackedProjectedRow<,>) : typeof(MongoProjectedRow<,>)).MakeGenericType(valuesType, statesType);
         var rowParameter = Expression.Parameter(rowType, "row");
