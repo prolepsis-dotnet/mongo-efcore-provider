@@ -539,8 +539,8 @@ internal sealed class LookupExpression
     internal bool CanBeFilteredOnClient
         => Navigation is { IsCollection: false } && IsStreamableReference && !PreserveNullAndEmptyArrays && MatchesAtMostOneDocument;
 
-    /// <summary>Whether $unwind should be applied after $lookup.</summary>
-    public bool ShouldUnwind => IsReference || ForceUnwind;
+    /// <summary>Whether $unwind is applied after $lookup, so that the field holds one document. Nothing that reads the collection can share it.</summary>
+    public bool ShouldUnwind => IsReference || ForceUnwind || PipelineKind is LookupPipelineKind.CorrelatedReducer;
 
     public bool ForceUnwind { get; }
 
