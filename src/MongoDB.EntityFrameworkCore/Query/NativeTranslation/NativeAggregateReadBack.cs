@@ -39,8 +39,9 @@ internal static class NativeAggregateReadBack
             case MongoFieldExpression field:
                 return field.Property;
 
+            // Not the DateTimeOffset of a `UtcDateTime`, which is a part of it (#736).
             case MongoElementRefExpression { ValueProperty: { } valueProperty }:
-                return valueProperty;
+                return valueProperty.ClrType.UnwrapNullableType() == operand.Type.UnwrapNullableType() ? valueProperty : null;
 
             case MongoElementRefExpression elementRef:
                 foreach (var projection in select.Projection)

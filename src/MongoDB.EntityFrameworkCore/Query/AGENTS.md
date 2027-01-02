@@ -1280,7 +1280,8 @@ Shapers and projections:
   long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
   (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
   client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
-  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. So does any `long` or `ulong` cast to `double` (`IsLongToDouble`, #554), except in
+  a comparison with a value and as the last sort key, where the cast would cost the index. Other widening casts are dropped, so an alias read as a `double` may
   hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
