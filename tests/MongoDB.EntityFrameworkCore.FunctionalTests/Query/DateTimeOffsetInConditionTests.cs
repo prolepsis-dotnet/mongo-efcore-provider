@@ -107,6 +107,18 @@ public class DateTimeOffsetInConditionTests(TemporaryDatabaseFixture database) :
     }
 
     [Fact]
+    public void A_complex_value_is_compared_in_a_projection()
+    {
+        var place = new Place { At = SameInstant, City = "Oslo", Maybe = SameInstant };
+        using var db = CreateContext(Seed());
+        var trips = db.Entities.OrderBy(t => t.Id);
+
+        Assert.Equal([true, false, true, false, false], trips.Select(t => t.Place == place).ToList());
+        Assert.Equal([1, 2, 1, 2, 2], trips.Select(t => t.Place == place ? 1 : 2).ToList());
+        Assert.Equal([1, 2, 2, 1, 2], trips.Select(t => t.Id == 4 || t.Place == t.Other ? 1 : 2).ToList());
+    }
+
+    [Fact]
     public void A_complex_value_with_one_that_the_query_makes()
     {
         var at = SameInstant;

@@ -167,7 +167,7 @@ internal sealed partial class MongoExpressionTranslator
 
             _comparesStoredInstant = true;
             result = And(
-                new MongoElemMatchExpression(arrayPath, InQueryDialect(predicate)!, negated: false),
+                new MongoIndexHintExpression(new MongoElemMatchExpression(arrayPath, InQueryDialect(predicate)!, negated: false)),
                 new MongoQuantifierExpression(new MongoElementRefExpression(arrayPath, source.Type), predicate, MongoQuantifierKind.Any));
             return true;
         }

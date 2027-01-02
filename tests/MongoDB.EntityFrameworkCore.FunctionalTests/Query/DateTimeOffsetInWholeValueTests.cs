@@ -92,6 +92,8 @@ public class DateTimeOffsetInWholeValueTests(TemporaryDatabaseFixture database) 
             () => Check([1, 2, 3], t => t.Stops.Any(s => s == spot || s.At == Later)),
             () => Check([1, 3, 6], t => t.Stops.Contains(spot) || t.Id == 6),
             () => Check([1], t => t.Stops.Contains(spot) && t.Flag),
+            () => Check([1], t => t.Flag ? t.Stops.Contains(spot) : false),
+            () => Check([2, 4, 5, 6], t => !(t.Id > 0 ? t.Stops.Contains(spot) : false)),
             () => Check([1, 3], t => t.Stops.Contains(new Spot { At = at, Maybe = at, City = "Oslo" })),
             () => Check([1, 3], t => t.Stops.Where(s => s.City == "Oslo").Contains(spot)),
             () => Check([2, 4, 5, 6], t => !t.Stops.Where(s => s.City == "Oslo").Contains(spot)));
@@ -156,6 +158,63 @@ public class DateTimeOffsetInWholeValueTests(TemporaryDatabaseFixture database) 
             () => Check([2, 3, 4, 6], t => !tuples.Contains(new Tuple<DateTimeOffset, bool>(t.Sent, t.Flag))),
             () => Check([1, 5], t => objects.Contains(new { t.Sent, t.Flag })),
             () => Check([2, 3, 4, 6], t => !objects.Contains(new { t.Sent, t.Flag })));
+    }
+
+    [Theory]
+    [MemberData(nameof(Offsets))]
+    public void A_longer_or_a_nested_one_in_a_list(bool sameOffset)
+    {
+        var at = sameOffset ? At : SameInstant;
+        var eight = new[] { Tuple.Create(1, 2, 3, 4, 5, 6, 7, at) };
+        var eightNumbers = new[] { Tuple.Create(1, 2, 3, 4, 5, 6, 7, 5) };
+        var objects = new[] { new { A = 1, B = 2, C = 3, D = 4, E = 5, F = 6, City = (string?)null, Sent = at }, null };
+        var nested = new[] { new { X = new { t = (DateTimeOffset?)at }, Flag = true }, new { X = new { t = (DateTimeOffset?)null }, Flag = false } };
+
+        Assert.Multiple(
+            () => Check([1, 3, 4, 5, 6], t => eight.Contains(Tuple.Create(1, 2, 3, 4, 5, 6, 7, t.Sent))),
+            () => Check([5], t => eightNumbers.Contains(Tuple.Create(1, 2, 3, 4, 5, 6, 7, t.Id))),
+            () => Check([5], t => objects.Contains(new { A = 1, B = 2, C = 3, D = 4, E = 5, F = 6, City = (string?)t.Home!.City, t.Sent })),
+            () => Check([1, 2, 4], t => nested.Contains(new { X = new { t = t.Seen }, t.Flag })));
+    }
+
+    [Theory]
+    [MemberData(nameof(Offsets))]
+    public void Selected(bool sameOffset)
+    {
+        var at = sameOffset ? At : SameInstant;
+        var spot = MakeSpot(at, at);
+        using var db = CreateContext(_shared ??= Seed());
+        var trips = db.Entities.OrderBy(t => t.Id);
+
+        Assert.Equal([1, 2, 1, 2, 2, 2], trips.Select(t => t.Home == spot ? 1 : 2).ToList());
+        Assert.Equal([1, 2, 1, 2, 2, 2], trips.AsNoTracking().Select(t => t.Home == spot ? 1 : 2).ToList());
+        Assert.Equal([true, false, true, false, false, false], trips.AsNoTracking().Select(t => t.Home == spot).ToList());
+        Assert.Equal([false, true, false, true, true, true], trips.AsNoTracking().Select(t => t.Home != spot).ToList());
+        Assert.Equal([1, -2, 3, -4, -5, -6], trips.Select(t => new { t.Id, Same = t.Home == spot }).Select(x => x.Same ? x.Id : -x.Id).ToList());
+    }
+
+    [Theory]
+    [MemberData(nameof(Offsets))]
+    public void An_element_of_an_owned_collection_in_another(bool sameOffset)
+    {
+        var at = sameOffset ? At : SameInstant;
+        var spot = MakeSpot(at, at);
+        var collection = database.NewCollection<Tour>(prefix: Guid.NewGuid().ToString("N"));
+        using var db = SingleEntityDbContext.Create(collection, mb => mb.Entity<Tour>().OwnsMany(t => t.Days, d => d.OwnsMany(x => x.Stops)));
+        db.Entities.AddRange(
+            new Tour { Id = 1, Days = [new() { Stops = [MakeSpot(Later, At)] }, new() { Stops = [MakeSpot(At, SameInstant)] }] },
+            new Tour { Id = 2, Days = [new() { Stops = [MakeSpot(At, null)] }] },
+            new Tour { Id = 3, Days = [] });
+        db.SaveChanges();
+
+        Assert.Equal([1], Ids(db.Entities.Where(t => t.Days.Any(d => d.Stops.Contains(spot)))));
+        Assert.Equal([1], Ids(db.Entities.Where(t => t.Days.Any(d => d.Stops.Any(s => s == spot)))));
+        Assert.Equal([1, 2], Ids(db.Entities.Where(t => t.Days.Any(d => d.Stops.All(s => s != spot)))));
+        Assert.Equal([2, 3], Ids(db.Entities.Where(t => t.Days.All(d => !d.Stops.Contains(spot)))));
+        Assert.Equal([2, 3], Ids(db.Entities.Where(t => !t.Days.Any(d => d.Stops.Contains(spot)))));
+
+        static List<int> Ids(IQueryable<Tour> query)
+            => query.Select(t => t.Id).AsEnumerable().Order().ToList();
     }
 
     [Theory]
@@ -279,6 +338,17 @@ public class DateTimeOffsetInWholeValueTests(TemporaryDatabaseFixture database) 
         public DateTimeOffset Sent { get; set; }
         public DateTimeOffset? Seen { get; set; }
         public Spot? Home { get; set; }
+        public List<Spot> Stops { get; set; } = [];
+    }
+
+    public class Tour
+    {
+        public int Id { get; set; }
+        public List<Day> Days { get; set; } = [];
+    }
+
+    public class Day
+    {
         public List<Spot> Stops { get; set; } = [];
     }
 

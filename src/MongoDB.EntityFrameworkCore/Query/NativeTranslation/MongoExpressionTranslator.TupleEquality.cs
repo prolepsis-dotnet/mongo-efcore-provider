@@ -23,7 +23,9 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
+using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
+using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -170,60 +172,110 @@ internal sealed partial class MongoExpressionTranslator
     {
         result = null;
         item = Unwrap(item);
-        var type = item.Type;
-        var isTuple = IsTupleType(type);
-        var types = type.GetGenericArguments();
-        var hasDate = types.Any(t => t.UnwrapNullableType() == typeof(DateTimeOffset));
-        IReadOnlyList<(string MemberName, Expression Value)> members = [];
-        if (isTuple ? !hasDate : !MongoElementSelectorRewriter.IsAnonymousType(type) || !item.TryGetProjectionMembers(out members))
-            return false;
-
-        // A longer tuple has the rest of its items in another one.
-        if (!RuntimeClock.IsClosed(collection) || types.Length > 7)
-            return hasDate;
-
         MongoExpression[] elements;
-        if (isTuple ? !TryDecomposeTupleOperand(item, out elements) : !TryTranslateTupleArguments([.. members.Select(m => m.Value)], out elements))
-            return true;
-
-        for (var i = 0; i < elements.Length; i++)
+        List<(Type Type, Func<object, object?> Read)> members;
+        if (IsTupleType(item.Type))
         {
-            if (types[i].UnwrapNullableType() != typeof(DateTimeOffset))
-                continue;
+            // The tuple serializer writes the others, except for the last item of a longer one, which it puts in an array of its own.
+            members = TupleItems(item.Type);
+            if (members.Count < 8 && !members.Exists(m => HasDate(m.Type)))
+                return false;
 
-            if (TryGetInstant(elements[i]) is not { } instant)
+            if (!TryDecomposeTupleOperand(item, out elements) || elements.Length != members.Count)
                 return true;
-
-            (elements[i], types[i]) = (instant, typeof(long?));
+        }
+        else if (MongoElementSelectorRewriter.IsAnonymousType(item.Type) && item.TryGetProjectionMembers(out var values))
+        {
+            members = ObjectMembers(item.Type, values.Select(v => v.MemberName));
+            if (!TryTranslateTupleArguments([.. values.Select(v => v.Value)], out elements))
+                return true;
+        }
+        else
+        {
+            return false;
         }
 
-        var row = new MongoTupleExpression(elements);
-        if (!AllFieldsDefaultSerialized(row) || !MongoAggregationExpressionRenderer.CanRender(row))
-            return true;
+        // A list that holds values of the row: compared as documents, so not with a date.
+        if (!RuntimeClock.IsClosed(collection))
+            return HasDate(item.Type);
 
-        var sentType = typeof(Tuple).Assembly.GetType($"System.Tuple`{types.Length}", throwOnError: true)!.MakeGenericType(types);
-        Func<object, int, object?> read = isTuple
-            ? (listed, i) => ((ITuple)listed)[i]
-            : members.Select(m => type.GetProperty(m.MemberName)!).ToArray() is var properties ? (listed, i) => properties[i].GetValue(listed) : null!;
+        if (ToSent(elements, members) is not var (row, write)
+            || !AllFieldsDefaultSerialized(row)
+            || !MongoAggregationExpressionRenderer.CanRender(row))
+        {
+            return true;
+        }
+
         var readList = RuntimeClock.CompileEvaluator(collection);
         result = new MongoComputedInExpression(
             row,
             new MongoParameterExpression(
                 NativeQueryParameter.CreateSyntheticName("runtime", Interlocked.Increment(ref _runtimeParameterSeed)),
-                forSerialization: null, rawElementType: sentType,
-                runtimeEvaluator: values =>
-                {
-                    var sent = new List<object?>();
-                    foreach (var listed in (IEnumerable?)readList(values) ?? Array.Empty<object>())
-                    {
-                        sent.Add(listed is null ? null : Activator.CreateInstance(
-                            sentType, [.. types.Select((_, i) => read(listed, i) is var value && value is DateTimeOffset date ? date.UtcTicks : value)]));
-                    }
-
-                    return sent;
-                }),
+                forSerialization: null, rawElementType: typeof(BsonValue),
+                runtimeEvaluator: values => ((IEnumerable?)readList(values) ?? Array.Empty<object>()).Cast<object?>().Select(write).ToList()),
             negated: false);
         return true;
+
+        static bool HasDate(Type type)
+            => type.UnwrapNullableType() == typeof(DateTimeOffset)
+               || (IsTupleType(type) || MongoElementSelectorRewriter.IsAnonymousType(type)) && type.GetGenericArguments().Any(HasDate);
+
+        // Tuple<T1, .., T7, TRest> has the rest of its items in another tuple. ITuple numbers them all.
+        static List<(Type, Func<object, object?>)> TupleItems(Type type)
+        {
+            var types = type.GetGenericArguments().ToList();
+            while (types.Count > 0 && types.Count % 7 == 1 && types.Count > 7 && IsTupleType(types[^1]))
+            {
+                var rest = types[^1].GetGenericArguments();
+                types.RemoveAt(types.Count - 1);
+                types.AddRange(rest);
+            }
+
+            return [.. types.Select((t, i) => (t, (Func<object, object?>)(tuple => ((ITuple)tuple)[i])))];
+        }
+
+        static List<(Type, Func<object, object?>)> ObjectMembers(Type type, IEnumerable<string> names)
+            => [.. names.Select(name => type.GetProperty(name)!).Select(p => (p.PropertyType, (Func<object, object?>)p.GetValue))];
+
+        // The values of the row, and how an item of the list is written to be compared with them. An object within it is an array too.
+        (MongoTupleExpression Row, Func<object?, BsonValue> Write)? ToSent(
+            IReadOnlyList<MongoExpression> row, List<(Type Type, Func<object, object?> Read)> members)
+        {
+            var sent = new MongoExpression[row.Count];
+            var writers = new Func<object, BsonValue>[row.Count];
+            for (var i = 0; i < row.Count; i++)
+            {
+                var (type, read) = members[i];
+                if (type.UnwrapNullableType() == typeof(DateTimeOffset))
+                {
+                    if (TryGetInstant(row[i]) is not { } instant)
+                        return null;
+
+                    sent[i] = instant;
+                    writers[i] = listed => (BsonValue)BoundValue(read(listed), DateTimeOffsetBoundKind.Instant);
+                }
+                else if (row[i] is MongoDocumentConstructionExpression nested && MongoElementSelectorRewriter.IsAnonymousType(type))
+                {
+                    if (ToSent([.. nested.Members.Select(m => m.Value)], ObjectMembers(type, nested.Members.Select(m => m.MemberName))) is not var (nestedRow, writeNested))
+                        return null;
+
+                    sent[i] = nestedRow;
+                    writers[i] = listed => writeNested(read(listed));
+                }
+                else if (HasDate(type))
+                {
+                    return null;
+                }
+                else
+                {
+                    var serializer = BsonSerializerFactory.CreateTypeSerializer(type);
+                    sent[i] = row[i];
+                    writers[i] = listed => BsonValueSerializer.SerializeNullAware(serializer, read(listed));
+                }
+            }
+
+            return (new MongoTupleExpression(sent), listed => listed is null ? BsonNull.Value : new BsonArray(writers.Select(write => write(listed))));
+        }
     }
 
     /// <summary>

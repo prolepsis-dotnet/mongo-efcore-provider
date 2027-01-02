@@ -317,7 +317,11 @@ internal sealed partial class MongoQueryLanguageRenderer
                 $"Unsupported unary operator '{unary.Operator}'.");
 
         if (unary.Operand is MongoIndexHintExpression hint)
-            return RenderUnary(new MongoUnaryExpression(MongoUnaryOperator.Not, hint.Test), placeholders);
+        {
+            return hint.Test is MongoElemMatchExpression elements
+                ? RenderElemMatch(new MongoElemMatchExpression(elements.ArrayPath, elements.ElementPredicate, !elements.Negated), placeholders)
+                : RenderUnary(new MongoUnaryExpression(MongoUnaryOperator.Not, hint.Test), placeholders);
+        }
 
         // $not is the exact complement including missing/null, which is why the negator $not-wraps relational
         // operators instead of inverting them.
