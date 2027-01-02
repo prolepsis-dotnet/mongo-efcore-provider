@@ -52,6 +52,10 @@ internal static class QueryLimitations
         "Concatenating a DateTimeOffset into a string cannot be translated to a MongoDB query: the server has no equivalent of the "
         + ".NET formatting. Project the DateTimeOffset and build the string on the client, for example after AsEnumerable().";
 
+    public static string MemberOfConvertedEntity(Type type, Type convertedType, string member)
+        => $"The query reads '{member}' of a '{type.ShortDisplayName()}' that an operator of the application converts to '{convertedType.ShortDisplayName()}', which the "
+           + "server can't do. Convert it, and read the member, after 'AsEnumerable()'.";
+
     public static string ValuesOfClient(string operation)
         => $"'{operation}' can't compare or combine values on the server that the client makes, such as a text after ToUpper or ToLower, a string as a sequence, "
            + "list or array of characters, or the result of a method of the application. Apply it to the stored values, or after AsEnumerable().";

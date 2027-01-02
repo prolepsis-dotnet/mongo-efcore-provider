@@ -1291,6 +1291,8 @@ Shapers and projections:
     null then (#614). So `list.Contains(v.Animal)` takes the `$lookup` too. The list can be one of object, an interface or an unmapped base class, unless the CLR type of an item
     doesn't say whether it is such an entity (`CanHoldEntities`).
   - After a `SelectMany` a reference is a join without a navigation (`TryTranslateJoinFromUnwoundRows`), which has to narrow its `$lookup` to a derived type itself.
+- **A cast with an operator of the application's makes another object** (#795). Most walkers strip every `Convert`, so `((Guest)p).Id` would read `p.Id`.
+  `ConvertedEntityMemberRefuser` refuses it before and after navigation expansion, which merges two Selects. Where you strip casts, test `Method: null`.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /
   `FindNavigation`: resolving on the base type finds nothing, and a join built without its navigation is an inner join that loses rows.
