@@ -1176,7 +1176,8 @@ internal sealed partial class MongoExpressionTranslator
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: null, Arguments.Count: 2
-                } staticEqualsCall:
+                } staticEqualsCall
+                when IsEqualsOfFramework(staticEqualsCall.Method):
             {
                 var leftArg = staticEqualsCall.Arguments[0].RemoveObjectConvert();
                 var rightArg = staticEqualsCall.Arguments[1].RemoveObjectConvert();
@@ -1341,7 +1342,7 @@ internal sealed partial class MongoExpressionTranslator
                 if (TryResolveMember(Unwrap(itemExpr), out var property, out var fieldPath, out var itemIsOuter))
                 {
                     if (itemIsOuter)
-                        return null;
+                        return TranslateListContains(collectionExpr, itemExpr);
 
                     var valuesNode = TranslateInValues(collectionExpr, property);
                     if (valuesNode is null)
@@ -1654,14 +1655,11 @@ internal sealed partial class MongoExpressionTranslator
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
 
-                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter))
+                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter) || hasValueIsOuter)
                 {
-                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566).
+                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566). Or a property of the outer row.
                     return TranslateNode(Expression.NotEqual(hasValueReceiver, Expression.Constant(null, hasValueReceiver.Type)));
                 }
-
-                if (hasValueIsOuter)
-                    return null;
 
                 return new MongoBinaryExpression(
                     MongoBinaryOperator.NotEqual,
