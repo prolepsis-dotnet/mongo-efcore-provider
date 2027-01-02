@@ -53,8 +53,8 @@ internal static class QueryLimitations
         + ".NET formatting. Project the DateTimeOffset and build the string on the client, for example after AsEnumerable().";
 
     public static string ValuesOfClient(string operation)
-        => $"'{operation}' can't compare or combine values on the server that the client makes, such as a text after ToUpper or ToLower, a string as a list or an "
-           + "array of characters, or the result of a method of the application. Apply it to the stored values, or after AsEnumerable().";
+        => $"'{operation}' can't compare or combine values on the server that the client makes, such as a text after ToUpper or ToLower, a string as a sequence, "
+           + "list or array of characters, or the result of a method of the application. Apply it to the stored values, or after AsEnumerable().";
 
     public static string ServerTextDiffers(Type type)
         => $"The text of a value of type '{type.Name}' is not the same on the server as in .NET, so ToString() and string concatenation can't "

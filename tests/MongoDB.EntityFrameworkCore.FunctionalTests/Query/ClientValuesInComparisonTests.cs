@@ -100,6 +100,16 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         ["list in the second operand of a Concat, Union"] = ("Union",
             q => q.Select(x => new Chars(x.City)).Concat(q.Select(x => new Chars(x.City.ToList()))).Union(q.Select(x => new Chars(x.City))).ToList()),
         ["list, Distinct"] = ("Distinct", q => q.Select(x => x.City.ToList()).Distinct().ToList()),
+        // The string itself, which the server could compare, but a GroupBy by it after the Distinct couldn't be read.
+        ["characters, Distinct"] = ("Distinct", q => q.Select(x => x.City.AsEnumerable()).Distinct().ToList()),
+        ["characters, Distinct, Count"] = ("Distinct", q => q.Select(x => x.City.AsEnumerable()).Distinct().Count()),
+        ["characters in an object, Distinct"] = ("Distinct", q => q.Select(x => new { x.Name, V = x.City.AsEnumerable() }).Distinct().ToList()),
+        ["characters in an object, Distinct, GroupBy"] = ("Distinct",
+            q => q.Select(x => new { V = x.City.AsEnumerable() }).Distinct().GroupBy(v => v.V).Select(g => new { g.Key, N = g.Count() }).ToList()),
+        ["characters, Distinct in an operand"] = ("Distinct",
+            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable()).Distinct()).ToList()),
+        ["characters, Distinct after Concat"] = ("Distinct",
+            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable())).Distinct().ToList()),
         ["list, Distinct in an operand"] = ("Distinct",
             q => q.Select(x => x.City.ToList()).Concat(q.Select(x => x.City.ToList()).Distinct()).ToList()),
     };
@@ -153,15 +163,6 @@ public class ClientValuesInComparisonTests(ClientValuesInComparisonTests.Fixture
         ["characters, Except"] = (
             q => q.Select(x => x.City.AsEnumerable()).Except(q.Where(x => x.Id == 1).Select(x => x.City.AsEnumerable())).AsEnumerable().Select(Text),
             ["Rome"]),
-        ["characters, Distinct"] = (q => q.Select(x => x.City.AsEnumerable()).Distinct().AsEnumerable().Select(Text), ["Oslo", "Rome"]),
-        ["characters, Distinct, Count"] = (q => [q.Select(x => x.City.AsEnumerable()).Distinct().Count().ToString()], ["2"]),
-        ["characters in an object, Distinct"] = (
-            q => q.Select(x => new { x.Name, V = x.City.AsEnumerable() }).Distinct().AsEnumerable().Select(x => x.Name + Text(x.V)), ["annOslo", "bobRome"]),
-        ["characters, Distinct in an operand"] = (
-            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable()).Distinct()).AsEnumerable().Select(Text),
-            ["Oslo", "Oslo", "Oslo", "Rome", "Rome"]),
-        ["characters, Distinct after Concat"] = (
-            q => q.Select(x => x.City.AsEnumerable()).Concat(q.Select(x => x.City.AsEnumerable())).Distinct().AsEnumerable().Select(Text), ["Oslo", "Rome"]),
         ["characters in an object, Union"] = (
             q => q.Select(x => new { V = x.City.AsEnumerable() }).Union(q.Select(x => new { V = x.City.AsEnumerable() })).AsEnumerable().Select(x => Text(x.V)),
             ["Oslo", "Rome"]),

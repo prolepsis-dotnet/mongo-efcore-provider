@@ -1021,7 +1021,11 @@ internal sealed class MongoSelectDefinition
     /// (<see cref="HasClientEvaluatedProjectionLeaf"/>), which makes no difference.
     /// </summary>
     internal bool HoldsClientValuesForDistinct
-        => HoldsClientValues || HasCharacterListProjectionLeaf;
+        => HoldsClientValues
+           // Any sequence of characters, because a GroupBy by one after the Distinct can't be read. Only the second flag is handed on from the second operand of
+           // a set operation.
+           || HasStringSequenceProjectionLeaf
+           || HasCharacterListProjectionLeaf;
 
     /// <summary>
     /// Whether the rows have a value that the server doesn't hold as the query sees it, so that a set operation can't combine them there.
