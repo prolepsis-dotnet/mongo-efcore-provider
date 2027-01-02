@@ -597,11 +597,11 @@ Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }
 
         AssertMql(
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }, { "ReportsTo" : { "$eq" : null } }] } }
             """,
             //
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "ReportsTo" : { "$eq" : null } }, { "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }] } }
             """);
     }
 

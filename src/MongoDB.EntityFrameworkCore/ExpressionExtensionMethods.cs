@@ -393,24 +393,11 @@ internal static class ExpressionExtensionMethods
 
     /// <summary>
     /// True when <paramref name="left"/> and <paramref name="right"/> are different members of
-    /// <see cref="ExactTypeEqualityTypes"/>, so they are never equal. Limited to that set because an arbitrary
+    /// <see cref="ExactTypeEqualityTypes"/>, so that they are equal only if both are null. Limited to that set because an arbitrary
     /// type's <c>Equals(object)</c> could compare across types.
     /// </summary>
     internal static bool AreMismatchedExactEqualityTypes(Type left, Type right)
         => left != right && ExactTypeEqualityTypes.Contains(left) && ExactTypeEqualityTypes.Contains(right);
-
-    /// <summary>
-    /// True when <paramref name="receiver"/>.Equals(<paramref name="argument"/>) always returns
-    /// <see langword="false"/> because of a type mismatch (e.g. <c>((int?)1).Equals((ulong)2)</c>).
-    /// </summary>
-    internal static bool IsAlwaysFalseAcrossTypeMismatch(Expression receiver, Expression argument)
-    {
-        var receiverType = Nullable.GetUnderlyingType(receiver.Type) ?? receiver.Type;
-        var argumentType = argument.RemoveObjectConvert().Type;
-        argumentType = Nullable.GetUnderlyingType(argumentType) ?? argumentType;
-
-        return AreMismatchedExactEqualityTypes(receiverType, argumentType);
-    }
 
     /// <summary>
     /// Extracts the simple member/property name from a key-selector-style expression — a member access
