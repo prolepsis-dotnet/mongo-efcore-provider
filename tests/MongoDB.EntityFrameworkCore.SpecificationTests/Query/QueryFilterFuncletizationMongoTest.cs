@@ -368,7 +368,7 @@ MultiContextFilter.{ "$match" : { "IsEnabled" : { "$eq" : true }, "BossId" : { "
 
         AssertMql(
             """
-DeDupeFilter1.{ "$match" : { "Tenant" : { "$eq" : 1 } } }, { "$lookup" : { "from" : "DeDupeFilter3", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DeDupeFilter1Id", "$$localField"] } } }, { "$match" : { "Tenant" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter3s" } }, { "$lookup" : { "from" : "DeDupeFilter2", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DeDupeFilter1Id", "$$localField"] } } }, { "$match" : { "TenantX" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter2s" } }
+DeDupeFilter1.{ "$match" : { "Tenant" : { "$eq" : 1 } } }, { "$lookup" : { "from" : "DeDupeFilter3", "localField" : "_id", "foreignField" : "DeDupeFilter1Id", "pipeline" : [{ "$match" : { "Tenant" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter3s" } }, { "$lookup" : { "from" : "DeDupeFilter2", "localField" : "_id", "foreignField" : "DeDupeFilter1Id", "pipeline" : [{ "$match" : { "TenantX" : { "$eq" : 1 } } }], "as" : "_lookup_DeDupeFilter2s" } }
 """);
     }
 

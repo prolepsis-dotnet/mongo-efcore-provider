@@ -1233,6 +1233,8 @@ Shapers and projections:
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is
   sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
+- **A `$lookup` with one key pair has the key in `localField` and `foreignField`,** also with a `pipeline` (`LookupExpression.ToKeyedLookupStageDocument`). The two compare the elements of an array,
+  so a key that is stored as one (`KeyIsArray`, #779) is compared by `$eq` in the pipeline. So are several pairs, an instant, and a null that must match nothing.
 - **Another spelling of a condition or a value** (`Equals(x, null)`, a member read through an interface, `(bool)x.Flag`) is replaced by a rewrite in the list `FormRewrites.All`. The list runs
   for the query and, in `NormalizeQueryableMethod` or after navigation expansion, for each query filter. A new rewrite of this kind goes there, with the rewrites that must run before it; the
   query sees it twice, so the second time has to change nothing. One that adds query parameters runs after the expansion, which adds those of the filters. In test runs `CheckNothingIsLeft` throws a `QueryCheckFailedException` if a form is left at the end.

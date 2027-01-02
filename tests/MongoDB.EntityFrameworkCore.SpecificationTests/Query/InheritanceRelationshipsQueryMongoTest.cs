@@ -76,7 +76,7 @@ BaseReferencesOnBase.{ "$lookup" : { "from" : "BaseEntities", "localField" : "Ba
 
         AssertMql(
             """
-BaseEntities.{ "$lookup" : { "from" : "BaseEntities", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$BaseId", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_DerivedSefReferenceOnBase" } }, { "$unwind" : { "path" : "$_lookup_DerivedSefReferenceOnBase", "preserveNullAndEmptyArrays" : true } }
+BaseEntities.{ "$lookup" : { "from" : "BaseEntities", "localField" : "_id", "foreignField" : "BaseId", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_DerivedSefReferenceOnBase" } }, { "$unwind" : { "path" : "$_lookup_DerivedSefReferenceOnBase", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 
@@ -256,7 +256,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" } } }, { "$lookup" : { "from" : "BaseReferencesOnDerived", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DerivedInheritanceRelationshipEntityId", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedReferenceOnDerived"] } } }], "as" : "_lookup_DerivedReferenceOnDerived" } }, { "$unwind" : { "path" : "$_lookup_DerivedReferenceOnDerived", "preserveNullAndEmptyArrays" : true } }
+BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" } } }, { "$lookup" : { "from" : "BaseReferencesOnDerived", "localField" : "_id", "foreignField" : "DerivedInheritanceRelationshipEntityId", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedReferenceOnDerived"] } } }], "as" : "_lookup_DerivedReferenceOnDerived" } }, { "$unwind" : { "path" : "$_lookup_DerivedReferenceOnDerived", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 
@@ -266,7 +266,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseReferencesOnDerived.{ "$lookup" : { "from" : "BaseEntities", "let" : { "localField" : "$BaseParentId" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
+BaseReferencesOnDerived.{ "$lookup" : { "from" : "BaseEntities", "localField" : "BaseParentId", "foreignField" : "_id", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
 """);
     }
 
@@ -296,7 +296,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" }, "Name" : { "$ne" : "Bar" } } }, { "$lookup" : { "from" : "BaseReferencesOnDerived", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DerivedInheritanceRelationshipEntityId", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedReferenceOnDerived"] } } }], "as" : "_lookup_DerivedReferenceOnDerived" } }, { "$unwind" : { "path" : "$_lookup_DerivedReferenceOnDerived", "preserveNullAndEmptyArrays" : true } }
+BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" }, "Name" : { "$ne" : "Bar" } } }, { "$lookup" : { "from" : "BaseReferencesOnDerived", "localField" : "_id", "foreignField" : "DerivedInheritanceRelationshipEntityId", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedReferenceOnDerived"] } } }], "as" : "_lookup_DerivedReferenceOnDerived" } }, { "$unwind" : { "path" : "$_lookup_DerivedReferenceOnDerived", "preserveNullAndEmptyArrays" : true } }
 """);
     }
 
@@ -306,7 +306,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseReferencesOnDerived.{ "$match" : { "Name" : { "$ne" : "Bar" } } }, { "$lookup" : { "from" : "BaseEntities", "let" : { "localField" : "$BaseParentId" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
+BaseReferencesOnDerived.{ "$match" : { "Name" : { "$ne" : "Bar" } } }, { "$lookup" : { "from" : "BaseEntities", "localField" : "BaseParentId", "foreignField" : "_id", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
 """);
     }
 
@@ -336,7 +336,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-ReferencesOnDerived.{ "$lookup" : { "from" : "BaseEntities", "let" : { "localField" : "$ParentId" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_Parent" } }, { "$set" : { "_lookup_Parent" : { "$arrayElemAt" : ["$_lookup_Parent", 0] } } }
+ReferencesOnDerived.{ "$lookup" : { "from" : "BaseEntities", "localField" : "ParentId", "foreignField" : "_id", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_Parent" } }, { "$set" : { "_lookup_Parent" : { "$arrayElemAt" : ["$_lookup_Parent", 0] } } }
 """);
     }
 
@@ -366,7 +366,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" } } }, { "$lookup" : { "from" : "BaseCollectionsOnDerived", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$DerivedInheritanceRelationshipEntityId", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedCollectionOnDerived"] } } }], "as" : "_lookup_DerivedCollectionOnDerived" } }
+BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEntity" } } }, { "$lookup" : { "from" : "BaseCollectionsOnDerived", "localField" : "_id", "foreignField" : "DerivedInheritanceRelationshipEntityId", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedCollectionOnDerived"] } } }], "as" : "_lookup_DerivedCollectionOnDerived" } }
 """);
     }
 
@@ -376,7 +376,7 @@ BaseEntities.{ "$match" : { "_t" : { "$eq" : "DerivedInheritanceRelationshipEnti
 
         AssertMql(
             """
-BaseCollectionsOnDerived.{ "$lookup" : { "from" : "BaseEntities", "let" : { "localField" : "$ParentId" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$_id", "$$localField"] } } }, { "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
+BaseCollectionsOnDerived.{ "$lookup" : { "from" : "BaseEntities", "localField" : "ParentId", "foreignField" : "_id", "pipeline" : [{ "$match" : { "_t" : { "$in" : ["DerivedInheritanceRelationshipEntity"] } } }], "as" : "_lookup_BaseParent" } }, { "$set" : { "_lookup_BaseParent" : { "$arrayElemAt" : ["$_lookup_BaseParent", 0] } } }
 """);
     }
 
@@ -446,7 +446,7 @@ NestedCollections.{ "$lookup" : { "from" : "BaseReferencesOnBase", "localField" 
 
         AssertMql(
             """
-BaseEntities.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$BaseParentId", "$$localField"] } } }, { "$lookup" : { "from" : "NestedReferences", "localField" : "_id", "foreignField" : "ParentCollectionId", "as" : "_lookup_NestedReference" } }, { "$unwind" : { "path" : "$_lookup_NestedReference", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_BaseCollectionOnBase" } }
+BaseEntities.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "localField" : "_id", "foreignField" : "BaseParentId", "pipeline" : [{ "$lookup" : { "from" : "NestedReferences", "localField" : "_id", "foreignField" : "ParentCollectionId", "as" : "_lookup_NestedReference" } }, { "$unwind" : { "path" : "$_lookup_NestedReference", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_BaseCollectionOnBase" } }
 """);
     }
 
@@ -466,7 +466,7 @@ NestedReferences.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "localField" 
 
         AssertMql(
             """
-BaseEntities.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$BaseParentId", "$$localField"] } } }, { "$lookup" : { "from" : "NestedCollections", "localField" : "_id", "foreignField" : "ParentCollectionId", "as" : "_lookup_NestedCollection" } }], "as" : "_lookup_BaseCollectionOnBase" } }
+BaseEntities.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "localField" : "_id", "foreignField" : "BaseParentId", "pipeline" : [{ "$lookup" : { "from" : "NestedCollections", "localField" : "_id", "foreignField" : "ParentCollectionId", "as" : "_lookup_NestedCollection" } }], "as" : "_lookup_BaseCollectionOnBase" } }
 """);
     }
 
@@ -486,7 +486,7 @@ NestedCollections.{ "$lookup" : { "from" : "BaseCollectionsOnBase", "localField"
 
         AssertMql(
             """
-ReferencedEntities.{ "$lookup" : { "from" : "PrincipalEntities", "let" : { "localField" : "$_id" }, "pipeline" : [{ "$match" : { "$expr" : { "$eq" : ["$ReferencedEntityId", "$$localField"] } } }, { "$lookup" : { "from" : "ReferencedEntities", "localField" : "ReferenceId", "foreignField" : "_id", "as" : "_lookup_Reference" } }, { "$unwind" : { "path" : "$_lookup_Reference", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Principals" } }
+ReferencedEntities.{ "$lookup" : { "from" : "PrincipalEntities", "localField" : "_id", "foreignField" : "ReferencedEntityId", "pipeline" : [{ "$lookup" : { "from" : "ReferencedEntities", "localField" : "ReferenceId", "foreignField" : "_id", "as" : "_lookup_Reference" } }, { "$unwind" : { "path" : "$_lookup_Reference", "preserveNullAndEmptyArrays" : true } }], "as" : "_lookup_Principals" } }
 """);
     }
 

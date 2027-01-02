@@ -98,7 +98,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             ? new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys[0].Pair.LocalField, keys[0].Pair.ForeignField, alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard, ComparesInstants = keys[0].Pair.ComparesInstants
+                PreserveNullAndEmptyArrays = isLeftOuter, KeyGuard = keyGuard, ComparesInstants = keys[0].Pair.ComparesInstants,
+                KeyIsArray = keys[0].Pair.IsArray
             }
             : new LookupExpression(
                 collectionType, collectionType.GetCollectionName(), keys.Select(k => k.Pair).ToList(), alias, forceUnwind: true)
@@ -169,7 +170,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 new LookupKeyPair(
                     field.ElementName, innerKey.Path, outerMayBeNull || innerKey.MayBeNull)
                 {
-                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerKey.Property)
+                    ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(innerKey.Property),
+                    IsArray = LookupExpression.IsKeyArray(field.Property) || LookupExpression.IsKeyArray(innerKey.Property)
                 },
                 outerMayBeNull, innerKey.MayBeNull));
         }
@@ -747,7 +749,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 p.Inner.Path,
                 p.Outer.MayBeNull || p.Inner.MayBeNull)
             {
-                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(p.Inner.Property)
+                ComparesInstants = MongoExpressionTranslator.IsStoredDateTimeOffset(p.Inner.Property),
+                IsArray = LookupExpression.IsKeyArray(p.Outer.Property) || LookupExpression.IsKeyArray(p.Inner.Property)
             })
             .ToList();
 
@@ -765,7 +768,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs[0].LocalField, keyPairs[0].ForeignField,
                 joinInfo.Alias, forceUnwind: true)
             {
-                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard, ComparesInstants = keyPairs[0].ComparesInstants
+                PreserveNullAndEmptyArrays = joinInfo.IsLeftOuter, KeyGuard = keyGuard, ComparesInstants = keyPairs[0].ComparesInstants,
+                KeyIsArray = keyPairs[0].IsArray
             }
             : new LookupExpression(
                 innerEntityType, innerEntityType.GetCollectionName(), keyPairs, joinInfo.Alias, forceUnwind: true)
