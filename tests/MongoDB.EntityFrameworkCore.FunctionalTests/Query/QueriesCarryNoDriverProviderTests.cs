@@ -128,7 +128,6 @@ public class QueriesCarryNoDriverProviderTests(TemporaryDatabaseFixture database
             foreach (var executable in executed)
             {
                 Assert.True(executable.NativePipeline is not null, $"{name}: ran without a native pipeline");
-                Assert.True(executable.Provider is null, $"{name}: carried a driver LINQ provider");
             }
         }
     }

@@ -377,15 +377,16 @@ internal static partial class NativeGroupByBinder
     }
 
     // The flattening read of a key or a member of it. A whole constructed key is normally lifted as one sub-document and read through the key type's class map. That
-    // ignores what is configured for the properties (a converter, a DateTimeKind) and names elements by its own rules (`Id` is `_id`), so where it would make a
-    // difference, and for a constructor or a construction inside the key, it is rebuilt as a construction whose members are read one by one.
+    // ignores what is configured for the properties (a converter, a DateTimeKind), knows no type for an `object`, and names elements by its own rules (`Id` is `_id`),
+    // so where it would make a difference, and for a constructor or a construction inside the key, it is rebuilt as a construction whose members are read one by one.
     private static MongoExpression ReadKeyMember(MongoSelectDefinition select, string path, Expression source, GroupBindingScope scope)
     {
         if (!IsKeyConstruction(source, out var members))
             return ReadKeyPart(path, source.Type, scope);
 
         if (source is not NewExpression { Members: null }
-            && members.All(m => FindKeyPart(path + "." + m.MemberName, scope) is { } part
+            && members.All(m => m.Value.Type != typeof(object)
+                                && FindKeyPart(path + "." + m.MemberName, scope) is { } part
                                 && !NativeDateTimeKindReadBack.IsKindSensitiveKeyPart(select, part.FieldRef)
                                 && (ValuePropertyOf(part.FieldRef, part.FieldRef.Type) is not { } property
                                     || StoredSerialization.HasDefaultKeySerialization(property)))
