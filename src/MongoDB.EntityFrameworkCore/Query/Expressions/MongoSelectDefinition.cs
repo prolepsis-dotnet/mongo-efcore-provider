@@ -751,6 +751,7 @@ internal sealed class MongoSelectDefinition
     /// For a grouping of the rows of an earlier stage: its key selector with what the earlier <c>Select</c> made in the place of the members of the row, which don't
     /// tell what was cast to <see cref="object"/>.
     /// </summary>
+    /// <remarks>Not needed any more once a grouping of earlier rows is a nested query.</remarks>
     internal LambdaExpression? GroupKeyOverEarlierRows { get; set; }
 
     /// <summary>

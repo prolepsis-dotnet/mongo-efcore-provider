@@ -79,6 +79,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         public decimal Cents { get; set; } = 7.5m;
         public Level Named { get; set; } = Level.High;
         public Code Code { get; set; } = new() { Value = "code" };
+        public int TextQty { get; set; } = 12;
         public byte[] Bytes { get; set; } = [1, 2];
         public int One { get; set; } = 1;
         public int Sixteen { get; set; } = 16;
@@ -673,6 +674,41 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         Assert.Throws<InvalidOperationException>(() => nulls.Select(g => new { P = new { V = (int)g.Key! } }).ToList());
     }
 
+    // Never what is stored: 750 cents, the name of the enum, or "12".
+    [Fact]
+    public void A_key_that_is_an_object_and_stored_in_another_form_is_cast_back_or_refused()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        var texts = orders.GroupBy(o => (object)o.TextQty);
+        Assert.Equal([12], texts.Select(g => new { V = (int)g.Key }).ToList().Select(r => r.V));
+        Assert.Equal([12], texts.Select(g => (int)g.Key));
+        Assert.Equal([12], texts.Select(g => new { P = new { V = (int)g.Key } }).ToList().Select(r => r.P.V));
+
+        var cents = orders.GroupBy(o => (object)o.Cents);
+        AssertRefused(() => cents.Select(g => new { V = (decimal)g.Key }).ToList());
+        AssertRefused(() => cents.Select(g => (decimal)g.Key).ToList());
+        AssertRefused(() => cents.Select(g => new { P = new { V = (decimal)g.Key } }).ToList());
+        AssertRefused(() => cents.Select(g => new { V = (int)g.Key }).ToList());
+        AssertRefused(() => cents.Select(g => new { P = new { V = (int)g.Key } }).ToList());
+        AssertRefused(() => cents.Select(g => new { V = (long)g.Key }).ToList());
+
+        var names = orders.GroupBy(o => (object)o.Named);
+        AssertRefused(() => names.Select(g => new { V = (Level)g.Key }).ToList());
+        AssertRefused(() => names.Select(g => (Level)g.Key).ToList());
+        AssertRefused(() => names.Select(g => new { P = new { V = (Level)g.Key } }).ToList());
+
+        AssertRefused(() => orders.Select(o => new { A = (object)o.Cents }).Distinct().GroupBy(r => r.A).Select(g => new { V = (long)g.Key }).ToList());
+        AssertRefused(() => orders.GroupBy(o => new { A = (object)o.Cents, o.Id }).Select(g => new { V = (long)g.Key.A }).ToList());
+
+        static void AssertRefused(Action query)
+        {
+            var exception = Record.Exception(query);
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
+    }
+
     [Fact]
     public void A_cast_member_of_a_joined_document_in_a_nested_object()
     {
@@ -848,6 +884,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
                 b.Property(o => o.Local).HasDateTimeKind(DateTimeKind.Local);
                 b.Property(o => o.Cents).HasConversion(v => (long)(v * 100), v => v / 100m);
                 b.Property(o => o.Named).HasConversion<string>();
+                b.Property(o => o.TextQty).HasConversion<string>();
                 b.Property(o => o.Code).HasConversion(c => c.Value, v => new Code { Value = v });
                 b.HasOne(o => o.Customer).WithMany(c => c.Orders).HasForeignKey(o => o.CustomerId);
                 b.OwnsOne(o => o.Box, x => x.Property(v => v.Local).HasDateTimeKind(DateTimeKind.Local));
