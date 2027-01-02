@@ -48,6 +48,10 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         return finder._missing;
     }
 
+    /// <summary>The owned navigation that <paramref name="operand"/> of a comparison lacks, if it is an entity that is made without Includes.</summary>
+    public static INavigation? FindInOperand(Expression operand)
+        => FindEntityType(operand) is { } entityType ? OwnedNavigations(entityType).FirstOrDefault() : null;
+
     /// <summary>The owned type that <paramref name="shaper"/> reads as a plain value, without the mapping of its members.</summary>
     public static IEntityType? FindOwnedValue(Expression shaper, IModel model)
     {

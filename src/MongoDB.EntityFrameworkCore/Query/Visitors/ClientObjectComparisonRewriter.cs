@@ -97,10 +97,12 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
         if (IsNull(left) || IsNull(right) || FindTypes(left, right) is not { } types)
             return null;
 
+        // A comparison of the user's can read the owned data, which EF Core doesn't load for an operand of `==`.
+        var missing = MissingOwnedDataFinder.FindInOperand(left) ?? MissingOwnedDataFinder.FindInOperand(right);
         if (GetComparableEntityType(types) is { } entityType)
         {
             return Expression.Call(
-                ClientEntityComparer.AreEqualMethod, AsObject(left), AsObject(right), AsFunction(left, right, own),
+                ClientEntityComparer.AreEqualMethod, AsObject(left), AsObject(right), AsFunction(left, right, missing is null ? own : RefuseAsWritten),
                 QueryCompilationContext.QueryContextParameter, Expression.Constant(entityType.Name));
         }
 
@@ -117,6 +119,11 @@ internal sealed class ClientObjectComparisonRewriter(IModel model, Expression? q
             : _isComputedByServer
                 ? Expression.Call(ClientEntityComparer.RefuseMethod, Expression.Constant(refusal.Message))
                 : throw refusal;
+
+        Expression RefuseAsWritten(Expression first, Expression second)
+            => Expression.Call(
+                ClientEntityComparer.RefuseMethod,
+                Expression.Constant(QueryRefusal.Create(query, QueryLimitations.EntityWithoutOwnedData(missing!)).Message));
     }
 
     private Expression? RewriteContains(MethodCallExpression call, Expression list, Expression item)
