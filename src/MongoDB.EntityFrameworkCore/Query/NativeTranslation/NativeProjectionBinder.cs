@@ -90,6 +90,7 @@ internal static class NativeProjectionBinder
         // Derived syntactically: only TryTranslateLeaf's string-sequence arm admits it.
         private bool _hasComputedLeafBesideDocument;
         private bool _hasStringSequenceLeaf;
+        private bool _hasCharacterListLeaf;
         private bool _hasCaseMappingLeaf;
         // A row-independent leaf evaluated client-side instead of projected (IsRowIndependentLeaf); committed to HasClientEvaluatedProjectionLeaf.
         private bool _hasClientEvaluatedLeaf;
@@ -507,8 +508,12 @@ internal static class NativeProjectionBinder
             _hasArrayLeaf |= isArrayLeaf;
             _leafIsOwnedNavEntity.Add(isOwnedNavEntityLeaf);
             _hasOwnedNavEntityLeaf |= isOwnedNavEntityLeaf;
-            _hasStringSequenceLeaf |= value is MethodCallExpression stringSequenceCall
-                                     && IsStringSequenceMaterializationCall(stringSequenceCall);
+            if (value is MethodCallExpression stringSequenceCall && IsStringSequenceMaterializationCall(stringSequenceCall))
+            {
+                _hasStringSequenceLeaf = true;
+                _hasCharacterListLeaf |= stringSequenceCall.Method.GetGenericMethodDefinition() != EnumerableMethods.AsEnumerable;
+            }
+
             return true;
         }
 
@@ -693,6 +698,8 @@ internal static class NativeProjectionBinder
                 _mongoQ.Select.HasComputedLeafBesideDocument = true;
             if (_hasStringSequenceLeaf)
                 _mongoQ.Select.HasStringSequenceProjectionLeaf = true;
+            if (_hasCharacterListLeaf)
+                _mongoQ.Select.HasCharacterListProjectionLeaf = true;
             if (_hasCaseMappingLeaf)
                 _mongoQ.Select.HasClientCaseMappingProjectionLeaf = true;
             if (_hasPositionalCtorProjection)
