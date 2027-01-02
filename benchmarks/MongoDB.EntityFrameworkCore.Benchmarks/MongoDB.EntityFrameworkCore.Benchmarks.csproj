@@ -25,4 +25,9 @@
     <ProjectReference Include="..\..\src\MongoDB.EntityFrameworkCore\MongoDB.EntityFrameworkCore.csproj" />
   </ItemGroup>
 
+  <Target Name="RefuseSharedOutputFolder" BeforeTargets="CopyFilesToOutputDirectory">
+    <Error Condition="Exists('$(OutDir)MongoDB.Driver.dll')"
+           Text="$(OutDir) holds the official driver. This program needs an output folder of its own, because both have an assembly named MongoDB.Bson." />
+  </Target>
+
 </Project>

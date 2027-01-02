@@ -79,3 +79,6 @@ BenchmarkDotNet.Artifacts/
 .superpowers/
 
 .worktrees/
+
+# Figures of benchmarks/compare-with-official-driver.py, wherever they are copied to
+*.benchmark-results.*

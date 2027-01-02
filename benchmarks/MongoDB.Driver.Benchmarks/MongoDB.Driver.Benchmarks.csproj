@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs on the official driver, for ../compare-with-official-driver.py. Not in the solution, and without a reference to the provider or to Whippet:
+       both drivers have an assembly named MongoDB.Bson, so they can't be in one process or one output folder. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The upstream version that Whippet is on. -->
+    <PackageReference Include="MongoDB.Driver" Version="3.14.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\ArmServer.cs" Link="Shared\ArmServer.cs" />
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\SameData.cs" Link="Shared\SameData.cs" />
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\Model.cs" Link="Shared\Model.cs" />
+  </ItemGroup>
+
+  <Target Name="RefuseSharedOutputFolder" BeforeTargets="CopyFilesToOutputDirectory">
+    <Error Condition="Exists('$(OutDir)MongoDB.Whippet.dll')"
+           Text="$(OutDir) holds Whippet. The official driver needs an output folder of its own, because both have an assembly named MongoDB.Bson." />
+  </Target>
+
+</Project>

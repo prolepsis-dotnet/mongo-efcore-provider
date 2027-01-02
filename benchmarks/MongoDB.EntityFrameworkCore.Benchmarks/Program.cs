@@ -8,6 +8,10 @@ if (args.Contains("--server-only-articles"))
 if (args.Contains("--server-only"))
     return ServerOnly.Run();
 
+// One side of ../compare-with-official-driver.py, which starts it.
+if (args.Contains("--serve"))
+    return Serve.Run(args);
+
 if (args.Contains("--profile"))
     return ProfileHarness.Run(args);
 
