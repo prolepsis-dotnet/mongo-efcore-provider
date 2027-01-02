@@ -24,11 +24,14 @@ using Select = MongoDB.EntityFrameworkCore.Query.Expressions.MongoSelectDefiniti
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Checks, in test runs only, that <see cref="MongoSelectLowerer"/> writes every part of every select of a query exactly once. It writes a select on
+/// Checks, in test runs only, that <see cref="MongoSelectLowerer"/> comes past every part of every select of a query exactly once. It writes a select on
 /// several paths, and one that leaves a part out would give wrong rows without an error.
 /// </summary>
 /// <remarks>
-/// The lowerer reports what it writes (<see cref="Wrote"/>). A problem throws an <see cref="UnreachableException"/>, which no test takes for a refusal.
+/// The lowerer reports what it writes. For an operator, a lookup, a projection and a group the report says which stages, and counts only if there are any. For a part
+/// that is a query of its own (an operand, the prior stage) it says only that its path was taken, and the parts of that query are checked. Whether a stage is right
+/// isn't checked, nor the order, except that a lookup comes before its readers. A problem throws an <see cref="UnreachableException"/>, which isn't caught anywhere
+/// and isn't a refusal.
 /// Every field of <see cref="MongoSelectDefinition"/> is in <see cref="Parts"/>, <see cref="ClientFacts"/> or <see cref="NotParts"/>, or a unit test fails.
 /// </remarks>
 internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
@@ -89,9 +92,9 @@ internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
         };
 
     private const string SaysWhatAPartIs = "describes a part that is checked itself";
-    private const string ForTranslation = "only the translation of a later operator reads it";
+    private const string ForTranslation = "only the translation of a later operator or the shaper reads it";
     private const string ForPlacement = "only decides to which list an operator goes, or what may follow";
-    private const string ForRefusal = "the reason or the message of a refusal";
+    private const string ForRefusal = "decides whether the query is refused or compiled in another form, or gives the message";
 
     /// <summary>The other fields, each with the reason why it isn't a part. A private one without a property has its own name.</summary>
     internal static readonly IReadOnlyDictionary<string, string> NotParts =
@@ -144,6 +147,13 @@ internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
     /// </summary>
     internal void Wrote(object owner, string? part = null)
         => _written.Add((owner, part));
+
+    /// <summary>As the other <see cref="Wrote(object, string?)"/>, but only if <paramref name="stages"/> has more than <paramref name="from"/> now.</summary>
+    internal void Wrote(object owner, IReadOnlyList<MongoPipelineStage> stages, int from, string? part = null)
+    {
+        if (stages.Count > from)
+            Wrote(owner, part);
+    }
 
     /// <summary>
     /// Checks that none of the stages <paramref name="before"/> a lookup reads what it adds. They would find nothing, and filter or sort by that.
@@ -278,7 +288,7 @@ internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
 
         foreach (var op in inner.Select.PipelineOps)
         {
-            if (op is MongoMatchOp && join.Lookup is { HasInnerPredicate: true } or { IsNarrowedReference: true }
+            if (op is MongoMatchOp { Predicate: var predicate } && IsCarriedBy(join.Lookup, predicate)
                 // Exception: an order without paging, in a select that has nothing else but filters. It doesn't change which documents match, and as in the
                 // relational providers it isn't the order of the joined rows (IsOrderOnlyCollectionScan).
                 || op is MongoSortOp && inner.Select is { IsOrderOnlyCollectionScan: true } or { IsFilterOnlyCollectionScan: true })
@@ -289,6 +299,18 @@ internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
 
         CheckSelect($"the inner side of join '{join.Alias}' of {path}", inner.Select, inner);
     }
+
+    // The lookup has the filters of the inner side, joined by `&&`, or it is a reference to a derived type and has the test for that type.
+    private static bool IsCarriedBy(LookupExpression? lookup, MongoExpression filter)
+        => lookup is { IsNarrowedReference: true } && MongoDiscriminatorPredicate.IsOfTypeTest(lookup.TargetEntityType, filter)
+           || lookup?.InnerPredicate is { } carried && IsPartOf(carried, filter);
+
+    private static bool IsPartOf(MongoExpression condition, MongoExpression filter)
+        => ReferenceEquals(condition, filter)
+           || condition is MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } and
+           && (IsPartOf(and.Left, filter) || IsPartOf(and.Right, filter))
+           || filter is MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso } filters
+           && IsPartOf(condition, filters.Left) && IsPartOf(condition, filters.Right);
 
     private void AddProblem(string path, Select select, string part, string problem)
         => _problems.Add(

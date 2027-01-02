@@ -20,6 +20,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.NativeTranslation;
 
@@ -191,6 +192,41 @@ public class MongoSelectLoweringCheckTests
             query, "In the inner side of join '_lookup_Children' of the outermost select, PipelineOps (MongoLimitOp) is left out.");
         // With paging, the order decides which documents there are.
         Assert.Contains("PipelineOps (MongoSortOp) is left out", message);
+    }
+
+    [Fact]
+    public void Finds_one_of_two_filters_that_the_lookup_of_a_join_loses()
+    {
+        var (query, navigation) = CreateQuery();
+        var inner = CreateQuery().Query;
+        var join = query.AddJoin(navigation.TargetEntityType, isLeftOuter: false);
+        join.Alias = "_lookup_Children";
+        join.Lookup = new LookupExpression(navigation) { PipelineKind = LookupPipelineKind.FilteredJoinInner };
+        join.InnerQuery = inner;
+        query.AddLookup(join.Lookup);
+        var (first, second) = (Condition(), Condition());
+        inner.Select.AddPredicateConjunct(first);
+        inner.Select.AddPredicateConjunct(second);
+
+        join.Lookup.InnerPredicate = new MongoBinaryExpression(MongoBinaryOperator.AndAlso, first, second);
+        Assert.NotEmpty(new MongoSelectLowerer().Lower(query));
+
+        join.Lookup.InnerPredicate = second;
+        AssertFound(query, "In the inner side of join '_lookup_Children' of the outermost select, PipelineOps (MongoMatchOp) is left out.");
+    }
+
+    [Fact]
+    public void A_part_without_a_stage_is_not_written()
+    {
+        var query = CreateQuery().Query;
+        query.Select.AddProjection(Projection());
+        var check = new MongoSelectLoweringCheck(query);
+        var stages = new List<MongoPipelineStage>();
+
+        check.Wrote(query.Select, stages, stages.Count, nameof(query.Select.Projection));
+
+        var message = Assert.Throws<UnreachableException>(check.EveryPartIsWrittenOnce).Message;
+        Assert.Contains("Projection is left out", message);
     }
 
     [Theory]

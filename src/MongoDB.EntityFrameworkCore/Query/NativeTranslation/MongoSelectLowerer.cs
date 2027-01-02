@@ -133,8 +133,9 @@ internal sealed class MongoSelectLowerer
         if ((select.Grouping == null || select.GroupsToWholeDocument)
             && select.Projection.Count > 0 && !(select.SetOperation?.OperandsProjected ?? false))
         {
-            _check?.Wrote(select, nameof(select.Projection));
+            var beforeProjection = stages.Count;
             stages.Add(new MongoProjectStage(select.Projection));
+            _check?.Wrote(select, stages, beforeProjection, nameof(select.Projection));
         }
 
         AppendCardinalityStages(select, stages);
@@ -148,9 +149,10 @@ internal sealed class MongoSelectLowerer
     {
         if (select.VectorSearch is { } vectorSearch)
         {
-            _check?.Wrote(select, nameof(select.VectorSearch));
+            var from = stages.Count;
             stages.Add(new MongoVectorSearchStage(vectorSearch));
             stages.Add(new MongoVectorSearchScoreStage());
+            _check?.Wrote(select, stages, from, nameof(select.VectorSearch));
         }
     }
 
@@ -286,12 +288,13 @@ internal sealed class MongoSelectLowerer
 
         if (query.Select.WholeElementSource is { } whole)
         {
-            _check?.Wrote(whole);
+            var from = stages.Count;
             // Promote the unwound element to root. Owned elements also merge the owner key and array ordinal as sentinel fields
             // so their shadow key materializes non-null.
             stages.Add(new MongoReplaceRootStage(
                 whole.InnerScopePath,
                 mergeOwnerKeySentinels: whole.Kind == MongoUnwindSourceKind.Owned));
+            _check?.Wrote(whole, stages, from);
         }
     }
 
@@ -313,12 +316,14 @@ internal sealed class MongoSelectLowerer
         // An ordered g.First(): $first takes the first document in arrival order, so the group's documents are sorted ahead of the $group.
         if (select.GroupFirstSort is { } groupFirstSort)
         {
-            _check?.Wrote(select, nameof(select.GroupFirstSort));
+            var beforeSort = stages.Count;
             AppendSortStages(groupFirstSort, stages, sortFields);
+            _check?.Wrote(select, stages, beforeSort, nameof(select.GroupFirstSort));
         }
 
-        _check?.Wrote(select, nameof(select.Grouping));
+        var beforeGroup = stages.Count;
         AddGroupStage(select.Grouping!, stages);
+        _check?.Wrote(select, stages, beforeGroup, nameof(select.Grouping));
 
         // Before the flatten $project, which may drop an aggregate that the Select doesn't project. $limit: 0 is normalized later
         // by MongoPipelineFactory.NormalizePagingStages.
@@ -326,14 +331,16 @@ internal sealed class MongoSelectLowerer
 
         if (select.GroupsToWholeDocument)
         {
-            _check?.Wrote(select, nameof(select.GroupsToWholeDocument));
             // GroupBy(key).Select(g => g.First()): the group's whole first document is the row, so the plain entity shaper reads it.
+            var beforeDocument = stages.Count;
             stages.Add(new MongoReplaceRootStage(NativeProjectionBinder.SyntheticBareProjectionAlias, mergeOwnerKeySentinels: false));
+            _check?.Wrote(select, stages, beforeDocument, nameof(select.GroupsToWholeDocument));
         }
         else if (select.Projection.Count > 0)
         {
-            _check?.Wrote(select, nameof(select.Projection));
+            var beforeProjection = stages.Count;
             stages.Add(new MongoProjectStage(select.Projection));
+            _check?.Wrote(select, stages, beforeProjection, nameof(select.Projection));
         }
 
         AppendSelectOpStages(select.PostGroupOps, stages, sortFields, select.Projection);
@@ -547,15 +554,17 @@ internal sealed class MongoSelectLowerer
         IReadOnlyList<string> presentDocuments = [.. operand.PresentUnwoundDocuments];
         if (operand.Grouping is { } grouping)
         {
-            _check?.Wrote(operand, nameof(operand.Grouping));
+            var beforeGroup = stages.Count;
             AddGroupStage(WithNullsInKeyObjects(grouping, presentDocuments), stages);
+            _check?.Wrote(operand, stages, beforeGroup, nameof(operand.Grouping));
             AppendSelectOpStages(operand.GroupOps, stages, sortFields);
         }
 
-        _check?.Wrote(operand, nameof(operand.Projection));
+        var beforeProjection = stages.Count;
         stages.Add(new MongoProjectStage(
             [.. InOrderOf(firstOperand, operand.EmittedProjection).Select(p => WithNullUnderMissingParent(operand, p, presentDocuments))],
             missingAsNull: true, presentDocuments));
+        _check?.Wrote(operand, stages, beforeProjection, nameof(operand.Projection));
         AppendSelectOpStages(operand.PostGroupOps, stages, sortFields, operand.EmittedProjection);
     }
 
@@ -729,45 +738,55 @@ internal sealed class MongoSelectLowerer
     {
         foreach (var op in ops)
         {
-            _check?.Wrote(op);
-            if (op is MongoSortOp sortOp)
-            {
-                AppendSortStages(sortOp, stages, sortFields);
-                continue;
-            }
-
-            // Whole-entity Distinct: $group{_id:"$$ROOT"} dedup, then $replaceRoot from "$_id". Over a bare join leaf,
-            // first narrow the flattened join document to the selected entity (see MongoDistinctOp). A left join's
-            // unmatched inner rows all narrow to {} and so dedup to a single null entity.
-            if (op is MongoDistinctOp distinctOp)
-            {
-                if (distinctOp.KeepOnlyField is { } keepOnly)
-                {
-                    stages.Add(new MongoProjectStage(
-                        [new MongoProjection(keepOnly, new MongoElementRefExpression(keepOnly, typeof(object)))]));
-                }
-
-                if (distinctOp.ExcludeFields is { } exclude)
-                {
-                    stages.Add(new MongoUnsetStage(exclude));
-                }
-
-                var by = distinctOp.By ?? (rows is null ? null : EqualityKeys.RowValues(rows));
-                stages.Add(new MongoGroupByRootStage(by));
-                stages.Add(
-                    new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
-                continue;
-            }
-
-            stages.Add(op switch
-            {
-                MongoMatchOp m => new MongoMatchStage(m.Predicate),
-                MongoSkipOp k => new MongoSkipStage(k.Count, k.NegativeIsEmpty),
-                MongoLimitOp l => new MongoLimitStage(l.Count),
-                _ => throw new NativeTranslationNotSupportedException(
-                    $"Unknown select op '{op.GetType().Name}'.")
-            });
+            var from = stages.Count;
+            AppendSelectOpStages(op, stages, sortFields, rows);
+            _check?.Wrote(op, stages, from);
         }
+    }
+
+    private static void AppendSelectOpStages(
+        MongoSelectOp op,
+        List<MongoPipelineStage> stages,
+        SyntheticSortFieldAllocator sortFields,
+        IReadOnlyList<MongoProjection>? rows)
+    {
+        if (op is MongoSortOp sortOp)
+        {
+            AppendSortStages(sortOp, stages, sortFields);
+            return;
+        }
+
+        // Whole-entity Distinct: $group{_id:"$$ROOT"} dedup, then $replaceRoot from "$_id". Over a bare join leaf,
+        // first narrow the flattened join document to the selected entity (see MongoDistinctOp). A left join's
+        // unmatched inner rows all narrow to {} and so dedup to a single null entity.
+        if (op is MongoDistinctOp distinctOp)
+        {
+            if (distinctOp.KeepOnlyField is { } keepOnly)
+            {
+                stages.Add(new MongoProjectStage(
+                    [new MongoProjection(keepOnly, new MongoElementRefExpression(keepOnly, typeof(object)))]));
+            }
+
+            if (distinctOp.ExcludeFields is { } exclude)
+            {
+                stages.Add(new MongoUnsetStage(exclude));
+            }
+
+            var by = distinctOp.By ?? (rows is null ? null : EqualityKeys.RowValues(rows));
+            stages.Add(new MongoGroupByRootStage(by));
+            stages.Add(
+                new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));
+            return;
+        }
+
+        stages.Add(op switch
+        {
+            MongoMatchOp m => new MongoMatchStage(m.Predicate),
+            MongoSkipOp k => new MongoSkipStage(k.Count, k.NegativeIsEmpty),
+            MongoLimitOp l => new MongoLimitStage(l.Count),
+            _ => throw new NativeTranslationNotSupportedException(
+                $"Unknown select op '{op.GetType().Name}'.")
+        });
     }
 
     /// <summary>
@@ -845,8 +864,8 @@ internal sealed class MongoSelectLowerer
                 continue;
             }
 
-            _check?.Wrote(lookup);
             _check?.NothingReadsYet(lookup, stages);
+            var from = stages.Count;
 
             if (lookup.IsReference && (!lookup.HasPipeline || lookup.IsNarrowedReference))
             {
@@ -891,6 +910,8 @@ internal sealed class MongoSelectLowerer
                         : $"navigation-less join onto '{lookup.TargetEntityType.DisplayName()}' ")
                     + "(only single-level reference and single-level collection includes).");
             }
+
+            _check?.Wrote(lookup, stages, from);
         }
     }
 

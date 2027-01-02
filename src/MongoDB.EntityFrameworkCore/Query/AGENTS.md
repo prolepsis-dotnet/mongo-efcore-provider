@@ -28,10 +28,11 @@ check that keeps a query safe answers "unsafe" for a node it doesn't know. A ren
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
 it after; re-check if you reorder the preprocessor.
 
-In test runs `MongoSelectLoweringCheck` checks each lowering: every part of every select (the query, operands, `PriorStage`, the inner side of a join) is written
-exactly once, and no `$match`, sort or `$lookup` comes before a `$lookup` that it reads. A violation throws an `UnreachableException` that names the select and the part.
+In test runs `MongoSelectLoweringCheck` checks each lowering: the lowerer comes past every part of every select (the query, operands, `PriorStage`, the inner side of a join, but not
+of one after a `SelectMany`) exactly once, and no `$match`, sort or `$lookup` comes before a `$lookup` that it reads. It doesn't check whether the stages are right, or any other order.
+A violation throws an `UnreachableException` that names the select and the part.
 It is off in production; `tests/LoweringCheckInitialization.cs` switches it on for every test project. Where the lowerer writes a part, it reports it with
-`_check?.Wrote(..)`, next to the stage. A new field of `MongoSelectDefinition` goes in `Parts`, `ClientFacts` or `NotParts` of the check, or a unit test fails.
+`_check?.Wrote(..)`, after the stage. A new field of `MongoSelectDefinition` goes in `Parts`, `ClientFacts` or `NotParts` of the check, or a unit test fails.
 
 ## Invariants
 
