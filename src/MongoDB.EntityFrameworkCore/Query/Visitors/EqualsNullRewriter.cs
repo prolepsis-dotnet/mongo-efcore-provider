@@ -32,10 +32,7 @@ internal sealed class EqualsNullRewriter : ExpressionVisitor
             || node.Method.DeclaringType != typeof(object))
         {
             var visited = base.VisitMethodCall(node);
-            return node is { Method.Name: nameof(Equals), Object: null, Arguments.Count: 2 } && node.Type == typeof(bool)
-                   && !MongoExpressionTranslator.IsEqualsOfFramework(node.Method)
-                ? Expression.Convert(visited, typeof(bool))
-                : visited;
+            return IsEqualsOfUser(node) ? Expression.Convert(visited, typeof(bool)) : visited;
         }
 
         var value = IsNull(second) ? first : IsNull(first) ? second : null;
@@ -47,6 +44,16 @@ internal sealed class EqualsNullRewriter : ExpressionVisitor
         var type = value.Type.MakeNullable();
         return Expression.Equal(value.Type == type ? value : Expression.Convert(value, type), Expression.Constant(null, type));
     }
+
+    // Has its cast already, if this runs a second time.
+    protected override Expression VisitUnary(UnaryExpression node)
+        => node is { NodeType: ExpressionType.Convert, Operand: MethodCallExpression call } && node.Type == typeof(bool) && IsEqualsOfUser(call)
+            ? node.Update(base.VisitMethodCall(call))
+            : base.VisitUnary(node);
+
+    private static bool IsEqualsOfUser(MethodCallExpression node)
+        => node is { Method.Name: nameof(Equals), Object: null, Arguments.Count: 2 } && node.Type == typeof(bool)
+           && !MongoExpressionTranslator.IsEqualsOfFramework(node.Method);
 
     private static bool IsNull(Expression expression)
         => expression.RemoveObjectConvert() is ConstantExpression { Value: null };

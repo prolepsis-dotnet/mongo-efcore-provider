@@ -30,9 +30,6 @@ internal sealed class LambdaParameterRenamer : ExpressionVisitor
 {
     private readonly Dictionary<ParameterExpression, ParameterExpression> _renamed = [];
 
-    public static Expression Rename(Expression query)
-        => new LambdaParameterRenamer().Visit(query);
-
     protected override Expression VisitLambda<T>(Expression<T> node)
     {
         foreach (var parameter in node.Parameters)

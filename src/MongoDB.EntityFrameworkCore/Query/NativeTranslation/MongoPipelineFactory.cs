@@ -809,15 +809,6 @@ internal sealed class MongoPipelineFactory
                 [.. NarrowingStages(), new BsonDocument("$limit", 1), new BsonDocument("$project", new BsonDocument("_id", 1))]);
         }
 
-        // CorrelatedReducer uses localField/foreignField plus a pipeline ($match/$sort/$limit:1): an indexable
-        // equality join. ToLookupStageDocument's let+pipeline ($expr) shape is for kinds like NestedInclude,
-        // which have no single equality field at this level.
-        if (lookup.PipelineKind == LookupPipelineKind.CorrelatedReducer)
-        {
-            return lookup.ToKeyedLookupStageDocument(
-                new BsonArray(lookup.PipelineStages.Select(s => RenderLookupPipelineStage(s, renderer, placeholders))));
-        }
-
         return lookup.ToLookupStageDocument(s => RenderLookupPipelineStage(s, renderer, placeholders));
 
         // The only stages a lookup that renders as a count or a presence can have: the $match on the discriminator of a derived type.
