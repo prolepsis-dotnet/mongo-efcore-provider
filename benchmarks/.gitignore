@@ -1,1 +1,4 @@
 BenchmarkDotNet.Artifacts/
+
+# Results of compare-with-official-driver.py: figures, not for the repository.
+official-results/

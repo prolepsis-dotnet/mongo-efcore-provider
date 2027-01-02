@@ -64,24 +64,34 @@ public class QueryShapeBenchmarks
         private readonly Func<Collections, BenchmarkDbContext, string?> _difference;
 
         private Shape(
-            string tier, string name, Func<Collections, int> handWritten, Func<BenchmarkDbContext, int> ef, Func<Collections, BenchmarkDbContext, string?> difference)
+            string tier, string name, Func<Collections, int> handWritten, Func<BenchmarkDbContext, int> ef, Func<Collections, BenchmarkDbContext, string?> difference,
+            Func<Collections, string?> handWrittenHash, Func<BenchmarkDbContext, string?> efHash)
         {
             Tier = tier;
             Name = name;
             HandWritten = handWritten;
             Ef = ef;
             _difference = difference;
+            HandWrittenHash = handWrittenHash;
+            EfHash = efHash;
         }
 
         // One result type for both, so the compiler checks that they read the same fields.
         public static Shape Of<T>(
             string tier, string name, Func<Collections, T> handWritten, Func<BenchmarkDbContext, T> ef, Func<T, int> checksum, bool ordered = false)
-            => new(tier, name, c => checksum(handWritten(c)), c => checksum(ef(c)), (collections, context) => SameData.Difference(handWritten(collections), ef(context), ordered));
+            => new(
+                tier, name, c => checksum(handWritten(c)), c => checksum(ef(c)),
+                (collections, context) => SameData.Difference(handWritten(collections), ef(context), ordered),
+                c => SameData.Hash(handWritten(c), ordered), c => SameData.Hash(ef(c), ordered));
 
         public string Tier { get; }
         public string Name { get; }
         public Func<Collections, int> HandWritten { get; }
         public Func<BenchmarkDbContext, int> Ef { get; }
+
+        // SameData.Hash of each result, to compare it with that of another program.
+        public Func<Collections, string?> HandWrittenHash { get; }
+        public Func<BenchmarkDbContext, string?> EfHash { get; }
 
         // What is different between the two results, or null.
         public string? Difference(Collections collections, BenchmarkDbContext context) => _difference(collections, context);
@@ -355,6 +365,27 @@ public class QueryShapeBenchmarks
     private Collections _collections = null!;
     private string _dbName = null!;
 
+    public static void Seed(BenchmarkDbContext ctx)
+    {
+        BenchmarkSeeder.Seed(ctx, flatCount: N, productCount: 100, reviewCount: N);
+        BenchmarkSeeder.SeedExtended(ctx, accountCount: 200, orderCount: N, wideCount: 0, mediumCount: N);
+        BenchmarkSeeder.SeedIncludes(ctx, categoryCount: 100, authorCount: 500, articleCount: N);
+    }
+
+    public static Collections Open(IMongoDatabase db)
+        => new()
+        {
+            Flat = db.GetCollection<BsonDocument>("FlatItems"),
+            Reviews = db.GetCollection<BsonDocument>("Reviews"),
+            Products = db.GetCollection<BsonDocument>("Products"),
+            Orders = db.GetCollection<BsonDocument>("Orders"),
+            Accounts = db.GetCollection<BsonDocument>("Accounts"),
+            Mediums = db.GetCollection<BsonDocument>("Mediums"),
+            Categories = db.GetCollection<BsonDocument>("Categories"),
+            Articles = db.GetCollection<BsonDocument>("Articles"),
+            Authors = db.GetCollection<BsonDocument>("Authors"),
+        };
+
     [GlobalSetup]
     public void Setup()
     {
@@ -372,24 +403,10 @@ public class QueryShapeBenchmarks
 
         using (var ctx = new BenchmarkDbContext(_efOptionsNative))
         {
-            BenchmarkSeeder.Seed(ctx, flatCount: N, productCount: 100, reviewCount: N);
-            BenchmarkSeeder.SeedExtended(ctx, accountCount: 200, orderCount: N, wideCount: 0, mediumCount: N);
-            BenchmarkSeeder.SeedIncludes(ctx, categoryCount: 100, authorCount: 500, articleCount: N);
+            Seed(ctx);
         }
 
-        var db = client.GetDatabase(_dbName);
-        _collections = new Collections
-        {
-            Flat = db.GetCollection<BsonDocument>("FlatItems"),
-            Reviews = db.GetCollection<BsonDocument>("Reviews"),
-            Products = db.GetCollection<BsonDocument>("Products"),
-            Orders = db.GetCollection<BsonDocument>("Orders"),
-            Accounts = db.GetCollection<BsonDocument>("Accounts"),
-            Mediums = db.GetCollection<BsonDocument>("Mediums"),
-            Categories = db.GetCollection<BsonDocument>("Categories"),
-            Articles = db.GetCollection<BsonDocument>("Articles"),
-            Authors = db.GetCollection<BsonDocument>("Authors"),
-        };
+        _collections = Open(client.GetDatabase(_dbName));
 
         Validate();
     }
