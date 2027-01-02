@@ -15,6 +15,7 @@
 
 using System.Runtime.CompilerServices;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
+using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.TestInitialization;
 
@@ -23,5 +24,8 @@ internal static class LoweringCheckInitialization
 {
     [ModuleInitializer]
     internal static void Enable()
-        => MongoSelectLoweringCheck.IsEnabled = true;
+    {
+        MongoSelectLoweringCheck.IsEnabled = true;
+        FormRewrites.IsChecked = true;
+    }
 }
