@@ -816,7 +816,7 @@ Check your `ExecuteUpdate` and `ExecuteDelete` calls with such a filter before y
 
 #### Old behavior
 
-A `TimeSpan` is stored as text by default (`"1.02:03:04"`). `OrderBy`, `<`, `<=`, `>`, `>=` and `Max`/`Min` over groups compared the text, so they returned wrong results: `"2.00:00:00"` is greater than `"11.00:00:00"`, and `"-01:00:00"` is less than `"-02:00:00"`.
+A `TimeSpan` is stored as text by default (`"1.02:03:04"`), and also with `BsonRepresentation(BsonType.String)`. `OrderBy`, `<`, `<=`, `>`, `>=` and `Max`/`Min` over groups compared the text, so they returned wrong results: `"2.00:00:00"` is greater than `"11.00:00:00"`, and `"-01:00:00"` is less than `"-02:00:00"`.
 
 #### New behavior
 
@@ -2657,7 +2657,7 @@ Unchanged:
 * Equality (`==`, `!=`, `Contains`) over any such property.
 * A property the model declares order-preserving (see Mitigations), and EF Core's stateless `DateTimeToTicksConverter`, `TimeSpanToTicksConverter` and `BoolToZeroOneConverter`, whose stored order is the .NET order.
 * Properties whose stored value is exactly the .NET value in a BSON type the server orders the same way:
-    * a `BsonRepresentation` equal to the type's default (for example `[BsonRepresentation(BsonType.String)]` on a `string`);
+    * a `BsonRepresentation` equal to the type's default (for example `[BsonRepresentation(BsonType.String)]` on a `string`), except for a `TimeSpan`, whose text doesn't sort as the values do;
     * a numeric (or enum) property stored as a numeric `BsonRepresentation` that holds every value exactly (for example `int` as `Int64`, `Double` or `Decimal128`; `decimal` as `Decimal128`), and a `TimeSpan` stored as its ticks (`Int64`);
     * a `string` stored as `ObjectId`, and an `ObjectId` stored as `String`;
     * EF Core's built-in numeric casting converter and enum-to-number converter to a type that holds every value exactly (for example `HasConversion<long>()` or `HasConversion<double>()` on an `int`, `HasConversion<long>()` on an enum), for comparisons, sorting and aggregates;
