@@ -89,6 +89,7 @@ internal static class InstantKeys
         };
 
     // A part of the key, a member of an object that is one, or an object whose members are parts with dotted names (`P.At`).
+    // One of several answers to "what is `_id.X`?". The plan is that the grouping gives it for all (MongoGrouping.Resolve).
     private static MongoExpression? KeyPart(string name, Type type, MongoGrouping grouping)
         => grouping.Key.FirstOrDefault(part => part.Name == name) is { } key ? key.FieldRef
             : name.LastIndexOf('.') is > 0 and var end
