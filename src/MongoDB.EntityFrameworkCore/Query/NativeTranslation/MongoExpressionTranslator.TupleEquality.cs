@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// multi-member, <c>!=</c> and <c>Tuple.Create(...)</c> spellings).
 /// </summary>
 /// <remarks>
-/// Like the driver, each tuple becomes an MQL array of its elements compared with <c>$eq</c>/<c>$ne</c>. A
+/// Each tuple becomes an MQL array of its elements compared with <c>$eq</c>/<c>$ne</c>. A
 /// <c>Tuple.Create(a, b)</c> with no free reference to the query source is funcletized by EF into a
 /// <see cref="ConstantExpression"/> holding the whole <see cref="ITuple"/>; a whole-tuple query parameter is handled
 /// defensively by per-element <see cref="MongoParameterExpression"/>s that <see cref="MongoPipelineFactory"/> indexes

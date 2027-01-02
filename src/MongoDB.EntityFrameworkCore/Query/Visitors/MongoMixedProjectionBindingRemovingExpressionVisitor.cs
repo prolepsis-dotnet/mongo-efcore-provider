@@ -35,8 +35,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
 /// Extends <see cref="MongoProjectionBindingRemovingExpressionVisitor"/> to handle mixed projections
-/// (containing both entity references and scalar properties). In this path, the LINQ V3 query
-/// returns full BsonDocuments (Select is stripped), and scalars are read from the document that
+/// (containing both entity references and scalar properties). In this path, the pipeline has no <c>$project</c> and
+/// returns full BsonDocuments, and scalars are read from the document that
 /// owns the mapped property using the property's actual serialization info.
 /// </summary>
 internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
@@ -46,28 +46,20 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     private readonly IEntityType _rootEntityType;
     private readonly ParameterExpression _docParameter;
 
-    private readonly bool _refusesUnresolvedLeaves;
-
     /// <param name="rootEntityType">The root entity type being materialized.</param>
     /// <param name="queryExpression">The query being materialized.</param>
     /// <param name="docParameter">The parameter holding the current document.</param>
     /// <param name="trackingBehavior">The query tracking behavior.</param>
-    /// <param name="refusesUnresolvedLeaves">
-    /// <see langword="true"/> to throw <see cref="NativeTranslationNotSupportedException"/> for a value that can't be found in a whole document. Otherwise it is
-    /// read from an element with the name of the result member, which only projected documents have.
-    /// </param>
     public MongoMixedProjectionBindingRemovingExpressionVisitor(
         IEntityType rootEntityType,
         MongoQueryExpression queryExpression,
         ParameterExpression docParameter,
-        QueryTrackingBehavior trackingBehavior,
-        bool refusesUnresolvedLeaves = false)
+        QueryTrackingBehavior trackingBehavior)
         : base(rootEntityType, queryExpression, docParameter, trackingBehavior)
     {
         _queryExpression = queryExpression;
         _rootEntityType = rootEntityType;
         _docParameter = docParameter;
-        _refusesUnresolvedLeaves = refusesUnresolvedLeaves;
     }
 
     /// <inheritdoc />
@@ -153,15 +145,8 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                     sourceExpression = mappedExpression;
                 }
 
-                // A scalar member on a singleton (reference) navigation (`select o.Customer.City`): the property belongs to
-                // the navigation target, so read it from the joined sub-document (driver LeftJoin: "_inner").
-                if (TryBindNavigationMemberAccess(sourceExpression, projectionBindingExpression.Type, out var navMemberRead))
-                {
-                    return navMemberRead;
-                }
-
                 // An unfiltered embedded-collection Count/LongCount (e.g. select new { b, N = b.Posts.Count })
-                // mixed alongside a whole entity reference: the driver-LINQ Select was stripped, so count the
+                // mixed alongside a whole entity reference: there is no $project, so count the
                 // stored array client-side from the materialized document.
                 if (TryBindEmbeddedCollectionCountLeaf(sourceExpression, projectionBindingExpression.Type, out var countRead))
                 {
@@ -185,13 +170,13 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 // A computed-arithmetic leaf beside a whole entity, registered as one raw binary leaf: resolve each operand
-                // against the materialized document and rebuild the arithmetic client-side (the driver Select was stripped).
+                // against the materialized document and rebuild the arithmetic client-side.
                 if (TryBindArithmeticLeaf(sourceExpression, projectionBindingExpression.Type, out var arithmeticRead))
                 {
                     return arithmeticRead;
                 }
 
-                // A string-to-char-sequence leaf mixed with an owned reference: the Select was stripped, so re-apply the
+                // A string-to-char-sequence leaf mixed with an owned reference: there is no $project, so re-apply the
                 // operator over a whole-document read; the alias read below would throw "Document element 'P' is missing".
                 if (TryBindStringSequenceLeaf(sourceExpression, projectionBindingExpression.Type,
                         out var stringSequenceRead))
@@ -200,7 +185,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                 }
 
                 var fieldAccess = TryResolveFieldAccess(sourceExpression);
-                if (_refusesUnresolvedLeaves && fieldAccess.Property == null)
+                if (fieldAccess.Property == null)
                 {
                     throw new NativeTranslationNotSupportedException(
                         $"The projected value '{(sourceExpression is null ? null : ExpressionShapePrinter.Print(sourceExpression))}' can't be read from a whole document.");
@@ -219,7 +204,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
                     }
 
                     return CreateGetScalarExpression(
-                        ResolveSourceDocument(fieldAccess.DocumentExpression),
+                        fieldAccess.DocumentExpression ?? _docParameter,
                         fieldAccess.Property,
                         projectionBindingExpression.Type);
                 }
@@ -256,7 +241,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     }
 
     // Nor for a member of an object that the query makes (`new Row(o.Id).Year`). A whole document has no element for the Length of a string or a part of a date (`(int?)o.Customer.Name.Length`), and reading one that isn't there
-    // as a nullable type gives null (#248). The documents of a driver Join are whole too.
+    // as a nullable type gives null (#248).
     private void ThrowIfComputedMember(Expression? source)
     {
         if (source.RemoveConvert() is MemberExpression { Member.DeclaringType: { } declaringType } member
@@ -276,7 +261,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     /// read, wrong against a whole document when alias and path differ: <c>new { o, r.Total }</c> throws "Document element
     /// 'Total' is missing", <c>new { N = o.Name, r }</c> silently reads <see langword="null"/>. Only the last path segment
     /// is read through the leaf's <c>IProperty</c>; a missing intermediate yields <see langword="null"/> (an unmatched
-    /// left-outer row reads as a null scalar). No-op when alias equals path or with <c>UsesDriverJoinFields</c>.
+    /// left-outer row reads as a null scalar). No-op when alias equals path.
     /// </remarks>
     private bool TryBindNativeFieldLeafAsDocumentPath(
         ProjectionBindingExpression projectionBindingExpression, [NotNullWhen(true)] out Expression? result)
@@ -285,7 +270,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
 
         // Gated on the join, not just alias/path disagreement: BindProjectionByAlias and BindGroupMember also produce
         // index-bound leaves, where a path read would silently return a raw field instead of failing loudly.
-        if (_queryExpression.Select.JoinScope is null || _queryExpression.UsesDriverJoinFields)
+        if (_queryExpression.Select.JoinScope is null)
         {
             return false;
         }
@@ -352,83 +337,21 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
 
     /// <inheritdoc />
     /// <remarks>
-    /// Ignores <paramref name="alias"/> and reads <paramref name="field"/> at its natural root-relative location (through
-    /// "_outer" when <see cref="MongoQueryExpression.UsesDriverJoinFields"/>).
+    /// Ignores <paramref name="alias"/> and reads <paramref name="field"/> at its natural root-relative location.
     /// </remarks>
     protected override Expression ReadDocumentConstructionMember(
         MongoDocumentConstructionExpression construction, string alias, string memberName, MongoFieldExpression field,
         Type memberType)
     {
-        var docExpr = ResolveSourceDocument(null);
-
-        // A join-scope member's ElementName is a dotted path relative to docExpr ("_lookup_Customer.CustomerID"): walk it with
+        // A join-scope member's ElementName is a dotted path from the root ("_lookup_Customer.CustomerID"): walk it with
         // the multi-segment helper (an absent intermediate, an unmatched left-outer row, reads null). Dispatching on the dot is
         // safe only because TryGetDocumentConstructionLeaf declines dotted root-relative members; if relaxed, carry provenance.
         if (field.ElementName.Contains('.'))
         {
-            return BsonBinding.CreateGetPropertyValueAtPath(docExpr, field.ElementName.Split('.'), field.Property, memberType);
+            return BsonBinding.CreateGetPropertyValueAtPath(_docParameter, field.ElementName.Split('.'), field.Property, memberType);
         }
 
-        return CreateGetValueExpression(docExpr, field.Property, memberType);
-    }
-
-    /// <summary>
-    /// Binds a scalar member access on a singleton (reference) navigation in a mixed projection
-    /// (e.g. <c>select new { A = o.Customer, B = o.Customer.City }</c>). The mapped expression is a
-    /// <see cref="MemberExpression"/> (EF Core's <c>PropertyExpression</c>) whose source is the navigation
-    /// target's <see cref="StructuralTypeShaperExpression"/>. Because the accessed property belongs to the
-    /// navigation target rather than the query root, it is read from the joined sub-document: the driver's
-    /// native LeftJoin places the lone joined reference under <c>"_inner"</c>. Returns <see langword="false"/>
-    /// for anything that is not such a navigation member access so the caller can fall back to its other
-    /// resolution paths.
-    /// </summary>
-    private bool TryBindNavigationMemberAccess(Expression? mappedExpression, Type resultType, [NotNullWhen(true)] out Expression? result)
-    {
-        result = null;
-
-        StructuralTypeShaperExpression shaper;
-        IProperty? property;
-        switch (mappedExpression)
-        {
-            case MemberExpression { Expression: StructuralTypeShaperExpression memberShaper } memberExpression:
-                shaper = memberShaper;
-                property = shaper.StructuralType is IEntityType memberEntityType
-                    ? memberEntityType.FindProperty(memberExpression.Member)
-                    : null;
-                break;
-
-            case MethodCallExpression methodCallExpression
-                when methodCallExpression.Method.IsEFPropertyMethod()
-                     && methodCallExpression.Arguments[0] is StructuralTypeShaperExpression efPropertyShaper
-                     && methodCallExpression.Arguments[1] is ConstantExpression { Value: string propertyName }:
-                shaper = efPropertyShaper;
-                property = shaper.StructuralType is IEntityType efPropertyEntityType
-                    ? efPropertyEntityType.FindProperty(propertyName)
-                    : null;
-                break;
-
-            default:
-                return false;
-        }
-
-        // Only a joined navigation target. A root-entity property (select new { o, o.CustomerID }) is read from
-        // "_outer" by TryResolveFieldAccess; reading it from "_inner" would return the joined document's value.
-        // Also the root's own shaper typed as a derived type after OfType<TDerived>() (structural, by binding: a joined
-        // side of the root's own hierarchy may have the same type).
-        if (property == null || shaper.StructuralType == _rootEntityType || IsRootProjectionShaper(shaper))
-        {
-            return false;
-        }
-
-        // Only the driver-native single-reference join shape (joined document under "_inner") is supported here.
-        if (!_queryExpression.UsesDriverJoinFields)
-        {
-            return false;
-        }
-
-        var innerDoc = CreateGetJoinedDocument("_inner", (IEntityType)shaper.StructuralType);
-        result = CreateGetScalarExpression(innerDoc, property, resultType);
-        return true;
+        return CreateGetValueExpression(_docParameter, field.Property, memberType);
     }
 
     /// <summary>
@@ -495,20 +418,6 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
         return true;
     }
 
-    /// <inheritdoc />
-    protected override Expression ResolveWholeDocumentSource(Expression documentExpression)
-        => ResolveSourceDocument(documentExpression);
-
-    // The document a resolved field access reads from: its own, else the root. Under the driver's native Join, root-entity
-    // scalars live in "_outer" but the resolver returns the root doc parameter for them, so redirect it.
-    private Expression ResolveSourceDocument(Expression? documentExpression)
-    {
-        var docExpr = documentExpression ?? _docParameter;
-        return _queryExpression.UsesDriverJoinFields && ReferenceEquals(docExpr, _docParameter)
-            ? CreateGetValueExpression(_docParameter, "_outer", true, typeof(BsonDocument))
-            : docExpr;
-    }
-
     // `(int?)c.Address.Rank`: a cast of the member itself is null where the optional value isn't there (see CreateGetScalarExpression).
     protected override Expression VisitUnary(UnaryExpression node)
     {
@@ -563,11 +472,6 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
     // materialized document.
     private bool TryReadScalarProperty(Expression node, Type type, [NotNullWhen(true)] out Expression? read)
     {
-        if (TryBindNavigationMemberAccess(node, type, out read))
-        {
-            return true;
-        }
-
         var fieldAccess = TryResolveFieldAccess(node);
         if (fieldAccess.Property is not { } property)
         {
@@ -575,7 +479,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             return false;
         }
 
-        read = CreateGetScalarExpression(ResolveSourceDocument(fieldAccess.DocumentExpression), property, type);
+        read = CreateGetScalarExpression(fieldAccess.DocumentExpression ?? _docParameter, property, type);
         return true;
     }
 
@@ -602,7 +506,7 @@ internal sealed class MongoMixedProjectionBindingRemovingExpressionVisitor
             $"String-sequence projection leaf resolved to non-string property '{property.Name}' of type '{property.ClrType}'.");
 
         result = Expression.Call(
-            call.Method, CreateGetValueExpression(ResolveSourceDocument(fieldAccess.DocumentExpression), property, typeof(string)));
+            call.Method, CreateGetValueExpression(fieldAccess.DocumentExpression ?? _docParameter, property, typeof(string)));
         result = result.ConvertIfRequired(resultType);
 
         return true;

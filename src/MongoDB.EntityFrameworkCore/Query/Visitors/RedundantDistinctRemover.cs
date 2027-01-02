@@ -87,7 +87,7 @@ internal sealed class RedundantDistinctRemover : ExpressionVisitor
     /// Finds what can give different values for two rows that are equal: what tells <c>1.0m</c> from <c>1.00m</c>, <c>0.0</c> from <c>-0.0</c>, or one
     /// instant from the same instant with another offset. The first <c>Distinct</c> keeps one of such rows.
     /// </summary>
-    /// <remarks>A call that gives another value each time is refused in every mode (<see cref="NonDeterministicCalls"/>).</remarks>
+    /// <remarks>A call that gives another value each time is refused (<see cref="NonDeterministicCalls"/>).</remarks>
     private sealed class EqualRowsDiffer : ExpressionVisitor
     {
         private bool _found;

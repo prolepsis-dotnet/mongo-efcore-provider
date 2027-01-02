@@ -590,7 +590,7 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
             allLocals[property] = local;
 
             // A required (non-nullable) scalar gets a presence flag so a MISSING element throws, matching the
-            // DOM / driver-LINQ binding path, rather than silently materializing default(T).
+            // DOM binding path, rather than silently materializing default(T).
             if (!property.IsNullable)
             {
                 requiredPresence[property] =

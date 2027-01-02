@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// The query vector, limit and options are kept as raw argument nodes and resolved per execution via
 /// <see cref="NativeTranslation.NativeQueryParameter.TryGetQueryParameterName"/> (which hides the EF8/EF9-vs-EF10
 /// parameter-node difference); the pre-filter is translated at compile time. <see cref="PropertyLambda"/> stays a
-/// lambda because the driver's <c>PipelineStageDefinitionBuilder.VectorSearch</c> derives the document path from it.
+/// lambda because <see cref="VectorSearchStageBuilder"/> resolves the indexed member and the document path from it.
 /// </remarks>
 /// <param name="EntityType">The root entity type; <c>MongoPipelineFactory</c> has no model knowledge.</param>
 /// <param name="PropertyLambda"><c>Arguments[1]</c>, unwrapped from its quote.</param>

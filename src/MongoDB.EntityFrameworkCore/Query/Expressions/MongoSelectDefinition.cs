@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// A plain data-holder, not an <see cref="System.Linq.Expressions.Expression"/> (hence <c>Definition</c>).
-/// Cross-collection <c>$lookup</c> state stays on <see cref="MongoQueryExpression"/> because it is entangled with
-/// the driver-LINQ fallback shaper.
+/// Cross-collection <c>$lookup</c> state stays on <see cref="MongoQueryExpression"/>, where the shaper reads it too.
 /// <para>
 /// The <c>Has*</c>/<c>Is*</c> members come in three kinds, which the name alone does not tell apart:
 /// <b>derived</b> (a getter over the recorded ops or projections, e.g. <see cref="HasPaging"/>, <see cref="Route"/>; never stored),
@@ -223,9 +222,9 @@ internal sealed class MongoSelectDefinition
     }
 
     /// <summary>
-    /// ThenBy: extends the tail sort; if the preceding key failed to translate (select already Fallback) the tail isn't
+    /// ThenBy: extends the tail sort; if the preceding key failed to translate (the select is already not translated) the tail isn't
     /// a sort, so start a fresh one rather than throw. A bare-field key already in the sort is dropped, since it would
-    /// render a duplicate <c>$sort</c> field name (CSHARP-5690; mirrors <c>ElideRedundantOrderings</c>), and so is a value of
+    /// render a duplicate <c>$sort</c> field name (CSHARP-5690), and so is a value of
     /// a group (<c>OrderBy(g =&gt; g.Key).ThenBy(g =&gt; g.Key)</c>). Computed keys are never elided.
     /// </summary>
     public void AppendThenBy(MongoOrdering next)
@@ -464,7 +463,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>Override-table key for a bare selector body; a sentinel since dictionaries reject null keys, and the leading space can't collide with a member name.</summary>
     internal const string BareProjectionMemberKey = " bare";
 
-    private Dictionary<string, (string Alias, ProjectionAliasTier Tier)>? _projectionAliasOverrides;
+    private Dictionary<string, string>? _projectionAliasOverrides;
 
     /// <summary>
     /// Overrides the <c>$project</c> output element name (and the shaper's read name) for a projection member
@@ -473,20 +472,17 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     /// <remarks>
     /// Write-once: two aliases for one member would let the emitted <c>$project</c> key and the shaper's read name
-    /// disagree, silently yielding null/empty values. The tier is carried as data because the late-fallback strip is
-    /// tier-conditional and must not re-derive it from the alias string.
+    /// disagree, silently yielding null/empty values.
     /// </remarks>
-    internal void AddProjectionAliasOverride(string memberName, string alias, ProjectionAliasTier tier)
-        => (_projectionAliasOverrides ??= new Dictionary<string, (string, ProjectionAliasTier)>()).Add(
-            memberName, (alias, tier));
+    internal void AddProjectionAliasOverride(string memberName, string alias)
+        => (_projectionAliasOverrides ??= []).Add(memberName, alias);
 
     /// <summary>Looks up the override; a null <paramref name="memberName"/> (bare body) maps to <see cref="BareProjectionMemberKey"/>.</summary>
     internal bool TryGetProjectionAlias(string? memberName, [NotNullWhen(true)] out string? alias)
     {
         if (_projectionAliasOverrides != null
-            && _projectionAliasOverrides.TryGetValue(memberName ?? BareProjectionMemberKey, out var entry))
+            && _projectionAliasOverrides.TryGetValue(memberName ?? BareProjectionMemberKey, out alias))
         {
-            alias = entry.Alias;
             return true;
         }
 
@@ -635,39 +631,6 @@ internal sealed class MongoSelectDefinition
     /// <summary><see langword="true"/> when a bare selector body populated <see cref="Projection"/>.</summary>
     internal bool IsBareProjection
         => _projectionAliasOverrides?.ContainsKey(BareProjectionMemberKey) == true;
-
-    /// <summary>The bare-body override's tier, or null; the late native-factory fallback can read a <see cref="ProjectionAliasTier.DocumentPath"/> alias off a whole document, not a <see cref="ProjectionAliasTier.Synthetic"/> one.</summary>
-    internal ProjectionAliasTier? BareProjectionTier
-        => _projectionAliasOverrides != null
-           && _projectionAliasOverrides.TryGetValue(BareProjectionMemberKey, out var entry)
-            ? entry.Tier
-            : null;
-
-    /// <summary>
-    /// <see langword="true"/> when any override is a <see cref="ProjectionAliasTier.DocumentPath"/> alias, i.e. the shaper
-    /// reads a leaf by a name the driver-LINQ bridge would not emit. Read by the late native-factory-failure strip in
-    /// <c>MongoShapedQueryCompilingExpressionVisitor</c>, which removes the pushed-down <c>Select</c> so the fallback read hits.
-    /// </summary>
-    internal bool HasDocumentPathAliasOverride
-    {
-        get
-        {
-            if (_projectionAliasOverrides == null)
-            {
-                return false;
-            }
-
-            foreach (var entry in _projectionAliasOverrides.Values)
-            {
-                if (entry.Tier == ProjectionAliasTier.DocumentPath)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-    }
 
     private MongoCardinality? _cardinality;
     private MongoGrouping? _grouping;
@@ -819,19 +782,19 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a <c>GroupBy</c> has been seen, whether or not it bound natively; used to hard-decline
-    /// a grouped source feeding a Join-family operator (see <see cref="IsGroupByFallbackUnsafe"/>).
+    /// a grouped source feeding a Join-family operator (see <see cref="IsGroupByWithJoin"/>).
     /// </summary>
     internal bool IsGroupBy { get; set; }
 
     /// <summary>
     /// <see langword="true"/> once a projected <c>Distinct</c> has bound natively. Separate from <see cref="IsGroupBy"/>
-    /// because Distinct-then-Join falls back gracefully (driver-LINQ joins flat rows correctly), GroupBy-then-Join must hard-decline.
+    /// because a join over it is an ordinary refusal, where a join over a GroupBy is a hard decline (<see cref="IsGroupByWithJoin"/>).
     /// </summary>
     internal bool IsDistinct { get; set; }
 
     /// <summary>
     /// <see langword="true"/> once a native terminal (GroupBy, projected Distinct, set op, finalized grouping, or
-    /// unwind) exists. Any later operator must fall back rather than resolve against the base entity and emit a stage
+    /// unwind) exists. Any later operator must decline rather than resolve against the base entity and emit a stage
     /// before the terminal. <see cref="JoinScope"/> is metadata only and does not count.
     /// </summary>
     internal bool HasTerminalOperator
@@ -923,13 +886,9 @@ internal sealed class MongoSelectDefinition
         => FirstOperand = firstOperand;
 
     /// <summary>
-    /// Whether the rows are the entities that <see cref="SetOperations"/> combine. Not under <c>DriverLinq</c>, where a set operation of whole entities
-    /// is only noted on the first operand: the driver makes the pipeline from the query as it was written, and needs the joins as written too.
+    /// Whether the rows are the entities that <see cref="SetOperations"/> combine.
     /// </summary>
     internal bool CombinesEntities => FirstOperand is not null && SetOperation is { OperandsProjected: false };
-
-    // A set operation of whole entities under DriverLinq (see CombinesEntities): this select is its first operand, with no place for later lookups.
-    private bool IsUncombinedSetOp => SetOperation is { OperandsProjected: false } && !CombinesEntities;
 
     /// <summary>The first set operation; the canonical "is this a set-op query?" test. Anything walking operands must iterate <see cref="SetOperations"/>.</summary>
     internal MongoSetOperation? SetOperation => _setOperations.Count > 0 ? _setOperations[0] : null;
@@ -979,8 +938,7 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> when <see cref="Projection"/> has a value that the server computes beside an entity, an owned object or an array. The shaper
-    /// reads it by its alias, which only the native pipeline returns, so a query that can't run natively after all is refused: the driver-LINQ
-    /// fallback would read null.
+    /// reads it by its alias, and a refusal of the query names it (<see cref="QueryLimitations.Explain"/>).
     /// </summary>
     internal bool HasComputedLeafBesideDocument { get; set; }
 
@@ -990,9 +948,8 @@ internal sealed class MongoSelectDefinition
     /// shaper materializes it.
     /// </summary>
     /// <remarks>
-    /// The driver can't translate <c>Enumerable.*</c> over a string, and registering the leaf as a projection member
-    /// erases the call from the shaper, hiding it from <c>UntranslatableProjectionFinder</c>. <c>VisitProjectedQuery</c>
-    /// reads this flag beside <c>ProjectionAnalyzer.CanPushDown</c> and routes non-native execution to the client/mixed shaper.
+    /// Registering the leaf as a projection member erases the call from the shaper, so an operator that reads the projected
+    /// values can only tell from this flag that the document holds the string.
     /// </remarks>
     internal bool HasStringSequenceProjectionLeaf { get; set; }
 
@@ -1037,18 +994,18 @@ internal sealed class MongoSelectDefinition
     /// <remarks>
     /// The projected document holds the STORED form (element order, unmapped elements, null vs missing members), not the
     /// CLR value. It feeds <see cref="HasComplexValueShaperLeaf"/> (one predicate, set after every <c>TranslateSelect</c>
-    /// arm), through which every value-reading later operator is refused in every mode; see that property. This native
+    /// arm), through which every value-reading later operator is refused; see that property. This native
     /// flag also keeps such a projection out of a native set operation (<c>IsPlainProjectedSelect</c>) as defence in depth.
     /// </remarks>
     internal bool HasComplexValueProjectionLeaf { get; set; }
 
     /// <summary>
     /// <see langword="true"/> when the current projection reads a whole complex value anywhere (bare, inside an anonymous
-    /// type, member-init DTO or nested construction, beside the entity), set in every query provider by
+    /// type, member-init DTO or nested construction, beside the entity), set by
     /// <c>MongoQueryableMethodTranslatingExpressionVisitor.RecordComplexValueShaperLeaf</c> after every <c>TranslateSelect</c>
     /// arm. <c>ThrowIfComplexValueOperand</c> then refuses EVERY later operator except the projected-value-free ones (Take,
     /// Skip, predicate-less First/Single/Last(OrDefault)/Count/LongCount/Any) with <see cref="System.NotSupportedException"/>
-    /// because no path, native or driver-LINQ, answers it correctly. Complex types are new, so nothing released changes.
+    /// because the server would compare or combine the stored subdocuments.
     /// </summary>
     internal bool HasComplexValueShaperLeaf { get; set; }
 
@@ -1207,7 +1164,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Set when the grouped source is a native join scope that is safe to group over. <see cref="NativeTranslation.NativeGroupByBinder"/>
     /// resolves key parts, accumulators and element predicates through it and confirms the join chain only once the whole
-    /// grouping has bound. Null means root-entity resolution (any join stays an unconfirmed candidate and the query falls back).
+    /// grouping has bound. Null means root-entity resolution (any join stays an unconfirmed candidate and the query is refused).
     /// </summary>
     internal MongoJoinScope? GroupByJoinScope { get; set; }
 
@@ -1256,12 +1213,8 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// <see langword="true"/> once a bare whole-entity-leaf <c>Select(ti =&gt; ti.Inner)</c> confirmed a join through its
-    /// INNER side, so the entity is read from the whole document's <c>_lookup_&lt;Nav&gt;</c> field. Native emits no
-    /// <c>$project</c> there, but the driver-LINQ fallback renders the captured <c>Select</c> as
-    /// <c>{ _v: "$_lookup_&lt;Nav&gt;" }</c>, which the shaper reads as a silent null entity, so the entity path strips that
-    /// <c>Select</c>. Not set for the Outer unwrap (<c>ti.Outer</c>). The strip covers an OUTERMOST captured Select (or one
-    /// under a reducer); a trailing <c>Distinct()</c> keeps the Select under it, and the bridge moves the deduplicated
-    /// <c>_v</c> back under <c>_lookup_&lt;Nav&gt;</c> instead (<c>RepresentBareInnerJoinLeaf</c>).
+    /// INNER side, so the entity is read from the whole document's <c>_lookup_&lt;Nav&gt;</c> field, and there is no
+    /// <c>$project</c>. Not set for the Outer unwrap (<c>ti.Outer</c>).
     /// </summary>
     internal bool HasBareJoinInnerEntityLeaf => _hasBareJoinInnerEntityLeaf;
 
@@ -1373,31 +1326,29 @@ internal sealed class MongoSelectDefinition
         => IsUnwindTerminalOnly && Projection.Count == 0 && Cardinality == null
            && UnwindSources is [{ Kind: MongoUnwindSourceKind.Reference, IsJoin: false, WholeElement: false }];
 
-    private bool _isGroupByFallbackUnsafe;
+    private bool _isGroupByWithJoin;
 
     /// <summary>
     /// <see langword="true"/> when a <c>GroupBy</c> is combined with a Join-family operator producing a non-entity result.
-    /// The driver-LINQ fallback silently returns empty joined entities, so the gate throws under <c>Native</c>/<c>NativeOnly</c>
-    /// (explicit <c>DriverLinq</c> is left alone).
+    /// The gate refuses it with a message of its own.
     /// </summary>
-    internal bool IsGroupByFallbackUnsafe => _isGroupByFallbackUnsafe;
+    internal bool IsGroupByWithJoin => _isGroupByWithJoin;
 
-    /// <summary>Sets <see cref="IsGroupByFallbackUnsafe"/> and marks the query non-native.</summary>
-    internal void MarkGroupByFallbackUnsafe()
+    /// <summary>Sets <see cref="IsGroupByWithJoin"/> and marks the query non-native.</summary>
+    internal void MarkGroupByWithJoin()
     {
-        _isGroupByFallbackUnsafe = true;
+        _isGroupByWithJoin = true;
         MarkNotNativelyRepresentable("A GroupBy is combined with a Join.");
     }
 
     /// <summary>
-    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an owned list, or a whole object is a group key. The
-    /// driver would compare the stored documents, and return null for the objects, so there is no fallback.
+    /// A <c>Distinct</c> compares whole owned objects of a projection (#252), a <see cref="MongoConcatOp"/> combines the elements of an
+    /// owned list, or a whole object is a group key. If the query is refused, the message says so.
     /// </summary>
     internal bool HasDistinctOfOwnedValues { get; set; }
 
     /// <summary>
-    /// An operand of a set operation of whole entities has joins of its own. The driver-LINQ bridge and the shaper know only those of the outermost
-    /// query, so there is no fallback.
+    /// An operand of a set operation of whole entities has joins of its own. If the query is refused, the message says so.
     /// </summary>
     internal bool HasUnreadableSetOperands { get; set; }
 
@@ -1407,19 +1358,19 @@ internal sealed class MongoSelectDefinition
     /// </summary>
     internal bool HasJoinAfterSelectedEntity { get; set; }
 
-    /// <summary>Whether the driver-LINQ fallback can't answer this query, so what the native pipeline can't do is refused.</summary>
+    /// <summary>Whether a refusal of this query is a hard decline, whose message names one of these causes.</summary>
     internal bool HasNoFallback => HasDistinctOfOwnedValues || HasUnreadableSetOperands;
 
-    /// <summary>The driver-LINQ fallback is known to return wrong rows; the gate hard-declines.</summary>
-    internal bool IsFallbackWrongData
-        => _isGroupByFallbackUnsafe || HasNoFallback && Route == NativeRoute.Fallback;
+    /// <summary>The query is refused with a message that names the cause by itself (<see cref="Visitors.NativeDisposition.HardDecline"/>).</summary>
+    internal bool IsHardDecline
+        => _isGroupByWithJoin || HasNoFallback && Route == NativeRoute.NotTranslated;
 
-    /// <summary>Copies wrong-data provenance from a join's inner select; the gate reads only the outermost select, so a nested offending shape would silently run the fallback.</summary>
-    internal void PropagateFallbackWrongDataFrom(MongoSelectDefinition inner)
+    /// <summary>Copies the causes of a hard decline from a join's inner select, as the gate reads only the outermost select.</summary>
+    internal void InheritHardDeclineFrom(MongoSelectDefinition inner)
     {
-        if (inner._isGroupByFallbackUnsafe)
+        if (inner._isGroupByWithJoin)
         {
-            MarkGroupByFallbackUnsafe();
+            MarkGroupByWithJoin();
         }
 
         HasDistinctOfOwnedValues |= inner.HasDistinctOfOwnedValues;
@@ -1427,7 +1378,7 @@ internal sealed class MongoSelectDefinition
 
     private bool _hasUnsupportedOperator;
 
-    /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.Fallback"/>. Never unset.</summary>
+    /// <summary>Records a shape the native path cannot handle, forcing <see cref="Route"/> to <see cref="NativeRoute.NotTranslated"/>. Never unset.</summary>
     /// <param name="reason">
     /// What can't be translated, as a sentence for the refusal's message. The first one is kept. It may name members and operators,
     /// never a constant or a parameter's value (print an expression with <see cref="ExpressionShapePrinter"/>).
@@ -1440,11 +1391,11 @@ internal sealed class MongoSelectDefinition
 
     private string? _declineReason;
 
-    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.Fallback"/>, as far as it is known.</summary>
+    /// <summary>Why <see cref="Route"/> is <see cref="NativeRoute.NotTranslated"/>, as far as it is known.</summary>
     internal string? DeclineReason
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
-               : _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || Grouping != null || _unwindSources.Count > 0)
+               : _referenceCollectionCountPredicateConfirmed && (Grouping != null || _unwindSources.Count > 0)
                    ? "A filter on a collection navigation can't be combined with a GroupBy or SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
@@ -1455,9 +1406,9 @@ internal sealed class MongoSelectDefinition
         => _declineReason ??= inner._declineReason;
 
     /// <summary>
-    /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == Fallback</c>, which is
+    /// Whether <see cref="MarkNotNativelyRepresentable"/> was called. Not the same as <c>Route == NotTranslated</c>, which is
     /// also true while a candidate join is unconfirmed. A join-confirming arm checks this before registering a
-    /// <c>$lookup</c>, since registration flips <c>UsesDriverJoinFields</c> and would change an already-destined fallback's document shape.
+    /// <c>$lookup</c>: the query is refused already.
     /// </summary>
     internal bool HasUnsupportedOperator => _hasUnsupportedOperator;
 
@@ -1480,7 +1431,7 @@ internal sealed class MongoSelectDefinition
     /// <summary>Candidate joins confirmed so far.</summary>
     internal int ConfirmedReferenceIncludeCount => _confirmedReferenceIncludes;
 
-    /// <summary>A candidate join no trailing Include confirmed, so the query must fall back. <c>!=</c> so a broken invariant (more confirmations than candidates) fails closed.</summary>
+    /// <summary>A candidate join no trailing Include confirmed, so the query must be refused. <c>!=</c> so a broken invariant (more confirmations than candidates) fails closed.</summary>
     internal bool HasUnconfirmedCandidateJoin
         => _candidateReferenceIncludeJoins != _confirmedReferenceIncludes;
 
@@ -1550,41 +1501,27 @@ internal sealed class MongoSelectDefinition
 
     /// <summary>
     /// The authoritative slot/projection representability decision; the gate's <c>ClassifyNativeDisposition</c> layers
-    /// vector search and <see cref="IsGroupByFallbackUnsafe"/> on top. Fallback is forced by an unsupported operator, an
+    /// vector search and <see cref="IsGroupByWithJoin"/> on top. <see cref="NativeRoute.NotTranslated"/> is forced by an unsupported operator, an
     /// unconfirmed candidate join, or a <see cref="ReferenceCollectionCountPredicateConfirmed"/> predicate combined with an
     /// unwind (a SelectMany's <c>$lookup</c> can land on the same path, corrupting the read side).
     /// </summary>
     internal NativeRoute Route
         => _hasUnsupportedOperator || HasUnconfirmedCandidateJoin
-            || _referenceCollectionCountPredicateConfirmed && (IsUncombinedSetOp || _unwindSources.Count > 0)
-            ? NativeRoute.Fallback
-            // A GroupBy key was bound but no aggregate Select finalized it: fall back rather than emit an ungrouped scan.
-            : PendingGroupKey != null && Grouping == null ? NativeRoute.Fallback
+            || _referenceCollectionCountPredicateConfirmed && _unwindSources.Count > 0
+            ? NativeRoute.NotTranslated
+            // A GroupBy key was bound but no aggregate Select finalized it: refuse the query rather than emit an ungrouped scan.
+            : PendingGroupKey != null && Grouping == null ? NativeRoute.NotTranslated
             : Cardinality?.Aggregate != null ? NativeRoute.ScalarAggregate
             : Grouping != null && !GroupsToWholeDocument ? NativeRoute.GroupBy
             : _projections.Count > 0 ? NativeRoute.Projection
             : NativeRoute.WholeEntity;
 }
 
-/// <summary>Which alias family a projection-alias override belongs to; read by the late-fallback strip instead of inspecting the alias string.</summary>
-internal enum ProjectionAliasTier
-{
-    /// <summary>
-    /// The alias is the leaf's root-relative document path, so it reads the same off a whole document.
-    /// </summary>
-    DocumentPath,
-
-    /// <summary>
-    /// A computed leaf with a synthetic alias; not readable off a whole document.
-    /// </summary>
-    Synthetic
-}
-
 /// <summary>The native-execution route the compile-time gate takes, derived from <see cref="MongoSelectDefinition.Route"/>.</summary>
 internal enum NativeRoute
 {
-    /// <summary>Not natively representable — use the driver-LINQ fallback (or throw under NativeOnly).</summary>
-    Fallback,
+    /// <summary>Not natively representable: the query is refused.</summary>
+    NotTranslated,
 
     /// <summary>Native pipeline over whole-entity results.</summary>
     WholeEntity,

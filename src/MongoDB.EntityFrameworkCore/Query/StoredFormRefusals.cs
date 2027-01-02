@@ -31,8 +31,7 @@ namespace MongoDB.EntityFrameworkCore.Query;
 
 // EF-337: the server compares, sorts and reduces a property's stored BSON, so over a value-converted or non-default-represented property
 // a relational comparison, OrderBy/ThenBy key or Sum/Min/Max/Average silently answers on the stored form ("9" > "100", $sum of strings is 0).
-// The native translator declines these shapes. The driver-LINQ translator refuses them with the messages made here, and so does
-// a refusal under NativeOnly (Find). The property tests are
+// The native translator declines these shapes, and a refusal gets the message made here (Find). The property tests are
 // StoredOrdering.PreservesClrOrdering and PreservesClrOrderingForAggregateAndSort, shared with the native declines. Equality is exact
 // whatever the storage and is left alone.
 //
@@ -523,7 +522,7 @@ internal sealed class StoredFormRefusals(IModel model)
     }
 
     /// <summary>
-    /// Throws for <c>ToString()</c> or a concatenation of a <see cref="bool"/>, an enum or a <see cref="char"/>: the driver writes the stored
+    /// Throws for <c>ToString()</c> or a concatenation of a <see cref="bool"/>, an enum or a <see cref="char"/>: the server would write the stored
     /// form (<c>true</c>, <c>1</c>, <c>120</c>), which .NET doesn't (#298). The native translator writes .NET's text or declines.
     /// </summary>
     internal void ThrowIfServerTextDiffers(Expression node)

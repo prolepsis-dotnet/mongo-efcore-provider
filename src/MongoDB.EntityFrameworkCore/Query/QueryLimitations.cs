@@ -33,7 +33,7 @@ namespace MongoDB.EntityFrameworkCore.Query;
 
 /// <summary>
 /// The limitations that a user can be told about: what can't be translated, why, and what to do instead. The sentences are here once,
-/// for the refusal of a query (<see cref="Explain"/>) and for the driver-LINQ translator, which refuses the same things.
+/// for the refusal of a query (<see cref="Explain"/>).
 /// </summary>
 /// <remarks>
 /// <see cref="Explain"/> only words a refusal that has already been decided, so it never changes which queries are answered.

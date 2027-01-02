@@ -441,8 +441,7 @@ internal sealed class StreamedCollectionSubstituter : System.Linq.Expressions.Ex
                 Variables: [{ } documentVariable],
                 Expressions: [BinaryExpression { NodeType: ExpressionType.Assign, Right: UnaryExpression { NodeType: ExpressionType.TypeAs } assigned }, ConditionalExpression]
             }
-            || documentVariable.Type != typeof(BsonDocument)
-            || _queryExpression.UsesDriverJoinFields)
+            || documentVariable.Type != typeof(BsonDocument))
         {
             return null;
         }

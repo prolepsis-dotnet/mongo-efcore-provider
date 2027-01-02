@@ -22,7 +22,7 @@ using Microsoft.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
-// Cross-collection $lookup state: the driver's LINQ provider can't express collection / multi-hop joins.
+// Cross-collection $lookup state.
 internal sealed partial class MongoQueryExpression
 {
     private readonly List<LookupExpression> _pendingLookups = [];
@@ -76,48 +76,6 @@ internal sealed partial class MongoQueryExpression
         }
 
         return ordered;
-    }
-
-    /// <summary>
-    /// The single-level reference <c>$lookup</c>s the native streaming path emits. A lone reference Include registers
-    /// no pending <see cref="LookupExpression"/> (driver-LINQ uses a native LeftJoin; see
-    /// <see cref="UsesDriverJoinFields"/>), so lookups are synthesized from <see cref="InnerCollections"/> without
-    /// changing the DOM fallback's join shape.
-    /// </summary>
-    public IReadOnlyList<LookupExpression> GetStreamingReferenceLookups()
-    {
-        var pending = GetPendingLookups();
-        if (pending.Count > 0)
-        {
-            return pending;
-        }
-
-        if (!UsesDriverJoinFields)
-        {
-            return pending;
-        }
-
-        var rootEntityType = CollectionExpression.EntityType;
-        var synthesized = new List<LookupExpression>();
-        foreach (var innerEntityType in _innerCollections.Keys)
-        {
-            var matches = rootEntityType.GetNavigations()
-                .Where(n => !n.IsCollection
-                            && !n.TargetEntityType.IsOwned()
-                            && n.TargetEntityType == innerEntityType)
-                .ToList();
-
-            // Matching is by target type, so two navigations to one collection (Doc.Author and Doc.Editor -> Person)
-            // are ambiguous; fall back rather than risk the wrong navigation's alias.
-            if (matches.Count != 1)
-            {
-                return Array.Empty<LookupExpression>();
-            }
-
-            synthesized.Add(new LookupExpression(matches[0]));
-        }
-
-        return synthesized;
     }
 
     /// <summary>
@@ -293,15 +251,13 @@ internal sealed partial class MongoQueryExpression
     }
 
     /// <summary>
-    /// Whether a row can lack the document a join puts at <paramref name="path"/> (<c>_inner</c>, or the alias of a <c>$lookup</c>), because
+    /// Whether a row can lack the document a join puts at <paramref name="path"/> (the alias of a <c>$lookup</c>), because
     /// the join is left-outer. A path no join is known by counts as one that can be missing.
     /// </summary>
     internal bool IsJoinedDocumentOptional(string path)
-        => UsesDriverJoinFields
-            ? _joins.Any(j => j.IsLeftOuter)
-            : _pendingLookups.FirstOrDefault(l => l.As == path)?.PreserveNullAndEmptyArrays
-              ?? _joins.FirstOrDefault(j => j.Alias == path)?.IsLeftOuter
-              ?? true;
+        => _pendingLookups.FirstOrDefault(l => l.As == path)?.PreserveNullAndEmptyArrays
+           ?? _joins.FirstOrDefault(j => j.Alias == path)?.IsLeftOuter
+           ?? true;
 
     /// <summary>
     /// Whether this query involves join operations across multiple collections.
@@ -309,19 +265,10 @@ internal sealed partial class MongoQueryExpression
     public bool IsJoinQuery => _innerCollections.Count > 0;
 
     /// <summary>
-    /// Whether this query is materialized from the driver's native LeftJoin output, which nests the
-    /// root entity under <c>_outer</c> and the single joined reference under <c>_inner</c>.
-    /// <para>
-    /// This is the single source of truth for the shaper's document shape and is computed directly
-    /// from the emission decision rather than tracked as mutable state: the driver's native LeftJoin
-    /// is only used when there is at least one inner collection AND no <c>$lookup</c>+<c>$unwind</c>
-    /// stage was registered (any forced-unwind lookup flattens the document to root-level
-    /// <c>_lookup_*</c> fields instead — see <c>Visitors.MongoEFToLinqTranslatingExpressionVisitor</c>'s
-    /// <c>StripJoinForLookup</c> path). When this is <see langword="false"/>, every cross-collection
-    /// projection reads its own root-level <c>_lookup_&lt;NavigationName&gt;</c> field.
-    /// </para>
+    /// Whether the query joins another collection and no join has registered its <c>$lookup</c>, so that the pipeline would be that of the query
+    /// without the join. Such a query is refused (<c>ClassifyNativeDisposition</c>).
     /// </summary>
-    public bool UsesDriverJoinFields
+    public bool HasJoinWithoutLookup
         => _innerCollections.Count > 0 && !_pendingLookups.Any(l => l.ForceUnwind);
 
     /// <summary>
@@ -343,10 +290,10 @@ internal sealed partial class MongoQueryExpression
     /// <summary>
     /// Set by the compile step once the streaming shaper is chosen and drops the rows whose required reference has no document
     /// (<see cref="LookupExpression.CanBeFilteredOnClient"/>): the pipeline then leaves that filtering to the cursor, unless a stage after the
-    /// lookups depends on it. A property of the query, not of a lookup, because a lone reference Include's lookup is synthesized on each access.
+    /// lookups depends on it.
     /// </summary>
     internal bool FiltersReferenceLookupsOnClient { get; set; }
 
-    /// <summary>See <see cref="GetStreamingReferenceLookups"/>. Recomputed on each access, not a cheap field read.</summary>
-    public IReadOnlyList<LookupExpression> Lookups => GetStreamingReferenceLookups();
+    /// <summary>See <see cref="GetPendingLookups"/>. Recomputed on each access, not a cheap field read.</summary>
+    public IReadOnlyList<LookupExpression> Lookups => GetPendingLookups();
 }

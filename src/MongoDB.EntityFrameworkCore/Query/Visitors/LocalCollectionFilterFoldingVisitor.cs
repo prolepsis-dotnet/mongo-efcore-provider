@@ -26,7 +26,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// Folds a CLOSED <c>Enumerable.Where(localCollection, e =&gt; …)</c> that is the collection argument of an
 /// <c>Enumerable.Contains</c> — e.g. <c>new List&lt;string&gt; { "ABCDE", id }.Where(e =&gt; e != null).Contains(c.CustomerID)</c>
 /// (EF's <c>Contains_with_local_enumerable_inline</c>/<c>_closure_mix</c>) — into a plain local collection, so the
-/// Contains translates to an ordinary indexable <c>$in</c> on both the native and driver-LINQ paths.
+/// Contains translates to an ordinary indexable <c>$in</c>.
 /// </summary>
 /// <remarks>
 /// The filtered collection is replaced by an EF runtime parameter (<see cref="QueryCompilationContext.RegisterRuntimeParameter"/>)

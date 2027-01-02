@@ -17,8 +17,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 
 /// <summary>
 /// Marker rendered by <c>MongoPipelineFactory</c> to <c>{ "$addFields": { "__score": { "$meta": "vectorSearchScore" } } }</c>,
-/// emitted unconditionally after every <c>$vectorSearch</c> (as the driver-LINQ bridge does, so both paths produce
-/// identical pipelines).
+/// emitted unconditionally after every <c>$vectorSearch</c>.
 /// </summary>
 internal sealed class MongoVectorSearchScoreStage : MongoPipelineStage
 {

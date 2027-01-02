@@ -45,7 +45,6 @@ public class MongoSelectDefinitionProjectionAliasTests
         Assert.False(select.TryGetProjectionAlias(null, out var alias));
         Assert.Null(alias);
         Assert.False(select.IsBareProjection);
-        Assert.Null(select.BareProjectionTier);
     }
 
     [Fact]
@@ -53,7 +52,7 @@ public class MongoSelectDefinitionProjectionAliasTests
     {
         var select = new MongoSelectDefinition();
         select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Title", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Title");
 
         // Registered under the sentinel; read back by passing null, which is what the alias-deriving sites do.
         Assert.True(select.TryGetProjectionAlias(null, out var alias));
@@ -71,12 +70,11 @@ public class MongoSelectDefinitionProjectionAliasTests
         Assert.StartsWith(" ", MongoSelectDefinition.BareProjectionMemberKey);
 
         var select = new MongoSelectDefinition();
-        select.AddProjectionAliasOverride("Notes", "Home.Notes", ProjectionAliasTier.DocumentPath);
+        select.AddProjectionAliasOverride("Notes", "Home.Notes");
 
         // A named-member override does not answer for a bare body...
         Assert.False(select.TryGetProjectionAlias(null, out _));
         Assert.False(select.IsBareProjection);
-        Assert.Null(select.BareProjectionTier);
 
         // ...and it is still readable under its own key.
         Assert.True(select.TryGetProjectionAlias("Notes", out var alias));
@@ -88,7 +86,7 @@ public class MongoSelectDefinitionProjectionAliasTests
     {
         var select = new MongoSelectDefinition();
         select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Posts", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Posts");
 
         // Reading must not consume or mutate the entry.
         for (var i = 0; i < 3; i++)
@@ -96,28 +94,7 @@ public class MongoSelectDefinitionProjectionAliasTests
             Assert.True(select.TryGetProjectionAlias(null, out var alias));
             Assert.Equal("Posts", alias);
             Assert.True(select.IsBareProjection);
-            Assert.Equal(ProjectionAliasTier.DocumentPath, select.BareProjectionTier);
         }
-    }
-
-    [Fact]
-    public void A_document_path_tier_round_trips_through_BareProjectionTier()
-        => AssertTierRoundTrips(ProjectionAliasTier.DocumentPath, "Title");
-
-    [Fact]
-    public void A_synthetic_tier_round_trips_through_BareProjectionTier()
-        => AssertTierRoundTrips(ProjectionAliasTier.Synthetic, "_v");
-
-    // Not a [Theory]: ProjectionAliasTier is internal, so it cannot appear in a public test signature.
-    private static void AssertTierRoundTrips(ProjectionAliasTier tier, string alias)
-    {
-        var select = new MongoSelectDefinition();
-        select.AddProjectionAliasOverride(MongoSelectDefinition.BareProjectionMemberKey, alias, tier);
-
-        // The tier is carried as data so nothing has to infer it from the alias string "_v".
-        Assert.Equal(tier, select.BareProjectionTier);
-        Assert.True(select.TryGetProjectionAlias(null, out var readBack));
-        Assert.Equal(alias, readBack);
     }
 
     [Fact]
@@ -128,23 +105,13 @@ public class MongoSelectDefinitionProjectionAliasTests
         // stays readable.
         var select = new MongoSelectDefinition();
         select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Title", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Title");
 
         Assert.Throws<ArgumentException>(() => select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "_v", ProjectionAliasTier.Synthetic));
+            MongoSelectDefinition.BareProjectionMemberKey, "_v"));
 
         Assert.True(select.TryGetProjectionAlias(null, out var alias));
         Assert.Equal("Title", alias);
-        Assert.Equal(ProjectionAliasTier.DocumentPath, select.BareProjectionTier);
-    }
-
-    [Fact]
-    public void A_named_override_does_not_report_a_bare_tier()
-    {
-        var select = new MongoSelectDefinition();
-        select.AddProjectionAliasOverride("N", "_v", ProjectionAliasTier.Synthetic);
-
-        Assert.Null(select.BareProjectionTier);
     }
 
     [Fact]
@@ -154,7 +121,7 @@ public class MongoSelectDefinitionProjectionAliasTests
         // slots alone, so registering an override cannot open the emit gate on its own.
         var select = new MongoSelectDefinition();
         select.AddProjectionAliasOverride(
-            MongoSelectDefinition.BareProjectionMemberKey, "Title", ProjectionAliasTier.DocumentPath);
+            MongoSelectDefinition.BareProjectionMemberKey, "Title");
 
         Assert.Equal(NativeRoute.WholeEntity, select.Route);
 

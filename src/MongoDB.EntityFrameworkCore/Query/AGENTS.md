@@ -22,7 +22,7 @@ The QMTEV populates the native IR (`MongoSelectDefinition`) via `Native*Binder`s
 `HardDecline` names a cause of its own.
 
 The template is built once at compile time; only `factory.Build(parameterValues)` runs per execution. `Select.Route` is
-the authoritative is-native signal; `NativeRoute.Fallback` means that there is no translation. `MongoExpression.VisitChildren` is a no-op. A question about a
+the authoritative is-native signal; `NativeRoute.NotTranslated` means that there is no translation. `MongoExpression.VisitChildren` is a no-op. A question about a
 whole tree walks `MongoExpression.Children` (`AnyNode`, or a `switch` with arms for the nodes that need a rule and `Children.All/Any` for the rest), and a
 check that keeps a query safe answers "unsafe" for a node it doesn't know. A renderer or rewriter is still a hand-written `switch`.
 `MongoQueryTranslationPreprocessor` lifts `VectorSearch` out before nav-expansion (which crashes on it) and re-inserts
@@ -47,7 +47,7 @@ Gate and refusals:
   for a slot operator or an aggregate, `CreateInnerAccess` for a `Select` or a `GroupBy`).
 - **Structural classification beats metadata/depth/CLR-type shortcuts** (query filters, join-hop depth,
   self-referencing types defeat them).
-- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `Fallback` and the query is refused, instead of emitting a
+- **Unsupported shapes call `MarkNotNativelyRepresentable(reason)`** so `Route` becomes `NotTranslated` and the query is refused, instead of emitting a
   pipeline that drops the operator. The reason goes into the message of the refusal (`QueryRefusal`, the one place that writes
   it), so it names operators and members and never holds a constant or a parameter's value: print an expression with
   `ExpressionShapePrinter`. `NativeTranslationNotSupportedException` is an `InvalidOperationException`, so a `catch` for that
@@ -120,8 +120,7 @@ Scope, joins, grouping:
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
-- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): the root or `_lookup_<Nav>`. (`_outer` and
-  `_inner`, which the code still writes under `UsesDriverJoinFields`, are in no pipeline that the lowerer makes.) When the join matched nothing, `$lookup` creates the owner's document to
+- **A projected collection's `$lookup` goes in its owner's document** (`TryBindProjectedCollectionNavigation`): the root or `_lookup_<Nav>`. When the join matched nothing, `$lookup` creates the owner's document to
   hold the (empty) array: the shaper reads a joined document with no key as no entity, and its arrays as empty (`GetJoinedBsonArray`).
   A scalar of it, or of what it owns, is null if the type in the query can be null (`CreateGetScalarExpression`): reading it by the property's own type
   first makes it `0`. If the type can't be null, the placeholder throws. Which joined entity a scalar belongs to is resolved where the leaf is registered
@@ -135,7 +134,7 @@ Scope, joins, grouping:
   which can use the foreign key's index, unless the key can also be null in a joined document that is there (`join k on c.Region equals k.Region`). That still
   matches null, so the guard then tests whether the joined document has an `_id`. There is no guard where the foreign field is never null, as from the dependent side.
   The references inside an included collection (`NativeIncludeScopes`) prefix the key themselves: `ExcludesNullLocalKey` covers a missing one there.
-- **A reference of a collection's element is read from the element's document under its own alias**, never `_inner` (`GetCrossCollectionFieldName`).
+- **A reference of a collection's element is read from the element's document under its own alias** (`GetCrossCollectionRootDocument`).
 - **Includes over joins are recognized in one place, by position** (`TryGetJoinedIncludes`, `TryConfirmJoinedIncludes`). nav-expansion adds one join for
   every reference `Include`, and the include reads that join (`ti.Outer.Inner`), so the join is `Joins[k-1]` of the scope it names. Never look for it by
   navigation or by type: two references can have one target, and one navigation can be reached through several parents. The joins no include reads are the
@@ -611,7 +610,7 @@ Scope, joins, grouping:
   - A projection, projected `Distinct` or grouping of the combined entities can be a projected operand (`a.Concat(b).Select(..).Union(..)`):
     `MakeCombinedEntitiesTheSource` moves the set operation of entities to a query of its own, in `FirstOperand`, and what is left is lowered like any other
     projected operand, on either side. It runs only after every check has passed.
-  - An operand with joins sets `HasUnreadableSetOperands`, so that a refusal of the query is a `HardDecline` that names it (`HasNoFallback`, `IsFallbackWrongData`).
+  - An operand with joins sets `HasUnreadableSetOperands`, so that a refusal of the query is a `HardDecline` that names it (`HasNoFallback`, `IsHardDecline`).
 - **A `Distinct` over the root of a join or a chain compares the root alone**: it `$unset`s the documents of every join before it (`MongoDistinctOp.ExcludeFields`),
   and runs after all of them, also when no operator read them. A join that can drop rows is refused after it.
 - **A terminal `Contains` over one value is a filter on the rows as they are at that point** (`TryBindContains`): behind every `$lookup`, also one that only
@@ -996,7 +995,7 @@ Rendering (null/missing/dialect semantics):
   the pre-existing one of its scalar analogue. Complex types are new
   in this slice, so none of this changes released behaviour.
   The wording of every complex-type refusal (model validation, bulk setters, materialization, the whole-value operand and GroupBy
-  refusals, the null-element scanner and bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
+  refusals, the bulk allow-list, the serializers) lives in `ComplexTypeRefusals`; call sites pick the
   exception type. Tests assert on the text, so edit it there, not inline.
   The query root's own shaper (bound to THIS query's empty projection member) resolves to the root document even when
   typed as a derived type after `OfType` and even in a join (`IsRootProjectionShaper`, by binding not CLR type); any other
@@ -1045,7 +1044,7 @@ Rendering (null/missing/dialect semantics):
   `== p` agree with `!a.Verified` (true for a null element; two-valued; no owned pin exists); a `bool?` keeps null semantics;
   owned element scopes keep the RenderBinary no-`$ifNull` rule (a missing owned leaf is malformed data, a null complex element
   is EF-written). A new null-guard-requiring node kind (`ScopeField`/`MayBeNull`/`ScopeValue`) must also be refused by the bulk allow-list
-  (`ComplexElementNullGuardRefusal`), which restates those kinds rather than calling the predicates (design debt).
+  (`ComplexElementNullGuardRefusal`), which refuses whatever it doesn't list.
   Indexed overloads and `SelectMany` over a complex collection are refused by EF. A complex COLLECTION itself compared with null
   (`r.Detours == null`, `!=`, in a predicate or sort key) is declined, because `{Detours: null}` also matches `[null]` (and,
   for a required collection, a missing/null array that reads empty); a final `Select` evaluates it on the client. Use `!c.X.Any()`/`c.X.Count == 0`.
@@ -1065,7 +1064,7 @@ Shapers and projections:
 - **A final `Select` the server can't evaluate as a whole runs on the client (#288)**: the pipeline returns whole documents and the mixed reader evaluates the
   selector over them (`MongoSelectDefinition.EvaluatesProjectionOnClient`, set in `TranslateSelectCore` under `CanEvaluateProjectionOnClient` or
   `CanEvaluateJoinedProjectionOnClient`). Any later operator that reads the rows is refused. Each value has a member of its own (`_cd<N>`): under one shared
-  member, two branches of a conditional read the last value bound. The reader is strict (`refusesUnresolvedLeaves`), so a value it can't find in a document
+  member, two branches of a conditional read the last value bound. The reader is strict, so a value it can't find in a document
   is refused. A count of a list inside a bare computed value is computed by the server, only if the query
   can be translated as far as is known (`allowSizes`).
   By convention, a member that matches a constructor parameter by name holds its argument: `ConstructedRowMembers` gives the `new Row(o.Name)` its members before
@@ -1237,6 +1236,9 @@ Shapers and projections:
     also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values (`ComparesUnlikeClient`).
   - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
     single one is compared with `MinKey`, which no document has as its key (`MongoParameterExpression.IsEntityKey`). A null property of an owned object is a value.
+  - Compare the key of the joined document, never only the foreign key: that can point to a document that was deleted or has another type, and the reference is
+    null then (#614). So `list.Contains(v.Animal)` takes the `$lookup` too. The list can be one of object, an interface or an unmapped base class, unless the CLR type of an item
+    doesn't say whether it is such an entity (`CanHoldEntities`).
   - After a `SelectMany` a reference is a join without a navigation (`TryTranslateJoinFromUnwoundRows`), which has to narrow its `$lookup` to a derived type itself.
 - **Members of a derived type resolve on the type the row is narrowed to** (`MemberOwnerType.Narrow`): by the parameter's own type
   after `OfType<TDerived>`, or by the cast in `((Derived)e).Member` / `(e as Derived).Member`. Always narrow before `FindProperty` /
@@ -1393,6 +1395,6 @@ Shapers and projections:
 
 - A query runs as a native pipeline or throws, so a test doesn't have to choose a mode.
 - For result-affecting native shapes, write a `[Theory]` comparing native results to an in-memory LINQ oracle over
-  ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeModeAssert`).
+  ragged/missing/null/empty data (`NativeOwnedCollectionAllTests`, `NativeQueryAssert`).
 - MQL baselines are regenerated (see SpecificationTests `AGENTS.md`). Tests: `tests/…UnitTests/Query/` (native in
   `NativeTranslation/`), `tests/…FunctionalTests/Query/`; filter `FullyQualifiedName~Query`.

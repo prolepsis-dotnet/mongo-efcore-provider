@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </summary>
 /// <remarks>
 /// <see cref="ClientExpression"/> is what the projection binding visitor would have produced without the wrapper;
-/// every path other than the native alias reader (the mixed shaper, <c>ProjectionAnalyzer</c>, anything that just
+/// every path other than the native alias reader (the mixed shaper, anything that just
 /// reduces the node) stays correct by reading through it. Only
 /// <c>MongoProjectionBindingRemovingExpressionVisitor</c> replaces the whole node with a raw read of
 /// <see cref="Binding"/>'s alias; reading through <see cref="ClientExpression"/> there would apply the call twice.

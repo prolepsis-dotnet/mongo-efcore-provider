@@ -193,17 +193,9 @@ internal static class NativeSlotPopulator
                 translator.DistinctAliasScope = mongoQ.Select.Grouping;
             if (translator.TryTranslate(predicate.Body, out var predicateNode))
                 mongoQ.Select.AddPredicateConjunct(predicateNode);
-            // `customers.Contains(ti.Inner)` references Inner but needs no $lookup (the FK lives on the outer document): it stays an outer-side $match and
-            // deliberately doesn't call MarkJoinInnerAccessConfirmed (TryMatchInnerListContains).
-            else if (mongoQ.Select.JoinScope is { Levels.Count: 1 }
-                     && mongoQ.Joins.Count == 1
-                     && mongoQ.Joins[0].Navigation is { } containsNavigation
-                     && NativeJoinScopeTranslator.TryMatchInnerListContains(
-                         predicate.Parameters[0], predicate.Body, containsNavigation, out var innerListContainsNode))
-                mongoQ.Select.AddPredicateConjunct(innerListContainsNode);
             // Outer-side only: $match ops lower before the $lookup, so a Where reaching Inner is left to the arms below (deferring into PostJoinOps). Deliberately
             // shorter than TryAdmitSingleEligibleNativeJoinScope: those conjuncts protect registering a $lookup, and this arm registers nothing (an unconfirmed join
-            // routes to Fallback). Don't copy this shorter set to a registering call site.
+            // is not translated). Don't copy this shorter set to a registering call site.
             else if (mongoQ.Select.JoinScope is { Levels.Count: 1 } singleLevelScope
                      && !NativeJoinScopeTranslator.ReferencesInnerScope(predicate.Parameters[0], predicate.Body)
                      && NativeJoinScopeTranslator.TryTranslatePredicate(
@@ -354,7 +346,7 @@ internal static class NativeSlotPopulator
                 )
         {
             // Might be nav-expansion of a single-level reference Include: record a candidate rather than marking non-native; TranslateSelect confirms it when the
-            // trailing IncludeExpression matches. Unconfirmed candidates route to Fallback (default-deny), so a user join is unaffected (MongoSelectDefinition
+            // trailing IncludeExpression matches. Unconfirmed candidates are not translated (default-deny), so a user join is unaffected (MongoSelectDefinition
             // §Reference-Include candidate join). A join from the rows of a SelectMany is one of their sources (TryTranslateJoinFromUnwoundRows).
             if (mongoQ.Joins.Count > 0 || !mongoQ.Select.IsUnwindTerminalOnly)
             {
@@ -1098,7 +1090,7 @@ internal static class NativeSlotPopulator
             }
             catch (Exception)
             {
-                // Any throw means decline (fallback, or a clean NativeOnly throw) rather than crash at build time.
+                // Any throw means decline rather than crash at build time.
                 return false;
             }
         }
