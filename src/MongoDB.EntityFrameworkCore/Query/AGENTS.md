@@ -62,7 +62,9 @@ Gate and refusals:
   that form: constants, captured values and copies of properties stored alike, under conditionals and `??`
   (`TryTranslateInStoredForm`); only an integer or enum stored as another type of number takes a computed value
   (`StoredOrdering.StoresClrValue`). A computed number must fit the property (`TryKeepInRange`, #357): the server's arithmetic widens, so an
-  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A computed value that
+  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A whole number
+  for a `double` or `decimal` property is converted in each branch (`ToStoredNumber`, #689), because its widening cast was dropped. A copy between a binary vector
+  and a plain array is declined (`IsSameVectorForm`, #690). A computed value that
   `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing:
   any declined part fails the translation. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (`ThrowIfBulkRefused`, a deliberately conservative net).

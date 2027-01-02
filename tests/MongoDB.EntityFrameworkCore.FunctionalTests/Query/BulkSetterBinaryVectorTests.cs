@@ -72,20 +72,22 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
 
         db.SaveChanges();
         raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
+        // SaveChanges stores a null as an empty vector.
+        raw.UpdateMany("{}", "{ $unset: { MaybeEmbedding: 1 } }");
         return db;
     }
 
     private static List<BsonDocument> Stored(IMongoCollection<BsonDocument> raw)
         => raw.Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList();
 
-    private void Check(Func<IQueryable<Row>, int> update, string path, BsonType type, Func<Row, float[]?> read, params float[]?[] expected)
+    private void Check(Func<IQueryable<Row>, int> update, string path, BsonType type, Func<Row, float[]?> read, params float[][] expected)
     {
         using var db = Seed(out var raw);
 
         Assert.Equal(2, update(db.Entities));
 
         var stored = Stored(raw).Select(d => path.Split('.').Aggregate((BsonValue)d, (value, name) => value[name]));
-        Assert.Equal(expected.Select(e => e is null ? BsonType.Null : type), stored.Select(v => v.BsonType));
+        Assert.Equal(expected.Select(_ => type), stored.Select(v => v.BsonType));
         Assert.Equal(expected, db.Entities.AsNoTracking().OrderBy(r => r.Id).AsEnumerable().Select(read));
     }
 
@@ -102,7 +104,7 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
         Check(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Embedding, r => r.MaybeEmbedding ?? captured)),
             "Embedding", BsonType.Binary, r => r.Embedding, [7, 8], [7, 8]);
         Check(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.MaybeEmbedding, r => r.Flag ? nothing : r.Other)),
-            "MaybeEmbedding", BsonType.Binary, r => r.MaybeEmbedding, null, [5, 6]);
+            "MaybeEmbedding", BsonType.Binary, r => r.MaybeEmbedding, [], [5, 6]);
         Check(rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.In.Embedding, r => r.Flag ? captured : r.In.Embedding)),
             "In.Embedding", BsonType.Binary, r => r.In.Embedding, [7, 8], [9]);
     }
@@ -136,7 +138,7 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
         using var db = Seed(out var raw);
         var before = Stored(raw);
 
-        const string plainIntoVector = "is stored as a binary vector, and the value is an array that is not";
+        const string plainIntoVector = "is stored as a binary vector, and the value is an array that is not one of the same type";
         const string vectorIntoPlain = "is stored as a plain array, and the value is a binary vector";
         AssertRefused("Row.Embedding", plainIntoVector, rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Embedding, r => r.Raw)));
         AssertRefused("Row.Embedding", plainIntoVector, rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.Embedding, r => r.Flag ? r.Raw : r.Embedding)));
