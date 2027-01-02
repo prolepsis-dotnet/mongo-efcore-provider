@@ -1109,7 +1109,7 @@ internal sealed partial class MongoExpressionTranslator
 
             // Instance Equals(T): e.Field.Equals(value) ≡ e.Field == value. Equals(object) is excluded: the boxed argument would be stripped by Unwrap, turning a mismatched-type
             // call such as ((int)21).Equals((object)(ulong)21) (false in C#) into a $eq MongoDB matches by numeric
-            // value. The mismatched-type case is folded to false below.
+            // value. The mismatched-type case is handled below.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1

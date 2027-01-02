@@ -382,7 +382,7 @@ internal static class ExpressionExtensionMethods
         => type is { IsGenericType: true }
            && type.Name.StartsWith("TransparentIdentifier", StringComparison.Ordinal);
 
-    // Types whose Equals(object) requires an exact runtime-type match, so that an Equals(...) of two different ones is `false`.
+    // Types whose Equals(object) requires an exact runtime-type match, so that values of two different ones are never equal.
     private static readonly HashSet<Type> ExactTypeEqualityTypes =
     [
         typeof(bool), typeof(byte), typeof(sbyte), typeof(short), typeof(ushort),
