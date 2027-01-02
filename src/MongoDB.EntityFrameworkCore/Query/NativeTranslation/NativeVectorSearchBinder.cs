@@ -85,6 +85,12 @@ internal static class NativeVectorSearchBinder
     // its value, so such a condition is a constant here.
     private static MongoExpression WithoutConstantConditions(MongoExpression filter)
     {
+        // EF8 leaves `!false` as it is.
+        if (filter is MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoConstantExpression { Value: bool negated } })
+        {
+            return new MongoConstantExpression(!negated, forSerialization: null);
+        }
+
         if (filter is not MongoBinaryExpression { Operator: MongoBinaryOperator.AndAlso or MongoBinaryOperator.OrElse } binary)
         {
             return filter;
