@@ -487,17 +487,23 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
+        // The query makes new objects, so the client's part can't compare the instances. Entities are compared by key, which reads no owned data, so this comes
+        // before the check for that data. What is left of other objects that the query makes is refused.
+        var originalExpression = ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression;
+        var shaperBody = new ClientObjectComparisonRewriter(QueryCompilationContext.Model, originalExpression).Visit(shapedQueryExpression.ShaperExpression);
+        shaperBody = new ClientObjectComparisonRefuser(originalExpression).Visit(shaperBody);
+
         // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
         // operator can return such an entity without its owned data. A Contains that the client finishes returns no entity, but a tracking query keeps them.
         if ((mongoQueryExpression.Select.ClientContains is null || trackingBehavior == QueryTrackingBehavior.TrackAll)
-            && MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
+            && MissingOwnedDataFinder.Find(shaperBody) is { } missing)
         {
             throw QueryRefusal.Create(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
         }
 
         if (mongoQueryExpression.DropsOwnedIncludes
-            && MissingOwnedDataFinder.FindOwnedValue(shapedQueryExpression.ShaperExpression, QueryCompilationContext.Model) is { } ownedValue)
+            && MissingOwnedDataFinder.FindOwnedValue(shaperBody, QueryCompilationContext.Model) is { } ownedValue)
         {
             throw QueryRefusal.Create(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.OwnedObjectOfGroupFirst(ownedValue));
@@ -515,8 +521,6 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             && !mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
             && AllPendingLookupsAreStreamable(mongoQueryExpression);
 
-        var shaperBody = new ClientObjectComparisonRefuser(((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression)
-            .Visit(shapedQueryExpression.ShaperExpression);
         if (trackingBehavior != QueryTrackingBehavior.NoTracking)
         {
             var untracked = MissingOwnedDataFinder.UntrackValueReads(shaperBody);

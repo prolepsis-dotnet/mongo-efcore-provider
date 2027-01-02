@@ -17,6 +17,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
@@ -32,8 +33,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// <remarks>
 /// It looks at the shaper and the model only, so it holds for every operator. A navigation that is ignored isn't in the model, and one with AutoInclude off
 /// isn't expected. An entity that the shaper makes only to read a property, or to test its type or for null (<see cref="FindEntityOfValueRead"/>), has no Includes
-/// either, and is allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker. A comparison of two entities isn't such a read: the client
-/// compares the references, which is right only for tracked entities.
+/// either, and is allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker. So is one that is only compared by its key, or
+/// with a captured null (<see cref="ClientEntityComparer"/>). Any other comparison of two entities isn't such a read: it compares the references.
 /// </remarks>
 internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.ExpressionVisitor
 {
@@ -47,6 +48,10 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         finder.Visit(shaper);
         return finder._missing;
     }
+
+    /// <summary>The owned navigation that <paramref name="operand"/> of a comparison lacks, if it is an entity that is made without Includes.</summary>
+    public static INavigation? FindInOperand(Expression operand)
+        => FindEntityType(operand) is { } entityType ? OwnedNavigations(entityType).FirstOrDefault() : null;
 
     /// <summary>The owned type that <paramref name="shaper"/> reads as a plain value, without the mapping of its members.</summary>
     public static IEntityType? FindOwnedValue(Expression shaper, IModel model)
@@ -109,6 +114,18 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     {
         if (FindEntityOfValueRead(node) != null)
         {
+            return node;
+        }
+
+        if (ReadsOnlyKeyOrNull(node))
+        {
+            foreach (var argument in node.Arguments.Where(argument => FindEntityType(argument) is not { } entityType || ComputesKey(entityType)))
+            {
+                _included = [];
+                Visit(argument);
+            }
+
+            _included = [];
             return node;
         }
 
@@ -176,6 +193,18 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
             _ => null
         };
 
+    // A comparison by key, or with a captured object that has to be null. EF Core adds the Includes to an entity that is searched for in a collection.
+    private static bool ReadsOnlyKeyOrNull(MethodCallExpression node)
+        => node.Method == ClientEntityComparer.AreEqualMethod || node.Method == ClientEntityComparer.IsNullLikeMethod;
+
+    // Whether EF Core calls a getter or an indexer of the application's for the key, because it knows no field. Such a getter can read the owned data.
+    private static bool ComputesKey(IEntityType entityType)
+        => entityType.FindPrimaryKey()?.Properties.Any(
+            property => !property.IsShadowProperty()
+                        // The indexer of a dictionary. A class of the application's that is one can have its own.
+                        && !(property.IsIndexerProperty() && property.PropertyInfo!.DeclaringType == typeof(Dictionary<string, object>))
+                        && property.GetMemberInfo(forMaterialization: false, forSet: false) is not FieldInfo) == true;
+
     private static bool HasProperty(IEntityType entityType, string name)
         => entityType.GetDerivedTypesInclusive().Any(type => type.FindProperty(name) != null || type.FindComplexProperty(name) != null);
 
@@ -188,9 +217,10 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
     private static bool IsNull(Expression node)
         => node.RemoveConvert() is ConstantExpression { Value: null } or DefaultExpression;
 
+    // Not through a conversion of the application's, which can read the owned data.
     private static IEntityType? FindEntityType(Expression node)
     {
-        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs } cast)
+        while (node is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked or ExpressionType.TypeAs, Method: null } cast)
         {
             node = cast.Operand;
         }
@@ -247,5 +277,15 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
             => node != null && FindEntityOfValueRead(node) is { } entityType && OwnedNavigations(entityType).Any()
                 ? MongoQueryContext.RunUntracked(node)
                 : base.Visit(node);
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+            => ReadsOnlyKeyOrNull(node)
+                ? node.Update(
+                    null,
+                    node.Arguments.Select(
+                        argument => FindEntityType(argument) is { } entityType && OwnedNavigations(entityType).Any()
+                            ? MongoQueryContext.RunUntracked(argument)
+                            : Visit(argument)!))
+                : base.VisitMethodCall(node);
     }
 }

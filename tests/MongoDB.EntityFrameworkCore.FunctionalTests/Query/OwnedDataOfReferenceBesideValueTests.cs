@@ -81,6 +81,17 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
         ["join"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(a.Name, b)),
         ["join, the other side"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(b.Name, a)),
 
+        // Compared by key (#613).
+        ["comparison, reference"] = q => q.Select(n => new Row(n.Next == n, n.Next)),
+        ["comparison, root"] = q => q.Select(n => new Row(n.Next == n, n)),
+        ["comparison, nothing else"] = q => q.Select(n => new Row(n.Next == n, null)),
+        ["comparison with a variable, reference"] = q => q.Select(n => new Row(n == Second, n.Next)),
+        ["comparison of the reference with a variable, reference"] = q => q.Select(n => new Row(n.Next != Second, n.Next)),
+        ["comparison with a variable that is null, reference"] = q => q.Select(n => new Row(n == Nobody, n.Next)),
+        ["Equals, reference"] = q => q.Select(n => new Row(n.Equals(Second), n.Next)),
+        ["comparison, join"] = q => q.Join(q, a => a.NextId, b => b.Id, (a, b) => new Row(a == b, b)),
+        ["comparison in an object"] = q => q.Select(n => new { V = Describe(n == Second), n.Next }),
+
         // No entity is returned.
         ["only a type test"] = q => q.Select(n => new Row(n is Node, null)),
         ["only a null test"] = q => q.Select(n => new Row(n == null, null)),
@@ -96,6 +107,10 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
         ["method, type test and entity"] = q => q.Select(n => new Row(Describe(n is Node, n.Name), n)),
         ["method in an object"] = q => q.Select(n => new { V = Describe(n is Node, n.Name) })
     };
+
+    private static Node Second => new() { Id = 2 };
+
+    private static Node? Nobody => null;
 
     private static string Describe(params object?[] values)
         => string.Join(" ", values);
@@ -137,7 +152,7 @@ public class OwnedDataOfReferenceBesideValueTests : IClassFixture<TemporaryDatab
         {
             var rows = Queries[name](db.Set<Node>()).ToList();
 
-            Assert.Equal(3, rows.Count + (name.StartsWith("join", StringComparison.Ordinal) ? links.Count(l => l == 'n') : 0));
+            Assert.Equal(3, rows.Count + (name.Contains("join", StringComparison.Ordinal) ? links.Count(l => l == 'n') : 0));
             Assert.All(rows.OfType<Row>().Where(r => r.Node is not null), r => Assert.Equal($"t{r.Node!.Id}", r.Node.Home?.Town));
             Assert.All(db.ChangeTracker.Entries<Node>(), e => Assert.Equal($"t{e.Entity.Id}", e.Entity.Home?.Town));
             foreach (var entry in db.ChangeTracker.Entries<Node>().ToList())

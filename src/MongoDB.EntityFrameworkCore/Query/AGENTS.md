@@ -129,7 +129,9 @@ Scope, joins, grouping:
   EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
   the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
   An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
-  either: it is allowed, and made untracked (`UntrackValueReads`). Such a row isn't read in one pass, whose reader tracks every entity of the row (#785). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
+  either: it is allowed, and made untracked (`UntrackValueReads`). Such a row isn't read in one pass, whose reader tracks every entity of the row (#785).
+  So are the entities of `p == p.Manager`, which is compared by key: `ClientObjectComparisonRewriter` has to run before the check. An entity in a `Contains` or
+  another method call has its Includes.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -1271,8 +1273,18 @@ Shapers and projections:
   - **A reference** (`v.Animal == dog`, `animals.Contains(v.Animal)`) is compared by key with a captured entity of any type of the hierarchy (`IsOfHierarchy`). For
     `(Dog)v.Animal == dog` the type is tested too (`TryTranslateDocumentCast`): .NET throws for a cat, which equals no dog here. The same cast on the row itself
     (`(Dog)a == dog`) is refused, unless the predicate also reads a reference. `(v.Animal as Puppy) is Dog` tests both types (`TryTranslateTypeIsOfCast`).
-  - What the client evaluates in a final `Select` compares instances, so it is false for a captured entity (#613). So an entity's key is compared on the server
-    also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values (`ComparesUnlikeClient`).
+  - What the client evaluates in a final `Select` compares entities by key, also with an `==` of their own (`ClientObjectComparisonRewriter`, #613). It rewrites the
+    whole shaper in `CompileShapedQuery`, so a new kind of row needs nothing. It has no second copy of the server's rules: an owned object or a complex value that
+    gets there is refused, except with null (also a captured one, which is known when the query runs) or by an `Equals` or `==` of its own. So is an entity whose
+    class has no property for its key, and a class that is mapped in several ways where the expression doesn't say which.
+  - An object that is no entity when the query runs is compared by the query's own expression. So is a key in an `ILookup` or an `IDictionary`, and an item of a
+    framework collection with another comparer. A collection class of the user's, or one that shows no comparer, is asked first, and refused if only the keys find
+    the entity. A captured list is indexed by key for each execution: a linear search for every row was many times slower. A key that is changed in one of its
+    entities while the rows are read isn't noticed.
+  - A value that the server computes keeps its client form too (`NativeComputedLeafExpression`), which only the reader of whole documents evaluates. A refusal in it
+    is thrown there, when a row is read.
+  - An entity's key is compared on the server also when it has a converter (`MongoBinaryExpression.ComparesEntityKey`), unlike other converted values
+    (`ComparesUnlikeClient`).
   - A captured entity whose key is null is still an entity, so it isn't equal to a missing reference, whose key also reads as null: a list leaves it out, and a
     single one is compared with `MinKey`, which no document has as its key (`MongoParameterExpression.IsEntityKey`). A null property of an owned object is a value.
   - Compare the key of the joined document, never only the foreign key: that can point to a document that was deleted or has another type, and the reference is
@@ -1356,7 +1368,7 @@ Shapers and projections:
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
-    read for each execution (`MembersOf`, #731). The client compares references, so `ClientObjectComparisonRefuser` refuses a `==` or `!=` that is left in the shaper. A new node in such a
+    read for each execution (`MembersOf`, #731). The client compares references, so `ClientObjectComparisonRefuser` refuses a `==` or `!=` that is left in the shaper after `ClientObjectComparisonRewriter`. A new node in such a
     comparison has to be admitted by `NativeProjectionBinder.IsArrayFreeComputedSubtree`, or a `Select` is refused where a filter works.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.

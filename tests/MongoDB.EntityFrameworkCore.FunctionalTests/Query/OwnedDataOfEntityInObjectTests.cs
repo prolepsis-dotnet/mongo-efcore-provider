@@ -267,6 +267,8 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
     private static string NameOf(Person person)
         => person.Name;
 
+    private static List<Person> SomePeople => [new() { Id = 1 }, new() { Id = 3 }];
+
     private static Func<Ctx, IEnumerable<object?>> Query<T>(Func<Ctx, IQueryable<T>> query)
         => db => query(db).AsEnumerable().Select(row => (object?)row);
 
@@ -299,10 +301,7 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
 
         ["derived type with owned data"] = Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Distinct()),
         ["set operation over a derived type with owned data"] =
-            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v }))),
-
-        // The client compares the references: without tracking, the same person twice isn't equal, and with it the manager is tracked without owned data.
-        ["comparison of entities"] = Query(db => db.People.Select(p => new Labeled(p == p.Manager, p)))
+            Query(db => db.Vehicles.Select(v => new Box<Vehicle> { P = v }).Concat(db.Vehicles.Select(v => new Box<Vehicle> { P = v })))
     };
 
     // Refused for another reason. If one of them is answered, it must have the owned data.
@@ -362,6 +361,11 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         ["argument after a null test of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Select(t => t == null).ToList(), p)))),
         ["argument after a null test and a value of owned objects"] =
             (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Select(t => t == null ? "" : t.Name).ToList(), p)))),
+        // Compared by key (#613): the client makes the entities without their owned data for that, and doesn't track them.
+        ["argument after a comparison of entities"] = (3, Query(db => db.People.Select(p => new Labeled(p == p.Manager, p)))),
+        ["argument after Equals of entities"] = (3, Query(db => db.Orders.Select(o => new Labeled(o.Customer.Equals(o.Customer.Manager), o.Customer)))),
+        ["argument after a search for the entity"] = (3, Query(db => db.People.Select(p => new Labeled(SomePeople.Contains(p), p)))),
+        ["argument after a search for another entity"] = (3, Query(db => db.People.Select(p => new Labeled(SomePeople.Contains(p.Manager!), p)))),
         ["argument after a type test of an owned object"] = (3, Query(db => db.People.Select(p => new Labeled(p.Home is Home, p)))),
         ["argument after a type test"] = (2, Query(db => db.Vehicles.Select(v => new Tuple<bool, Vehicle>(v is Truck, v)))),
         ["argument after a property of a derived type"] = (2, Query(db => db.Vehicles.Select(v => new Tuple<string?, Vehicle>((v as Truck)!.Brand, v)))),
@@ -465,6 +469,71 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             db.People.OrderBy(p => p.Id).Select(p => new Labeled(p == null, p!)).ToList().Select(l => $"{l.Label} {l.P.Name}"));
         Assert.Equal(["t1,t2", "t3", "t4"],
             db.People.OrderBy(p => p.Id).Select(p => new Labeled(string.Join(",", p.Tags.Select(t => t.Name)), p)).ToList().Select(l => l.Label));
+    }
+
+    // By key, although the two are different objects (#613).
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
+    public void Entity_beside_a_comparison_by_key_is_right(QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+        var people = db.People.OrderBy(p => p.Id);
+        var ann = new Person { Id = 1 };
+
+        Assert.Equal([false, false, false], people.Select(p => new Labeled(p == p.Manager, p)).ToList().Select(l => l.Label));
+        Assert.Equal([true, false, false], people.Select(p => new Labeled(p == ann, p)).ToList().Select(l => l.Label));
+        Assert.Equal([false, true, true], people.Select(p => new Labeled(p.Manager == ann, p)).ToList().Select(l => l.Label));
+        Assert.Equal([true, false, false], people.Select(p => new Labeled(p.Manager != ann, p)).ToList().Select(l => l.Label));
+        Assert.Equal([true, false, true], people.Select(p => new Labeled(SomePeople.Contains(p), p)).ToList().Select(l => l.Label));
+        Assert.Equal([false, true, true], people.Select(p => new Labeled(SomePeople.Contains(p.Manager!), p)).ToList().Select(l => l.Label));
+        Assert.Equal([true, true, true],
+            db.Orders.Join(db.People, o => o.CustomerId, p => p.Id, (o, p) => new { o, p }).Select(x => new Labeled(x.o.Customer == x.p, x.p)).ToList()
+                .Select(l => l.Label));
+    }
+
+    [Fact]
+    public void Entity_that_is_only_compared_by_key_is_not_tracked()
+    {
+        using var db = CreateContext();
+        db.People.Where(p => p.Id == 2).Select(p => new Labeled(p.Manager == p, p)).ToList();
+
+        Assert.Equal(2, Assert.Single(db.ChangeTracker.Entries<Person>()).Entity.Id);
+    }
+
+    private sealed class CityComparer : IEqualityComparer<Person>
+    {
+        public bool Equals(Person? x, Person? y) => x?.Home?.City == y?.Home?.City;
+
+        public int GetHashCode(Person person) => 0;
+    }
+
+    // The comparer of the set gets the person with the home.
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    public void Search_in_a_set_whose_comparer_reads_owned_data_is_right(QueryTrackingBehavior tracking)
+    {
+        HashSet<Person> people = new([new() { Id = 9, Home = new() { City = "Oslo" } }], new CityComparer());
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+        var rows = db.People.OrderBy(p => p.Id);
+
+        Assert.Equal([true, false, false], rows.Select(p => new Labeled(people.Contains(p), p)).ToList().Select(l => l.Label));
+        Assert.Equal([false, true, true], rows.Select(p => new Labeled(people.Contains(p.Manager!), p)).ToList().Select(l => l.Label));
+    }
+
+    // Which of two entities is compared is known only for the row, so they are read like any other: without their owned data.
+    [Fact]
+    public void Comparison_of_a_chosen_entity_is_refused()
+    {
+        using var db = CreateContext();
+
+        Assert.Contains("without its owned data in '",
+            Assert.Throws<NativeTranslationNotSupportedException>(
+                () => db.People.Select(p => new Labeled((p.Id > 1 ? p.Manager : p) == p, p)).ToList()).Message);
     }
 
     // A member or method of a struct can't be called on an expression that contains a try block.

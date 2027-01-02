@@ -1603,6 +1603,14 @@ The last one, and `animals.Contains(v.Animal)` in a `Select`, compared the .NET 
 
 An entity whose key is `null` equals nothing, also as an item of a list. A `Select` compares the keys, as a `Where` does. A variable that is itself `null` still equals a missing reference.
 
+A comparison in a `Select` that the server can't evaluate throws now, where it was false for equal objects:
+
+- of entities whose class has no property for the key (a shadow key): select the key with `EF.Property`, or compare them after `AsEnumerable()`
+- of owned objects, for example `new { v.Id, Same = v.Home == v.Work }` or `homes.Contains(v.Home)`: compare their members, or compare them after `AsEnumerable()`
+- of an entity with the items of a collection that doesn't show how it compares, such as a `LinkedList<T>` or a collection class of your own, if it has an entity with the same key and doesn't find it: use a `List<T>` of the entities, or a list of their keys
+
+A comparison with `null` doesn't throw, nor does `Equals` or `Contains` for a class with an `Equals` of its own.
+
 #### Why
 
 A new entity is not the same as no entity, and a `Select` and a `Where` should agree.
