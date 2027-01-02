@@ -29,7 +29,6 @@ using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -1389,11 +1388,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 mongoQueryContext.QueryLogger,
                 additionalState));
 
-            // A native pipeline runs through Aggregate, so there is no query expression or LINQ provider.
             var nativeExecutable = new MongoExecutableQuery(
-                Expression.Empty(),
                 resultCardinality,
-                null,
                 collection.CollectionNamespace,
                 new(additionalState))
             {
