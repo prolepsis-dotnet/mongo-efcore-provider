@@ -38,6 +38,13 @@ public class NumberAsTextDistinctTests(TemporaryDatabaseFixture database) : ICla
         public string City { get; set; } = "";
     }
 
+    // Equal by its members, as the server compares it.
+    public record Size
+    {
+        public decimal Width { get; set; }
+        public string Unit { get; set; } = "";
+    }
+
     public class Customer
     {
         public int Id { get; set; }
@@ -56,6 +63,7 @@ public class NumberAsTextDistinctTests(TemporaryDatabaseFixture database) : ICla
         public int? CustomerId { get; set; }
         public Customer? Customer { get; set; }
         public Place Home { get; set; } = new();
+        public Size Size { get; set; } = new();
         public List<Place> Places { get; set; } = [];
     }
 
@@ -154,6 +162,9 @@ public class NumberAsTextDistinctTests(TemporaryDatabaseFixture database) : ICla
         ["Group Distinct Count double"] = q => q.GroupBy(o => o.Team).Select(g => new { g.Key, N = g.Select(o => o.Score).Distinct().Count() }),
         ["Group Distinct Count filtered"] = q => q.GroupBy(o => o.Team).Select(g => new { g.Key, N = g.Where(o => o.Id < 3).Select(o => o.Price).Distinct().Count() }),
         ["Group Distinct Sum"] = q => q.GroupBy(o => o.Team).Select(g => new { g.Key, N = g.Select(o => o.Price).Distinct().Sum() }),
+        ["GroupBy a complex value"] = q => q.GroupBy(o => o.Size).Select(g => g.Count()),
+        ["Distinct of a complex member"] = q => q.Select(o => new { o.Size.Width, o.Size.Unit }).Distinct(),
+        ["Union of a constant"] = q => q.Select(o => new { o.Price, K = 1.50m }).Union(q.Select(o => new { o.Price, K = 1.50m })),
         ["GroupBy"] = q => q.GroupBy(o => o.Price).Select(g => new { g.Key, N = g.Count() }),
     };
 
@@ -177,7 +188,7 @@ public class NumberAsTextDistinctTests(TemporaryDatabaseFixture database) : ICla
             => new()
             {
                 Id = id, Team = team, Price = price, Cost = cost, Discount = discount, Score = score, Bonus = id == 3 ? null : score, Customer = customer,
-                CustomerId = customer?.Id, Home = new Place { Fee = price, City = team },
+                CustomerId = customer?.Id, Home = new Place { Fee = price, City = team }, Size = new Size { Width = price, Unit = "m" },
                 Places = [new Place { Fee = price, City = team }, new Place { Fee = cost, City = team }]
             };
     }
@@ -320,6 +331,7 @@ public class NumberAsTextDistinctTests(TemporaryDatabaseFixture database) : ICla
             {
                 b.ToCollection("Orders" + Id);
                 b.Property(o => o.Id).ValueGeneratedNever();
+                b.ComplexProperty(o => o.Size, c => c.Property(x => x.Width).HasConversion<string>());
                 b.OwnsOne(o => o.Home, h => h.Property(p => p.Fee).HasConversion<string>());
                 b.OwnsMany(o => o.Places, h => h.Property(p => p.Fee).HasConversion<string>());
                 if (storage == Storage.Converter)
