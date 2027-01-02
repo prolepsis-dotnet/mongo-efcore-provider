@@ -1077,6 +1077,10 @@ A query with such a comparison can still use an index on the property: it first 
 The `DateTimeOffset` values in a stored array are compared in the same way: `e.Times.Contains(value)`, `e.Times.Any(t => t > value)`, `e.Times[0] == value`. So is a value chosen from stored ones,
 such as `(e.Sent ?? e.Received) == value`.
 
+It is the same in objects that are compared as a whole: an owned object (`e.Window == window`, `e.Windows.Contains(window)`), a tuple, and an anonymous object, also in a list
+(`list.Contains(new { e.At, e.Room })`). A tuple or anonymous object with a date that the query computes, such as `e.At.AddDays(1)`, throws: compare the date on its own.
+In an anonymous object, a field that the document doesn't have equals `null` now, as it did in a tuple.
+
 `GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
 the first stored value, with its offset. `Include` still compares the offset of a key too, as EF Core does
 when it connects the entities.

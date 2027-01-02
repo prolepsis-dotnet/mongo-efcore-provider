@@ -66,7 +66,7 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         string[] memberNames;
-        if (rowType.IsDefined(typeof(CompilerGeneratedAttribute), inherit: false) && rowType.Name.Contains("AnonymousType"))
+        if (MongoElementSelectorRewriter.IsAnonymousType(rowType))
         {
             memberNames = rowType.GetConstructors()[0].GetParameters().Select(p => p.Name!).ToArray();
         }

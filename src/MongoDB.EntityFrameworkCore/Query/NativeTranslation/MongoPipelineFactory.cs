@@ -1148,16 +1148,16 @@ internal sealed class MongoPipelineFactory
 
         var entry = _placeholders.Entries[index];
         var value = parameterValues[entry.Name];
-        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name, index) : value) is null;
+        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name) : value) is null;
     }
 
-    private static object? ElementOf(object? value, int elementIndex, string name, int index)
+    internal static object? ElementOf(object? value, int elementIndex, string name)
         => value switch
         {
             System.Collections.IList list => list[elementIndex],
             System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
             _ => throw new InvalidOperationException(
-                $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
+                $"MongoPipelineFactory.Build: parameter '{name}' "
                 + $"was expected to be an array/list or tuple but was '{value?.GetType().Name ?? "null"}'.")
         };
 
@@ -1282,7 +1282,7 @@ internal sealed class MongoPipelineFactory
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is
         // the whole list/tuple, so extract the element per execution.
         if (arrayElementIndex is int elementIndex)
-            rawValue = ElementOf(rawValue, elementIndex, name, index);
+            rawValue = ElementOf(rawValue, elementIndex, name);
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)
