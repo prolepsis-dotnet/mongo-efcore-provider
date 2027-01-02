@@ -360,14 +360,167 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             () => First(db).GroupBy(s => s.City).Select(g => g.First()).Select(s => new { Next = s.Rank + 1 }).Distinct().ToList());
     }
 
+    // The rows are the groups' documents, so the selector reads the entity.
     [Fact]
-    public void An_aggregate_with_a_selector_of_its_own_is_refused()
+    public void An_aggregate_with_a_selector_of_its_own()
+    {
+        using var db = Create();
+        var number = 1;
+
+        Same(db, q => q.Sum(s => s.Rank));
+        Same(db, q => q.Sum(s => s.Rank + number));
+        Same(db, q => q.Max(s => s.Rank));
+        Same(db, q => q.Min(s => s.Rank * 2));
+        Same(db, q => q.Average(s => s.Rank));
+        Same(db, q => q.Max(s => s.City));
+        Same(db, q => q.Min(s => s.Seen));
+        // Stored as text, where "7" is greater than "55".
+        Same(db, q => q.Sum(s => s.Amount));
+        Same(db, q => q.Max(s => s.Amount));
+        Same(db, q => q.Average(s => s.Amount));
+        // Null, missing, and a number.
+        Same(db, q => q.Sum(s => s.Bonus));
+        Same(db, q => q.Max(s => s.Bonus));
+        Same(db, q => q.Average(s => s.Discount));
+        Same(db, q => q.Select(s => new { Next = s.Rank + 1 }).Max(r => r.Next));
+        Same(db, q => q.Where(s => s.Rank > 1).Sum(s => s.Amount));
+        Same(db, q => q.OrderBy(s => s.Id).Skip(1).Take(1).Sum(s => s.Rank));
+        Same(db, q => q.Where(s => s.Rank > 100).Sum(s => s.Rank));
+        Assert.Throws<InvalidOperationException>(() => First(db).Where(s => s.Rank > 100).Max(s => s.Rank));
+
+        var sold = First(db).Max(s => s.Sold);
+        Assert.Equal(First(db).AsEnumerable().Max(s => s.Sold), sold);
+        Assert.Equal(DateTimeKind.Local, sold.Kind);
+    }
+
+    [Fact]
+    public void A_condition_on_the_groups_documents()
+    {
+        using var db = Create();
+        string[] cities = ["Oslo", "Bergen"];
+
+        Same(db, q => q.All(s => s.Rank > 0));
+        Same(db, q => q.All(s => s.Rank > 1));
+        Same(db, q => q.All(s => s.Amount < 100));
+        Same(db, q => q.All(s => s.Bonus == null || s.Rank == 5));
+        Same(db, q => q.Any(s => s.Rank > 8));
+        Same(db, q => q.Count(s => cities.Contains(s.City)));
+        Same(db, q => q.LongCount(s => s.Amount > 9));
+    }
+
+    [Fact]
+    public void A_computed_sort_key()
     {
         using var db = Create();
 
-        AssertRefused("'Sum' can't be translated (", () => First(db).Sum(s => s.Amount));
-        AssertRefused("'Max' can't be translated (", () => First(db).Select(s => new { Next = s.Rank + 1 }).Max(r => r.Next));
+        SameOrder(db, q => q.OrderBy(s => s.Rank + 1));
+        SameOrder(db, q => q.OrderByDescending(s => s.Rank * -1));
+        SameOrder(db, q => q.OrderBy(s => s.Rank == 5));
+        SameOrder(db, q => q.OrderBy(s => s.City.Length).ThenByDescending(s => s.Rank + s.Id));
+        SameOrder(db, q => q.OrderBy(s => s.Amount));
+        SameOrder(db, q => q.OrderBy(s => s.Bonus + 1));
+        SameOrder(db, q => q.OrderBy(s => s.Rank.Equals(5)));
+        SameOrder(db, q => q.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).Take(2));
+        Assert.Equal(
+            Latest(db).AsEnumerable().OrderBy(s => s.Rank % 5).Select(s => s.City),
+            Latest(db).OrderBy(s => s.Rank % 5).Select(s => s.City).ToList());
     }
+
+    // The name of a value hides the entity's member of that name.
+    [Fact]
+    public void An_aggregate_over_a_value_with_the_name_of_another_member()
+    {
+        using var db = Create();
+
+        Same(db, q => q.Select(s => new { Rank = s.Amount }).Max(r => r.Rank));
+        Same(db, q => q.Select(s => new { Rank = s.Amount, Amount = s.Rank }).Sum(r => r.Rank - r.Amount));
+        Same(db, q => q.Select(s => new { Rank = s.Id }).All(r => r.Rank < 4));
+    }
+
+    [Fact]
+    public void All_with_a_negation_over_a_value_that_is_null_or_missing()
+    {
+        using var db = Create();
+
+        Same(db, q => q.All(s => !(s.Bonus > 3)));
+        Same(db, q => q.All(s => s.Bonus != 4));
+        Same(db, q => q.All(s => !(s.Discount == null)));
+    }
+
+    [Fact]
+    public void An_aggregate_after_a_computed_sort_and_paging()
+    {
+        using var db = Create();
+
+        Same(db, q => q.OrderByDescending(s => s.Rank + s.Id).Take(2).Sum(s => s.Amount));
+        Same(db, q => q.OrderBy(s => s.Rank * -1).ThenBy(s => s.Id).Skip(1).All(s => s.Rank < 6));
+        Same(db, q => q.OrderBy(s => s.Id * -1).Take(1).Max(s => s.City));
+    }
+
+    [Fact]
+    public void An_aggregate_over_the_groups_of_a_composite_key_or_a_filtered_source()
+    {
+        using var db = Create();
+        IQueryable<Sale>[] queries =
+        [
+            db.Set<Sale>().GroupBy(s => new { s.Region, s.City }).Select(g => g.OrderBy(s => s.Id).First()),
+            db.Set<Sale>().Where(s => s.Id > 1).OrderBy(s => s.Id).Take(3).GroupBy(s => s.City).Select(g => g.OrderBy(s => s.Id).First()),
+            db.Set<Sale>().Where(s => s.Id < 3).Concat(db.Set<Sale>().Where(s => s.Id > 2))
+                .GroupBy(s => s.Region).Select(g => g.OrderBy(s => s.Id).First())
+        ];
+
+        foreach (var rows in queries)
+        {
+            var loaded = rows.AsNoTracking().ToList();
+            Assert.Equal(loaded.Sum(s => s.Amount), rows.Sum(s => s.Amount));
+            Assert.Equal(loaded.Max(s => s.Rank + 1), rows.Max(s => s.Rank + 1));
+            Assert.Equal(loaded.All(s => s.Rank > 1), rows.All(s => s.Rank > 1));
+            Assert.Equal(
+                loaded.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).Select(s => s.Id),
+                rows.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).AsEnumerable().Select(s => s.Id));
+        }
+    }
+
+    [Fact]
+    public async Task A_captured_variable_is_read_at_each_execution()
+    {
+        using var db = Create();
+
+        foreach (var number in (int[])[1, 5, 100])
+        {
+            Assert.Equal(11 + 3 * number, await First(db).SumAsync(s => s.Rank + number));
+            Assert.Equal(number == 100, await First(db).AllAsync(s => s.Rank < number));
+            Assert.Equal(
+                First(db).AsEnumerable().OrderBy(s => s.Rank == number).ThenBy(s => s.Id).Select(s => s.Id),
+                (await First(db).OrderBy(s => s.Rank == number).ThenBy(s => s.Id).ToListAsync()).Select(s => s.Id));
+        }
+    }
+
+    // As without a group, and as in the released versions: the server skips a null.
+    [Fact]
+    public void A_null_behind_a_type_that_has_none_is_answered_as_without_a_group()
+    {
+        using var db = Create();
+        var rows = db.Set<Sale>().Where(s => s.Id < 4);
+
+        Assert.Equal(rows.Max(s => s.Bonus!.Value), First(db).Max(s => s.Bonus!.Value));
+        Assert.Equal(rows.Sum(s => s.Bonus!.Value), First(db).Sum(s => s.Bonus!.Value));
+        Assert.Equal(rows.Average(s => s.Bonus!.Value), First(db).Average(s => s.Bonus!.Value));
+    }
+
+    private static void Same<T>(DbContext db, Func<IQueryable<Sale>, T> query)
+    {
+        foreach (var rows in (IQueryable<Sale>[])[First(db), Latest(db)])
+        {
+            Assert.Equal(query(rows.AsNoTracking().ToList().AsQueryable()), query(rows));
+        }
+    }
+
+    private static void SameOrder(DbContext db, Func<IQueryable<Sale>, IOrderedQueryable<Sale>> query)
+        => SameOrder(db, q => (IQueryable<Sale>)query(q).ThenBy(s => s.Id));
+
+    private static void SameOrder(DbContext db, Func<IQueryable<Sale>, IQueryable<Sale>> query)
+        => Same(db, q => string.Join(" ", query(q).ToList().Select(s => s.Id)));
 
     private static void AssertRefused(string reason, Action query)
         => Assert.Contains(reason, Assert.Throws<NativeTranslationNotSupportedException>(query).Message);
