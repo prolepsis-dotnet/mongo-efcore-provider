@@ -377,9 +377,13 @@ internal static class BsonBinding
         Expression bsonDocExpression, string[] path, Type type, DateTimeKind? dateTimeKind) =>
         dateTimeKind == null
             ? CreateGetElementValueAtPath(bsonDocExpression, path, type)
-            : Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
-                Expression.Constant(path),
-                Expression.Constant(BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value), typeof(IBsonSerializer)));
+            : CreateGetElementValueAtPath(bsonDocExpression, path, type, BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value));
+
+    /// <summary>As <see cref="CreateGetElementValue(Expression, string, Type, IBsonSerializer)"/>, for a nested element.</summary>
+    internal static MethodCallExpression CreateGetElementValueAtPath(
+        Expression bsonDocExpression, string[] path, Type type, IBsonSerializer serializer)
+        => Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
+            Expression.Constant(path), Expression.Constant(serializer, typeof(IBsonSerializer)));
 
     /// <summary>
     /// Create the expression which reads a value nested under one or more parent documents, walking
@@ -612,7 +616,8 @@ internal static class BsonBinding
     /// Reads a bare scalar projection leaf from the flat alias in the projected document. Identical to
     /// <see cref="GetPropertyValueAtElement{T}"/> except that a MISSING element of a required property reads
     /// <c>default(T)</c> instead of throwing, as in the released versions. Only the Projection
-    /// route uses this; whole-entity materialization stays strict. An explicit BSON null still throws. A reference-typed
+    /// route uses this; whole-entity materialization stays strict. An explicit BSON null still throws, unless the property's converter reads it as a value
+    /// (<see cref="INullReadingSerializer.ReadsNull"/>). A reference-typed
     /// required leaf (e.g. <c>string</c>) reads <see langword="null"/> for a missing element.
     /// </summary>
     internal static T? GetScalarProjectionValueAtElement<T>(BsonDocument document, string elementName, PropertyReadInfo property)
@@ -629,7 +634,8 @@ internal static class BsonBinding
             return default;
 
         if (!property.Property.IsNullable && raw is { IsBsonNull: true }
-            && property.Serializer is not BooleanSerializer)
+            && property.Serializer is not BooleanSerializer
+            && !ReadsNullAs<T>(property.Serializer))
         {
             throw new InvalidOperationException(
                 $"Document element '{elementName}' is null for required non-nullable property '{property.Property.Name}'.");
@@ -751,10 +757,14 @@ internal static class BsonBinding
         return TryReadRawValue(elementName, rawValue, serializer, nominalType, out value);
     }
 
+    /// <summary>Whether a stored null is a value to <paramref name="serializer"/> and to the reader: for a <typeparamref name="T"/> that can be null, it is no value.</summary>
+    internal static bool ReadsNullAs<T>(IBsonSerializer serializer)
+        => !typeof(T).IsNullableType() && serializer.ReadsNull();
+
     private static bool TryReadRawValue<T>(
         string? elementName, BsonValue? rawValue, IBsonSerializer serializer, Type nominalType, out T? value)
     {
-        if (rawValue == BsonNull.Value)
+        if (rawValue == BsonNull.Value && !ReadsNullAs<T>(serializer))
         {
             value = default;
             return true;

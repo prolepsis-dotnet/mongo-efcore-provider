@@ -16,6 +16,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -82,6 +83,47 @@ internal static class EqualityKeys
         => projections.Any(p => IsComparedByKey(p.Expression))
             ? [.. projections.Where(p => !p.InsideProjectedDocument).Select(p => new MongoProjection(p.Alias, ValueAt(p.Expression, p.Alias)))]
             : null;
+
+    /// <summary>
+    /// The projection that gives the rows of <paramref name="select"/>, to ask for <see cref="RowValues"/>. What it reads from the <c>_id</c> of a
+    /// <c>$group</c> is the value that is the key there: an object read as a whole (<c>g.Key</c>) doesn't tell that it has a date or the text of a number in it.
+    /// </summary>
+    internal static IReadOnlyList<MongoProjection> RowsOf(MongoSelectDefinition select)
+        => select.Grouping is { } grouping
+            ? [.. select.EmittedProjection.Select(p => p with { Expression = KeyValue(p.Expression, grouping) ?? p.Expression })]
+            : select.EmittedProjection;
+
+    private static MongoExpression? KeyValue(MongoExpression value, MongoGrouping grouping)
+        => value switch
+        {
+            MongoDocumentConstructionExpression construction => new MongoDocumentConstructionExpression(
+                construction.OriginalExpression, [.. construction.Members.Select(m => (m.MemberName, KeyValue(m.Value, grouping) ?? m.Value))]),
+            MongoElementRefExpression { ValueProperty: null, OwnedValue: null, ComplexValue: null, Path: "_id" } when !grouping.IsCompositeKey
+                => grouping.Key[0].FieldRef,
+            MongoElementRefExpression { ValueProperty: null, OwnedValue: null, ComplexValue: null, Path: "_id" }
+                => KeyObject("", value.Type, grouping),
+            MongoElementRefExpression { ValueProperty: null, OwnedValue: null, ComplexValue: null, Path: var path }
+                when path.StartsWith("_id.", StringComparison.Ordinal)
+                => KeyPart(path["_id.".Length..], value.Type, grouping),
+            _ => null
+        };
+
+    // A part of the key, a member of an object that is one, or an object whose members are parts with dotted names (`P.At`).
+    // One of several answers to "what is `_id.X`?". The plan is that the grouping gives it for all (MongoGrouping.Resolve).
+    private static MongoExpression? KeyPart(string name, Type type, MongoGrouping grouping)
+        => grouping.Key.FirstOrDefault(part => part.Name == name) is { } key ? key.FieldRef
+            : name.LastIndexOf('.') is > 0 and var end
+              && KeyPart(name[..end], typeof(object), grouping) is MongoDocumentConstructionExpression { Members: var members }
+              && members.FirstOrDefault(m => m.MemberName == name[(end + 1)..]).Value is { } member ? member
+            : KeyObject(name + ".", type, grouping);
+
+    private static MongoDocumentConstructionExpression? KeyObject(string prefix, Type type, MongoGrouping grouping)
+    {
+        var members = grouping.Key.Where(part => part.Name?.StartsWith(prefix, StringComparison.Ordinal) == true)
+            .Select(part => part.Name![prefix.Length..].Split('.')[0]).Distinct()
+            .Select(member => (member, KeyPart(prefix + member, typeof(object), grouping)!)).ToList();
+        return members.Count == 0 ? null : new MongoDocumentConstructionExpression(Expression.Default(type), members);
+    }
 
     private static MongoExpression ValueAt(MongoExpression value, string path)
         => value switch

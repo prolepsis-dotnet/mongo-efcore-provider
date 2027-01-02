@@ -482,7 +482,8 @@ internal sealed partial class MongoQueryLanguageRenderer
     private static BsonDocument? TryRenderSizeComparison(MongoBinaryExpression binary)
     {
         // A count-shaped lookup holds no array to index into: it renders through $expr.
-        if (binary.Left is not MongoSizeExpression { CountSource: not { RendersAsCount: true } } size
+        // Nor does the position of an element tell its size if the elements have fields that are named like positions.
+        if (binary.Left is not MongoSizeExpression { CountSource: not { RendersAsCount: true }, HasNumberedFields: false } size
             || binary.Right is not MongoConstantExpression { Value: { } rawThreshold }
             || !TryGetIntegerThreshold(rawThreshold, out var n))
         {

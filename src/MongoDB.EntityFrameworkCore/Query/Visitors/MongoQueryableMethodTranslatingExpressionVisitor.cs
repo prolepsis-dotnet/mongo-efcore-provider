@@ -2259,7 +2259,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         {
             if (hasPriorRows)
             {
+                var keyOverRows = Expression.Lambda(WriteOutKeyOfRows(source, keySelector), keySelector.Parameters);
                 select.MoveRowsToPriorStage();
+                select.GroupKeyOverEarlierRows = keyOverRows;
 
                 // The prior stage's read-side projection entries (e.g. "Key"/"Count") would collide with this
                 // stage's aliases.
