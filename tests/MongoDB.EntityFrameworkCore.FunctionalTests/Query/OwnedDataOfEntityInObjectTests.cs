@@ -126,6 +126,13 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         public T P { get; } = p;
     }
 
+    // Its arguments aren't members of the result for EF Core, so that the client calls the constructor.
+    public class Labeled(object? label, Person p)
+    {
+        public object? Label { get; } = label;
+        public Person P { get; } = p;
+    }
+
     public record RecordBox<T>(int N, T P);
 
     public class Ctx(DbContextOptions<Ctx> options) : DbContext(options)
@@ -309,6 +316,14 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         ["array"] = (3, Query(db => db.People.Select(p => new object[] { p }))),
         ["entity and its members"] = (3, Query(db => db.People.Select(p => new { p.Name, p.Home!.City, P = p }))),
         ["entity and its collection"] = (6, Query(db => db.People.Select(p => new { P = p, Orders = p.Orders.ToList() }))),
+        ["argument after a property"] = (3, Query(db => db.People.Select(p => new Labeled(p.Name, p)))),
+        ["argument after a null test"] = (3, Query(db => db.People.Select(p => new Labeled(p == null, p!)))),
+        ["argument after a property of a reference"] = (3, Query(db => db.Orders.Select(o => new Labeled(o.Customer.Name, o.Customer)))),
+        // The query reads the name from an entity that it doesn't return.
+        ["argument after a property of another entity"] = (2, Query(db => db.People.Select(p => new Labeled(p.Name, p.Manager!)))),
+        ["argument after a count of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(p.Tags.Count, p)))),
+        ["argument after values of owned objects"] = (3, Query(db => db.People.Select(p => new Labeled(string.Join(",", p.Tags.Select(t => t.Name)), p)))),
+        ["argument after a null test of an owned object"] = (3, Query(db => db.People.Select(p => new Labeled(p.Home == null, p)))),
         ["Include"] = (3, Query(db => db.People.Include(p => p.Orders).Select(p => new Box<Person> { P = p }))),
         ["Include of a reference"] = (3, Query(db => db.Orders.Include(o => o.Customer).Select(o => new Box<Order> { P = o }))),
         ["reference"] = (3, Query(db => db.Orders.Select(o => new Box<Person> { P = o.Customer }))),
@@ -390,6 +405,44 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         }
 
         Assert.Equal(expected.Select(d => d.Value.ToJson()), Stored().Select(d => d.Value.ToJson()));
+    }
+
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
+    public void Value_beside_an_entity_is_read(QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+
+        Assert.Equal(["ann ", "bob ann", "cat ann"],
+            db.People.OrderBy(p => p.Id).Select(p => new Labeled(p.Name, p.Manager!)).ToList().Select(l => $"{l.Label} {l.P?.Name}"));
+        Assert.Equal(["False ann", "False bob", "False cat"],
+            db.People.OrderBy(p => p.Id).Select(p => new Labeled(p == null, p!)).ToList().Select(l => $"{l.Label} {l.P.Name}"));
+        Assert.Equal(["t1,t2", "t3", "t4"],
+            db.People.OrderBy(p => p.Id).Select(p => new Labeled(string.Join(",", p.Tags.Select(t => t.Name)), p)).ToList().Select(l => l.Label));
+    }
+
+    [Fact]
+    public void Entity_that_only_a_value_is_read_from_is_not_tracked()
+    {
+        using var db = CreateContext();
+        db.People.Where(p => p.Id == 2).Select(p => new Labeled(p.Name, p.Manager!)).ToList();
+
+        Assert.Equal(1, Assert.Single(db.ChangeTracker.Entries<Person>()).Entity.Id);
+    }
+
+    // It returns no entity, but a tracking query keeps every row that it compares.
+    [Fact]
+    public void Contains_that_would_track_entities_without_owned_data_is_refused()
+    {
+        using var db = CreateContext();
+        var item = new { P = db.People.First(p => p.Id == 2) };
+
+        Assert.Contains("without its owned data in '",
+            Assert.Throws<NativeTranslationNotSupportedException>(() => db.People.Select(p => new { P = p }).Contains(item)).Message);
+        Assert.False(db.People.AsNoTracking().Select(p => new { P = p }).Contains(item));
     }
 
     // The application has chosen to load the owned data itself.

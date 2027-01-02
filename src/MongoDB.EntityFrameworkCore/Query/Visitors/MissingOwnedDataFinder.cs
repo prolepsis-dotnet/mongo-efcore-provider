@@ -16,6 +16,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Extensions;
@@ -29,7 +30,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 /// </summary>
 /// <remarks>
 /// It looks at the shaper and the model only, so it holds for every operator. A navigation that is ignored isn't in the model, and one with AutoInclude off
-/// isn't expected.
+/// isn't expected. An entity that the shaper makes only to read a property or to test it for null (<see cref="IsValueRead"/>) has no Includes either, and is
+/// allowed: <see cref="UntrackValueReads"/> keeps it out of the change tracker.
 /// </remarks>
 internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.ExpressionVisitor
 {
@@ -43,6 +45,10 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         finder.Visit(shaper);
         return finder._missing;
     }
+
+    /// <summary>Makes the entities that <paramref name="shaper"/> only reads a value of without tracking them: they lack their owned data.</summary>
+    public static Expression UntrackValueReads(Expression shaper)
+        => new ValueReadUntracker().Visit(shaper);
 
     protected override Expression VisitExtension(Expression node)
     {
@@ -58,8 +64,7 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
                 break;
 
             case StructuralTypeShaperExpression { StructuralType: IEntityType entityType }:
-                _missing ??= entityType.GetNavigations().Concat(entityType.GetDerivedNavigations())
-                    .FirstOrDefault(navigation => navigation.IsEmbedded() && navigation.IsEagerLoaded && !included.Contains(navigation));
+                _missing ??= OwnedNavigations(entityType).FirstOrDefault(navigation => !included.Contains(navigation));
                 break;
 
             case CollectionShaperExpression collection:
@@ -81,18 +86,37 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         return node;
     }
 
-    // The elements of an owned collection are `Select(<the collection>, e => Include(e, ..))`: the Includes are those of the elements of the collection.
+    protected override Expression VisitMember(MemberExpression node)
+        => IsValueRead(node) ? node : base.VisitMember(node);
+
+    protected override Expression VisitBinary(BinaryExpression node)
+        => IsValueRead(node) ? node : base.VisitBinary(node);
+
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        if (node is not { Method.Name: nameof(Enumerable.Select), Arguments: [var source, LambdaExpression { Body: IncludeExpression } selector] }
-            || node.Method.DeclaringType != typeof(Enumerable))
+        if (node.Method.DeclaringType == typeof(Enumerable))
         {
-            _included = [];
-            return base.VisitMethodCall(node);
+            switch (node)
+            {
+                case { Method.Name: nameof(Enumerable.Count) or nameof(Enumerable.LongCount) or nameof(Enumerable.Any), Arguments: [CollectionShaperExpression] }:
+                    return node;
+
+                case { Method.Name: nameof(Enumerable.Select), Arguments: [var source, LambdaExpression selector] }:
+                    VisitSelect(source, selector);
+                    return node;
+            }
         }
 
+        _included = [];
+        return base.VisitMethodCall(node);
+    }
+
+    private void VisitSelect(Expression source, LambdaExpression selector)
+    {
+        // The elements of an owned collection are `Select(<the collection>, e => Include(e, ..))`: the Includes are those of the collection's elements.
         List<INavigationBase> included = [];
-        for (var element = selector.Body; element is IncludeExpression include; element = include.EntityExpression)
+        var element = selector.Body;
+        for (; element is IncludeExpression include; element = include.EntityExpression)
         {
             _included = [];
             Visit(include.NavigationExpression);
@@ -100,8 +124,55 @@ internal sealed class MissingOwnedDataFinder : System.Linq.Expressions.Expressio
         }
 
         _included = included;
+        if (included.Count == 0)
+        {
+            Visit(selector.Body);
+            _included = [];
+
+            // A selector that reads only values of the element (`t => t.Name`) doesn't mention it: they are bindings by now.
+            if (source is CollectionShaperExpression && !ExpressionSearch.Contains(selector.Body, node => node == selector.Parameters[0]))
+            {
+                return;
+            }
+        }
+
         Visit(source);
         _included = [];
-        return node;
+    }
+
+    private static IEnumerable<INavigation> OwnedNavigations(IEntityType entityType)
+        => entityType.GetNavigations().Concat(entityType.GetDerivedNavigations())
+            .Where(navigation => navigation.IsEmbedded() && navigation.IsEagerLoaded);
+
+    // EF Core adds no Includes to an entity in these places (IncludeExpandingExpressionVisitor), because other providers read a column there.
+    private static bool IsValueRead(Expression node)
+        => node switch
+        {
+            MemberExpression { Expression: { } entity } member
+                => FindEntityType(entity) is { } entityType
+                   && (entityType.FindProperty(member.Member) != null
+                       || entityType.GetDerivedTypes().Any(derived => derived.FindProperty(member.Member) != null)),
+            BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } test
+                => IsNull(test.Right) && FindEntityType(test.Left) != null || IsNull(test.Left) && FindEntityType(test.Right) != null,
+            _ => false
+        };
+
+    private static bool IsNull(Expression node)
+        => node.RemoveConvert() is ConstantExpression { Value: null } or DefaultExpression;
+
+    private static IEntityType? FindEntityType(Expression node)
+        => (node.RemoveConvert() as StructuralTypeShaperExpression)?.StructuralType as IEntityType;
+
+    private sealed class ValueReadUntracker : System.Linq.Expressions.ExpressionVisitor
+    {
+        protected override Expression VisitMember(MemberExpression node)
+            => IsValueRead(node) && OwnedNavigations(FindEntityType(node.Expression!)!).Any()
+                ? MongoQueryContext.RunUntracked(node)
+                : base.VisitMember(node);
+
+        protected override Expression VisitBinary(BinaryExpression node)
+            => IsValueRead(node) && OwnedNavigations((FindEntityType(node.Left) ?? FindEntityType(node.Right))!).Any()
+                ? MongoQueryContext.RunUntracked(node)
+                : base.VisitBinary(node);
     }
 }

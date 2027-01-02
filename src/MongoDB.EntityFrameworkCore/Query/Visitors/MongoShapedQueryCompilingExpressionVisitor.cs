@@ -487,8 +487,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
         // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
-        // operator can return such an entity without its owned data.
-        if (MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
+        // operator can return such an entity without its owned data. A Contains that the client finishes returns no entity, but a tracking query keeps them.
+        if ((mongoQueryExpression.Select.ClientContains is null || trackingBehavior == QueryTrackingBehavior.TrackAll)
+            && MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
         {
             throw QueryRefusal.Create(
                 ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
@@ -506,7 +507,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             && !mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
             && AllPendingLookupsAreStreamable(mongoQueryExpression);
 
-        var shaperBody = shapedQueryExpression.ShaperExpression;
+        var shaperBody = trackingBehavior == QueryTrackingBehavior.NoTracking
+            ? shapedQueryExpression.ShaperExpression
+            : MissingOwnedDataFinder.UntrackValueReads(shapedQueryExpression.ShaperExpression);
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9
