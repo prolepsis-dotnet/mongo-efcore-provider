@@ -301,7 +301,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Empty(db.Entities.Where(x => x.Id == 1 && x.Count * 2 > 8).Select(x => x.Id));
     }
 
-    // The text of a TimeSpan doesn't sort as the values do, with the representation or without it (#300).
+    // The text of a TimeSpan doesn't sort as the values do, with the representation or without it (#300, #776).
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
