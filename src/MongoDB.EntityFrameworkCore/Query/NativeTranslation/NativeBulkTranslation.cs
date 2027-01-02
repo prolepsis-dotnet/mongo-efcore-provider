@@ -162,7 +162,7 @@ internal sealed class NativeBulkTranslation
 
                 if (property != null && NumberType(property.ClrType) is var number && (number == typeof(double) || number == typeof(decimal)))
                 {
-                    value = ToStoredNumber(value, number, keepMissing: property.IsNullable);
+                    value = ToStoredNumber(value, number);
                 }
 
                 if (property is { IsNullable: false } && CanBeNull(value))
@@ -242,20 +242,17 @@ internal sealed class NativeBulkTranslation
 
     // A widening cast isn't sent to the server, so a value for a double or decimal property can still be a whole number there. Stored as one,
     // it may not fit the double, or is averaged as a double instead of a decimal. Each branch is converted by itself, so that a copy stays a copy.
-    private static MongoExpression ToStoredNumber(MongoExpression value, Type type, bool keepMissing)
+    // The server converts null and a missing value to null.
+    private static MongoExpression ToStoredNumber(MongoExpression value, Type type)
         => value switch
         {
             MongoConditionalExpression conditional => new MongoConditionalExpression(
                 conditional.Test,
-                ToStoredNumber(conditional.IfTrue, type, keepMissing),
-                ToStoredNumber(conditional.IfFalse, type, keepMissing)),
+                ToStoredNumber(conditional.IfTrue, type),
+                ToStoredNumber(conditional.IfFalse, type)),
             MongoCoalesceExpression coalesce => new MongoCoalesceExpression(
-                ToStoredNumber(coalesce.Left, type, keepMissing: false), ToStoredNumber(coalesce.Right, type, keepMissing)),
+                ToStoredNumber(coalesce.Left, type), ToStoredNumber(coalesce.Right, type)),
             _ when IsComputedAs(value, type) => value,
-            // The server converts a missing value to null. A copy of a missing field removes the target instead.
-            MongoFieldExpression { NullSafe: false } field when keepMissing && CanBeNull(field) => new MongoConditionalExpression(
-                new MongoFieldPresenceExpression(field.ElementName, MongoFieldPresence.Exists, pathMayBeArray: false),
-                new MongoConvertExpression(field, type), field),
             _ => new MongoConvertExpression(value, type)
         };
 

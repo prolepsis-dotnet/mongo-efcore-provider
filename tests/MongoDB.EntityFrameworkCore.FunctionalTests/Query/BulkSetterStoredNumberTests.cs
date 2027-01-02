@@ -202,9 +202,8 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
         Check<decimal?>("MaybePrice", rows => rows.ExecuteUpdate(s => s.SetProperty(r => r.MaybePrice, r => r.Flag ? r.MaybePrice : r.MaybeBig)), r => r.Flag ? r.MaybePrice : r.MaybeBig, r => r.MaybePrice);
     }
 
-    // As for a copy of a double: the field is removed where the source has none.
     [Fact]
-    public void A_copy_of_a_missing_number_removes_the_field()
+    public void A_copy_of_a_missing_number_is_null()
     {
         using var db = Seed(out var raw);
         raw.UpdateMany("{ _id: 2 }", "{ $unset: { MaybeCount: 1, MaybeBig: 1 } }");
@@ -213,8 +212,8 @@ public class BulkSetterStoredNumberTests(TemporaryDatabaseFixture database) : IC
             .SetProperty(r => r.MaybeRatio, r => r.MaybeCount)
             .SetProperty(r => r.MaybePrice, r => r.Flag ? r.MaybePrice : r.MaybeBig));
 
-        Assert.Equal([BsonNull.Value, null, new BsonDouble(8)], Stored(raw, "MaybeRatio"));
-        Assert.Equal([new BsonDecimal128(1.5m), null, new BsonDecimal128(8)], Stored(raw, "MaybePrice"));
+        Assert.Equal([BsonNull.Value, BsonNull.Value, new BsonDouble(8)], Stored(raw, "MaybeRatio"));
+        Assert.Equal([new BsonDecimal128(1.5m), BsonNull.Value, new BsonDecimal128(8)], Stored(raw, "MaybePrice"));
         Assert.Equal([null, null, 8d], db.Entities.AsNoTracking().OrderBy(r => r.Id).AsEnumerable().Select(r => r.MaybeRatio));
         Assert.Equal([1.5m, null, 8m], db.Entities.AsNoTracking().OrderBy(r => r.Id).AsEnumerable().Select(r => r.MaybePrice));
     }
