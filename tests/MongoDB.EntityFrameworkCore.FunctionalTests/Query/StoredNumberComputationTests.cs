@@ -179,7 +179,7 @@ public class StoredNumberComputationTests(TemporaryDatabaseFixture database)
         Assert.Equal(3, db.Entities.ExecuteUpdate(s => s
             .SetProperty(e => e.Count, e => e.Count / 2)));
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).SortBy(d => d["Seq"]).ToList();
+        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Seq"]).ToList();
         Assert.Equal([new BsonDouble(4), new BsonDouble(5), new BsonDouble(50)], stored.Select(d => d["Count"]));
     }
 #endif
@@ -200,7 +200,7 @@ public class StoredNumberComputationTests(TemporaryDatabaseFixture database)
         }));
         db.SaveChanges();
 
-        var first = Raw(collection).Find(d => d["Seq"] == 1).Single();
+        var first = Raw(collection).Find(new BsonDocument("Seq", 1)).Single();
         Assert.Equal(new BsonInt64(TimeSpan.FromDays(2).Ticks), first["Length"]);
         Assert.Equal(new BsonDouble(9), first["Count"]);
         Assert.Equal(new BsonInt32(5), first["Total"]);

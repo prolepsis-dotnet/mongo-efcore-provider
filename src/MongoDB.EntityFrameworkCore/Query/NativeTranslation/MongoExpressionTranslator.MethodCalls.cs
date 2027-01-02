@@ -600,6 +600,27 @@ internal sealed partial class MongoExpressionTranslator
         return source;
     }
 
+    // `object.Equals(a, b)`, `decimal.Equals(a, b)`, `Decimal128.Equals(a, b)`. A method of the user's with that name can mean anything.
+    internal static bool IsEqualsOfFramework(MethodInfo method)
+        => IsOfFramework(method.DeclaringType!);
+
+    private static bool IsOfFramework(Type type)
+        => type.Assembly == typeof(object).Assembly || type.Assembly == typeof(BsonValue).Assembly;
+
+    /// <summary>
+    /// Whether <paramref name="call"/> compares two values of one type as <c>==</c> does. An <c>Equals</c> of a type of the user's can mean anything, and two nulls of
+    /// different types are equal.
+    /// </summary>
+    internal static bool IsEqualsOfValues(MethodCallExpression call)
+    {
+        if (call.Method.Name != nameof(Equals) || !IsEqualsOfFramework(call.Method))
+            return false;
+
+        var types = (call.Object is null ? call.Arguments : call.Arguments.Prepend(call.Object)).Select(a => a.RemoveObjectConvert())
+            .Where(a => a is not ConstantExpression { Value: null }).Select(a => a.Type.UnwrapNullableType()).Distinct().ToList();
+        return types is [var type] && type != typeof(object) && (type.IsEnum || IsOfFramework(type));
+    }
+
     internal static bool TryMatchContainsMethod(
         MethodCallExpression call,
         [NotNullWhen(true)] out Expression? collection,

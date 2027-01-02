@@ -90,6 +90,7 @@ internal static class NativeProjectionBinder
         // Derived syntactically: only TryTranslateLeaf's string-sequence arm admits it.
         private bool _hasComputedLeafBesideDocument;
         private bool _hasStringSequenceLeaf;
+        private bool _hasCharacterListLeaf;
         private bool _hasCaseMappingLeaf;
         // A row-independent leaf evaluated client-side instead of projected (IsRowIndependentLeaf); committed to HasClientEvaluatedProjectionLeaf.
         private bool _hasClientEvaluatedLeaf;
@@ -507,8 +508,12 @@ internal static class NativeProjectionBinder
             _hasArrayLeaf |= isArrayLeaf;
             _leafIsOwnedNavEntity.Add(isOwnedNavEntityLeaf);
             _hasOwnedNavEntityLeaf |= isOwnedNavEntityLeaf;
-            _hasStringSequenceLeaf |= value is MethodCallExpression stringSequenceCall
-                                     && IsStringSequenceMaterializationCall(stringSequenceCall);
+            if (value is MethodCallExpression stringSequenceCall && IsStringSequenceMaterializationCall(stringSequenceCall))
+            {
+                _hasStringSequenceLeaf = true;
+                _hasCharacterListLeaf |= stringSequenceCall.Method.GetGenericMethodDefinition() != EnumerableMethods.AsEnumerable;
+            }
+
             return true;
         }
 
@@ -693,6 +698,8 @@ internal static class NativeProjectionBinder
                 _mongoQ.Select.HasComputedLeafBesideDocument = true;
             if (_hasStringSequenceLeaf)
                 _mongoQ.Select.HasStringSequenceProjectionLeaf = true;
+            if (_hasCharacterListLeaf)
+                _mongoQ.Select.HasCharacterListProjectionLeaf = true;
             if (_hasCaseMappingLeaf)
                 _mongoQ.Select.HasClientCaseMappingProjectionLeaf = true;
             if (_hasPositionalCtorProjection)
@@ -2503,8 +2510,8 @@ internal static class NativeProjectionBinder
         => expression switch
         {
             // A DateTimeOffset comparison, and the range over the stored document before it: false for a null side, as .NET answers.
-            MongoBinaryExpression instant when MongoExpressionTranslator.ComparesStoredInstant(instant)
-                                               || MongoExpressionTranslator.IsStoredInstantRange(instant) => true,
+            MongoIndexHintExpression => true,
+            MongoBinaryExpression instant when MongoExpressionTranslator.ComparesStoredInstant(instant) => true,
             MongoBinaryExpression
             {
                 Operator: MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual
@@ -2555,10 +2562,10 @@ internal static class NativeProjectionBinder
     internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool allowMovedDates = false)
         => expression switch
         {
-            MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
+            MongoBinaryExpression or MongoIndexHintExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
                 or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
                 or MongoConcatExpression or MongoValueTextExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
-                or MongoStringCompareExpression
+                or MongoStringCompareExpression or MongoInstantExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
                 => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, allowMovedDates)),

@@ -202,5 +202,5 @@ public class SiblingElementNameTests(TemporaryDatabaseFixture database) : IClass
 
     private List<BsonDocument> Stored(string name)
         => database.MongoDatabase.GetCollection<BsonDocument>("Animals" + name).Find(FilterDefinition<BsonDocument>.Empty)
-            .SortBy(d => d["_id"]).ToList();
+            .ToList().OrderBy(d => d["_id"]).ToList();
 }

@@ -654,5 +654,5 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     private BsonDocument[] Stored(string suffix)
         => new[] { "parents", "kids" }.SelectMany(c => database.MongoDatabase.GetCollection<BsonDocument>(c + suffix)
-            .Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList()).ToArray();
+            .Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"])).ToArray();
 }

@@ -25,6 +25,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure; // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;           // QueryableMethods
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;        // GetDocumentPath(), IsEmbedded()
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Serializers;
@@ -558,7 +559,8 @@ internal sealed partial class MongoExpressionTranslator
             return false;
 
         var amount = constantAmount ?? TranslateOperand(call.Arguments[0], allowNumericWidening: true);
-        if (amount is null)
+        // The server would add what is stored for a converted number.
+        if (amount is null || !AllFieldsDefaultSerialized(amount))
             return false;
 
         result = new MongoDateAddExpression(startDate, unit, amount);
@@ -836,13 +838,15 @@ internal sealed partial class MongoExpressionTranslator
             // These run against the raw BSON of their operands; a converted field would be a server type error or wrong
             // values. That includes $not, which is truthiness-based (see IsUnsafeTruthinessRoot), and a regex as a value
             // (projection/sort key), which renders as $regexMatch/$indexOfCP.
-            MongoUnaryExpression or MongoConditionalExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
+            MongoUnaryExpression or MongoCoalesceExpression or MongoMathExpression or MongoTupleExpression
                 or MongoDatePartExpression or MongoDateTimeOffsetLocalExpression or MongoDateAddExpression or MongoTimeZoneExpression
                 or MongoConstructedDateExpression
                 or MongoClockOffsetExpression or MongoConcatExpression or MongoValueTextExpression or MongoStringIndexOfExpression or MongoStringLengthExpression
                 or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
                 or MongoStringFirstOrLastExpression or MongoMappedArrayReduceExpression
                 => expr.Children.All(AllFieldsDefaultSerialized),
+            // The test is a predicate like that of a filter, and was checked where it was built. Only a branch is the value.
+            MongoConditionalExpression conditional => AllFieldsDefaultSerialized(conditional.IfTrue) && AllFieldsDefaultSerialized(conditional.IfFalse),
             MongoRegexExpression regex => (IsStoredEnumText(regex.Field) || AllFieldsDefaultSerialized(regex.Field)) && AllFieldsDefaultSerialized(regex.Term),
             // A number. Whether its operands are stored alike was checked where it was built.
             MongoStringCompareExpression => true,
@@ -859,7 +863,8 @@ internal sealed partial class MongoExpressionTranslator
             // anything computed from them was checked when the node was built.
             MongoInExpression or MongoComputedInExpression or MongoCompositeKeyInExpression or MongoValueListExpression
                 or MongoArrayContainsExpression or MongoArrayAnyExpression or MongoElemMatchExpression or MongoQuantifierExpression
-                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoFieldPresenceExpression
+                or MongoSizeExpression or MongoFilteredSizeExpression or MongoNumericTypeBracketExpression or MongoIndexHintExpression
+                or MongoFieldPresenceExpression
                 or MongoElementNullCheckExpression or MongoCurrentElementNullCheckExpression or MongoLookupNullCheckExpression
                 or MongoDictionaryContainsKeyExpression => true,
             // Checked, or read back through the property, where they are built.
@@ -1109,7 +1114,7 @@ internal sealed partial class MongoExpressionTranslator
 
             // Instance Equals(T): e.Field.Equals(value) ≡ e.Field == value. Equals(object) is excluded: the boxed argument would be stripped by Unwrap, turning a mismatched-type
             // call such as ((int)21).Equals((object)(ulong)21) (false in C#) into a $eq MongoDB matches by numeric
-            // value. The mismatched-type case is folded to false below.
+            // value. The mismatched-type case is handled below.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1
@@ -1140,24 +1145,28 @@ internal sealed partial class MongoExpressionTranslator
                 when TranslateEqualsBoxedParameter(boxedEqualsCall.Object!, boxedEqualsCall.Arguments[0]) is { } boxedEquals:
                 return boxedEquals;
 
-            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): always false in C#; folds to a constant
-            // (ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch). Scoped to exact-equality primitives since
-            // an arbitrary Equals(object) override may legitimately compare across types.
+            // Instance Equals(object) across mismatched types (`nullableLongPrm.Equals(e.ReportsTo)`): true in C# only if both are null.
+            // Scoped to exact-equality primitives since an arbitrary Equals(object) override may legitimately compare across types.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: not null, Arguments.Count: 1
                 } mismatchedEqualsCall
-                when ExpressionExtensionMethods.IsAlwaysFalseAcrossTypeMismatch(
-                    mismatchedEqualsCall.Object!, mismatchedEqualsCall.Arguments[0]):
-                return new MongoConstantExpression(false, forSerialization: null);
+                when ExpressionExtensionMethods.AreMismatchedExactEqualityTypes(
+                    mismatchedEqualsCall.Object!.Type.UnwrapNullableType(),
+                    mismatchedEqualsCall.Arguments[0].RemoveObjectConvert().Type.UnwrapNullableType()):
+                // Equals can't be called on a string that is null, but it can on an empty nullable.
+                return mismatchedEqualsCall.Object.Type.IsNullableValueType()
+                    ? TranslateEqualsAcrossTypes(mismatchedEqualsCall.Object, mismatchedEqualsCall.Arguments[0].RemoveObjectConvert())
+                    : new MongoConstantExpression(false, forSerialization: null);
 
             // Static object.Equals(a, b): both arguments are always boxed. Peel exactly one Convert-to-object layer each (RemoveObjectConvert,
             // unlike Unwrap, leaves widenings intact) and require matching types; a mismatched exact-equality pair
-            // folds to false, anything else declines.
+            // is equal only if both are null, anything else declines.
             case MethodCallExpression
                 {
                     Method.Name: nameof(object.Equals), Object: null, Arguments.Count: 2
-                } staticEqualsCall:
+                } staticEqualsCall
+                when IsEqualsOfFramework(staticEqualsCall.Method):
             {
                 var leftArg = staticEqualsCall.Arguments[0].RemoveObjectConvert();
                 var rightArg = staticEqualsCall.Arguments[1].RemoveObjectConvert();
@@ -1167,7 +1176,7 @@ internal sealed partial class MongoExpressionTranslator
                 if (leftUnderlying != rightUnderlying)
                 {
                     return ExpressionExtensionMethods.AreMismatchedExactEqualityTypes(leftUnderlying, rightUnderlying)
-                        ? new MongoConstantExpression(false, forSerialization: null)
+                        ? TranslateEqualsAcrossTypes(leftArg, rightArg)
                         : null;
                 }
 
@@ -1322,7 +1331,7 @@ internal sealed partial class MongoExpressionTranslator
                 if (TryResolveMember(Unwrap(itemExpr), out var property, out var fieldPath, out var itemIsOuter))
                 {
                     if (itemIsOuter)
-                        return null;
+                        return TranslateListContains(collectionExpr, itemExpr);
 
                     var valuesNode = TranslateInValues(collectionExpr, property);
                     if (valuesNode is null)
@@ -1331,6 +1340,9 @@ internal sealed partial class MongoExpressionTranslator
                     var fieldExpr2 = ScopeField(property, fieldPath);
                     return new MongoInExpression(fieldExpr2, valuesNode, negated: false);
                 }
+
+                if (TryTranslateRowInList(collectionExpr, itemExpr, out var rowInList))
+                    return rowInList;
 
                 // A constructed Tuple/ValueTuple needle over entity fields (`ids.Contains(new Tuple<int, int>(o.OrderID,
                 // o.ProductID))`) renders as an MQL array, like the tuple-equality operand. Only a query-PARAMETER haystack
@@ -1580,6 +1592,8 @@ internal sealed partial class MongoExpressionTranslator
                         _comparesStoredInstant |= elementTranslator._comparesStoredInstant;
                         if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                             return null;
+
+                        elementTranslator.ElementParam = elementLambda.Parameters[0];
                     }
                 }
 
@@ -1591,6 +1605,8 @@ internal sealed partial class MongoExpressionTranslator
                     // $elemMatch can't express it (two fields of the element, a computed value, a cast): the aggregation form can.
                     if (!TryCreateElementPredicateTranslator(elementLambda, elementType, out elementTranslator, out _))
                         return null;
+
+                    elementTranslator.ElementParam = elementLambda.Parameters[0];
                 }
 
                 if (!elementTranslator.TryTranslate(elementLambda.Body, out var correlatedPredicate))
@@ -1628,14 +1644,11 @@ internal sealed partial class MongoExpressionTranslator
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.NotEqual, nullableAlias, new MongoConstantExpression(null, forSerialization: null));
 
-                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter))
+                if (!TryResolveMember(Unwrap(hasValueReceiver), out var nullableProperty, out var nullablePath, out var hasValueIsOuter) || hasValueIsOuter)
                 {
-                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566).
+                    // A part of a date, as a nullable: `((int?)x.Sent.Value.Year).HasValue` (#566). Or a property of the outer row.
                     return TranslateNode(Expression.NotEqual(hasValueReceiver, Expression.Constant(null, hasValueReceiver.Type)));
                 }
-
-                if (hasValueIsOuter)
-                    return null;
 
                 return new MongoBinaryExpression(
                     MongoBinaryOperator.NotEqual,
@@ -3014,6 +3027,18 @@ internal sealed partial class MongoExpressionTranslator
         return underlying == typeof(float) || underlying == typeof(double) || underlying == typeof(decimal);
     }
 
+    // `Equals` of two values of different types, such as long? and int?: an empty nullable is boxed to null, so two of them are equal, and nothing else is.
+    private MongoExpression? TranslateEqualsAcrossTypes(Expression left, Expression right)
+    {
+        if (!left.Type.IsNullableType() || !right.Type.IsNullableType())
+            return new MongoConstantExpression(false, forSerialization: null);
+
+        return TranslateComparisonCore(left, Expression.Constant(null, left.Type), ExpressionType.Equal) is { } leftIsNull
+               && TranslateComparisonCore(right, Expression.Constant(null, right.Type), ExpressionType.Equal) is { } rightIsNull
+            ? new MongoBinaryExpression(MongoBinaryOperator.AndAlso, leftIsNull, rightIsNull)
+            : null;
+    }
+
     private static MongoExpression? TranslateValue(Expression node, IProperty? forSerialization)
     {
         if (node is ConstantExpression constant)
@@ -3043,8 +3068,8 @@ internal sealed partial class MongoExpressionTranslator
 
     private static int _runtimeParameterSeed;
 
-    // The type of the parameter's value is known only per execution. A value of another type is read as null, which a non-nullable property of
-    // the row itself never is. A property of a nested value may be missing, which null would match, so it declines.
+    // The type of the parameter's value is known only per execution. Null or a value of another type is read as BsonMaxKey, which equals nothing that is
+    // stored. Null would match a document from before the property was added. A property of a nested value declines.
     private MongoBinaryExpression? TranslateEqualsBoxedParameter(Expression receiver, Expression argument)
     {
         if (argument.Type != typeof(object)
@@ -3058,13 +3083,20 @@ internal sealed partial class MongoExpressionTranslator
         }
 
         var type = receiver.Type;
+        var field = new MongoFieldExpression(property, path);
+        Func<IReadOnlyDictionary<string, object?>, object?> read = values => values[name] is { } value && value.GetType() == type ? value : BsonMaxKey.Value;
+        if (IsStoredDateTimeOffset(property))
+        {
+            _comparesStoredInstant = true;
+            return CompareInstant(StoredOffset.Of(field), MongoBinaryOperator.Equal, read);
+        }
+
         return new MongoBinaryExpression(
             MongoBinaryOperator.Equal,
-            new MongoFieldExpression(property, path),
+            field,
             new MongoParameterExpression(
                 NativeQueryParameter.CreateSyntheticName("boxed", Interlocked.Increment(ref _runtimeParameterSeed)),
-                property, valueType: type,
-                runtimeEvaluator: values => values[name] is { } value && value.GetType() == type ? value : null));
+                property, valueType: type, runtimeEvaluator: read));
     }
 
     // Per-execution parameter (with a RuntimeEvaluator) for a closed subtree. Serialized like a query parameter: through forSerialization's

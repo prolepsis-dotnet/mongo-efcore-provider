@@ -98,6 +98,7 @@ db.Orders.Where(o => o.Title.ToLower().Contains(o.Name));
 db.Orders.Where(o => o.Title.CompareTo(o.Title.ToUpper()) != 0);
 db.Orders.Select(o => o.Title.ToLower()).Max();
 db.Orders.Select(o => o.Title.ToUpper()).Distinct().Count();
+db.Orders.Select(o => o.Title).Concat(db.Orders.Select(o => o.Title.ToUpper()).Distinct());   // also Union, and without Distinct
 ```
 
 #### New behavior
@@ -346,6 +347,7 @@ db.Orders.Select(o => new { o.CustomerId }).Distinct().Join(db.Customers, ..);
 db.Orders.Select(o => o.Price.ToString()).Distinct();                             // also Concat, Union; decimal, double, Guid, an enum stored as text
 db.Orders.Select(o => new { o.Rank, C = o.Customer == null ? null : new { o.Customer.Id } }).Distinct();
 db.Orders.Join(.., (o, c) => new { o, c }).Select(x => (object)x.c).Distinct();
+db.Orders.Select(o => new object[] { o }).Distinct().Count();                     // every row is different: leave out the Distinct
 db.Orders.Join(.., (o, c) => new { o.Id, c.Rank }).Union(..).Where(x => x.Rank > 1);
 R.Join(db.Orders, r => r.Year, ..);
 R.Select(r => new { r.Country, Past = r.Year < DateTime.UtcNow.Year });           // the current time in a Select, also DateTime.Now
@@ -1037,6 +1039,22 @@ over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a m
 property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
 `ExecuteDelete` and `ExecuteUpdate`.
 
+### `Equals` of two nullable values of different types is true if both are null
+
+#### Old behavior
+
+```csharp
+// long? Total, int? Discount
+db.Orders.Where(o => o.Total.Equals(o.Discount));  // did not find an order without both
+db.Orders.Where(o => !o.Total.Equals(o.Discount)); // found it, so ExecuteDelete deleted it
+```
+
+The same was true of the static `Equals(o.Total, o.Discount)`, and of a captured variable that is null.
+
+#### New behavior
+
+Both give the answer of .NET: `Equals` of two values of different types is true if both are null, and false otherwise.
+
 ### `DateTimeOffset` values are compared by their instants
 
 #### Old behavior
@@ -1058,6 +1076,10 @@ A query with such a comparison can still use an index on the property: it first 
 
 The `DateTimeOffset` values in a stored array are compared in the same way: `e.Times.Contains(value)`, `e.Times.Any(t => t > value)`, `e.Times[0] == value`. So is a value chosen from stored ones,
 such as `(e.Sent ?? e.Received) == value`.
+
+It is the same in objects that are compared as a whole: an owned object (`e.Window == window`, `e.Windows.Contains(window)`), a tuple, and an anonymous object, also in a list
+(`list.Contains(new { e.At, e.Room })`). A tuple or anonymous object with a date that the query computes, such as `e.At.AddDays(1)`, throws: compare the date on its own.
+In an anonymous object, a field that the document doesn't have equals `null` now, as it did in a tuple.
 
 `GroupBy`, `Distinct`, `Union`, `Intersect`, `Except` and joins take the same instant with two offsets for one value too, also when it is in an object. The result has
 the first stored value, with its offset. `Include` still compares the offset of a key too, as EF Core does
@@ -1832,7 +1854,7 @@ A filter on the property then no longer matched the document, and in the second 
 
 #### New behavior
 
-The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, an integer or enum written into a property stored as another type of number, and a value that the provider converts still work. A `double` written into a property stored as a decimal, or a `decimal` into one stored as a double, throws: the server holds them as different numbers. So does such a copy from an optional owned object, which would remove the field from a document without the object.
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, an integer or enum written into a property stored as another type of number, and a value that the provider converts still work. A `double` written into a property stored as a decimal, or a `decimal` into one stored as a double, throws: the server holds them as different numbers. So does such a copy from an optional owned object, which would remove the field from a document without the object, and a copy between a property with `HasBinaryVectorDataType` and a plain array, after which the entity could not be read.
 
 #### Why
 
@@ -2626,7 +2648,7 @@ Unchanged:
 
 Store the property in a form the function can run over, or bring the rows to the client first: `context.Items.AsEnumerable().Where(x => x.Name.Contains("x"))`. `HasOrderPreservingStorage()` does not apply to these functions: a converter that preserves order still changes the value the function would compute from.
 
-### A value-converted `bool` tested by truthiness in a conditional now throws
+### A conditional that tests a value-converted `bool` gives another answer, or throws
 
 #### Old behavior
 
@@ -2640,11 +2662,13 @@ context.Items.Count(x => (x.Flag ? 1 : 0) == 1);            // counted every row
 
 #### New behavior
 
-These queries throw `NotSupportedException` naming the property (default and `DriverLinq` query providers; `NativeOnly` also throws, with a message naming the property). Unchanged: `Where(x => x.Flag)`, `Where(x => !x.Flag)`, `Where(x => x.Flag == false)`, and conditionals over a default-stored `bool`.
+The property is compared with the value that is stored for `true`, so these queries give the same answer as over objects.
+
+A value that is computed from the property and then tested is refused: `Where(x => (x.NullableFlag ?? false) ? x.Seq > 1 : x.Seq > 2)`. Unchanged: `Where(x => x.Flag)`, `Where(x => !x.Flag)`, `Where(x => x.Flag == false)`, and conditionals over a default-stored `bool`.
 
 #### Mitigations
 
-Evaluate the conditional on the client after `AsEnumerable()`, or keep the `bool` default-stored. Any converted `bool` is refused, including one whose stored values would happen to test correctly (for example a `0`/`1` converter), as for `!x.Flag` operands elsewhere.
+If a query is refused, evaluate the conditional on the client after `AsEnumerable()`, or compare the property: `x.NullableFlag == true ? x.Seq > 1 : x.Seq > 2`.
 
 ### Equality and `Contains` between two operands stored differently now throw
 

@@ -434,7 +434,7 @@ internal sealed record MongoProjectedAliasScope(ParameterExpression? Parameter, 
                     Operand: MongoFieldExpression or MongoOuterFieldExpression or MongoElementRefExpression
                 } negatedValue => Recurse(negatedValue.Operand),
             // A test answers true or false.
-            MongoLookupNullCheckExpression or MongoBinaryExpression or MongoUnaryExpression { Operator: MongoUnaryOperator.Not } or MongoRegexExpression or MongoInExpression
+            MongoLookupNullCheckExpression or MongoBinaryExpression or MongoIndexHintExpression or MongoUnaryExpression { Operator: MongoUnaryOperator.Not } or MongoRegexExpression or MongoInExpression
                 or MongoQuantifierExpression or MongoFieldPresenceExpression => true,
             _ => false
         };

@@ -62,7 +62,9 @@ Gate and refusals:
   that form: constants, captured values and copies of properties stored alike, under conditionals and `??`
   (`TryTranslateInStoredForm`); only an integer or enum stored as another type of number takes a computed value
   (`StoredOrdering.StoresClrValue`). A computed number must fit the property (`TryKeepInRange`, #357): the server's arithmetic widens, so an
-  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A computed value that
+  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A whole number
+  for a `double` or `decimal` property is converted in each branch (`ToStoredNumber`, #689), because its widening cast was dropped. A copy between a binary vector
+  and a plain array is declined (`IsSameVectorForm`, #690). A computed value that
   `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing:
   any declined part fails the translation. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (`ThrowIfBulkRefused`, a deliberately conservative net).
@@ -595,6 +597,9 @@ Scope, joins, grouping:
   A `Distinct` of groups is such a second grouping, unless the rows have the whole key in them: they are distinct already, so it adds nothing
   (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
   in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
+- **The rows of `GroupBy(k).Select(g => g.First())` are documents** (`GroupsToWholeDocument`), and the `$project` of a `Select` after it is written just before the
+  terminal stage. So a `Distinct` and a `Contains` compute the value from the documents, the `Distinct` with the earlier group as `PriorStage`; only an aggregate
+  without a selector reads the alias (#669). Refused: a `GroupBy` after the `Select` or that `Distinct`, and the `Distinct` if there is a `PriorStage` already.
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
   isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
   An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
@@ -799,6 +804,12 @@ Rendering (null/missing/dialect semantics):
 - **`$toLower`/`$toUpper` are never emitted** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
   (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline.
+- **Whether the client makes a value of the rows is decided in `MongoSelectDefinition`**, for `Distinct` (`HoldsClientValuesForDistinct`, also in `TranslateDistinctBy`) and for
+  the set operations (`HoldsClientValuesForSetOperation`): a change of case, a method of the application or an object made of the entity, a string as a new list or array, a whole
+  complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat` takes a list of characters, and all set operations
+  take `AsEnumerable()`, which is the string itself. `Distinct` refuses that too, because a `GroupBy` by it afterwards can't be read, and keeps a change of case (`ClientDistinct`).
+  `IsEntityOperand` and `TryBindContains` ask something else, whether the rows are the entities, and `VisitMethodCall` and `TryGetBareServerValueProjection` decide for the operators that
+  read one value.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
   whole-document class-map reads with kind-sensitive members, and set ops whose operands differ in kind decline. Don't fold
   this into `HasDefaultKeySerialization`.
@@ -1316,6 +1327,10 @@ Shapers and projections:
     that is stored (`StoredTypeOf`), which a converter can make an array.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
+    never recognize a hint by its shape, because a comparison that is left out selects every document.
+  - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
+    constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
     As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
@@ -1374,7 +1389,8 @@ Shapers and projections:
   - **The projection side binds such a leaf whole** (`NativeProjectionBinder.ReadsArrayValue` and the matching arm of
     `MongoProjectionBindingExpressionVisitor.Visit`): the element lambda has no client form over the projected value.
   - The vectorSearch pre-filter language has neither `$elemMatch` nor `$expr`, so `NativeVectorSearchBinder` declines a filter that reads an array value,
-    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`.
+    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`. It has no constant condition either: the binder leaves
+    those out, and a pre-filter that is false as a whole is sent as `{ $nor: [{}] }`.
 - **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
   nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**

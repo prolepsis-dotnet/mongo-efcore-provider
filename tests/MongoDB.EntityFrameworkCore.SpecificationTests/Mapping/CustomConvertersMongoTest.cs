@@ -541,13 +541,11 @@ public class CustomConvertersMongoTest(CustomConvertersMongoTest.CustomConverter
 #endif
 
 #if (EF10 || EF11) || EF9
-    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override Task Where_conditional_bool_with_value_conversion_is_used()
-        => SpecFails.TranslationFailedAsync(() => base.Where_conditional_bool_with_value_conversion_is_used());
+        => base.Where_conditional_bool_with_value_conversion_is_used();
 #elif EF8
-    // Fails: Expression over a converted property, indexer or subquery not translated EF-X314
     public override void Where_conditional_bool_with_value_conversion_is_used()
-        => SpecFails.TranslationFailed(() => base.Where_conditional_bool_with_value_conversion_is_used());
+        => base.Where_conditional_bool_with_value_conversion_is_used();
 #endif
 
 #if (EF10 || EF11) || EF9
