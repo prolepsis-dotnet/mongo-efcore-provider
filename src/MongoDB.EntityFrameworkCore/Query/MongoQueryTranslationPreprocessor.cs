@@ -48,13 +48,13 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <inheritdoc />
     /// <remarks>Called for the query, and for each query filter that navigation expansion adds, which isn't in the query before.</remarks>
     public override Expression NormalizeQueryableMethod(Expression expression)
-        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(_forms.Apply(expression, hasParameters: true)));
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(_forms.ApplyBeforeExpansion(expression)));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
     {
         // Before everything else, and not only in NormalizeQueryableMethod: what follows, and the filter of a vector search, mustn't see the other forms.
-        query = _forms.Apply(query, hasParameters: false);
+        query = _forms.ApplyAtStart(query);
         query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);

@@ -28,6 +28,9 @@ public class FormRewritesTests
     public static TheoryData<string> Forms
         => new(Conditions.Keys);
 
+    public static TheoryData<string> FormsAfterExpansion
+        => new(FormRewrites.All.Where(e => e.AfterExpansion).Select(e => e.Name));
+
     // One for each rewrite. The name says which.
     private static readonly Dictionary<string, Expression<Func<Animal, bool>>> Conditions = new()
     {
@@ -62,16 +65,21 @@ public class FormRewritesTests
     {
         var rewrites = Create();
 
-        var once = rewrites.Apply(Conditions[name], hasParameters: false);
+        var once = rewrites.ApplyAtStart(Conditions[name]);
 
         Assert.NotSame(Conditions[name], once);
-        Assert.Same(once, rewrites.Apply(once, hasParameters: true));
+        Assert.Same(once, rewrites.ApplyBeforeExpansion(once));
         Assert.Same(once, rewrites.ApplyAfterExpansion(once));
         rewrites.CheckNothingIsLeft(once);
     }
 
+    // EF Core gives a filter to NormalizeQueryableMethod, and the query has it after navigation expansion.
+    [Fact]
+    public void Each_rewrite_sees_the_query_filters()
+        => Assert.All(FormRewrites.All, entry => Assert.True(entry.BeforeExpansion || entry.AfterExpansion, entry.Name));
+
     [Theory]
-    [MemberData(nameof(Forms))]
+    [MemberData(nameof(FormsAfterExpansion))]
     public void A_form_that_is_left_is_found(string name)
     {
         var rewrites = Create();
@@ -87,7 +95,7 @@ public class FormRewritesTests
         var rewrites = Create();
         Expression<Func<Animal, bool>> condition = a => Equals(((IAnimal)a).Toys, null);
 
-        var body = ((LambdaExpression)rewrites.Apply(condition, hasParameters: true)).Body;
+        var body = ((LambdaExpression)rewrites.ApplyBeforeExpansion(condition)).Body;
 
         // A cast to the type that it has already, which navigation expansion doesn't look through.
         var kept = Assert.IsAssignableFrom<UnaryExpression>(Assert.IsAssignableFrom<BinaryExpression>(body).Left);

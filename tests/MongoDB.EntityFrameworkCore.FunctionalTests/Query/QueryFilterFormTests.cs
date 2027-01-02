@@ -18,6 +18,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -87,10 +88,62 @@ public class QueryFilterFormTests(TemporaryDatabaseFixture database) : IClassFix
             Assert.Equal([1], Ids(db.Entities));
     }
 
+    // The value is a query parameter that EF Core adds for the filter.
+    [Fact]
+    public void A_downcast_compared_with_a_member_of_the_context()
+    {
+        using var db = CreateFiltered(new Dog { Id = 1 });
+        Dog? none = null;
+
+        Assert.Equal([1], db.Animals.Select(a => a.Id).ToList());
+        Assert.Equal([1], db.Animals.Where(a => a.Id > 0).Select(a => a.Id).ToList());
+        // A comparison of the same kind in the query has a parameter of its own.
+        Assert.Empty(db.Animals.Select(a => new { a.Id, Dog = a as Dog }).Where(r => r.Dog == none).ToList());
+        Assert.Equal([1], db.Animals.Select(a => new { a.Id, Dog = a as Dog }).Where(r => r.Dog == db.Favorite).Select(r => r.Id).ToList());
+
+        db.Favorite = null;
+        Assert.Equal([2, 4], db.Animals.Select(a => a.Id).ToList().Order());
+    }
+
+    // Navigation expansion casts the member itself when it moves it into the subquery.
+    [Fact]
+    public void A_cast_to_bool_around_a_subquery()
+    {
+        using var db = Create(_ => { });
+
+        Assert.Equal(
+            [false, true, true],
+            db.Entities.Where(a => a.Tame != null).GroupBy(a => a.Id).Select(g => (bool)g.Select(a => a.Tame).FirstOrDefault()!).ToList().Order());
+    }
+
+    private FilteredContext CreateFiltered(Dog favorite)
+    {
+        var collection = Seed();
+        return new FilteredContext(
+            new DbContextOptionsBuilder<FilteredContext>()
+                .UseMongoDB(database.Client, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+                .EnableServiceProviderCaching(false)
+                .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                .Options, collection.CollectionNamespace.CollectionName) { Favorite = favorite };
+    }
+
+    private class FilteredContext(DbContextOptions options, string collection) : DbContext(options)
+    {
+        public Dog? Favorite { get; set; }
+        public DbSet<Animal> Animals => Set<Animal>();
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Animal>().ToCollection(collection).OwnsMany(a => a.Toys);
+            modelBuilder.Entity<Dog>();
+            modelBuilder.Entity<Animal>().HasQueryFilter(a => a as Dog == Favorite);
+        }
+    }
+
     private static List<int> Ids(IQueryable<Animal> query)
         => query.Select(a => a.Id).ToList().Order().ToList();
 
-    private SingleEntityDbContext<Animal> Create(Action<ModelBuilder> model)
+    private TestCollection<Animal> Seed()
     {
         var collection = database.NewCollection<Animal>(prefix: Guid.NewGuid().ToString("N"));
         collection.Raw.InsertMany(
@@ -100,10 +153,14 @@ public class QueryFilterFormTests(TemporaryDatabaseFixture database) : IClassFix
             BsonDocument.Parse("{ _id: 3, _t: 'Dog', Name: 'Ada', Tame: true, Rank: 3, Toys: null }"),
             BsonDocument.Parse("{ _id: 4, _t: 'Animal', Rank: 0 }")
         ]);
+        return collection;
+    }
 
+    private SingleEntityDbContext<Animal> Create(Action<ModelBuilder> model)
+    {
         // The models differ by the filter, which the cache of models doesn't know.
         return SingleEntityDbContext.Create(
-            collection, mb =>
+            Seed(), mb =>
             {
                 mb.Entity<Animal>().OwnsMany(a => a.Toys);
                 mb.Entity<Dog>();
