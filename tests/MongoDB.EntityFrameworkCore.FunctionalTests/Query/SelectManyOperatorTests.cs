@@ -923,16 +923,13 @@ public class SelectManyOperatorTests(TemporaryDatabaseFixture database) : IClass
     }
 
     [Fact]
-    public void Refuses_a_method_that_only_the_server_could_run()
+    public void Refuses_a_method_of_the_driver()
     {
         using var db = CreateContext();
 
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => db.Owners.SelectMany(o => o.Items).Select(i => OnlyOnTheServer(i.When)).ToList());
+            () => db.Owners.SelectMany(o => o.Items).Select(i => Mql.Constant(i.When, BsonType.DateTime)).ToList());
     }
-
-    private static DateTime OnlyOnTheServer(DateTime value)
-        => throw new InvalidOperationException("Called on the client.");
 
     [Fact]
     public void Refuses_a_group_that_would_read_a_missing_document()
