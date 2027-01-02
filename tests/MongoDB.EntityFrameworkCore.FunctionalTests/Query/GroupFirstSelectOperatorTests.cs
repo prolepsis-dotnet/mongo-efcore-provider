@@ -51,6 +51,8 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
 
         /// <summary>Read as a local time.</summary>
         public DateTime Sold { get; set; }
+
+        public DateTime Seen { get; set; }
     }
 
     // The first of each group is 1, 2 and 3.
@@ -178,6 +180,7 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
         Assert.True(First(db).Where(s => s.Id == 2).Select(s => s.Bonus).Contains(null));
         Assert.False(First(db).Where(s => s.Id == 3).Select(s => s.Bonus).Contains(null));
         Assert.True(First(db).Where(s => s.Id == 2).Select(s => s.Bonus + 1).Contains(null));
+        Assert.False(First(db).Where(s => s.Id == 3).Select(s => s.Bonus + 1).Contains(null));
         Assert.True(First(db).Select(s => s.Bonus + 1).Contains(5));
         Assert.True(First(db).Select(s => s.Discount).Contains(null));
         Assert.True(First(db).Select(s => s.Discount).Contains(9));
@@ -243,6 +246,52 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
         Assert.Equal(12, Latest(db).Select(s => s.Discount).Max());
         Assert.Equal(10.5, Latest(db).Select(s => s.Discount).Average());
         Assert.Null(First(db).Where(s => s.Id < 3).Select(s => s.Discount).Max());
+    }
+
+    // There are three groups.
+    [Fact]
+    public void Aggregates_of_a_value_that_is_the_same_for_every_row()
+    {
+        using var db = Create();
+        var captured = 5;
+        int? nothing = null;
+
+        Assert.Equal(12, First(db).Select(s => 4).Sum());
+        Assert.Equal(4, First(db).Select(s => 4).Min());
+        Assert.Equal(4, First(db).Select(s => 4).Max());
+        Assert.Equal(4.0, First(db).Select(s => 4).Average());
+        Assert.Equal(8, First(db).Where(s => s.Rank == 5).Select(s => 4).Sum());
+
+        Assert.Equal(15, Latest(db).Select(s => captured).Sum());
+        Assert.Equal(5, Latest(db).Select(s => captured).Min());
+        Assert.Equal(5, Latest(db).Select(s => captured).Max());
+        Assert.Equal(5.0, Latest(db).Select(s => captured).Average());
+        Assert.Equal(15L, First(db).Select(s => (long)captured).Sum());
+        Assert.Equal(0, First(db).Select(s => nothing).Sum());
+        Assert.Null(First(db).Select(s => nothing).Max());
+    }
+
+    [Fact]
+    public void Contains_of_a_value_that_is_the_same_for_every_row()
+    {
+        using var db = Create();
+        var captured = 5;
+
+        Assert.True(First(db).Select(s => 4).Contains(4));
+        Assert.False(First(db).Select(s => 4).Contains(3));
+        Assert.False(First(db).Where(s => s.Id == 9).Select(s => 4).Contains(4));
+        Assert.True(First(db).Select(s => captured).Contains(5));
+        Assert.False(First(db).Select(s => captured).Contains(4));
+    }
+
+    [Fact]
+    public void Contains_of_a_time_of_day_is_refused()
+    {
+        using var db = Create();
+
+        AssertRefused(
+            "'Contains' can't be translated for this item.",
+            () => First(db).Select(s => s.Seen.TimeOfDay).Contains(TimeSpan.Zero));
     }
 
     [Fact]
@@ -331,21 +380,21 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             new BsonDocument
             {
                 { "_id", 1 }, { "Region", "N" }, { "points", 5 }, { "place", "Oslo" }, { "Amount", "10" },
-                { "Bonus", BsonNull.Value }, { "Discount", BsonNull.Value }, { "Sold", Day(1) }
+                { "Bonus", BsonNull.Value }, { "Discount", BsonNull.Value }, { "Sold", Day(1) }, { "Seen", Day(1) }
             },
             new BsonDocument
             {
-                { "_id", 2 }, { "Region", "S" }, { "points", 1 }, { "place", "Paris" }, { "Amount", "7" }, { "Sold", Day(2) }
+                { "_id", 2 }, { "Region", "S" }, { "points", 1 }, { "place", "Paris" }, { "Amount", "7" }, { "Sold", Day(2) }, { "Seen", Day(2) }
             },
             new BsonDocument
             {
                 { "_id", 3 }, { "Region", "W" }, { "points", 5 }, { "place", "Oslo" }, { "Amount", "55" }, { "Bonus", 4 }, { "Discount", "9" },
-                { "Sold", Day(3) }
+                { "Sold", Day(3) }, { "Seen", Day(3) }
             },
             new BsonDocument
             {
                 { "_id", 4 }, { "Region", "N" }, { "points", 9 }, { "place", "Bergen" }, { "Amount", "300" }, { "Bonus", 40 }, { "Discount", "12" },
-                { "Sold", Day(4) }
+                { "Sold", Day(4) }, { "Seen", Day(4) }
             });
 
         return SingleEntityDbContext.Create(

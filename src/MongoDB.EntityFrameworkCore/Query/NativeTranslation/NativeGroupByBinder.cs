@@ -1392,7 +1392,7 @@ internal static partial class NativeGroupByBinder
         var select = mongoQ.Select;
         // The rows of a group of whole documents are entities: what is projected from them is grouped like a projection of the collection.
         var projectsGroupedDocuments = select is { GroupsToWholeDocument: true, PriorStage: null };
-        if (select is { IsKeyedGroupOutput: true, GroupsToWholeDocument: false, Cardinality: null })
+        if (select is { IsFlattenedKeyedGroupOutput: true, Cardinality: null })
             return TryBindDistinctOfGroups(select);
 
         // A string-sequence leaf pushes down the raw string and applies the .NET call in the shaper, so a $group would dedupe the underlying strings, not the projected values.

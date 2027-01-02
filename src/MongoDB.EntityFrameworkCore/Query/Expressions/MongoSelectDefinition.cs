@@ -837,6 +837,14 @@ internal sealed class MongoSelectDefinition
         => IsGroupBy && !IsDistinct && Grouping != null;
 
     /// <summary>
+    /// <see cref="IsKeyedGroupOutput"/>, unless the rows are whole documents (<see cref="GroupsToWholeDocument"/>): the rows have the aliases of
+    /// <see cref="Projection"/>.
+    /// </summary>
+    [MemberNotNullWhen(true, nameof(Grouping))]
+    internal bool IsFlattenedKeyedGroupOutput
+        => IsKeyedGroupOutput && !GroupsToWholeDocument;
+
+    /// <summary>
     /// <see langword="true"/> when a set op is the only thing done so far (no grouping/distinct/unwind/projection);
     /// relaxes the post-terminal guards for operators after a set op. Flips once a trailing projection is populated.
     /// </summary>
