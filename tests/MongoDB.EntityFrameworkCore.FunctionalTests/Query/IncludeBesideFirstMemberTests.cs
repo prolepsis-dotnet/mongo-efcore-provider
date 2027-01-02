@@ -35,6 +35,19 @@ public class IncludeBesideFirstMemberTests(IncludeBesideFirstMemberTests.Fixture
         public int Id { get; set; }
         public string? Name { get; set; }
         public List<Sale> Sales { get; set; } = [];
+        public List<Gift> Gifts { get; set; } = [];
+    }
+
+    public class Parcel
+    {
+        public int Id { get; set; }
+        public int? CustomerId { get; set; }
+        public int Total { get; set; }
+    }
+
+    public class Gift : Parcel
+    {
+        public string? Card { get; set; }
     }
 
     public class Sale
@@ -115,6 +128,19 @@ public class IncludeBesideFirstMemberTests(IncludeBesideFirstMemberTests.Fixture
                 .Select(r => $"{Describe(r.c)}, {r.Last}"));
     }
 
+    // Its lookup has a stage of its own, which narrows it to the type.
+    [Fact]
+    public void A_collection_of_a_derived_type()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Equal(
+            ["1: 2, thanks", "2: , ", "3: , "],
+            db.Customers.AsNoTracking().Include(c => c.Gifts).OrderBy(c => c.Id)
+                .Select(c => new { c, First = c.Gifts.OrderBy(g => g.Total).FirstOrDefault()!.Card }).ToList()
+                .Select(r => $"{r.c.Id}: {string.Join(" ", r.c.Gifts.Select(g => g.Id))}, {r.First}"));
+    }
+
     private static string Describe(Customer customer)
         => $"{customer.Id}: {string.Join(" ", customer.Sales.Select(s => s.Id).Order())}";
 
@@ -127,6 +153,9 @@ public class IncludeBesideFirstMemberTests(IncludeBesideFirstMemberTests.Fixture
             modelBuilder.Entity<Customer>().ToCollection("customers").HasMany(c => c.Sales).WithOne().HasForeignKey(s => s.CustomerId);
             modelBuilder.Entity<Sale>().ToCollection("sales").HasMany(s => s.Lines).WithOne().HasForeignKey(l => l.SaleId);
             modelBuilder.Entity<Line>().ToCollection("lines");
+            modelBuilder.Entity<Parcel>().ToCollection("parcels");
+            modelBuilder.Entity<Gift>();
+            modelBuilder.Entity<Customer>().HasMany(c => c.Gifts).WithOne().HasForeignKey(g => g.CustomerId);
         }
     }
 
@@ -139,6 +168,7 @@ public class IncludeBesideFirstMemberTests(IncludeBesideFirstMemberTests.Fixture
             Insert("customers", "{ _id: 1, Name: 'a' }", "{ _id: 2, Name: 'b' }", "{ _id: 3, Name: 'c' }");
             Insert("sales",
                 "{ _id: 1, CustomerId: 1, Total: 9, Tag: 'nine' }", "{ _id: 2, CustomerId: 1, Total: 5, Tag: 'five' }", "{ _id: 3, CustomerId: 2, Total: 1, Tag: 'one' }");
+            Insert("parcels", "{ _id: 1, _t: 'Parcel', CustomerId: 1, Total: 1 }", "{ _id: 2, _t: 'Gift', CustomerId: 1, Total: 5, Card: 'thanks' }");
             Insert("lines", "{ _id: 1, SaleId: 1 }", "{ _id: 2, SaleId: 2 }");
         }
 
