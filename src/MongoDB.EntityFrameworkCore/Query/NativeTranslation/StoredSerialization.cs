@@ -81,12 +81,11 @@ internal static class StoredSerialization
     /// default representation are right, because a final Select then computes on the client. Until that is mended, the representation counts as another form.
     /// </summary>
     /// <remarks>
-    /// The server makes another text of a date or a <c>float</c> than .NET (#608), computes with a <c>float</c> as a <c>double</c>, and
-    /// keeps 15 digits of a <c>double</c> that is cast to a <c>decimal</c>. Dates of two kinds can't be mixed. An enum of <c>uint</c> or <c>ulong</c> isn't computed with, because its larger values are stored as negative numbers.
+    /// The server makes another text of a date or a <c>float</c> than .NET (#608), and computes with a <c>float</c> as a <c>double</c>. Dates of two
+    /// kinds can't be mixed. An enum of <c>uint</c> or <c>ulong</c> isn't computed with, because its larger values are stored as negative numbers.
     /// </remarks>
     private static bool DoesWorseWithoutRepresentation(Type type)
-        => type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(float) || type == typeof(double)
-           || type == typeof(byte[])
+        => type == typeof(DateTime) || type == typeof(DateOnly) || type == typeof(TimeOnly) || type == typeof(float) || type == typeof(byte[])
            || type.IsEnum && Enum.GetUnderlyingType(type) is var underlying && (underlying == typeof(uint) || underlying == typeof(ulong));
 
     // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.

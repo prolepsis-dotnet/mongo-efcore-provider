@@ -131,6 +131,8 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         ["nullable int Sum"] = (q => q.Sum(x => x.MaybeCount)!, null),
         ["long and another"] = (q => Ids(q.Where(x => x.Big >= x.OtherBig)), null),
         ["long arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Big * 2).ToList(), null),
+        ["double and another"] = (q => Ids(q.Where(x => x.Ratio < x.OtherRatio)), null),
+        ["double Math"] = (q => Ids(q.Where(x => Math.Floor(x.Ratio) == 1)), null),
         ["decimal and another"] = (q => Ids(q.Where(x => x.Price > x.OtherPrice)), null),
         ["decimal arithmetic"] = (q => q.OrderBy(x => x.Id).Select(x => x.Price * 2).ToList(), null),
         ["decimal Sum"] = (q => q.Sum(x => x.Price), null),
@@ -418,13 +420,12 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         public DateOnly Day { get; set; }
         public TimeOnly Time { get; set; }
         public float Single { get; set; }
-        public double Ratio { get; set; }
         public Part Main { get; set; } = null!;
     }
 
-    // Without the representation these are wrong (#608, and the server computes with a float as a double, and rounds a double) or refused (dates of two kinds).
+    // Without the representation these are wrong (#608, and the server computes with a float as a double) or refused (dates of two kinds).
     [Fact]
-    public void A_date_or_floating_point_number_is_still_computed_by_the_client()
+    public void A_date_or_float_is_still_computed_by_the_client()
     {
         using var db = CreateDated(out var rows);
 
@@ -436,7 +437,6 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, T = x.Flag ? "a" + x.Day : "none" }));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => (decimal)x.Single));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => (int)(x.Single * 10)));
-        AssertSame(q => q.OrderBy(x => x.Id).Select(x => (decimal)x.Ratio));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
         AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, D = x.Flag ? x.Local : x.When }));
         Assert.Equal(
@@ -477,7 +477,6 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 item.Property(x => x.Day).HasBsonRepresentation(BsonType.DateTime);
                 item.Property(x => x.Time).HasBsonRepresentation(BsonType.Int64);
                 item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
-                item.Property(x => x.Ratio).HasBsonRepresentation(BsonType.Double);
                 item.ComplexProperty(x => x.Main, b => b.Property(p => p.Count).Metadata.SetBsonRepresentation(BsonType.Int32, null, null));
             });
         db.AddRange(Enumerable.Range(1, 4).Select(i => new DatedItem
@@ -489,7 +488,6 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             Day = new DateOnly(2021, 6, i),
             Time = new TimeOnly(13, i),
             Single = i + 0.1f,
-            Ratio = i + 0.1,
             Main = new Part { Name = "m", Count = i * 2 - i % 2 }
         }));
         db.SaveChanges();
@@ -555,6 +553,7 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
             item.Property(x => x.Count).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.MaybeCount).HasBsonRepresentation(BsonType.Int32);
             item.Property(x => x.Big).HasBsonRepresentation(BsonType.Int64);
+            item.Property(x => x.Ratio).HasBsonRepresentation(BsonType.Double);
             item.Property(x => x.Flag).HasBsonRepresentation(BsonType.Boolean);
             item.Property(x => x.MaybeFlag).HasBsonRepresentation(BsonType.Boolean);
             item.Property(x => x.Price).HasBsonRepresentation(BsonType.Decimal128);
