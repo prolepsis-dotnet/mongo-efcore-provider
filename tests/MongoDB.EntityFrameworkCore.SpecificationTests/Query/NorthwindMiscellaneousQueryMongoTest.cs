@@ -2572,7 +2572,7 @@ Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "Ship
 
         AssertMql(
             """
-Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "OrderDate" : { "$dateAdd" : { "startDate" : { "$dateAdd" : { "startDate" : "$OrderDate", "unit" : "day", "amount" : { "$toDouble" : { "$toLong" : { "$divide" : [{ "$toDecimal" : { "$millisecond" : "$OrderDate" } }, 86400000] } } } } }, "unit" : "millisecond", "amount" : { "$mod" : [{ "$millisecond" : "$OrderDate" }, 86400000] } } }, "_id" : 0 } }
+Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "OrderDate" : { "$dateAdd" : { "startDate" : { "$dateAdd" : { "startDate" : "$OrderDate", "unit" : "day", "amount" : { "$toDouble" : { "$toLong" : { "$divide" : [{ "$toDecimal" : { "$millisecond" : "$OrderDate" } }, 86400000] } } } } }, "unit" : "millisecond", "amount" : { "$toDouble" : { "$mod" : [{ "$millisecond" : "$OrderDate" }, 86400000] } } } }, "_id" : 0 } }
 """);
     }
 

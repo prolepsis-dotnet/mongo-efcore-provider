@@ -1662,7 +1662,7 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
     /// Reads the value at the reader's current position via the property's serializer into <paramref name="local"/>.
     /// </summary>
     /// <remarks>
-    /// An explicit BSON <c>null</c> is consumed. A non-nullable value type is left at <c>default(T)</c>, matching <see cref="Storage.BsonBinding"/>
+    /// An explicit BSON <c>null</c> is consumed, unless the property's converter reads it as a value (<see cref="INullReadingSerializer.ReadsNull"/>). A non-nullable value type is left at <c>default(T)</c>, matching <see cref="Storage.BsonBinding"/>
     /// (whose null check can never fire for an unconstrained value-typed <c>T</c>); a non-nullable reference type throws the same
     /// <see cref="InvalidOperationException"/>, since <c>default(T)</c> would be an invalid null. A missing element is handled by the fill loop.
     /// </remarks>
@@ -1706,6 +1706,10 @@ internal sealed class MongoStreamingEntityMaterializerRewriter
         }
 
         var readAssign = Expression.Assign(local, deserialize);
+        if (serializer.ReadsNull())
+        {
+            return readAssign;
+        }
 
         Expression onNull = !property.IsNullable && !local.Type.IsValueType
             ? Expression.Throw(
