@@ -747,7 +747,8 @@ internal sealed partial class MongoExpressionTranslator
                 => new MongoParameterExpression(
                     parameter.Name, forSerialization: null, arrayElementIndex: parameter.ArrayElementIndex, valueType: type,
                     runtimeEvaluator: parameter.RuntimeEvaluator, explicitSerializer: CharAsString),
-            MongoConstantExpression { Value: null } or MongoStringFirstOrLastExpression => value,
+            MongoConstantExpression { Value: null or string } or MongoStringFirstOrLastExpression => value,
+            MongoParameterExpression parameter when ReferenceEquals(parameter.ExplicitSerializer, CharAsString) => value,
             MongoConditionalExpression conditional
                 when AsCharString(conditional.IfTrue) is { } ifTrue && AsCharString(conditional.IfFalse) is { } ifFalse
                 => new MongoConditionalExpression(conditional.Test, ifTrue, ifFalse),
