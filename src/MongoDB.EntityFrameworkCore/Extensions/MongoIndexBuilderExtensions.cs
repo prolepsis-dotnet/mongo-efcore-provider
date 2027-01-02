@@ -15,7 +15,6 @@
 
 using System;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.Extensions;
