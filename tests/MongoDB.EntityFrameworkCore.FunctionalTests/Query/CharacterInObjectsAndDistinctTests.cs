@@ -130,26 +130,103 @@ public class CharacterInObjectsAndDistinctTests(TemporaryDatabaseFixture databas
         };
     }
 
-    public static IEnumerable<object[]> Names => Filters().Keys.Select(n => new object[] { n, true }).Concat(Queries().Keys.Select(n => new object[] { n, false }));
+    // Loud, so safe. 10.1.0 refused all the queries of this class.
+    private static readonly string[] Refused =
+    [
+        "!=",
+        "== captured",
+        "==",
+        ">",
+        "Contains without Distinct",
+        "Max of a group",
+        "ToString",
+        "Union, ==",
+        "Union",
+        "char? ==",
+        "digits only, ==",
+        "digits only, >",
+        "group key, then a filter",
+        "group key",
+        "list of tuples in tuples",
+        "list, choice with a stored char",
+        "member, ==",
+        "member, stored char",
+        "object, choice with a stored char",
+        "object, stored char",
+        "value tuple",
+    ];
+
+    public static IEnumerable<object[]> Names(bool filters, bool refused)
+        => (filters ? Filters().Keys.ToList() : Queries().Keys.ToList()).Where(n => Refused.Contains(n) == refused).Select(n => new object[] { n });
 
     [Theory]
-    [MemberData(nameof(Names))]
-    public void Probe(string name, bool isFilter)
+    [MemberData(nameof(Names), true, false)]
+    public void A_character_in_an_object_finds_the_rows_that_CSharp_finds(string name)
     {
-        string Text(object? r) => r is IEnumerable e and not string ? string.Join(",", e.Cast<object>().Select(v => v.ToString()!.Replace("\0", "0")).Order(StringComparer.Ordinal)) : r?.ToString()?.Replace("\0", "0") ?? "null";
-        string Try(Func<object?> f) { try { return Text(f()); } catch (Exception e) { return e.GetType().Name.StartsWith("NativeTr") || e.Message.Contains("could not be translated") ? "REFUSED" : "THROWS " + e.GetType().Name + e.Message.Replace("\n", " ")[..Math.Min(60, e.Message.Length)]; } }
-        string got, want;
-        if (isFilter)
-        {
-            var f = Filters()[name]; var not = Expression.Lambda<Func<Row, bool>>(Expression.Not(f.Body), f.Parameters);
-            want = Try(() => Rows().AsQueryable().Where(f).Select(x => x.Id)) + " | " + Try(() => Rows().AsQueryable().Where(not).Select(x => x.Id)) + " | " + Try(() => Rows().AsQueryable().Where(f).Select(x => x.Id));
-            got = Try(() => On(q => q.Where(f).Select(x => x.Id).ToList())) + " | " + Try(() => On(q => q.Where(not).Select(x => x.Id).ToList())) + " | " + Try(() => On(q => { q.Where(not).ExecuteDelete(); return q.Select(x => x.Id).ToList(); }));
-        }
-        else { want = Try(() => Queries()[name](Rows().AsQueryable())); got = Try(() => On(q => { var r = Queries()[name](q); return r is IEnumerable e and not string ? e.Cast<object>().ToList() : r; })); }
-        lock (typeof(Row)) System.IO.File.AppendAllText("C:/Users/ajcvi/AppData/Local/Temp/claude/s/794636848468/scratchpad/obj.txt", (got == want ? "ok      " : got.Replace("REFUSED", "").Trim(' ', '|') == "" && got.Contains("REFUSED") ? "refused " : "WRONG   ") + name + ": " + got + "  want " + want + "\n");
+        var (filter, not) = Filter(name);
+        var expected = Ids(Rows().AsQueryable().Where(filter));
+
+        Assert.Equal(expected, On(rows => Ids(rows.Where(filter))));
+        Assert.Equal(Rows().Select(x => x.Id).Except(expected), On(rows => Ids(rows.Where(not))));
+#if !EF8
+        Assert.Equal(
+            expected, On(rows =>
+            {
+                rows.Where(not).ExecuteDelete();
+                return Ids(rows);
+            }));
+#endif
     }
 
-    private object? On(Func<IQueryable<Row>, object?> run)
+    [Theory]
+    [MemberData(nameof(Names), true, true)]
+    public void A_character_in_an_object_is_refused_where_the_other_side_is_stored_otherwise(string name)
+    {
+        var (filter, not) = Filter(name);
+
+        NativeQueryAssert.Refused(() => On(rows => Ids(rows.Where(filter))));
+        NativeQueryAssert.Refused(() => On(rows => Ids(rows.Where(not))));
+#if !EF8
+        On(rows =>
+        {
+            Assert.Contains("translated", Assert.Throws<InvalidOperationException>(() => rows.Where(not).ExecuteDelete()).Message);
+            Assert.Equal(Rows().Count, rows.Count());
+            return 0;
+        });
+#endif
+    }
+
+    [Theory]
+    [MemberData(nameof(Names), false, false)]
+    public void A_character_that_an_earlier_stage_made_is_compared_as_CSharp_does(string name)
+        => Assert.Equal(Result(Queries()[name](Rows().AsQueryable())), On(rows => Result(Queries()[name](rows))));
+
+    [Theory]
+    [MemberData(nameof(Names), false, true)]
+    public void A_character_that_an_earlier_stage_made_is_refused_where_it_cannot_be_compared(string name)
+        => Assert.Contains("translated", Assert.ThrowsAny<Exception>(() => On(rows => Result(Queries()[name](rows)))).Message);
+
+    // The form of the character must not stay in a cached query with its value.
+    [Fact]
+    public void A_query_that_runs_again_uses_the_new_character()
+        => Assert.Equal(
+            [[1, 3, 4], [2], [5]],
+            On(rows => "ab9".Select(c => Ids(rows.Where(x => new { A = x.S.FirstOrDefault() }.Equals(new { A = c })))).ToList()));
+
+    private static (Expression<Func<Row, bool>>, Expression<Func<Row, bool>>) Filter(string name)
+    {
+        var filter = Filters()[name];
+        return (filter, Expression.Lambda<Func<Row, bool>>(Expression.Not(filter.Body), filter.Parameters));
+    }
+
+    private static List<int> Ids(IQueryable<Row> rows)
+        => rows.Select(x => x.Id).OrderBy(x => x).ToList();
+
+    // The rows of a query have no order here.
+    private static List<string> Result(object? result)
+        => result is IEnumerable rows and not string ? [.. rows.Cast<object>().Select(r => r.ToString()!).Order(StringComparer.Ordinal)] : [$"{result}"];
+
+    private T On<T>(Func<IQueryable<Row>, T> run)
     {
         var collection = database.OpenCollection<Row>(TemporaryDatabaseFixtureBase.CreateCollectionName("CharObj") + Guid.NewGuid().ToString("N")[..8]);
         collection.Seed(Rows());

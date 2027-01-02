@@ -1231,7 +1231,8 @@ Shapers and projections:
 - **A constant or captured value beside no property** (a branch of `?:` or `??`) is sent as its type is stored by default
   (`MongoValueRenderer.SerializeByType`), so a converted property beside it must decline (`AllFieldsDefaultSerialized`). A `char` is a number there, but the
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is
-  sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation; compared by `Equals`, which has no cast to int, in `TranslateComparisonCore`). Beside a stored `char` the value is text in some rows and a number in others
+  sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation; compared by `Equals`, which has no cast to int, `TryCompareCharsAlike`).
+  An element that a stage writes keeps the form of its value (`MongoElementRefExpression.CharForm`), so a new place that makes such a reference has to pass it on (#794). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
 - **Another spelling of a condition or a value** (`Equals(x, null)`, a member read through an interface, `(bool)x.Flag`) is replaced by a rewrite in the list `FormRewrites.All`. The list runs
   for the query and, in `NormalizeQueryableMethod` or after navigation expansion, for each query filter. A new rewrite of this kind goes there, with the rewrites that must run before it; the
