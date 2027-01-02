@@ -165,7 +165,7 @@ internal sealed class NativeBulkTranslation
                     value = ToStoredNumber(value, number);
                 }
 
-                if (property is { IsNullable: false } && CanBeNull(value))
+                if (property is { IsNullable: false } && CanBeNull(value, entityType))
                 {
                     required[setter.StoredPath] =
                         $"ExecuteUpdate would write null to the required property {property.DeclaringType.DisplayName()}.{property.Name}";
@@ -298,20 +298,21 @@ internal sealed class NativeBulkTranslation
     }
 
     // Whether a value may be null or missing. A wrong yes only adds a check to the command, so a node not listed here may be.
-    private static bool CanBeNull(MongoExpression value) => value switch
+    private static bool CanBeNull(MongoExpression value, IEntityType entityType) => value switch
     {
         MongoConstantExpression constant => constant.Value is null,
         MongoParameterExpression => MongoAggregationExpressionRenderer.MayBeNullOperand(value),
-        // A nested field is missing where its parent is.
-        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.'),
+        // A nested field is missing where its parent is, and one of a derived type in the documents of the other types.
+        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.')
+                                      || !field.Property.DeclaringType.ContainingEntityType.IsAssignableFrom(entityType),
         MongoArrayItemExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression or MongoArrayAggregateExpression
             => true,
         // Comparisons and logical operators answer true or false, and a null in a concatenation adds nothing.
         MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression { Operator: MongoUnaryOperator.Not }
             or MongoConcatExpression or MongoClockExpression => false,
-        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left) && CanBeNull(coalesce.Right),
-        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
-        _ => !value.Children.Any() || value.Children.Any(CanBeNull)
+        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left, entityType) && CanBeNull(coalesce.Right, entityType),
+        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue, entityType) || CanBeNull(conditional.IfFalse, entityType),
+        _ => !value.Children.Any() || value.Children.Any(child => CanBeNull(child, entityType))
     };
 
     // Fails the update where it is evaluated. It reads a field, so the server can't evaluate it ahead of the documents.
