@@ -14,7 +14,6 @@
  */
 
 using System;
-using System.Diagnostics;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -60,8 +59,8 @@ public class MongoQueryCompilationContext(QueryCompilationContextDependencies de
         {
             return base.CreateQueryExecutor<TResult>(query);
         }
-        // Not what MongoSelectLoweringCheck finds in a test run: the query as written could hide it.
-        catch (Exception exception) when (_rewrittenFirst && exception is not UnreachableException)
+        // A check of the test runs isn't tried again: the query as written could hide what it found.
+        catch (Exception exception) when (_rewrittenFirst && exception is not QueryCheckFailedException)
         {
             return new MongoQueryCompilationContext(Dependencies, IsAsync) { CompilesAsWritten = true }
                 .CreateQueryExecutor<TResult>(query);

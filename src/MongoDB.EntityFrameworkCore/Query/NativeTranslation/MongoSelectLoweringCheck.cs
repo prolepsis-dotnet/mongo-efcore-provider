@@ -15,7 +15,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
@@ -30,8 +29,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// <remarks>
 /// The lowerer reports what it writes. For an operator, a lookup, a projection and a group the report says which stages, and counts only if there are any. For a part
 /// that is a query of its own (an operand, the prior stage) it says only that its path was taken, and the parts of that query are checked. Whether a stage is right
-/// isn't checked, nor the order, except that a lookup comes before its readers. A problem throws an <see cref="UnreachableException"/>, which isn't caught anywhere
-/// and isn't a refusal.
+/// isn't checked, nor the order, except that a lookup comes before its readers. A problem throws a <see cref="QueryCheckFailedException"/>.
 /// Every field of <see cref="MongoSelectDefinition"/> is in <see cref="Parts"/>, <see cref="ClientFacts"/> or <see cref="NotParts"/>, or a unit test fails.
 /// </remarks>
 internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
@@ -179,7 +177,7 @@ internal sealed class MongoSelectLoweringCheck(MongoQueryExpression query)
 
         if (_problems.Count > 0)
         {
-            throw new UnreachableException(
+            throw new QueryCheckFailedException(
                 $"{nameof(MongoSelectLowerer)} didn't write every part of the query once and in order. {string.Join(" ", _problems)} "
                 + $"Query: {query.CapturedExpression?.ToString() ?? query.CollectionExpression.EntityType.Name}");
         }

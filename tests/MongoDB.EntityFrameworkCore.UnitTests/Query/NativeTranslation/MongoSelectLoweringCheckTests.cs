@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-using System.Diagnostics;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
@@ -225,7 +224,7 @@ public class MongoSelectLoweringCheckTests
 
         check.Wrote(query.Select, stages, stages.Count, nameof(query.Select.Projection));
 
-        var message = Assert.Throws<UnreachableException>(check.EveryPartIsWrittenOnce).Message;
+        var message = Assert.Throws<QueryCheckFailedException>(check.EveryPartIsWrittenOnce).Message;
         Assert.Contains("Projection is left out", message);
     }
 
@@ -276,7 +275,7 @@ public class MongoSelectLoweringCheckTests
 
     private static string AssertFound(MongoQueryExpression query, string problem)
     {
-        var message = Assert.Throws<UnreachableException>(() => new MongoSelectLowerer().Lower(query)).Message;
+        var message = Assert.Throws<QueryCheckFailedException>(() => new MongoSelectLowerer().Lower(query)).Message;
         Assert.Contains(problem, message);
         return message;
     }
