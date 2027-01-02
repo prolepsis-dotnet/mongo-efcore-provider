@@ -600,6 +600,10 @@ internal sealed partial class MongoExpressionTranslator
         return source;
     }
 
+    // `object.Equals(a, b)`, `decimal.Equals(a, b)`, `Decimal128.Equals(a, b)`. A method of the user's with that name can mean anything.
+    private static bool IsEqualsOfFramework(MethodInfo method)
+        => method.DeclaringType!.Assembly is var assembly && (assembly == typeof(object).Assembly || assembly == typeof(BsonValue).Assembly);
+
     internal static bool TryMatchContainsMethod(
         MethodCallExpression call,
         [NotNullWhen(true)] out Expression? collection,

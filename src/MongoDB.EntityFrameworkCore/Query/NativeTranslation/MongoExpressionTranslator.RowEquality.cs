@@ -43,7 +43,7 @@ internal sealed partial class MongoExpressionTranslator
         var (left, right) = call switch
         {
             { Object: { } receiver, Arguments: [var argument] } => (receiver, argument),
-            { Object: null, Arguments: [var first, var second] } => (first, second),
+            { Object: null, Arguments: [var first, var second] } when IsEqualsOfFramework(call.Method) => (first, second),
             _ => (null, null)
         };
 
