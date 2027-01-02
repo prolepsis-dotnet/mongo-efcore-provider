@@ -16,7 +16,7 @@ Queries were translated by the LINQ provider of the MongoDB C# driver (`MongoQue
 
 #### New behavior
 
-The provider translates every query itself. A query that it can't translate throws `InvalidOperationException`, whose message names the part that can't be translated. Nothing is sent to the server, and no part of the query is evaluated on the client without your asking for it. Only a final `Select` computes on the client what the server can't, with [one exception](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws).
+The provider translates every query itself. A query that it can't translate throws `InvalidOperationException`, whose message names the part that can't be translated. (For a whole complex value, and for a whole entity from a `SelectMany`, it is still a `NotSupportedException`.) Most of these queries threw the driver's `ExpressionNotSupportedException` before, which derives from `NotSupportedException`: code that catches `NotSupportedException` has to catch `InvalidOperationException` now. Nothing is sent to the server, and no part of the query is evaluated on the client without your asking for it. Only a final `Select` computes on the client what the server can't, with [one exception](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws).
 
 Most queries are not affected. The entries that follow list the kinds of query that worked in 8.5.0, 9.2.0, 10.1.0 and 11.0.0 and throw now, with what to write instead:
 
@@ -841,7 +841,7 @@ The same was true of tuples and records, and after `Concat` and `Union`.
 #### New behavior
 
 The item is found, as in LINQ over the loaded rows: the rows are read from the server and compared on the client with their own
-`Equals`. Where this can't be done, the query now throws a `NotSupportedException` instead of returning `false`.
+`Equals`. Where this can't be done, the query now throws an `InvalidOperationException` instead of returning `false`.
 
 #### Why
 

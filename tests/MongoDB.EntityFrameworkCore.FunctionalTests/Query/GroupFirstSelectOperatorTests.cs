@@ -360,14 +360,85 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             () => First(db).GroupBy(s => s.City).Select(g => g.First()).Select(s => new { Next = s.Rank + 1 }).Distinct().ToList());
     }
 
+    // The rows are the groups' documents, so the selector reads the entity.
     [Fact]
-    public void An_aggregate_with_a_selector_of_its_own_is_refused()
+    public void An_aggregate_with_a_selector_of_its_own()
+    {
+        using var db = Create();
+        var number = 1;
+
+        Same(db, q => q.Sum(s => s.Rank));
+        Same(db, q => q.Sum(s => s.Rank + number));
+        Same(db, q => q.Max(s => s.Rank));
+        Same(db, q => q.Min(s => s.Rank * 2));
+        Same(db, q => q.Average(s => s.Rank));
+        Same(db, q => q.Max(s => s.City));
+        Same(db, q => q.Min(s => s.Seen));
+        // Stored as text, where "7" is greater than "55".
+        Same(db, q => q.Sum(s => s.Amount));
+        Same(db, q => q.Max(s => s.Amount));
+        Same(db, q => q.Average(s => s.Amount));
+        // Null, missing, and a number.
+        Same(db, q => q.Sum(s => s.Bonus));
+        Same(db, q => q.Max(s => s.Bonus));
+        Same(db, q => q.Average(s => s.Discount));
+        Same(db, q => q.Select(s => new { Next = s.Rank + 1 }).Max(r => r.Next));
+        Same(db, q => q.Where(s => s.Rank > 1).Sum(s => s.Amount));
+        Same(db, q => q.OrderBy(s => s.Id).Skip(1).Take(1).Sum(s => s.Rank));
+        Same(db, q => q.Where(s => s.Rank > 100).Sum(s => s.Rank));
+        Assert.Throws<InvalidOperationException>(() => First(db).Where(s => s.Rank > 100).Max(s => s.Rank));
+
+        var sold = First(db).Max(s => s.Sold);
+        Assert.Equal(First(db).AsEnumerable().Max(s => s.Sold), sold);
+        Assert.Equal(DateTimeKind.Local, sold.Kind);
+    }
+
+    [Fact]
+    public void A_condition_on_the_groups_documents()
+    {
+        using var db = Create();
+        string[] cities = ["Oslo", "Bergen"];
+
+        Same(db, q => q.All(s => s.Rank > 0));
+        Same(db, q => q.All(s => s.Rank > 1));
+        Same(db, q => q.All(s => s.Amount < 100));
+        Same(db, q => q.All(s => s.Bonus == null || s.Rank == 5));
+        Same(db, q => q.Any(s => s.Rank > 8));
+        Same(db, q => q.Count(s => cities.Contains(s.City)));
+        Same(db, q => q.LongCount(s => s.Amount > 9));
+    }
+
+    [Fact]
+    public void A_computed_sort_key()
     {
         using var db = Create();
 
-        AssertRefused("'Sum' can't be translated (", () => First(db).Sum(s => s.Amount));
-        AssertRefused("'Max' can't be translated (", () => First(db).Select(s => new { Next = s.Rank + 1 }).Max(r => r.Next));
+        SameOrder(db, q => q.OrderBy(s => s.Rank + 1));
+        SameOrder(db, q => q.OrderByDescending(s => s.Rank * -1));
+        SameOrder(db, q => q.OrderBy(s => s.Rank == 5));
+        SameOrder(db, q => q.OrderBy(s => s.City.Length).ThenByDescending(s => s.Rank + s.Id));
+        SameOrder(db, q => q.OrderBy(s => s.Amount));
+        SameOrder(db, q => q.OrderBy(s => s.Bonus + 1));
+        SameOrder(db, q => q.OrderBy(s => s.Rank.Equals(5)));
+        SameOrder(db, q => q.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).Take(2));
+        Assert.Equal(
+            Latest(db).AsEnumerable().OrderBy(s => s.Rank % 5).Select(s => s.City),
+            Latest(db).OrderBy(s => s.Rank % 5).Select(s => s.City).ToList());
     }
+
+    private static void Same<T>(DbContext db, Func<IQueryable<Sale>, T> query)
+    {
+        foreach (var rows in (IQueryable<Sale>[])[First(db), Latest(db)])
+        {
+            Assert.Equal(query(rows.AsNoTracking().ToList().AsQueryable()), query(rows));
+        }
+    }
+
+    private static void SameOrder(DbContext db, Func<IQueryable<Sale>, IOrderedQueryable<Sale>> query)
+        => SameOrder(db, q => (IQueryable<Sale>)query(q).ThenBy(s => s.Id));
+
+    private static void SameOrder(DbContext db, Func<IQueryable<Sale>, IQueryable<Sale>> query)
+        => Same(db, q => string.Join(" ", query(q).ToList().Select(s => s.Id)));
 
     private static void AssertRefused(string reason, Action query)
         => Assert.Contains(reason, Assert.Throws<NativeTranslationNotSupportedException>(query).Message);
