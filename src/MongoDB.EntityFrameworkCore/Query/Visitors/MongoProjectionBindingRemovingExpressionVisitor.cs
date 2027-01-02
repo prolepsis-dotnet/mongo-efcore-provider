@@ -317,6 +317,15 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
                             return Expression.Convert(storedRead, projectionBindingExpression.Type);
                         }
 
+                        // `(int)g.Key` of a key that is an object: to unbox a null throws.
+                        if (castLeaf.Operand.Type == typeof(object)
+                            && castLeaf.Operand is not UnaryExpression
+                            && projectionBindingExpression.Type is { IsValueType: true } unboxedType
+                            && !unboxedType.IsNullableType())
+                        {
+                            return CreateAliasRead(projection.Alias, unboxedType.MakeNullable()).ConvertIfRequired(unboxedType);
+                        }
+
                         // `(long)g.Key` of a converted key: the group passes on what is stored.
                         if (TryCreateGroupValueRead(projection.Alias, projectionBindingExpression.Type, out var groupValueRead))
                         {
@@ -1200,8 +1209,12 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
     protected virtual Expression ReadDocumentConstructionMemberGeneric(
         MongoDocumentConstructionExpression construction, string[] path, string memberName, Type readType)
     {
-        var read = BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
-            FindDateTimeKind(construction, memberName, readType));
+        // The server computes a float as a double, as in CreateAliasRead.
+        var read = readType.UnwrapNullableType() == typeof(float) || readType.UnwrapNullableType() == typeof(double)
+            ? BsonBinding.CreateGetElementValueAtPath(
+                _elementDocument ?? DocParameter, [..path, memberName], readType, BsonBinding.CreateRoundingSerializer(readType))
+            : BsonBinding.CreateGetElementValueAtPath(_elementDocument ?? DocParameter, [..path, memberName], readType,
+                FindDateTimeKind(construction, memberName, readType));
         return _elementDocument is null ? ReadMissingGroupValueAsDefault(string.Join(".", [..path, memberName]), read) : read;
     }
 

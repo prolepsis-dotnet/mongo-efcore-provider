@@ -62,6 +62,8 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Key_as_nullable_int"] = q => q.GroupBy(d => d.Double).Select(g => new { V = (int?)g.Key }),
         ["Nested_max"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int)g.Max(d => d.Double) } }),
         ["Nested_average"] = q => q.GroupBy(d => d.Name).Select(g => new { g.Key, P = new { V = (int)g.Average(d => d.Long) } }),
+        // The server gives a double that no float has (#677).
+        ["Nested_average_float"] = q => q.GroupBy(d => 1).Select(g => new { V = g.Average(d => d.Float * d.Id), P = new { V = g.Average(d => d.Float * d.Id), W = (float?)g.Average(d => d.Float * d.Id), Q = new { V = g.Average(d => d.Float * d.Id) } } }),
         ["Nested_sum_decimal"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (long)g.Sum(d => d.Decimal) } }),
         ["Nested_twice"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { Q = new { V = (int)g.Sum(d => d.Double) } } }),
         ["Nested_nullable"] = q => q.GroupBy(d => d.Name).Select(g => new { P = new { V = (int?)g.Max(d => d.Optional) } }),
