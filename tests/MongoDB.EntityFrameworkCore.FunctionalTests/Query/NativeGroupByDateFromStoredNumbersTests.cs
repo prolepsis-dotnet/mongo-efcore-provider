@@ -17,7 +17,6 @@ using System.Collections;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 

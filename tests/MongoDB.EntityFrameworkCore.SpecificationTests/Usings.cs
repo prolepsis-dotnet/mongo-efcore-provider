@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+global using MongoDB.Driver;
+global using MongoDB.Driver.Core.Misc;
 global using Xunit;
 #if EF11
 // EF11's test base classes use plain xUnit v3 [Fact]/[Theory]; its [ConditionalFact]/[ConditionalTheory] infrastructure is gone.

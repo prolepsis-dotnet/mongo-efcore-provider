@@ -15,7 +15,6 @@
 
 using System;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -287,7 +286,8 @@ public static class MongoDbContextOptionsExtensions
         coreOptionsExtension = coreOptionsExtension.WithWarningsConfiguration(
             coreOptionsExtension.WarningsConfiguration
                 .TryWithExplicit(MongoEventId.ColumnAttributeWithTypeUsed, WarningBehavior.Throw)
-                .TryWithExplicit(MongoEventId.VectorSearchNeedsIndex, WarningBehavior.Throw));
+                .TryWithExplicit(MongoEventId.VectorSearchNeedsIndex, WarningBehavior.Throw)
+                .TryWithExplicit(MongoEventId.OwnedNavigationNotAutoIncluded, WarningBehavior.Throw));
 
         ((IDbContextOptionsBuilderInfrastructure)optionsBuilder).AddOrUpdateExtension(coreOptionsExtension);
     }

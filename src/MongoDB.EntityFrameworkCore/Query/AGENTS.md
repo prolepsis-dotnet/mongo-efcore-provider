@@ -124,6 +124,11 @@ Scope, joins, grouping:
 - **The shaper of an included or projected collection's element includes its owned navigations** (`WrapWithElementIncludes`). Without them a tracked element
   overwrites its stored owned data on the next save. Its `RootReferenceExpression` has an identity (`CreateIncludedArrayProjection`),
   because the query root may be of the same type.
+- **No shaper may make an entity without its owned data** (`MissingOwnedDataFinder`, called in `CompileShapedQuery`, which compiles every shaper that returns rows).
+  EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
+  the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
+  An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
+  either: it is allowed, and made untracked (`UntrackValueReads`). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -746,6 +751,9 @@ Rendering (null/missing/dialect semantics):
     - An enum stored as another number is converted where the server needs the number: a cast to its underlying type, and a branch of `??` or `?:` (`AsNumberOfEnum`).
       A final `Select` leaves both to the client (`ConvertsStoredEnum`), which reads a null of a required enum as its default.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
+  - A `decimal` or `double` can have several texts (`10.0` and `10`, `StoredValueConversion.HasSeveralTexts`, #738). A `Distinct`, a set operation or a distinct count
+    compares the numbers and keeps the first text (`EqualityKeys`, as for a `DateTimeOffset`), also inside an owned object that is compared whole. That text stands for the
+    others, so equality over the rows of an earlier stage compares the number too (`MayStandForOtherText`). Text that is no number is a server error, as it is in a `GroupBy`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
   - Don't store such a value: `ExecuteUpdate` declines a computed value for a property that isn't stored as its CLR value (`NativeBulkTranslation`).
@@ -1220,6 +1228,8 @@ Shapers and projections:
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is
   sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
+- **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It runs after
+  `EqualsNullRewriter`, and for query filters too (`NormalizeQueryableMethod`). A rewrite that protects a form from EF has to run in both places.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
   non-shadow property, not a sub-document match; `ElementParam` (not `SelfParam`, which enables
   root-entity arms wrong inside `$elemMatch`) marks the element operand. Parameter comparands over all-nullable
@@ -1280,7 +1290,8 @@ Shapers and projections:
   long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
   (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
   client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
-  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. So does any `long` or `ulong` cast to `double` (`IsLongToDouble`, #554), except in
+  a comparison with a value and as the last sort key, where the cast would cost the index. Other widening casts are dropped, so an alias read as a `double` may
   hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
@@ -1329,6 +1340,9 @@ Shapers and projections:
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
     never recognize a hint by its shape, because a comparison that is left out selects every document.
+  - **A count against a constant is `{ "Els.1": { $exists: true } }`**, which an index can serve. It is wrong if an element has a field named `1`, so `MongoSizeExpression.HasNumberedFields`
+    turns it off where the model has such a name (#744). A field that the model doesn't know would still be counted as a position.
+  - **What a row reads from a group key has to be looked through** (`EqualityKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
@@ -1336,7 +1350,7 @@ Shapers and projections:
     comparison has to be admitted by `NativeProjectionBinder.IsArrayFreeComputedSubtree`, or a `Select` is refused where a filter works.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
-    As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
+    As a key (`EqualityKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
     nothing that reads a key has to know; the set operations keep the first row, and a `$lookup` tests the range of the millisecond, which can use an index, before the exact instant (`ComparesInstants`; not for an `Include`, because
     EF Core compares the offsets of keys when it connects entities). A value that isn't stored as the document counts as it is stored (`RenderInstantKeyAt`): old data, or a converted property whose
     converter isn't known after an earlier stage.

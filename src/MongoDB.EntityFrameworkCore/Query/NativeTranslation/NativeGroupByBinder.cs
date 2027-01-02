@@ -870,6 +870,11 @@ internal static partial class NativeGroupByBinder
         // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped.
         if (!IsNonNullableValueType(elementType))
             operand = ReadNullSafe(operand);
+        // `(double)x.Big`: the cast would make a null of it.
+        else if (operand is MongoConvertExpression { Operand: MongoFieldExpression uncast } && MongoExpressionTranslator.IsLongToDouble(uncast.Type.UnwrapNullableType(), operand.Type))
+            operand = new MongoConditionalExpression(
+                new MongoFieldPresenceExpression(uncast.ElementName, MongoFieldPresence.Exists, pathMayBeArray: false), operand,
+                new MongoElementRefExpression(MongoElementRefExpression.RemoveSentinelPath, operand.Type));
 
         accumulator = new MongoGroupAccumulator(outputField, "$push", operand);
         flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType);
@@ -1123,7 +1128,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         // Plain member access only; a computed selector declines. A reducer runs on the stored form, so its operand must be default-serialized (EF-337); a distinct
-        // count needs only injective serialization, which every serializer is.
+        // count needs only values that are equal where the stored ones are, or a key for them (EqualityKeys).
         if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { Body: MemberExpression } selector
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
@@ -1141,6 +1146,8 @@ internal static partial class NativeGroupByBinder
         // C# counts a null value once, but $addToSet skips a missing one.
         if (isSize && MongoExpressionTranslator.IsStoredDateTimeOffset(selectorField.Property))
             operand = new MongoInstantExpression(selectorField, isKey: true);
+        else if (isSize && EqualityKeys.TextOfNumber(selectorField) is not null)
+            operand = new MongoConvertExpression(selectorField, selectorField.Type);
         else if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
             operand = ReadNullSafe(operand);
 
@@ -1451,7 +1458,10 @@ internal static partial class NativeGroupByBinder
             if (isTimeOfDay && marksMissing)
                 return false;
 
-            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
+            // With the property of the text of a number: a set operation of the rows compares the numbers.
+            var keyRef = new MongoElementRefExpression(
+                "_id." + projection.Alias, projection.Expression.Type, valueProperty: EqualityKeys.TextOfNumber(projection.Expression),
+                computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
             flatten.Add(new MongoProjection(projection.Alias,
                 marksMissing
                     ? new MongoConditionalExpression(

@@ -28,7 +28,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -330,8 +329,10 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
                 : dateTimeKind != null
                     ? BsonSerializerFactory.CreateDateTimeSerializer(cardinality.ResultType, dateTimeKind.Value)
-                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
-                    : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads. The driver maps the others to another type (#736).
+                    : minMaxOperand != null
+                      && (MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                          || cardinality.ResultType.UnwrapNullableType() is var resultType && (resultType == typeof(DateOnly) || resultType == typeof(TimeOnly)))
                         ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)
                         : null;
             return Expression.Call(null,
@@ -486,6 +487,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
+        // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
+        // operator can return such an entity without its owned data. A Contains that the client finishes returns no entity, but a tracking query keeps them.
+        if ((mongoQueryExpression.Select.ClientContains is null || trackingBehavior == QueryTrackingBehavior.TrackAll)
+            && MissingOwnedDataFinder.Find(shapedQueryExpression.ShaperExpression) is { } missing)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
+        }
+
         // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
         // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
         var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
@@ -500,6 +510,11 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
         var shaperBody = new ClientObjectComparisonRefuser(((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression)
             .Visit(shapedQueryExpression.ShaperExpression);
+        if (trackingBehavior != QueryTrackingBehavior.NoTracking)
+        {
+            shaperBody = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+        }
+
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9

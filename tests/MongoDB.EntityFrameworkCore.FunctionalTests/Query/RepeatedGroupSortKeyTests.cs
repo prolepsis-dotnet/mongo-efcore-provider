@@ -67,18 +67,18 @@ public class RepeatedGroupSortKeyTests(RepeatedGroupSortKeyTests.Fixture fixture
         Assert.Equal(Queries[name](Fixture.Orders.AsQueryable()).ToList(), Queries[name](db.Orders).ToList());
     }
 
-    // Three pairs of these values are the same double, and the second key decides their order. The $sort can't have both keys, so the query has to fail.
+    // Three pairs of these values are the same double, and the second key decides their order.
     [Fact]
     public void A_cast_that_loses_digits_does_not_drop_the_second_key()
     {
         using var db = fixture.Create();
-        Assert.Throws<InvalidOperationException>(
-            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).OrderBy(g => (double)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key).ToList());
-        Assert.Throws<InvalidOperationException>(
-            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).Select(g => new { g.Key }).OrderBy(r => (double)r.Key).ThenByDescending(r => r.Key).ToList());
-        Assert.Throws<InvalidOperationException>(
-            () => db.Orders.GroupBy(o => o.Id + (1L << 53)).Select(g => new { P = g.Key }).Select(r => new { L = (double)r.P, M = r.P })
-                .OrderBy(r => r.L).ThenByDescending(r => r.M).ToList());
+        Compare(q => q.GroupBy(o => o.Id + (1L << 53)).OrderBy(g => (double)g.Key).ThenByDescending(g => g.Key).Select(g => g.Key));
+        Compare(q => q.GroupBy(o => o.Id + (1L << 53)).Select(g => new { g.Key }).OrderBy(r => (double)r.Key).ThenByDescending(r => r.Key).Select(r => r.Key));
+        Compare(q => q.GroupBy(o => o.Id + (1L << 53)).Select(g => new { P = g.Key }).Select(r => new { L = (double)r.P, M = r.P })
+            .OrderBy(r => r.L).ThenByDescending(r => r.M).Select(r => r.M));
+
+        void Compare(Func<IQueryable<Order>, IQueryable<long>> query)
+            => Assert.Equal(query(Fixture.Orders.AsQueryable()).ToList(), query(db.Orders).ToList());
 
         // The other way round, the first key leaves nothing to decide.
         Assert.Equal(

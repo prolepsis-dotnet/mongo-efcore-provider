@@ -19,7 +19,6 @@ using System;
 using System.Linq;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.Storage;
 

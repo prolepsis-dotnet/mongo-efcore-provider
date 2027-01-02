@@ -182,10 +182,11 @@ internal sealed class MongoSelectLowerer
             AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
-        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields);
+        var rows = EqualityKeys.RowsOf(select.PriorStage ?? select);
+        AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields, rows);
 
         // Post-set-op ops act on the combined result.
-        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? (select.PriorStage ?? select).Projection : null);
+        AppendSelectOpStages(select.TrailingOps, stages, sortFields, setOp.OperandsProjected ? rows : null);
 
         // The joins of this query are onto the combined entities, so they follow the combine, which compares whole documents. Lookups of an operand
         // are its own (AppendEntityOperandStages).
@@ -297,7 +298,7 @@ internal sealed class MongoSelectLowerer
     private static void AddGroupStage(MongoGrouping grouping, List<MongoPipelineStage> stages)
     {
         stages.Add(new MongoGroupStage(grouping));
-        if (grouping.Key.Any(part => InstantKeys.HasInstant(part.FieldRef)))
+        if (grouping.Key.Any(part => EqualityKeys.IsComparedByKey(part)))
         {
             stages.Add(new MongoGroupKeyValuesStage(grouping));
         }
@@ -650,7 +651,7 @@ internal sealed class MongoSelectLowerer
         {
             _check?.Wrote(link);
             var rows = link.OperandsProjected ? combinedRows ?? firstOperand : null;
-            var rowValues = rows is null ? null : InstantKeys.RowValues(rows);
+            var rowValues = rows is null ? null : EqualityKeys.RowValues(rows);
 
             // Ops recorded between the previous link and this one act on the result combined so far.
             AppendSelectOpStages(link.PrecedingOps, stages, sortFields, rows);
@@ -751,7 +752,7 @@ internal sealed class MongoSelectLowerer
                     stages.Add(new MongoUnsetStage(exclude));
                 }
 
-                var by = distinctOp.By ?? (rows is null ? null : InstantKeys.RowValues(rows));
+                var by = distinctOp.By ?? (rows is null ? null : EqualityKeys.RowValues(rows));
                 stages.Add(new MongoGroupByRootStage(by));
                 stages.Add(
                     new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));

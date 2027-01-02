@@ -16,8 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Search;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

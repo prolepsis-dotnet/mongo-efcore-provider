@@ -716,6 +716,10 @@ internal sealed partial class MongoExpressionTranslator
     internal static bool IsWideningNumericConvert(Type from, Type to)
         => WideningNumericConversions.Contains((from, to));
 
+    /// <summary>Whether a cast makes longs that differ the same number, which a <c>$toDouble</c> does too.</summary>
+    internal static bool IsLongToDouble(Type from, Type to)
+        => to == typeof(double) && (from == typeof(long) || from == typeof(ulong));
+
     private static bool IsIntegerType(Type type)
     {
         var t = type.UnwrapNullableType();
@@ -800,9 +804,14 @@ internal sealed partial class MongoExpressionTranslator
         => (IsIntegerType(property.ClrType) || property.ClrType.UnwrapNullableType().IsEnum) && StoredOrdering.StoresClrValue(property);
 
     // The stored text of a number doesn't order like the number ("9" > "10"), so a relational comparison converts it, in $expr.
-    // Equality compares the text, which an index can serve.
-    private static bool ComparesStoredNumber(ExpressionType nodeType, IProperty property)
-        => IsRelationalComparison(nodeType) && StoredValueConversion.RequiresConversion(property);
+    // Equality compares the text, which an index can serve, unless it is the value of a row that an earlier stage gives.
+    private bool ComparesStoredNumber(ExpressionType nodeType, IProperty property, Expression value)
+        => IsRelationalComparison(nodeType) && StoredValueConversion.RequiresConversion(property)
+           || value is not ConstantExpression { Value: null } && MayStandForOtherText(property);
+
+    // After a Distinct or a Union a row has the first of the texts that are the same number (EqualityKeys): `10.0` for `10` as well. No index serves such rows.
+    private bool MayStandForOtherText(IProperty property)
+        => (DistinctAliasScope is not null || ProjectedAliasScope is not null) && StoredValueConversion.HasSeveralTexts(property);
 
     // A bare stored field whose conversion/non-default BsonRepresentation makes a truthiness test ($not, $and/$or
     // operand, bare boolean root) unsafe: only false/null/0/undefined are falsy in MQL, so a HasConversion<string>() bool
@@ -1341,7 +1350,7 @@ internal sealed partial class MongoExpressionTranslator
 
                 if (TryResolveMember(Unwrap(itemExpr), out var property, out var fieldPath, out var itemIsOuter))
                 {
-                    if (itemIsOuter)
+                    if (itemIsOuter || MayStandForOtherText(property))
                         return TranslateListContains(collectionExpr, itemExpr);
 
                     var valuesNode = TranslateInValues(collectionExpr, property);
@@ -1567,7 +1576,8 @@ internal sealed partial class MongoExpressionTranslator
                     // representation for cardinality lets !Any() fall out of the negator's inversion.
                     return new MongoBinaryExpression(
                         MongoBinaryOperator.GreaterThanOrEqual,
-                        new MongoSizeExpression(arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup),
+                        new MongoSizeExpression(
+                            arrayPath, typeof(int), nullSafe: true, countSource: quantifierLookup, hasNumberedFields: HasNumberedFields(elementType)),
                         new MongoConstantExpression(1, forSerialization: null));
                 }
 
@@ -1971,7 +1981,7 @@ internal sealed partial class MongoExpressionTranslator
 
         if (TryResolveMember(leftUnwrapped, out var leftProperty, out var leftPath, out var leftIsOuter)
             && IsSimpleValue(rightUnwrapped)
-            && !ComparesStoredNumber(nodeType, leftProperty!))
+            && !ComparesStoredNumber(nodeType, leftProperty!, rightUnwrapped))
         {
             // A relational operator runs on the stored form; decline unless it orders like the CLR value (EF-337).
             // Equality is exact whatever the storage.
@@ -2022,7 +2032,7 @@ internal sealed partial class MongoExpressionTranslator
         // The mirrored shape, same fall-through rule. The $expr path keeps original operand order (no mirroring).
         else if (TryResolveMember(rightUnwrapped, out var rightProperty, out var rightPath, out var rightIsOuter)
                  && IsSimpleValue(leftUnwrapped)
-                 && !ComparesStoredNumber(nodeType, rightProperty!))
+                 && !ComparesStoredNumber(nodeType, rightProperty!, leftUnwrapped))
         {
             if (!ComparisonPreservesClrOrdering(nodeType, rightProperty!))
                 return null;
@@ -2599,9 +2609,11 @@ internal sealed partial class MongoExpressionTranslator
 
             var uncast = TranslateOperand(unary.Operand, allowNumericWidening);
 
-            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy. Arithmetic with a double is
+            // Longs that differ can be the same double, and then they are one value to Distinct and GroupBy (#554). Arithmetic with a double is
             // that of doubles, and ExecuteUpdate has to store a double.
-            if (uncast is not null && HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float)))
+            if (uncast is not null
+                && (IsLongToDouble(fromType, toType)
+                    || HoldsIntegerQuotient(uncast) && (toType == typeof(double) || toType == typeof(float))))
                 return new MongoConvertExpression(uncast, typeof(double));
 
             return unary.Type == typeof(char?) && uncast is MongoStringFirstOrLastExpression { IsNullable: false } character
@@ -2788,7 +2800,8 @@ internal sealed partial class MongoExpressionTranslator
             && !countSourceIsOuter)
         {
             if (countPredicate is null)
-                return new MongoSizeExpression(arrayPath, node.Type, nullSafe: true, countSource: countLookup);
+                return new MongoSizeExpression(
+                    arrayPath, node.Type, nullSafe: true, countSource: countLookup, hasNumberedFields: HasNumberedFields(countElementType));
 
             // Filtered count: the predicate translates like a quantifier's, with the same correlated guard.
             if (!TryCreateElementPredicateTranslator(countPredicate, countElementType, out var countElementTranslator, out _)
@@ -3230,6 +3243,20 @@ internal sealed partial class MongoExpressionTranslator
                  && MongoAggregationExpressionRenderer.CanRender(node)
         };
 
+    /// <summary>
+    /// Whether a document of <paramref name="type"/> has a field whose name is a number. <c>{ "Els.1": { $exists: true } }</c> is true for an array with such a
+    /// document too, not only for one with an element at that position (#744).
+    /// </summary>
+    internal static bool HasNumberedFields(ITypeBase type)
+        => type.GetProperties().Any(p => IsNumber(p.GetElementName()))
+           || type.GetComplexProperties().Any(p => IsNumber(p.GetElementName()))
+           || type is IEntityType entityType
+           && (entityType.GetNavigations().Any(n => n.IsEmbedded() && IsNumber(n.TargetEntityType.GetContainingElementName()))
+               || entityType.GetDirectlyDerivedTypes().Any(HasNumberedFields));
+
+    private static bool IsNumber(string? name)
+        => name is { Length: > 0 } && name.All(char.IsAsciiDigit);
+
     // Any()/Any(pred)/All(pred) over a referenced collection.
     private bool IsReferencedQuantifier(
         MethodCallExpression call, out MongoQuantifierKind quantifier, out (string Path, ITypeBase ElementType, LookupExpression? Lookup) array,
@@ -3261,7 +3288,8 @@ internal sealed partial class MongoExpressionTranslator
         {
             return new MongoBinaryExpression(
                 MongoBinaryOperator.GreaterThanOrEqual,
-                new MongoSizeExpression(array.Path, typeof(int), nullSafe: true, countSource: array.Lookup),
+                new MongoSizeExpression(
+                    array.Path, typeof(int), nullSafe: true, countSource: array.Lookup, hasNumberedFields: HasNumberedFields(array.ElementType)),
                 new MongoConstantExpression(1, forSerialization: null));
         }
 

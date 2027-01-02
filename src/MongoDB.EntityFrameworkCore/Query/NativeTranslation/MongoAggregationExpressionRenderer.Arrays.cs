@@ -39,8 +39,8 @@ internal static partial class MongoAggregationExpressionRenderer
                 return IfNull(RenderSplit(array, placeholders, elementVariable), new BsonArray());
 
             case MongoArrayOperation.Distinct or MongoArrayOperation.Union or MongoArrayOperation.Intersect or MongoArrayOperation.Except
-                when TryRenderSetOperatorByInstant(array, placeholders, elementVariable) is { } byInstant:
-                return byInstant;
+                when TryRenderSetOperatorByKey(array, placeholders, elementVariable) is { } byKey:
+                return byKey;
 
             case MongoArrayOperation.Distinct:
                 return new BsonDocument("$setUnion", new BsonArray { RenderSetOperand(array.Source!, placeholders, elementVariable) });

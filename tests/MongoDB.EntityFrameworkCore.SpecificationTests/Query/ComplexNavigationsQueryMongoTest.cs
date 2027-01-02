@@ -1756,8 +1756,12 @@ LevelTwo.{ "$lookup" : { "from" : "LevelThree", "localField" : "_id", "foreignFi
 #if (EF10 || EF11)
     public override async Task Comparing_collection_navigation_on_optional_reference_to_null(bool async)
     {
-        // Fails: Cross-document navigation access issue EF-216
-        await SpecFails.TranslationFailedAsync(() => base.Comparing_collection_navigation_on_optional_reference_to_null(async));
+        await base.Comparing_collection_navigation_on_optional_reference_to_null(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1" : { "$eq" : null } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 #endif
 
@@ -3770,8 +3774,12 @@ LevelTwo.{ "$lookup" : { "from" : "LevelOne", "localField" : "OneToOne_Optional_
 #if EF8 || EF9
     public override async Task Comparing_collection_navigation_on_optional_reference_to_null(bool async)
     {
-        // Fails: Query shape (navigation/projection/set operation) not translated EF-X526
-        await SpecFails.TranslationFailedAsync(() => base.Comparing_collection_navigation_on_optional_reference_to_null(async));
+        await base.Comparing_collection_navigation_on_optional_reference_to_null(async);
+
+        AssertMql(
+            """
+LevelOne.{ "$lookup" : { "from" : "LevelTwo", "localField" : "_id", "foreignField" : "Level1_Optional_Id", "as" : "_lookup_OneToOne_Optional_FK1" } }, { "$unwind" : { "path" : "$_lookup_OneToOne_Optional_FK1", "preserveNullAndEmptyArrays" : true } }, { "$match" : { "_lookup_OneToOne_Optional_FK1" : { "$eq" : null } } }, { "$project" : { "_v" : "$_id", "_id" : 0 } }
+""");
     }
 #endif
 
