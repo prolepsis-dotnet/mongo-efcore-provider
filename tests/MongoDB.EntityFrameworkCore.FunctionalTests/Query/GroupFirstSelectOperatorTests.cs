@@ -426,6 +426,88 @@ public class GroupFirstSelectOperatorTests(TemporaryDatabaseFixture database) : 
             Latest(db).OrderBy(s => s.Rank % 5).Select(s => s.City).ToList());
     }
 
+    // The name of a value hides the entity's member of that name.
+    [Fact]
+    public void An_aggregate_over_a_value_with_the_name_of_another_member()
+    {
+        using var db = Create();
+
+        Same(db, q => q.Select(s => new { Rank = s.Amount }).Max(r => r.Rank));
+        Same(db, q => q.Select(s => new { Rank = s.Amount, Amount = s.Rank }).Sum(r => r.Rank - r.Amount));
+        Same(db, q => q.Select(s => new { Rank = s.Id }).All(r => r.Rank < 4));
+    }
+
+    [Fact]
+    public void All_with_a_negation_over_a_value_that_is_null_or_missing()
+    {
+        using var db = Create();
+
+        Same(db, q => q.All(s => !(s.Bonus > 3)));
+        Same(db, q => q.All(s => s.Bonus != 4));
+        Same(db, q => q.All(s => !(s.Discount == null)));
+    }
+
+    [Fact]
+    public void An_aggregate_after_a_computed_sort_and_paging()
+    {
+        using var db = Create();
+
+        Same(db, q => q.OrderByDescending(s => s.Rank + s.Id).Take(2).Sum(s => s.Amount));
+        Same(db, q => q.OrderBy(s => s.Rank * -1).ThenBy(s => s.Id).Skip(1).All(s => s.Rank < 6));
+        Same(db, q => q.OrderBy(s => s.Id * -1).Take(1).Max(s => s.City));
+    }
+
+    [Fact]
+    public void An_aggregate_over_the_groups_of_a_composite_key_or_a_filtered_source()
+    {
+        using var db = Create();
+        IQueryable<Sale>[] queries =
+        [
+            db.Set<Sale>().GroupBy(s => new { s.Region, s.City }).Select(g => g.OrderBy(s => s.Id).First()),
+            db.Set<Sale>().Where(s => s.Id > 1).OrderBy(s => s.Id).Take(3).GroupBy(s => s.City).Select(g => g.OrderBy(s => s.Id).First()),
+            db.Set<Sale>().Where(s => s.Id < 3).Concat(db.Set<Sale>().Where(s => s.Id > 2))
+                .GroupBy(s => s.Region).Select(g => g.OrderBy(s => s.Id).First())
+        ];
+
+        foreach (var rows in queries)
+        {
+            var loaded = rows.AsNoTracking().ToList();
+            Assert.Equal(loaded.Sum(s => s.Amount), rows.Sum(s => s.Amount));
+            Assert.Equal(loaded.Max(s => s.Rank + 1), rows.Max(s => s.Rank + 1));
+            Assert.Equal(loaded.All(s => s.Rank > 1), rows.All(s => s.Rank > 1));
+            Assert.Equal(
+                loaded.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).Select(s => s.Id),
+                rows.OrderBy(s => s.Rank + 1).ThenBy(s => s.Id).AsEnumerable().Select(s => s.Id));
+        }
+    }
+
+    [Fact]
+    public async Task A_captured_variable_is_read_at_each_execution()
+    {
+        using var db = Create();
+
+        foreach (var number in (int[])[1, 5, 100])
+        {
+            Assert.Equal(11 + 3 * number, await First(db).SumAsync(s => s.Rank + number));
+            Assert.Equal(number == 100, await First(db).AllAsync(s => s.Rank < number));
+            Assert.Equal(
+                First(db).AsEnumerable().OrderBy(s => s.Rank == number).ThenBy(s => s.Id).Select(s => s.Id),
+                (await First(db).OrderBy(s => s.Rank == number).ThenBy(s => s.Id).ToListAsync()).Select(s => s.Id));
+        }
+    }
+
+    // As without a group, and as in the released versions: the server skips a null.
+    [Fact]
+    public void A_null_behind_a_type_that_has_none_is_answered_as_without_a_group()
+    {
+        using var db = Create();
+        var rows = db.Set<Sale>().Where(s => s.Id < 4);
+
+        Assert.Equal(rows.Max(s => s.Bonus!.Value), First(db).Max(s => s.Bonus!.Value));
+        Assert.Equal(rows.Sum(s => s.Bonus!.Value), First(db).Sum(s => s.Bonus!.Value));
+        Assert.Equal(rows.Average(s => s.Bonus!.Value), First(db).Average(s => s.Bonus!.Value));
+    }
+
     private static void Same<T>(DbContext db, Func<IQueryable<Sale>, T> query)
     {
         foreach (var rows in (IQueryable<Sale>[])[First(db), Latest(db)])
