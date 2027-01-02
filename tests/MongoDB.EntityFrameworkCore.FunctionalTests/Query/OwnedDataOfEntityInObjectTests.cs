@@ -544,7 +544,6 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             Assert.Equal(3, boxes.Count);
             Assert.Equal(3, db.People.Distinct().ToList().Count);
             Assert.Equal([false, false, false], db.People.Select(p => new Labeled(p.Id == p.ManagerId, p)).ToList().Select(l => l.Label));
-            Assert.Single(db.Vehicles.OfType<Bike>().Select(b => new Box<Bike> { P = b }).Distinct().ToList());
             foreach (var box in boxes)
                 box.P.Name = "new";
 

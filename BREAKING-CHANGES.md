@@ -1649,7 +1649,6 @@ The previous result was missing data that is in the database, and could destroy 
 
 - Select the entity itself: `db.People.Distinct()`.
 - Or apply the operator in memory: `Select(p => new Box { Person = p }).AsEnumerable().DistinctBy(b => b.Person.Id)`.
-- Use `OfType<Bike>()` instead of `Where(v => v is Bike)`.
 - Compare keys: `o.CustomerId == o.CourierId`.
 
 If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
