@@ -211,6 +211,55 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             Assert.Contains("'Distinct' can't compare the objects of type 'OtherName'", exception.Message);
     }
 
+    // A stored object beside a value that the client makes. The client would compare it by reference, or a made one of its type by too few members.
+    private static readonly Dictionary<string, Func<Db, IEnumerable<object?>>> Stored = new()
+    {
+        ["Owned"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), p.Home }).Distinct(),
+        ["Owned_in_a_class"] = db => db.People.Select(p => new Box { U = p.Name.ToUpper(), Home = p.Home }).Distinct(),
+        ["Owned_in_a_nested_object"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), I = new { p.Home } }).Distinct(),
+        ["Owned_in_a_conditional"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), H = p.Id > 0 ? p.Home : null }).Distinct(),
+        ["Owned_list"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), p.Homes }).Distinct(),
+        ["Owned_list_with_ToList"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), L = p.Homes.ToList() }).Distinct(),
+        ["First_of_an_owned_list"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), F = p.Homes.First() }).Distinct(),
+        ["Element_of_SelectMany"] = db => db.People.SelectMany(p => p.Homes, (p, h) => new { U = p.Name.ToUpper(), h }).Distinct(),
+        ["Complex"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), p.Size }).Distinct(),
+        ["Entity"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), p }).Distinct(),
+        ["Reference"] = db => db.Orders.Select(o => new { U = o.Code.ToUpper(), o.Customer }).Distinct(),
+        ["Reference_in_a_class"] = db => db.Orders.Select(o => new Box { U = o.Code.ToUpper(), Customer = o.Customer }).Distinct(),
+        ["Owned_of_a_reference"] = db => db.Orders.Select(o => new { U = o.Code.ToUpper(), o.Customer!.Home }).Distinct(),
+        ["Made_beside_owned"] = db => db.People.Select(p => new { M = new Home { City = p.Name.ToUpper() }, p.Home }).Distinct(),
+        ["Made_beside_an_owned_list"] = db => db.People.Select(p => new { M = new Home { City = p.Name.ToUpper() }, p.Homes }).Distinct(),
+        ["Made_beside_an_owned_list_with_ToList"] = db => db.People.Select(p => new { M = new Home { City = p.Name.ToUpper() }, L = p.Homes.ToList() }).Distinct(),
+        ["Made_beside_the_entity"] = db => db.People.Select(p => new { M = new Home { City = p.Name.ToUpper() }, p }).Distinct(),
+        ["Made_beside_an_element_of_SelectMany"] = db => db.People.SelectMany(p => p.Homes, (p, h) => new { M = new Home { City = p.Name.ToUpper() }, h }).Distinct(),
+        ["Made_or_owned"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), H = p.Id > 9 ? new Home { City = p.Home!.City } : p.Home }).Distinct(),
+        ["Made_beside_complex"] = db => db.People.Select(p => new { U = p.Name.ToUpper(), M = new Size { Width = p.Size.Width }, p.Size }).Distinct()
+    };
+
+    public static TheoryData<string, bool> StoredCases
+    {
+        get
+        {
+            var cases = new TheoryData<string, bool>();
+            foreach (var name in Stored.Keys)
+            {
+                cases.Add(name, false);
+                cases.Add(name, true);
+            }
+
+            return cases;
+        }
+    }
+
+    [Theory, MemberData(nameof(StoredCases))]
+    public void Distinct_with_a_stored_object_that_the_client_would_compare_is_refused(string name, bool tracking)
+    {
+        using var db = fixture.Create();
+        db.ChangeTracker.QueryTrackingBehavior = tracking ? QueryTrackingBehavior.TrackAll : QueryTrackingBehavior.NoTracking;
+        var exception = Assert.ThrowsAny<Exception>(() => Stored[name](db).ToList());
+        Assert.Contains(name.Contains("omplex", StringComparison.Ordinal) ? "whole complex value cannot be the operand of 'Distinct'" : "could not be translated", exception.Message);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -348,6 +397,29 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     public class Home
     {
         public string? City { get; set; }
+        public string? Street { get; set; }
+    }
+
+    public class Size
+    {
+        public int Width { get; set; }
+        public int Height { get; set; }
+    }
+
+    public class Box
+    {
+        public string? U { get; set; }
+        public Home? Home { get; set; }
+        public Customer? Customer { get; set; }
+    }
+
+    public class Person
+    {
+        public int Id { get; set; }
+        public string Name { get; set; } = "";
+        public Home? Home { get; set; }
+        public List<Home> Homes { get; set; } = [];
+        public Size Size { get; set; } = new();
     }
 
     public class WithComputed
@@ -429,10 +501,17 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         public DbSet<Order> Orders { get; set; } = null!;
         public DbSet<Customer> Customers { get; set; } = null!;
         public DbSet<Employee> Employees { get; set; } = null!;
+        public DbSet<Person> People { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Customer>().OwnsOne(c => c.Home);
+            modelBuilder.Entity<Person>(b =>
+            {
+                b.OwnsOne(p => p.Home);
+                b.OwnsMany(p => p.Homes);
+                b.ComplexProperty(p => p.Size);
+            });
             modelBuilder.Entity<Order>(b =>
             {
                 b.OwnsMany(o => o.Lines);
