@@ -468,6 +468,7 @@ internal sealed partial class MongoExpressionTranslator
         if (item.Type.UnwrapNullableType() == typeof(DateTime)
             && RuntimeClock.IsClosed(collection)
             && TranslateOperand(UnwrapNullableRelabel(item)) is { } needle
+            && AllFieldsDefaultSerialized(needle)
             && MongoClockTimes.HoldsClockTime(needle)
             && MongoClockTimes.AsClockTime(needle) is { } clockTime)
         {

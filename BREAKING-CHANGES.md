@@ -1037,6 +1037,22 @@ over the loaded entities. An ordering comparison (`<`, `<=`, `>`, `>=`) with a m
 property that a document does not have, so such a document is no longer matched by `Where(x => x.A < x.B)`, including in
 `ExecuteDelete` and `ExecuteUpdate`.
 
+### `Equals` of two nullable values of different types is true if both are null
+
+#### Old behavior
+
+```csharp
+// long? Total, int? Discount
+db.Orders.Where(o => o.Total.Equals(o.Discount));  // did not find an order without both
+db.Orders.Where(o => !o.Total.Equals(o.Discount)); // found it, so ExecuteDelete deleted it
+```
+
+The same was true of the static `Equals(o.Total, o.Discount)`, and of a captured variable that is null.
+
+#### New behavior
+
+Both give the answer of .NET: `Equals` of two values of different types is true if both are null, and false otherwise.
+
 ### `DateTimeOffset` values are compared by their instants
 
 #### Old behavior
@@ -2596,7 +2612,7 @@ Unchanged:
 
 Store the property in a form the function can run over, or bring the rows to the client first: `context.Items.AsEnumerable().Where(x => x.Name.Contains("x"))`. `HasOrderPreservingStorage()` does not apply to these functions: a converter that preserves order still changes the value the function would compute from.
 
-### A value-converted `bool` tested by truthiness in a conditional now throws
+### A conditional that tests a value-converted `bool` gives another answer, or throws
 
 #### Old behavior
 
@@ -2610,11 +2626,13 @@ context.Items.Count(x => (x.Flag ? 1 : 0) == 1);            // counted every row
 
 #### New behavior
 
-These queries throw `NotSupportedException` naming the property (default and `DriverLinq` query providers; `NativeOnly` also throws, with a message naming the property). Unchanged: `Where(x => x.Flag)`, `Where(x => !x.Flag)`, `Where(x => x.Flag == false)`, and conditionals over a default-stored `bool`.
+The property is compared with the value that is stored for `true`, so these queries give the same answer as over objects.
+
+A value that is computed from the property and then tested is refused: `Where(x => (x.NullableFlag ?? false) ? x.Seq > 1 : x.Seq > 2)`. Unchanged: `Where(x => x.Flag)`, `Where(x => !x.Flag)`, `Where(x => x.Flag == false)`, and conditionals over a default-stored `bool`.
 
 #### Mitigations
 
-Evaluate the conditional on the client after `AsEnumerable()`, or keep the `bool` default-stored. Any converted `bool` is refused, including one whose stored values would happen to test correctly (for example a `0`/`1` converter), as for `!x.Flag` operands elsewhere.
+If a query is refused, evaluate the conditional on the client after `AsEnumerable()`, or compare the property: `x.NullableFlag == true ? x.Seq > 1 : x.Seq > 2`.
 
 ### Equality and `Contains` between two operands stored differently now throw
 
