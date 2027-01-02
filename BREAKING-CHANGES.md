@@ -1541,6 +1541,33 @@ The previous results differ from the ones that EF Core defines for these queries
 
 A condition that is there to work around the previous results, such as `o.Customer != null &&` before `<`, does no harm and can stay.
 
+### A null test of an owned collection is no longer ignored
+
+#### Old behavior
+
+In some models `o.Lines == null` over an owned collection was `false` for every document, and `o.Lines != null` was `true` for every document. So this deleted all orders:
+
+```csharp
+db.Orders.Where(o => o.Lines != null).ExecuteDelete();
+```
+
+It happened if `Lines` is declared in a base class that isn't in the model, or in a class that is owned in several places, if the test is made through an interface or with `object.Equals(o.Lines, null)`,
+and in every query filter: `HasQueryFilter(o => o.Lines != null)` left nothing out.
+
+#### New behavior
+
+The test finds the documents where the collection is null or missing, as `o.Lines == null` did before for a collection that is declared in the class of the entity.
+
+A collection of related entities that aren't owned (`c.Orders`) is never null, as before. `ExecuteDelete` and `ExecuteUpdate` with a null test of one throw now in these spellings too, as they did for `c.Orders == null`.
+
+#### Why
+
+The previous results were wrong.
+
+#### Mitigations
+
+None should be needed. Look at query filters with such a test: they take effect now.
+
 ### A comparison with an entity in a variable compares the keys, also in a `Select`
 
 #### Old behavior
@@ -1639,7 +1666,7 @@ Every query that would read an entity without its owned types throws `InvalidOpe
 - A tracking `Contains` over such objects.
 - A comparison of two entities in an argument of a constructor or a method. Without tracking it compared references, so that an entity wasn't equal to itself.
 
-A navigation that is configured with `AutoInclude(false)` isn't checked. An entity with one still loses that data when it is saved without loading it.
+A navigation that is configured with `AutoInclude(false)` isn't checked, but such a model throws by default now: see "`AutoInclude(false)` on an owned navigation throws".
 
 #### Why
 
@@ -3055,6 +3082,38 @@ also have returned 0.
 
 Code that relied on a return value of 0 to tell that nothing changed should compare the entity's values, or check for modified
 properties, before saving.
+
+### `AutoInclude(false)` on an owned navigation throws
+
+#### Old behavior
+
+An owned navigation, a reference or a collection, could be configured not to be loaded with its owner:
+
+```csharp
+modelBuilder.Entity<Customer>().OwnsOne(c => c.Address);
+modelBuilder.Entity<Customer>().Navigation(c => c.Address).AutoInclude(false);
+```
+
+If a customer was loaded without its address, changed and saved, the stored address was replaced by `null` (a collection by an empty array), without an error. Adding to a collection that was not loaded replaced the stored items.
+
+#### New behavior
+
+The first use of a context with such a model throws `InvalidOperationException`, which names the navigation. This is the event `MongoEventId.OwnedNavigationNotAutoIncluded`, which throws by default.
+
+#### Why
+
+Owned data is stored in the document of its owner and is written with it. When the owner is saved, the provider can't tell an owned navigation that was not loaded from one that the application has cleared.
+
+#### Mitigations
+
+- Remove `AutoInclude(false)`. In queries that should not read the owned data, select only the members that are needed: `db.Customers.Select(c => new { c.Id, c.Name })`. `IgnoreAutoIncludes()` doesn't help here, it still loads owned data.
+- If the model is only used to read, turn the event off. Name the event: `w.Default(...)` doesn't change it.
+
+```csharp
+optionsBuilder.ConfigureWarnings(w => w.Ignore(MongoEventId.OwnedNavigationNotAutoIncluded));
+```
+
+If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
 
 ## Differences between the native translator and the driver's LINQ provider
 

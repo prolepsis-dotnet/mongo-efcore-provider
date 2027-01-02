@@ -172,7 +172,7 @@ internal sealed class MongoSelectLowerer
             AppendProjectedOperandStages(select.PriorStage ?? select, stages, sortFields);
         }
 
-        var rows = InstantKeys.RowsOf(select.PriorStage ?? select);
+        var rows = EqualityKeys.RowsOf(select.PriorStage ?? select);
         AppendSetOpChainStages(select, (select.PriorStage ?? select).Projection, stages, sortFields, rows);
 
         // Post-set-op ops act on the combined result.
@@ -284,7 +284,7 @@ internal sealed class MongoSelectLowerer
     private static void AddGroupStage(MongoGrouping grouping, List<MongoPipelineStage> stages)
     {
         stages.Add(new MongoGroupStage(grouping));
-        if (grouping.Key.Any(part => InstantKeys.HasInstant(part.FieldRef)))
+        if (grouping.Key.Any(part => EqualityKeys.IsComparedByKey(part)))
         {
             stages.Add(new MongoGroupKeyValuesStage(grouping));
         }
@@ -614,7 +614,7 @@ internal sealed class MongoSelectLowerer
         foreach (var link in select.SetOperations)
         {
             var rows = link.OperandsProjected ? combinedRows ?? firstOperand : null;
-            var rowValues = rows is null ? null : InstantKeys.RowValues(rows);
+            var rowValues = rows is null ? null : EqualityKeys.RowValues(rows);
 
             // Ops recorded between the previous link and this one act on the result combined so far.
             AppendSelectOpStages(link.PrecedingOps, stages, sortFields, rows);
@@ -713,7 +713,7 @@ internal sealed class MongoSelectLowerer
                     stages.Add(new MongoUnsetStage(exclude));
                 }
 
-                var by = distinctOp.By ?? (rows is null ? null : InstantKeys.RowValues(rows));
+                var by = distinctOp.By ?? (rows is null ? null : EqualityKeys.RowValues(rows));
                 stages.Add(new MongoGroupByRootStage(by));
                 stages.Add(
                     new MongoReplaceRootStage(by is null ? "_id" : MongoGroupByRootStage.FirstField, mergeOwnerKeySentinels: false));

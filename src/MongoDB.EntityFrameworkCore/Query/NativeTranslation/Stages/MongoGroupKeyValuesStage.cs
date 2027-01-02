@@ -19,8 +19,8 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
 
 /// <summary>
-/// Follows a <see cref="MongoGroupStage"/> whose key has a <see cref="System.DateTimeOffset"/> in it, and puts the first stored value of the group in the
-/// place of the instant that it was grouped by (<see cref="InstantKeys"/>), so that whatever reads the key finds what it would without this.
+/// Follows a <see cref="MongoGroupStage"/> whose key has a <see cref="System.DateTimeOffset"/> or the text of a number in it, and puts the first stored value of the group in the
+/// place of the instant or the number that it was grouped by (<see cref="EqualityKeys"/>), so that whatever reads the key finds what it would without this.
 /// </summary>
 internal sealed class MongoGroupKeyValuesStage(MongoGrouping grouping) : MongoPipelineStage
 {
