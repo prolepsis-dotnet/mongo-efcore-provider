@@ -256,18 +256,15 @@ internal sealed class NativeBulkTranslation
             _ => new MongoConvertExpression(value, type)
         };
 
-    // Whether the server certainly has the value as a double, or as a decimal. A wrong no only adds a conversion that does nothing.
+    // Whether the server has the value as a double, or as a decimal, if the fields are stored as their properties are. A wrong no only adds a
+    // conversion that does nothing: most functions, and the remainder, give a whole number for a whole number.
     private static bool IsComputedAs(MongoExpression value, Type type) => value switch
     {
         MongoConstantExpression { Value: null } => true,
         MongoParameterExpression parameter => IsNumber(parameter.ForSerialization?.ClrType ?? parameter.ValueType, type),
         MongoFieldExpression or MongoConstantExpression or MongoConvertExpression => IsNumber(value.Type, type),
-        // The remainder of a whole number can be one, whatever it is divided by.
-        MongoBinaryExpression { Operator: MongoBinaryOperator.Modulo } remainder => IsComputedAs(remainder.Left, type),
-        MongoBinaryExpression { IsArithmetic: true } arithmetic => IsComputedAs(arithmetic.Left, type) || IsComputedAs(arithmetic.Right, type),
-        // Most functions of a whole number give one. The number of digits doesn't count.
-        MongoMathExpression { Function: MongoMathFunction.RoundDigits } round => IsComputedAs(round.Operands[0], type),
-        MongoMathExpression math => IsNumber(math.Type, type) && math.Operands.All(o => IsComputedAs(o, type)),
+        MongoBinaryExpression { IsArithmetic: true, Operator: not MongoBinaryOperator.Modulo } arithmetic
+            => IsComputedAs(arithmetic.Left, type) || IsComputedAs(arithmetic.Right, type),
         _ => false
     };
 
