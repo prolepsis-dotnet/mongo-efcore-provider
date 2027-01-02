@@ -1402,7 +1402,7 @@ internal sealed class MongoSelectDefinition
         => _declineReason
            ?? (HasUnconfirmedCandidateJoin ? "A join in the query can't be translated."
                : CountsBesideUnwoundLookup
-                   ? "A filter on a collection navigation can't be combined with a SelectMany over a collection navigation."
+                   ? "A filter on a collection navigation can't be combined with a SelectMany over a collection navigation, or with a join after a SelectMany."
                    : PendingGroupKey != null && Grouping == null
                        ? "A 'GroupBy' needs a projection of its key and aggregates that the server can compute."
                        : null);
