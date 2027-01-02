@@ -103,7 +103,28 @@ public class DefaultRepresentationUnitTests
         Assert.True(StoredSerialization.HasDefaultKeySerialization(CreateProperty(typeof(string), BsonType.String, allowTruncation: true)));
     }
 
-    private static IProperty CreateProperty(Type type, BsonType? representation, bool? allowOverflow = null, bool? allowTruncation = null)
+    // What counts is the type that the converter gives.
+    [Fact]
+    public void Is_default_if_the_converted_value_is_written_as_without_a_representation()
+    {
+        var toInt = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<string, int>(v => int.Parse(v), v => v.ToString());
+        var toText = new Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter<int, string>(v => v.ToString(), v => int.Parse(v));
+
+        Assert.False(IsAlike(typeof(string), BsonType.String, b => b.HasConversion(toInt)));
+        Assert.True(IsAlike(typeof(string), BsonType.Int32, b => b.HasConversion(toInt)));
+        Assert.True(IsAlike(typeof(int), BsonType.String, b => b.HasConversion(toText)));
+        Assert.False(IsAlike(typeof(int), BsonType.Int32, b => b.HasConversion(toText)));
+        // Here only the type mapping has the converter.
+        Assert.True(IsAlike(typeof(int), BsonType.String, b => b.HasConversion(typeof(string))));
+
+        static bool IsAlike(Type type, BsonType representation, Action<Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder> convert)
+            => StoredSerialization.StoredAlike(
+                CreateProperty(type, representation, configure: convert), CreateProperty(type, null, configure: convert));
+    }
+
+    private static IProperty CreateProperty(
+        Type type, BsonType? representation, bool? allowOverflow = null, bool? allowTruncation = null,
+        Action<Microsoft.EntityFrameworkCore.Metadata.Builders.PropertyBuilder>? configure = null)
     {
         var options = new DbContextOptionsBuilder().UseMongoDB("mongodb://localhost:27017", "UnitTests")
             .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.CoreEventId.ManyServiceProvidersCreatedWarning))
@@ -114,6 +135,7 @@ public class DefaultRepresentationUnitTests
             var entity = mb.Entity("Row");
             entity.Property<int>("Id");
             var property = entity.Property(type, "Value");
+            configure?.Invoke(property);
             if (representation is not null)
             {
                 property.HasBsonRepresentation(representation.Value, allowOverflow, allowTruncation);

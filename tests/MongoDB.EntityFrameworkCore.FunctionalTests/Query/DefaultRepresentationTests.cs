@@ -235,8 +235,9 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         var collection = Seed<ComplexItem>(nameof(Update_of_a_member_of_a_complex_property_in_another_form_is_still_refused));
         using var db = SingleEntityDbContext.Create(collection, modelBuilderAction: ConfigureComplex(BsonType.String));
 
-        Assert.Throws<InvalidOperationException>(
-            () => db.Entities.ExecuteUpdate(s => s.SetProperty(x => x.Main.Count, x => x.Main.Count + 1)));
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => db.Entities.ExecuteUpdate(s => s.SetProperty(x => x.Main.Count, x => x.Id)));
+        Assert.Contains("BsonRepresentation", exception.Message);
     }
 
     public class ComplexItem
@@ -281,6 +282,22 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal([1], db.Entities.Where(x => x.Options.Any(o => o!.IsOn)).Select(x => x.Id));
         Assert.Equal(1, db.Entities.Where(x => x.Options.Any(o => o!.IsOn)).ExecuteDelete());
         Assert.Equal([2, 3, 4], db.Entities.Select(x => x.Id).ToList().Order());
+    }
+
+    [Fact]
+    public void Delete_by_a_bool_of_a_complex_element_in_another_form_is_still_refused()
+    {
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(ComplexRow)) + Guid.NewGuid().ToString("N")[..8];
+        database.MongoDatabase.GetCollection<BsonDocument>(name).InsertOne(
+            new BsonDocument { { "_id", 1 }, { "Options", new BsonArray { new BsonDocument("IsOn", "true") } } });
+        using var db = SingleEntityDbContext.Create(
+            database.OpenCollection<ComplexRow>(name),
+            modelBuilderAction: mb => mb.Entity<ComplexRow>().ComplexCollection(
+                x => x.Options, b => b.Property(o => o!.IsOn).Metadata.SetBsonRepresentation(BsonType.String, null, null)));
+
+        var exception = Assert.ThrowsAny<Exception>(() => db.Entities.Where(x => x.Options.Any(o => o!.IsOn)).ExecuteDelete());
+        Assert.Contains("element", exception.Message);
+        Assert.Equal(1, db.Entities.Count());
     }
 #endif
 #endif
@@ -391,11 +408,11 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 {
                     var item = mb.Entity<UnsignedItem>();
                     item.Property(x => x.UInt).HasBsonRepresentation(BsonType.Int32);
-                    item.Property(x => x.ULong).HasBsonRepresentation(BsonType.Int32);
+                    item.Property(x => x.ULong).HasBsonRepresentation(BsonType.Int64);
                     item.OwnsMany(x => x.Parts, b =>
                     {
                         b.Property(p => p.UInt).HasBsonRepresentation(BsonType.Int32);
-                        b.Property(p => p.ULong).HasBsonRepresentation(BsonType.Int32);
+                        b.Property(p => p.ULong).HasBsonRepresentation(BsonType.Int64);
                     });
                 });
     }
