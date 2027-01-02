@@ -1169,7 +1169,7 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
         // `(object)(int)g.Key`: read as it is without the cast to object, and boxed. A null stays one, unless it is the value of a nullable.
         if (original is not null && FindBoxedType(original) is { } boxedType)
         {
-            var isValueOfNullable = _elementDocument is null && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName]);
+            var isValueOfNullable = _elementDocument is null && _queryExpression.Select.ConstructsValueOfNullable([..path, memberName], inEveryOperand: true);
             return ReadDocumentConstructionMemberTyped(
                     construction, path, memberName, value, isValueOfNullable ? boxedType : boxedType.MakeNullable())
                 .ConvertIfRequired(memberType);
@@ -1207,8 +1207,8 @@ internal class MongoProjectionBindingRemovingExpressionVisitor : ExpressionVisit
             // `(int?)x.Level`: the converted value has the type of the number, but it can be null.
             _ => ReadDocumentConstructionMemberGeneric(
                 construction, path, memberName,
-                // A key that is cast to object where it is made has no other type than the one that is asked for.
-                value.Type == typeof(object) ? readsValueOfNullable ? memberType.MakeNullable() : memberType
+                // A key that is cast to object where it is made has no other type than the one that is asked for. To unbox a null throws.
+                value.Type == typeof(object) ? memberType.MakeNullable()
                 : readsValueOfNullable || Nullable.GetUnderlyingType(memberType) is not null && value.Type.IsValueType ? value.Type.MakeNullable() : value.Type)
         };
 

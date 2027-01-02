@@ -149,6 +149,9 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
         ["Long_to_int"] = q => q.GroupBy(d => d.Long * 1000000000).Select(g => new { P = new { V = (object)(int)g.Key } }).ToList().Select(r => r.P.V),
         ["Long_to_double"] = q => q.GroupBy(d => d.Long + 9007199254740992).Select(g => new { P = new { V = (object)(double)g.Key } }).ToList().Select(r => r.P.V),
         ["Nullable"] = q => q.GroupBy(d => d.OptionalInt).Select(g => new { P = new { V = (object?)(long?)g.Key } }).ToList().Select(r => r.P.V),
+        ["Null_of_an_operand"] = q => q.GroupBy(d => d.OptionalInt).Select(g => new { P = new { V = (object?)g.Key } })
+            .Concat(q.Where(d => d.Id == 1).GroupBy(d => d.OptionalInt).Select(g => new { P = new { V = (object?)g.Key!.Value } })).ToList().Select(r => r.P.V),
+        ["Unboxed_key"] = q => q.GroupBy(d => (object)d.Short).Select(g => new { P = new { V = (short)g.Key } }).ToList().Select(r => (object?)r.P.V),
         ["Text_enum"] = q => q.GroupBy(d => d.Day).Select(g => new { V = (object)(int)g.Key }).ToList().Select(r => r.V),
         ["Text_enum_bare"] = q => q.GroupBy(d => d.Day).Select(g => (object)(int)g.Key),
         ["Text_enum_nested"] = q => q.GroupBy(d => d.Day).Select(g => new { P = new { V = (object)(int)g.Key } }).ToList().Select(r => r.P.V),
@@ -208,6 +211,16 @@ public class GroupByNumberCastTests(TemporaryDatabaseFixture database) : IClassF
 
         Assert.Throws<InvalidOperationException>(
             () => db.Rows.GroupBy(d => d.Name).Select(g => new { g.Key, V = g.Select(d => new { V = (long)d.Info!.N }).ToList() }).ToList());
+    }
+
+    // C# unboxes a null, which is another exception.
+    [Fact]
+    public void Unboxing_a_null_key_in_a_nested_object_throws()
+    {
+        using var db = CreateContext();
+
+        Assert.Throws<InvalidOperationException>(
+            () => db.Rows.GroupBy(d => (object?)d.OptionalInt).Select(g => new { P = new { V = (int)g.Key! } }).ToList());
     }
 
     private Db CreateContext()
