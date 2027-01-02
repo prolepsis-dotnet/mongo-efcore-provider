@@ -18,7 +18,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Metadata;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
@@ -297,7 +296,8 @@ internal sealed class MongoPipelineFactory
         MongoVectorSearch search,
         PlaceholderTable placeholders)
     {
-        var preFilterTemplate = search.PreFilter is null
+        var condition = search.PreFilter is { } filter && NativeVectorSearchBinder.IsConditionWithoutDocument(filter) ? filter : null;
+        var preFilterTemplate = search.PreFilter is null || condition is not null
             ? null
             : (BsonDocument)new MongoQueryLanguageRenderer { IsVectorSearchFilter = true }.Render(search.PreFilter, placeholders);
 
@@ -318,12 +318,24 @@ internal sealed class MongoPipelineFactory
             context.AdditionalState[MongoExecutableQuery.VectorQueryProperty] = resolved.Member;
             context.AdditionalState[MongoExecutableQuery.VectorQueryIndexName] = resolved.Options.IndexName!;
 
+            // A filter that is one value: true needs none, and $vectorSearch refuses the $type that is false elsewhere, but takes this $nor.
+            var isFalse = condition switch
+            {
+                MongoConstantExpression constant => constant.Value is false,
+                MongoParameterExpression parameter => context.ParameterValues[parameter.Name] is false,
+                _ => false
+            };
+
             // The pre-filter is already rendered, so it goes into the stage verbatim, sentinels and all, for the
             // substitution pass; it is cloned because that pass rewrites them in place.
+            var preFilter = isFalse
+                ? new BsonDocument("$nor", new BsonArray { new BsonDocument() })
+                : (BsonDocument?)preFilterTemplate?.DeepClone();
+
             var path = VectorSearchStageBuilder.ResolvePath(entityType, search.PropertyLambda);
 
             return VectorSearchStageBuilder.BuildStage(
-                path, resolved.Options, (BsonDocument?)preFilterTemplate?.DeepClone(), queryVector, limit);
+                path, resolved.Options, preFilter, queryVector, limit);
         };
     }
 
@@ -1135,16 +1147,16 @@ internal sealed class MongoPipelineFactory
 
         var entry = _placeholders.Entries[index];
         var value = parameterValues[entry.Name];
-        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name, index) : value) is null;
+        return (entry.ArrayElementIndex is { } elementIndex ? ElementOf(value, elementIndex, entry.Name) : value) is null;
     }
 
-    private static object? ElementOf(object? value, int elementIndex, string name, int index)
+    internal static object? ElementOf(object? value, int elementIndex, string name)
         => value switch
         {
             System.Collections.IList list => list[elementIndex],
             System.Runtime.CompilerServices.ITuple tuple => tuple[elementIndex],
             _ => throw new InvalidOperationException(
-                $"MongoPipelineFactory.Build: parameter '{name}' (placeholder index {index}) "
+                $"MongoPipelineFactory.Build: parameter '{name}' "
                 + $"was expected to be an array/list or tuple but was '{value?.GetType().Name ?? "null"}'.")
         };
 
@@ -1206,7 +1218,8 @@ internal sealed class MongoPipelineFactory
         // Coerces to the serializer's ValueType (which differs from the property ClrType the compile-time path
         // uses when a value converter is present) and serializes via the shared path used for constants.
         BsonValue Serialize(object? value)
-            => BsonValueSerializer.SerializeNullAware(serializer!, BsonValueSerializer.Coerce(serializer!.ValueType, value));
+            => value as BsonMaxKey // equals nothing (TranslateEqualsBoxedParameter)
+               ?? BsonValueSerializer.SerializeNullAware(serializer!, BsonValueSerializer.Coerce(serializer!.ValueType, value));
 
         if (!parameterValues.TryGetValue(name, out var rawValue))
             throw new InvalidOperationException(
@@ -1268,7 +1281,7 @@ internal sealed class MongoPipelineFactory
         // or an element of a funcletized Tuple (MongoExpressionTranslator.TryDecomposeTupleOperand): the value is
         // the whole list/tuple, so extract the element per execution.
         if (arrayElementIndex is int elementIndex)
-            rawValue = ElementOf(rawValue, elementIndex, name, index);
+            rawValue = ElementOf(rawValue, elementIndex, name);
 
         // Parameterized string.Compare/CompareTo: the operators depend on whether the value is null.
         if (stringComparison is { } relation)

@@ -15,7 +15,6 @@
 
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;

@@ -13,11 +13,11 @@
  * limitations under the License.
  */
 
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -77,7 +77,7 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
     }
 
     private static List<string> Names(IMongoCollection<BsonDocument> customers)
-        => customers.Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList().Select(d => d["Name"].AsString).ToList();
+        => customers.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).Select(d => d["Name"].AsString).ToList();
 
     private static readonly int None = 0;
 
@@ -154,3 +154,4 @@ public class BulkOperationsCollectionNavigationFilterTests(TemporaryDatabaseFixt
         Assert.Equal(["c1", "c3"], Names(customers));
     }
 }
+

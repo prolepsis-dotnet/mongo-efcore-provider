@@ -20,7 +20,6 @@ using System.Reflection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.Metadata;
@@ -211,7 +210,7 @@ internal static class InternalIndexExtensions
         // The configured instance belongs to the caller and may be shared by several indexes, so set defaults on a copy.
         var configuredOptions = index.GetCreateIndexOptions();
         var options = configuredOptions == null
-            ? new CreateIndexOptions<BsonDocument>()
+            ? new CreateIndexOptions()
             : (CreateIndexOptions)MemberwiseCloneMethod.Invoke(configuredOptions, null)!;
         options.Name ??= index.Name!;
         options.Unique ??= index.IsUnique;

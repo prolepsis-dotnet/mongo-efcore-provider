@@ -223,7 +223,8 @@ public class ByteArrayLengthTests(TemporaryDatabaseFixture database) : IClassFix
                 db.AddRange(Data());
                 db.SaveChanges();
                 db.ChangeTracker.Clear();
-                database.MongoDatabase.GetCollection<BsonDocument>(collection).UpdateOne("{ _id: 4 }", "{ $unset: { Optional: 1 } }");
+                database.MongoDatabase.GetCollection<BsonDocument>(collection).UpdateOne(
+                    BsonDocument.Parse("{ _id: 4 }"), BsonDocument.Parse("{ $unset: { Optional: 1 } }"));
             }
         }
 

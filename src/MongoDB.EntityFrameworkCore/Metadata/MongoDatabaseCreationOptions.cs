@@ -15,7 +15,6 @@
 
 using System;
 
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.Metadata;
 

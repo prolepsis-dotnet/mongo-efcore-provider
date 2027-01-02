@@ -14,8 +14,6 @@
  */
 
 using MongoDB.Bson;
-using MongoDB.Whippet;
-using MongoDB.Whippet.Core.Misc;
 #if !EF11
 using Xunit.Abstractions;
 #endif

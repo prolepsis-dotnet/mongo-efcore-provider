@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Entities.Guides;
@@ -280,6 +279,90 @@ public class LoggingTests(SampleGuidesFixture fixture, ITestOutputHelper testOut
         Assert.Contains("Executed MQL query", message);
         Assert.Contains("na.moons.aggregate([{ \"$match\" : { \"yearOfDiscovery\" : " + Eq1949 + " } }])",
             message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Count_writes_one_event_when_the_server_fails_it(bool async)
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = GuidesDbContext.Create(fixture.MongoDatabase, null, loggerFactory, sensitiveDataLogging: true);
+
+        // Earth is the third planet, so the server divides by zero.
+        if (async)
+        {
+            await Assert.ThrowsAsync<MongoCommandException>(() => db.Planets.CountAsync(p => 10 % (p.orderFromSun - 3) == 99));
+        }
+        else
+        {
+            Assert.Throws<MongoCommandException>(() => db.Planets.Count(p => 10 % (p.orderFromSun - 3) == 99));
+        }
+
+        var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
+        Assert.Contains($"{_dbName}.planets.aggregate([", message);
+        Assert.Contains("$mod", message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Any_writes_one_event_when_the_server_fails_it(bool async)
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = GuidesDbContext.Create(fixture.MongoDatabase, null, loggerFactory, sensitiveDataLogging: true);
+
+        if (async)
+        {
+            await Assert.ThrowsAsync<MongoCommandException>(() => db.Planets.AnyAsync(p => 10 % (p.orderFromSun - 3) == 99));
+        }
+        else
+        {
+            Assert.Throws<MongoCommandException>(() => db.Planets.Any(p => 10 % (p.orderFromSun - 3) == 99));
+        }
+
+        var message = spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery);
+        Assert.Contains($"{_dbName}.planets.aggregate([", message);
+        Assert.Contains("$mod", message);
+    }
+
+    [Fact]
+    public void Count_writes_one_event_when_the_driver_throws()
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        var brokenDatabase = TestServer.BrokenClient.GetDatabase("na");
+        using var db = GuidesDbContext.Create(brokenDatabase, null, loggerFactory, sensitiveDataLogging: true);
+
+        Assert.Throws<TimeoutException>(() => db.Moons.Count(m => m.yearOfDiscovery == 1949));
+
+        Assert.Contains("na.moons.aggregate([", spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Count_writes_one_event_when_it_succeeds(bool async)
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = GuidesDbContext.Create(fixture.MongoDatabase, null, loggerFactory, sensitiveDataLogging: true);
+
+        Assert.Equal(1, async
+            ? await db.Planets.CountAsync(p => p.orderFromSun == 3)
+            : db.Planets.Count(p => p.orderFromSun == 3));
+
+        Assert.Contains($"{_dbName}.planets.aggregate([", spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery));
+    }
+
+    // The query succeeds, and reading its result throws.
+    [Fact]
+    public void Max_writes_one_event_when_there_are_no_rows()
+    {
+        var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
+        using var db = GuidesDbContext.Create(fixture.MongoDatabase, null, loggerFactory, sensitiveDataLogging: true);
+
+        Assert.Throws<InvalidOperationException>(() => db.Planets.Where(p => p.orderFromSun == 99).Max(p => p.orderFromSun));
+
+        Assert.Contains($"{_dbName}.planets.aggregate([", spyLogger.GetLogMessageByEventId(MongoEventId.ExecutedMqlQuery));
     }
 
     [Theory]

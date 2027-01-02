@@ -17,7 +17,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -51,7 +50,7 @@ public class BulkOperationsWithoutDriverTests(TemporaryDatabaseFixture database)
     }
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => raw.Find(new BsonDocument()).Single();
 
     // Split with TrimEntries has no native translation, so these used to be rendered by the driver as a whole.
     [Fact]

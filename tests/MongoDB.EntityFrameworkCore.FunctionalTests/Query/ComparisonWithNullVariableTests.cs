@@ -192,7 +192,7 @@ public class ComparisonWithNullVariableTests(TemporaryDatabaseFixture database) 
             db.SaveChanges();
             db.ChangeTracker.Clear();
             database.MongoDatabase.GetCollection<BsonDocument>(collection).UpdateOne(
-                "{ _id: 4 }", "{ $unset: { N: 1, Price: 1, Day: 1, Sent: 1, Level: 1, 'Part.N': 1, 'Parts.0.N': 1 } }");
+                BsonDocument.Parse("{ _id: 4 }"), BsonDocument.Parse("{ $unset: { N: 1, Price: 1, Day: 1, Sent: 1, Level: 1, 'Part.N': 1, 'Parts.0.N': 1 } }"));
         }
 
         return db;

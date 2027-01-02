@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Update;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -36,11 +35,11 @@ public class ComplexTypeOptionalAndCollectionWriteTests(TemporaryDatabaseFixture
 {
     private BsonDocument ReadSingleRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
 
     private long CountRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .CountDocuments(FilterDefinition<BsonDocument>.Empty);
+            .CountDocuments(new BsonDocument());
 
     private static IUpdateEntry UpdateEntry(DbContext db, object entity)
         => (IUpdateEntry)db.Entry(entity).GetInfrastructure();
@@ -590,7 +589,7 @@ public class ComplexTypeOptionalAndCollectionWriteTests(TemporaryDatabaseFixture
         customer.Name = "Carla";
         Assert.Equal(1, db.SaveChanges());
         var stored = collection.Raw
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", customer.Id)).Single();
+            .Find(new BsonDocument("_id", customer.Id)).Single();
         Assert.Equal("Carla", stored["Name"].AsString);
         Assert.Equal(
             StoredList(Address("A", "X", 1, 2), Address("B", "Y", 3, 4), Address("C", "Z", 5, 6), Address("D", "W")),

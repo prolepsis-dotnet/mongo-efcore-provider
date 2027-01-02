@@ -16,8 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
-using MongoDB.Whippet.Core.Events;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Update;
@@ -466,8 +464,8 @@ public class SaveChangesTransactionTests(TemporaryDatabaseFixture database)
             {
                 await mongoDatabase.GetCollection<BsonDocument>(collectionName).UpdateOneAsync(
                     session,
-                    Builders<BsonDocument>.Filter.Eq("_id", id),
-                    Builders<BsonDocument>.Update.Set("Name", "Second writer"));
+                    new BsonDocument("_id", id),
+                    new BsonDocument("$set", new BsonDocument("Name", "Second writer")));
                 return false;
             }
             catch (MongoCommandException exception) when (exception.CodeName == "WriteConflict")

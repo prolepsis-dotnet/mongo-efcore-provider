@@ -20,7 +20,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -461,7 +460,7 @@ public class NativeEnumFlagsTests(TemporaryDatabaseFixture database) : IClassFix
         }
 
         database.MongoDatabase.GetCollection<BsonDocument>(name).UpdateOne(
-            "{ _id: 6 }", "{ $unset: { Maybe: 1, MaybeN: 1 } }");
+            BsonDocument.Parse("{ _id: 6 }"), BsonDocument.Parse("{ $unset: { Maybe: 1, MaybeN: 1 } }"));
         return collection;
     }
 }

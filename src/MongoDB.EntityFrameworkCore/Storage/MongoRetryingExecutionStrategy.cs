@@ -15,7 +15,6 @@
 
 using System;
 using Microsoft.EntityFrameworkCore.Storage;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.Storage;
 

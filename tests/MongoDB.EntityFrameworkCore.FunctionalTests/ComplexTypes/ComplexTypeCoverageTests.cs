@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
@@ -83,7 +82,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var stored = Raw(collection).Find(new BsonDocument()).Single();
         Assert.Equal("Oslo", stored["Address"]["City"].AsString);
         Assert.Equal(2, stored["Address"]["Floor"].AsInt32);
 
@@ -106,7 +105,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        Assert.Equal("Bergen", Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Address"]["City"].AsString);
+        Assert.Equal("Bergen", Raw(collection).Find(new BsonDocument()).Single()["Address"]["City"].AsString);
     }
 
     // ── TPH: a complex collection on a derived type ─────────────────────────────────────────────────────────────
@@ -152,7 +151,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var raw = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal(2, raw["rex"]["Toys"].AsBsonArray.Count);
         Assert.Equal("ball", raw["rex"]["Toys"][0]["Name"].AsString);
         Assert.Empty(raw["fido"]["Toys"].AsBsonArray);
@@ -179,10 +178,10 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
             db.SaveChanges();
         }
 
-        var edited = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "rex")).Single();
+        var edited = Raw(collection).Find(new BsonDocument("Name", "rex")).Single();
         Assert.Equal(["ball", "bone", "rope"], edited["Toys"].AsBsonArray.Select(t => t["Name"].AsString));
         Assert.Equal(4, edited["Toys"][0]["Price"].AsInt32);
-        Assert.False(Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "tom")).Single().Contains("Toys"));
+        Assert.False(Raw(collection).Find(new BsonDocument("Name", "tom")).Single().Contains("Toys"));
     }
 
     // ── Optional nullable-struct complex property: the whole lifecycle ──────────────────────────────────────────
@@ -289,7 +288,7 @@ public class ComplexTypeCoverageTests(TemporaryDatabaseFixture database) : IClas
     public void Optional_nullable_struct_complex_property_null_to_value_to_null_and_bulk_set_to_null()
     {
         var collection = database.NewCollection<PinHolder>(Unique(nameof(Optional_nullable_struct_complex_property_null_to_value_to_null_and_bulk_set_to_null)));
-        BsonValue Pin() => Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Pin"];
+        BsonValue Pin() => Raw(collection).Find(new BsonDocument()).Single()["Pin"];
 
         using (var db = Context(collection, ConfigurePinHolder))
         {

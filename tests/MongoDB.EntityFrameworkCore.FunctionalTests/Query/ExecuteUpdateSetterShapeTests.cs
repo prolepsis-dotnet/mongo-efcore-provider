@@ -22,7 +22,6 @@ using System;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -60,7 +59,7 @@ public class ExecuteUpdateSetterShapeTests(TemporaryDatabaseFixture database)
         var updated = db.Entities.ExecuteUpdate(s => s.SetProperty(o => o.Status, (string?)null));
 
         Assert.Equal(1, updated);
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var raw = Raw(collection).Find(new BsonDocument()).Single();
         Assert.True(raw.Contains("Status"));
         Assert.Equal(BsonType.Null, raw["Status"].BsonType);
         Assert.Null(db.Entities.Single().Status);
@@ -95,8 +94,8 @@ public class ExecuteUpdateSetterShapeTests(TemporaryDatabaseFixture database)
         Assert.Equal(1, updated);
 
         var raw = Raw(collection);
-        var expected = raw.Find(Builders<BsonDocument>.Filter.Eq("_id", viaSaveChanges)).Single();
-        var actual = raw.Find(Builders<BsonDocument>.Filter.Eq("_id", viaBulk)).Single();
+        var expected = raw.Find(new BsonDocument("_id", viaSaveChanges)).Single();
+        var actual = raw.Find(new BsonDocument("_id", viaBulk)).Single();
         foreach (var field in new[] { "Priority", "Correlation", "OccurredAt" })
         {
             // Type first: a Guid stored as a string, or an enum as a string, has the right value and the wrong representation.
@@ -118,7 +117,7 @@ public class ExecuteUpdateSetterShapeTests(TemporaryDatabaseFixture database)
         var updated = db.Entities.ExecuteUpdate(s => s.SetProperty(o => o.Quantity, o => o.Quantity + 1));
 
         Assert.Equal(1, updated);
-        var raw = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var raw = Raw(collection).Find(new BsonDocument()).Single();
         Assert.True(raw.Contains("Quantity"), "the field is written, not left absent");
         Assert.Equal(BsonType.Null, raw["Quantity"].BsonType);
     }

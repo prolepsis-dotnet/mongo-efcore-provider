@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Update;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -48,7 +47,7 @@ public class ComplexTypeTrackingTests(TemporaryDatabaseFixture database)
 
     private BsonDocument ReadSingleRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
 
     private static IUpdateEntry UpdateEntry(DbContext db, object entity)
         => (IUpdateEntry)db.Entry(entity).GetInfrastructure();

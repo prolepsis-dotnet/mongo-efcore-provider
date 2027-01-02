@@ -21,7 +21,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -507,7 +506,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             new BsonDocument {{"_id", ObjectId.GenerateNewId()}, {"Title", "r4_three"}, {"Rank", 2}, {"Score", 3}, {"Flag", false}}
         ]);
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Title"].AsString);
+        var stored = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Title"].AsString);
         Assert.Equal(4, stored.Count);
         Assert.Equal(10, stored["r1_ten"]["Score"].AsInt32);
         Assert.True(stored["r2_null"]["Score"].IsBsonNull);
@@ -531,7 +530,7 @@ public class NativeNullableMemberTests(TemporaryDatabaseFixture database) : ICla
             new BsonDocument {{"_id", ObjectId.GenerateNewId()}, {"Title", "c2"}, {"Converted", 4}}
         ]);
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Title"].AsString);
+        var stored = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Title"].AsString);
         Assert.Equal(14, stored["c1"]["Converted"].AsInt32);
         Assert.Equal(4, stored["c2"]["Converted"].AsInt32);
 

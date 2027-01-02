@@ -126,6 +126,9 @@ internal sealed partial class MongoQueryLanguageRenderer
                 => TryGetElementTests(and.Left, tests) && TryGetElementTests(and.Right, tests),
             MongoBinaryExpression comparison when IsElementComparison(comparison)
                 => tests.TryAdd(ComparisonOperatorName(comparison.Operator), comparison),
+            // The ends of a range are never a plain null for an ordering.
+            MongoIndexHintExpression { Test: MongoBinaryExpression { Left: MongoCurrentElementExpression } range }
+                => tests.TryAdd(ComparisonOperatorName(range.Operator), range),
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoBinaryExpression comparison }
                 when IsElementComparison(comparison)
                 => tests.TryAdd("$not", predicate),
@@ -152,9 +155,7 @@ internal sealed partial class MongoQueryLanguageRenderer
            {
                IsComparison: true, Left: MongoCurrentElementExpression, Right: MongoConstantExpression or MongoParameterExpression
            }
-           && (comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual || IsNeverNullValue(comparison.Right)
-               // The ends of a range are never a plain null for an ordering.
-               || MongoExpressionTranslator.IsStoredInstantRange(comparison));
+           && (comparison.Operator is MongoBinaryOperator.Equal or MongoBinaryOperator.NotEqual || IsNeverNullValue(comparison.Right));
 
     private static string ComparisonOperatorName(MongoBinaryOperator op)
         => op switch

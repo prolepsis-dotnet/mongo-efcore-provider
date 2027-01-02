@@ -30,7 +30,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
@@ -157,30 +156,24 @@ internal static class MongoBulkPlanBuilder
         }
     }
 
-    // An exception of the driver can hold constants and captured values in its message, and an exception message is often logged or shown.
-    // EF masks constants in the expression it prints, so unless
-    // sensitive-data logging is on (the switch that governs the bulk Command) the driver's text is kept with its string and numeric literals
-    // masked, and the raw exception is not attached. The provider's own refusals print shapes through ExpressionShapePrinter and are kept.
+    // Serializers and value converters quote the value that they can't write, and an exception message is often logged or shown. So, as for the
+    // logged command, such a message is only kept with sensitive-data logging on. What the provider itself throws names types and members, never values.
+    // Native AOT doesn't say which method threw (TargetSite is null), and the message is hidden then.
     private static InvalidOperationException TranslationFailedFrom(MongoNonQueryExpression nonQuery, Exception exception, QueryContext queryContext)
     {
         var expression = ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression);
-        var fromDriver = exception.GetType().Assembly == typeof(MongoClient).Assembly;
-        var sensitive = queryContext is MongoQueryContext { UpdateLogger: var logger } && logger.ShouldLogSensitiveData();
-        if (!fromDriver || sensitive)
+        if (exception is NativeTranslationNotSupportedException
+            || exception.TargetSite?.Module == typeof(MongoBulkPlanBuilder).Module
+            || queryContext is MongoQueryContext { UpdateLogger: var logger } && logger.ShouldLogSensitiveData())
         {
             return NonQueryTranslationFailed(expression, exception.Message, exception);
         }
 
-        var masked = MaskLiterals(exception.Message);
-        return NonQueryTranslationFailed(expression, masked, new InvalidOperationException(masked));
+        return NonQueryTranslationFailed(
+            expression,
+            $"building the command failed with {exception.GetType().Name}, for example because a value can't be stored in the form of its property. "
+            + $"'{nameof(DbContextOptionsBuilder.EnableSensitiveDataLogging)}' shows the details, which can contain the value.");
     }
-
-    private static readonly System.Text.RegularExpressions.Regex StringLiteral = new(@"""(?:[^""\\]|\\.)*""");
-
-    private static readonly System.Text.RegularExpressions.Regex NumericLiteral = new(@"(?<![\w.])\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[LlMmFfDdUu]*(?![\w])");
-
-    internal static string MaskLiterals(string message)
-        => NumericLiteral.Replace(StringLiteral.Replace(message, "\"?\""), "?");
 
     // EF11 dropped the "with details" message: the details travel as the inner exception instead.
     internal static InvalidOperationException NonQueryTranslationFailed(

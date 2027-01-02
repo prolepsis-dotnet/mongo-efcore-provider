@@ -13,6 +13,8 @@
  * limitations under the License.
  */
 
+global using MongoDB.Whippet;
+global using MongoDB.Whippet.Core.Misc;
 global using Xunit;
 #if EF11
 // EF11's test base classes use plain xUnit v3 [Fact]/[Theory]; its [ConditionalFact]/[ConditionalTheory] infrastructure is gone.

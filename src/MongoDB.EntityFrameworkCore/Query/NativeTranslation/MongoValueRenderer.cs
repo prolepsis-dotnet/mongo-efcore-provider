@@ -115,7 +115,10 @@ internal static class MongoValueRenderer
                             // The driver's Tuple serializers write one BSON array per tuple, matching a
                             // MongoTupleExpression needle; CreateTypeSerializer would give a class-map (document) one.
                             ? BsonSerializerFactory.CreateTupleSerializer(rawElementType)
-                            : BsonSerializerFactory.CreateTypeSerializer(rawElementType)
+                            // Written by the evaluator already.
+                            : rawElementType == typeof(BsonValue)
+                                ? MongoDB.Bson.Serialization.Serializers.BsonValueSerializer.Instance
+                                : BsonSerializerFactory.CreateTypeSerializer(rawElementType)
                         : StringSerializer.Instance;
                 return parameter.ExtractEntityKeyFromArrayElements
                     ? placeholders.CreateEntityKeyArrayPlaceholder(parameter.Name, parameter.ForSerialization!, elementSerializer)

@@ -1,5 +1,4 @@
 using MongoDB.Bson;
-using MongoDB.Whippet;
 
 namespace MongoDB.EntityFrameworkCore.Benchmarks;
 

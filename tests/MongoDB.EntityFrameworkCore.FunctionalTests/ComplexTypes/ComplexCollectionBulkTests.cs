@@ -19,7 +19,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -148,7 +147,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
                 b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
             });
 
-        public List<BsonDocument> Stored() => Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).ToList();
+        public List<BsonDocument> Stored() => Raw.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).ToList();
 
         /// <summary>Every stored document equals its seed byte for byte (nothing written, nothing deleted).</summary>
         public void AssertUnchanged()
@@ -695,7 +694,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             Assert.Contains("could not be translated", ex.FullMessage());
         }
 
-        Assert.Equal(sale.ToJson(), rawSales.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
+        Assert.Equal(sale.ToJson(), rawSales.Find(new BsonDocument()).Single().ToJson());
     }
 
     // ── Collection CLR types ────────────────────────────────────────────────────────────────────────────────────
@@ -768,7 +767,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
 
     private static void AssertSeedUnchanged(IMongoCollection<BsonDocument> raw, BsonDocument[] seed)
         => Assert.Equal(seed.OrderBy(d => d["_id"]).Select(d => d.ToJson()),
-            raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
+            raw.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).Select(d => d.ToJson()));
 
     // A T[] complex collection is read and saved, but no List<T> fits it, so the bulk allow-list refuses its operators.
     [Fact]
@@ -837,7 +836,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal(1, db.Entities.Where(c => c.Items.Count == 0).ExecuteDelete());
         }
 
-        Assert.Equal(["a-match:1", "c-match:1"], raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => $"{d["Name"]}:{d["Rank"]}").Order(StringComparer.Ordinal));
+        Assert.Equal(["a-match:1", "c-match:1"], raw.Find(new BsonDocument()).ToList().Select(d => $"{d["Name"]}:{d["Rank"]}").Order(StringComparer.Ordinal));
     }
 
     // ── Model-level query filters ───────────────────────────────────────────────────────────────
@@ -1002,7 +1001,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             Assert.Equal(expected, raw.Find(new BsonDocument("Rank", 1)).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
             // Only Rank changed: every Opt (null, missing, {}, populated) is stored exactly as seeded.
             Assert.Equal(Seed().Select(d => d.Contains("Opt") ? d["Opt"].ToJson() : "<missing>").Order(StringComparer.Ordinal),
-                raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d.Contains("Opt") ? d["Opt"].ToJson() : "<missing>").Order(StringComparer.Ordinal));
+                raw.Find(new BsonDocument()).ToList().Select(d => d.Contains("Opt") ? d["Opt"].ToJson() : "<missing>").Order(StringComparer.Ordinal));
 
             var delete = New();
             using (var db = Ctx(delete))
@@ -1011,7 +1010,7 @@ public class ComplexCollectionBulkTests(TemporaryDatabaseFixture database) : ICl
             }
 
             Assert.Equal(new[] { "h-empty", "h-missing", "h-null", "h-rome", "h-val" }.Except(expected),
-                delete.Database.GetCollection<BsonDocument>(delete.CollectionNamespace.CollectionName).Find(FilterDefinition<BsonDocument>.Empty).ToList()
+                delete.Database.GetCollection<BsonDocument>(delete.CollectionNamespace.CollectionName).Find(new BsonDocument()).ToList()
                     .Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
         }
 

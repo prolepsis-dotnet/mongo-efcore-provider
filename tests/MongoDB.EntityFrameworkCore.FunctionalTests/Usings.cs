@@ -13,6 +13,15 @@
  * limitations under the License.
  */
 
+global using MongoDB.Whippet;
+global using MongoDB.Whippet.Core.Clusters;
+global using MongoDB.Whippet.Core.Configuration;
+global using MongoDB.Whippet.Core.Connections;
+global using MongoDB.Whippet.Core.Events;
+global using MongoDB.Whippet.Core.Misc;
+global using MongoDB.Whippet.Core.Servers;
+global using MongoDB.Whippet.Encryption;
+global using MongoDB.Whippet.Search;
 global using Xunit;
 global using XUnitCollection = Xunit.CollectionAttribute;
 global using RuntimeNullableValueMessage = MongoDB.EntityFrameworkCore.Query.RuntimeNullableValueMessage;

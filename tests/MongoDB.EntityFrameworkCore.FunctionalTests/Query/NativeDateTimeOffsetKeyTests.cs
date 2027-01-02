@@ -19,7 +19,6 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -178,10 +177,10 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
         using var db = CreateContext();
         var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
-        plans.UpdateOne("{ _id: 2 }", "{ $unset: { Maybe: 1 } }");
+        plans.UpdateOne(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $unset: { Maybe: 1 } }"));
         Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
         Check((v, p) => v.Join(p, x => x.Maybe, y => y.Maybe, (x, y) => new { V = x.Id, P = y.Id }));
-        plans.UpdateOne("{ _id: 2 }", "{ $set: { Maybe: null } }");
+        plans.UpdateOne(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $set: { Maybe: null } }"));
     }
 
     [Fact]
@@ -220,7 +219,7 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
     {
         using var db = CreateContext();
         var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
-        plans.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(Builders<BsonDocument>.IndexKeys.Ascending("At"), new() { Name = "at" }));
+        plans.Indexes.CreateOne(new CreateIndexModel<BsonDocument>(new BsonDocument("At", 1), new() { Name = "at" }));
         _ = db.Visits.Join(db.Plans, x => x.At, y => y.At, (x, y) => new { V = x.Id, P = y.Id }).ToList();
 
         var usage = plans.Aggregate<BsonDocument>(new[] { new BsonDocument("$indexStats", new BsonDocument()) }).ToList().Single(i => i["name"] == "at");

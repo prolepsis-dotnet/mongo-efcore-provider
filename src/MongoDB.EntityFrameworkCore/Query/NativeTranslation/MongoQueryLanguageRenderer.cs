@@ -60,6 +60,7 @@ internal sealed partial class MongoQueryLanguageRenderer
                 when TryRenderModuloComparison(moduloComparison) is { } moduloForm => moduloForm,
             MongoBinaryExpression bitTest when IsBitTest(bitTest) => TryRenderBitTest(bitTest, placeholders)!,
             MongoUnaryExpression unary => RenderUnary(unary, placeholders),
+            MongoIndexHintExpression hint => RenderNode(hint.Test, placeholders),
             MongoFieldExpression field => RenderBareField(field, placeholders),
             MongoLookupNullCheckExpression lookupNullCheck => RenderLookupNullCheck(lookupNullCheck),
             MongoElementNullCheckExpression elementNullCheck => RenderElementNullCheck(elementNullCheck),
@@ -315,6 +316,13 @@ internal sealed partial class MongoQueryLanguageRenderer
             throw new NativeTranslationNotSupportedException(
                 $"Unsupported unary operator '{unary.Operator}'.");
 
+        if (unary.Operand is MongoIndexHintExpression hint)
+        {
+            return hint.Test is MongoElemMatchExpression elements
+                ? RenderElemMatch(new MongoElemMatchExpression(elements.ArrayPath, elements.ElementPredicate, !elements.Negated), placeholders)
+                : RenderUnary(new MongoUnaryExpression(MongoUnaryOperator.Not, hint.Test), placeholders);
+        }
+
         // $not is the exact complement including missing/null, which is why the negator $not-wraps relational
         // operators instead of inverting them.
         if (unary.Operand is MongoBinaryExpression comparison
@@ -474,7 +482,8 @@ internal sealed partial class MongoQueryLanguageRenderer
     private static BsonDocument? TryRenderSizeComparison(MongoBinaryExpression binary)
     {
         // A count-shaped lookup holds no array to index into: it renders through $expr.
-        if (binary.Left is not MongoSizeExpression { CountSource: not { RendersAsCount: true } } size
+        // Nor does the position of an element tell its size if the elements have fields that are named like positions.
+        if (binary.Left is not MongoSizeExpression { CountSource: not { RendersAsCount: true }, HasNumberedFields: false } size
             || binary.Right is not MongoConstantExpression { Value: { } rawThreshold }
             || !TryGetIntegerThreshold(rawThreshold, out var n))
         {
@@ -787,6 +796,8 @@ internal sealed partial class MongoQueryLanguageRenderer
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoFieldExpression } => true,
             MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoBinaryExpression cmp }
                 => IsQueryNativeComparison(cmp) || IsArrayFieldComparison(cmp) || HasPartitioningOperatorForm(cmp),
+            MongoIndexHintExpression hint => IsQueryDialectRenderable(hint.Test),
+            MongoUnaryExpression { Operator: MongoUnaryOperator.Not, Operand: MongoIndexHintExpression hint } => IsQueryDialectRenderable(hint.Test),
             MongoArrayAnyExpression any => IsQueryDialectArrayAny(any),
             // Computed from an array; only the two forms above have operators.
             MongoArrayExpression or MongoArrayItemExpression or MongoArrayAggregateExpression or MongoCurrentElementExpression => false,

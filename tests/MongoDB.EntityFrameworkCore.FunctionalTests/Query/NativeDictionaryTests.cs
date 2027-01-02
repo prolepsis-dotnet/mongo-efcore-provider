@@ -19,7 +19,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -241,7 +240,7 @@ public class NativeDictionaryTests(TemporaryDatabaseFixture database) : IClassFi
         }
 
         var raw = database.MongoDatabase.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        Assert.Equal(5, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(5, raw.CountDocuments(new BsonDocument()));
         Assert.Equal(0, raw.CountDocuments(new BsonDocument("Name", "updated")));
     }
 

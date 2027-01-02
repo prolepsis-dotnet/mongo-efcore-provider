@@ -17,7 +17,6 @@ using System;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -54,6 +53,9 @@ internal sealed partial class MongoExpressionTranslator
         return true;
     }
 
+    private static bool IsList(Type type)
+        => type != typeof(string) && type.TryGetEnumerableElementType() is not null;
+
     private bool TryResolvePresenceTarget(Expression target, [NotNullWhen(true)] out string? path, out bool mayBeArray)
     {
         path = null;
@@ -76,7 +78,8 @@ internal sealed partial class MongoExpressionTranslator
                 return false;
 
             path = propertyPath;
-            mayBeArray = property.ClrType != typeof(string) && property.ClrType.TryGetEnumerableElementType() is not null;
+            // A converter can store a list for a property that is none.
+            mayBeArray = IsList(property.ClrType) || property.FindTypeMapping()?.Converter is { } converter && IsList(converter.ProviderClrType);
             return true;
         }
 

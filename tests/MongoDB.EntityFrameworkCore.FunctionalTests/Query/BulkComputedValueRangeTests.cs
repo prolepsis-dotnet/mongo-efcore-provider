@@ -17,7 +17,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Whippet;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -70,7 +69,7 @@ public class BulkComputedValueRangeTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => raw.Find(new BsonDocument()).Single();
 
     private static Row AtTheLimit()
         => new()
