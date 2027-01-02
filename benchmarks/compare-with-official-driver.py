@@ -14,7 +14,8 @@ The server's profiler is on while the data is hashed, and off while anything is 
 index keys the server reads for them. Where these differ, a difference in time is not only the client's.
 
 Bytes are steady on a busy machine, and times are not. The load of the whole machine is measured during every turn, and times are shown
-only from turns where it was at most --max-load percent. The default is a guess: a median of about 18% did no harm, and near 100% times are useless.
+only from turns where it was at most --max-load percent. For a few shapes the official driver is measured twice, as a control: a time difference
+no larger than the control's is noise. If the control is far off, try a lower --max-load with --join, which needs no new run. The default is a guess: a median of about 18% did no harm, and near 100% times are useless.
 
 Results go to official-results/, which git ignores. They are figures: don't commit them, and don't put them in issues or pull requests.
 Starts one mongod container and removes it. Needs Docker and Python 3.9+.
@@ -29,6 +30,8 @@ PROGRAMS = {
     "official": HERE / "MongoDB.Driver.Benchmarks/bin/Release/net10.0/MongoDB.Driver.Benchmarks.dll",
 }
 ARMS = [("official", "Official"), ("ef", "HandWritten"), ("ef", "EF_Native")]
+# For these shapes, of different cost, Official is measured a second time as an arm of its own. What it differs from Official is noise.
+CONTROL = ["CountAll", "FilterRange", "ProjectPair", "GroupByCount", "CollectionInclude", "MultipleReferenceIncludes"]
 # Times need this many quiet turns of an arm, and at least half of them.
 QUIET_TURNS = 3
 
@@ -162,10 +165,11 @@ def measure(o):
             if time.monotonic() - started > o.max_minutes * 60:
                 print(f"STOPPED after {o.max_minutes} minutes, in round {round_ + 1} of {o.rounds}, before {s}", flush=True)
                 break
-            for n, arm in random.sample(ARMS, len(ARMS)):
+            arms = ARMS + [("official", "Control")] * (s in CONTROL)
+            for n, arm in random.sample(arms, len(arms)):
                 before = cpu_times()
-                turn = programs[n].ask("measure", s, arm, o.batches, o.batch_ms)
-                results[n]["shapes"][s][arm]["turns"].append({"round": round_, "load": load(before, cpu_times()), **turn})
+                turn = programs[n].ask("measure", s, "Official" if arm == "Control" else arm, o.batches, o.batch_ms)
+                results[n]["shapes"][s].setdefault(arm, {"turns": []})["turns"].append({"round": round_, "load": load(before, cpu_times()), **turn})
             if s == [x for x in shapes if x not in refused][-1]: print(f"round {round_ + 1} of {o.rounds}, {time.monotonic() - started:.0f} s", flush=True)
     finally:
         for p in programs.values(): p.stop()
@@ -220,6 +224,20 @@ def join(folder, max_load):
     lines += ["", f"Machine load during the turns: median {st.median(known):.0f}%, highest {max(known)}%; quiet means at most {max_load}%." if known
               else "The machine load is not known, so no times are shown."]
     if noisy: lines += ["**The machine was too busy for times.** Only the bytes can be used."]
+    control, worst = [], []
+    for s, arms in results["official"]["shapes"].items():
+        if s in refused or not arms.get("Control", {}).get("turns") or not arms["Official"]["turns"]: continue
+        pair = [arms["Control"]["turns"], arms["Official"]["turns"]]
+        calm = [[t for t in x if quiet(t)] for x in pair]
+        time_ = "too few quiet turns"
+        if all(len(c) >= max(QUIET_TURNS, len(x) / 2) for c, x in zip(calm, pair)):
+            worst.append(abs(middle(calm[0], "us") / middle(calm[1], "us") - 1))
+            time_ = percent(middle(calm[0], "us"), middle(calm[1], "us"))
+        control.append(f"| {s} | {percent(middle(pair[0], 'bytes'), middle(pair[1], 'bytes'))} | {time_} | {len(calm[0])} of {len(pair[0])} |")
+    if control:
+        lines += ["", "## The control", "", "The official driver against itself: how much a second measurement of the same code differs from Official.", "",
+                  "| Shape | KB | Time | Quiet turns |", "|---|--:|--:|--:|", *control, "",
+                  f"**A time difference of {max(worst):.1%} or less is noise**: the control differs by that much." if worst else "No times of the control can be used, so it is not known how large the noise is."]
     lines += ["", "## The server's work", "", "Shapes for which the server reads other documents or keys, or gets other stages. A difference in time there is not only the client's.", ""]
     for s in results["official"]["shapes"]:
         if s in refused: continue

@@ -30,5 +30,7 @@ python benchmarks/compare-with-official-driver.py
 
 - A shape is measured only if all three return the same data. If they don't, it is refused, and the script ends with exit code 1.
 - The bytes can be used from any run. Times are shown only if the machine was quiet enough (`--max-load`).
+- A few shapes measure the official driver twice, as a control. A time difference no larger than the control's is noise.
+- The driver never tracks. A shape whose name ends with `Tracked` compares a tracked EF query with it, so its difference includes the tracking.
 - To add a shape, write it in `MongoDB.Driver.Benchmarks/Program.cs` with the name and the result type that it has in `QueryShapeBenchmarks`.
 - **Results are not committed**, and don't belong in issues or pull requests. They go to `official-results/`, which git ignores.
