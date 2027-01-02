@@ -96,8 +96,10 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
         using var db = CreateContext();
         Assert.Empty(db.Parcels.Where(p => p.Sent > DateTimeOffset.UtcNow.AddDays(p.Plain)));
         Assert.Single(db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddDays(p.Plain)));
+#if !EF8 // no ExecuteUpdate there
         db.Parcels.ExecuteUpdate(s => s.SetProperty(p => p.Due, p => DateTimeOffset.UtcNow.AddDays(p.Plain)));
         Assert.Equal(3, (db.Parcels.AsNoTracking().Single().Due - DateTimeOffset.UtcNow).TotalDays, tolerance: 0.1);
+#endif
     }
 
     // The parcel was sent on 2 January 2020, and Days is 1.
@@ -133,8 +135,10 @@ public class ClockMovedByConvertedNumberTests(TemporaryDatabaseFixture database)
         // The number is still the stored one.
         Refused(() => db.Parcels.Where(p => p.Sent < DateTimeOffset.UtcNow.AddDays(p.Fragile ? 1 : p.Days)).ToList());
 
+#if !EF8 // no ExecuteUpdate there
         db.Parcels.ExecuteUpdate(s => s.SetProperty(p => p.Due, p => DateTimeOffset.UtcNow.AddDays(p.Fragile ? 1 : 4)));
         Assert.Equal(4, (db.Parcels.AsNoTracking().Single().Due - DateTimeOffset.UtcNow).TotalDays, tolerance: 0.1);
+#endif
     }
 
     [Fact]

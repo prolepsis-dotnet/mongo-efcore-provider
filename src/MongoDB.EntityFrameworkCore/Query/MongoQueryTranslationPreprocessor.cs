@@ -43,7 +43,8 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
     /// <inheritdoc />
     public override Expression NormalizeQueryableMethod(Expression expression)
-        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(expression));
+        // Navigation expansion gives the query filters here, which aren't in the query before.
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(new EqualsNullRewriter().Visit(expression)));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)

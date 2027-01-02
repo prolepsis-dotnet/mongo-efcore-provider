@@ -15,12 +15,14 @@
 
 using System;
 using System.Linq.Expressions;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
 /// <summary>
 /// Rewrites <c>Equals(x.Name, null)</c>, the static method with a literal null, to <c>x.Name == null</c> (#629), so that everything that is known about a
-/// comparison with null applies to it. The literal is an <see cref="object"/>, which doesn't tell what it is compared with.
+/// comparison with null applies to it. The literal is an <see cref="object"/>, which doesn't tell what it is compared with. And hides a static <c>Equals</c> of the
+/// user's from EF Core, which goes by the name and makes a <c>Contains</c> of <c>list.Any(e => ByName.Equals(e, x))</c> (#697).
 /// </summary>
 internal sealed class EqualsNullRewriter : ExpressionVisitor
 {
@@ -28,7 +30,13 @@ internal sealed class EqualsNullRewriter : ExpressionVisitor
     {
         if (node is not { Method.Name: nameof(Equals), Object: null, Arguments: [var first, var second] }
             || node.Method.DeclaringType != typeof(object))
-            return base.VisitMethodCall(node);
+        {
+            var visited = base.VisitMethodCall(node);
+            return node is { Method.Name: nameof(Equals), Object: null, Arguments.Count: 2 } && node.Type == typeof(bool)
+                   && !MongoExpressionTranslator.IsEqualsOfFramework(node.Method)
+                ? Expression.Convert(visited, typeof(bool))
+                : visited;
+        }
 
         var value = IsNull(second) ? first : IsNull(first) ? second : null;
         if (value is null)
