@@ -37,11 +37,11 @@ public class ComplexTypeOptionalAndCollectionWriteTests(TemporaryDatabaseFixture
 {
     private BsonDocument ReadSingleRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
 
     private long CountRaw<T>(TestCollection<T> collection)
         => collection.Raw
-            .CountDocuments(FilterDefinition<BsonDocument>.Empty);
+            .CountDocuments(new BsonDocument());
 
     private static IUpdateEntry UpdateEntry(DbContext db, object entity)
         => (IUpdateEntry)db.Entry(entity).GetInfrastructure();

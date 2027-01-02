@@ -434,7 +434,7 @@ public class StoredSmallIntegerComputationTests(TemporaryDatabaseFixture databas
         Assert.Throws<InvalidOperationException>(
             () => db.Entities.ExecuteUpdate(s => s.SetProperty(r => r.UInt, r => r.UInt + 1)));
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).ToList();
+        var stored = Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).ToList();
         Assert.Equal([new BsonInt32(16383), new BsonInt32(-1), new BsonInt32(1), new BsonInt32(4)], stored.Select(d => d["Other"]));
         Assert.All(stored, d => Assert.Equal(storedAs, d["Short"].BsonType));
         Assert.Equal([32767, -3, 3, 9], stored.Select(d => d["Short"].ToInt32()));

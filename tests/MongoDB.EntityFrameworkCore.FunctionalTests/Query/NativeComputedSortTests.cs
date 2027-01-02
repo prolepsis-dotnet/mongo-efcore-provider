@@ -572,7 +572,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         }
 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        var storedCodes = raw.Find(Builders<BsonDocument>.Filter.Empty).ToList()
+        var storedCodes = raw.Find(new BsonDocument()).ToList()
             .SelectMany(d => d["Posts"].AsBsonArray.Select(p => p["Code"])).ToList();
         Assert.All(storedCodes, c => Assert.Equal(BsonType.String, c.BsonType));
 

@@ -78,7 +78,7 @@ public class BulkSetterBinaryVectorTests(TemporaryDatabaseFixture database) : IC
     }
 
     private static List<BsonDocument> Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList();
+        => raw.Find(new BsonDocument()).Sort("{ _id: 1 }").ToList();
 
     private void Check(Func<IQueryable<Row>, int> update, string path, BsonType type, Func<Row, float[]?> read, params float[][] expected)
     {

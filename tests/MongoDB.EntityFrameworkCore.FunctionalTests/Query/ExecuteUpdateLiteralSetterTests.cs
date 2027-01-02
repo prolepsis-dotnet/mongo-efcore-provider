@@ -105,7 +105,7 @@ public class ExecuteUpdateLiteralSetterTests(TemporaryDatabaseFixture database) 
             expected["Rank"] = expected["Rank"].AsInt32 + 1;
         }
 
-        Assert.Equal(expected.ToJson(), Assert.Single(Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList()).ToJson());
+        Assert.Equal(expected.ToJson(), Assert.Single(Raw(collection).Find(new BsonDocument()).ToList()).ToJson());
     }
 
     public static TheoryData<string> DollarStrings => ["$Secret", "$$ROOT", "$$NOW", "$", "$$", "", "a.b", "$Billing.City", "{ \"$literal\": 1 }"];
@@ -197,7 +197,7 @@ public class ExecuteUpdateLiteralSetterTests(TemporaryDatabaseFixture database) 
         var expected = seed.DeepClone().AsBsonDocument;
         expected["Rank"] = 4;
         expected["Billing"] = new BsonDocument("City", "$Name");
-        Assert.Equal(expected.ToJson(), Assert.Single(Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList()).ToJson());
+        Assert.Equal(expected.ToJson(), Assert.Single(Raw(collection).Find(new BsonDocument()).ToList()).ToJson());
     }
 
     [Fact]

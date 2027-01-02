@@ -118,7 +118,7 @@ public class BulkOperationsEncryptionTests(TemporaryDatabaseFixture database)
     }
 
     private List<BsonDocument> RawDocuments(string collectionName)
-        => _database.MongoDatabase.GetCollection<BsonDocument>(collectionName).Find(FilterDefinition<BsonDocument>.Empty).ToList();
+        => _database.MongoDatabase.GetCollection<BsonDocument>(collectionName).Find(new BsonDocument()).ToList();
 
     // The strongest claim for a rejected operation: every stored document is exactly as it was, including no new element name.
     private static void AssertRawDocumentsUnchanged(List<BsonDocument> before, List<BsonDocument> after)

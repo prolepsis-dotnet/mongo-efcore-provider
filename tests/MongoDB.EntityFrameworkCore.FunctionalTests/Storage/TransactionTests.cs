@@ -2065,9 +2065,9 @@ public class TransactionTests(TemporaryDatabaseFixture database)
         }
 
         // Still uncommitted and still usable by its owner.
-        Assert.Equal(0, rows.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, rows.CountDocuments(new BsonDocument()));
         session.CommitTransaction();
-        Assert.Equal(1, rows.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, rows.CountDocuments(new BsonDocument()));
     }
 
 #if !EF8
