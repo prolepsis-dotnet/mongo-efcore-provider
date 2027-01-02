@@ -1820,7 +1820,7 @@ A filter on the property then no longer matched the document, and in the second 
 
 #### New behavior
 
-The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, an integer or enum written into a property stored as another type of number, and a value that the provider converts still work. A `double` written into a property stored as a decimal, or a `decimal` into one stored as a double, throws: the server holds them as different numbers. So does such a copy from an optional owned object, which would remove the field from a document without the object.
+The operation throws `InvalidOperationException` before anything is written. A plain copy between two properties that are stored the same way, an integer or enum written into a property stored as another type of number, and a value that the provider converts still work. A `double` written into a property stored as a decimal, or a `decimal` into one stored as a double, throws: the server holds them as different numbers. So does such a copy from an optional owned object, which would remove the field from a document without the object, and a copy between a property with `HasBinaryVectorDataType` and a plain array, after which the entity could not be read.
 
 #### Why
 
