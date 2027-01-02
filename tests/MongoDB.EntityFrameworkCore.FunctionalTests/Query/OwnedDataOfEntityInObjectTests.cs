@@ -19,6 +19,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -256,7 +257,9 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             .ConfigureWarnings(w => w.Ignore(
                 CoreEventId.ManyServiceProvidersCreatedWarning,
                 CoreEventId.RowLimitingOperationWithoutOrderByWarning,
-                CoreEventId.FirstWithoutOrderByAndFilterWarning))
+                CoreEventId.FirstWithoutOrderByAndFilterWarning,
+                // NotIncluding has one, and is only read.
+                MongoEventId.OwnedNavigationNotAutoIncluded))
             .Options);
 
     private static IQueryable<Box<Person>> Boxes(Ctx db)

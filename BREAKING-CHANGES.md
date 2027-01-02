@@ -1639,7 +1639,7 @@ Every query that would read an entity without its owned types throws `InvalidOpe
 - A tracking `Contains` over such objects.
 - A comparison of two entities in an argument of a constructor or a method. Without tracking it compared references, so that an entity wasn't equal to itself.
 
-A navigation that is configured with `AutoInclude(false)` isn't checked. An entity with one still loses that data when it is saved without loading it.
+A navigation that is configured with `AutoInclude(false)` isn't checked, but such a model throws by default now: see "`AutoInclude(false)` on an owned navigation throws".
 
 #### Why
 
