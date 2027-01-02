@@ -507,9 +507,13 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             && !mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
             && AllPendingLookupsAreStreamable(mongoQueryExpression);
 
-        var shaperBody = trackingBehavior == QueryTrackingBehavior.NoTracking
-            ? shapedQueryExpression.ShaperExpression
-            : MissingOwnedDataFinder.UntrackValueReads(shapedQueryExpression.ShaperExpression);
+        var shaperBody = new ClientObjectComparisonRefuser(((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression)
+            .Visit(shapedQueryExpression.ShaperExpression);
+        if (trackingBehavior != QueryTrackingBehavior.NoTracking)
+        {
+            shaperBody = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+        }
+
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9

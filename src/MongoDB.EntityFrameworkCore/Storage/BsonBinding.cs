@@ -377,9 +377,13 @@ internal static class BsonBinding
         Expression bsonDocExpression, string[] path, Type type, DateTimeKind? dateTimeKind) =>
         dateTimeKind == null
             ? CreateGetElementValueAtPath(bsonDocExpression, path, type)
-            : Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
-                Expression.Constant(path),
-                Expression.Constant(BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value), typeof(IBsonSerializer)));
+            : CreateGetElementValueAtPath(bsonDocExpression, path, type, BsonSerializerFactory.CreateDateTimeSerializer(type, dateTimeKind.Value));
+
+    /// <summary>As <see cref="CreateGetElementValue(Expression, string, Type, IBsonSerializer)"/>, for a nested element.</summary>
+    internal static MethodCallExpression CreateGetElementValueAtPath(
+        Expression bsonDocExpression, string[] path, Type type, IBsonSerializer serializer)
+        => Expression.Call(null, GetKindAwareElementValueAtPathMethodInfo.MakeGenericMethod(type), bsonDocExpression,
+            Expression.Constant(path), Expression.Constant(serializer, typeof(IBsonSerializer)));
 
     /// <summary>
     /// Create the expression which reads a value nested under one or more parent documents, walking

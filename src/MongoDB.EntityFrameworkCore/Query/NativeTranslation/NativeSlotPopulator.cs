@@ -145,7 +145,9 @@ internal static class NativeSlotPopulator
                 && (postGroupRowsAreEntities ? postGroupKey is MongoFieldExpression
                     : postGroupKey is MongoElementRefExpression || isPostSetOpSlot && postGroupKey is MongoFieldExpression)
                     && !StoredOrdering.IsTimeSpanText(postGroupKey)
-                || !postGroupRowsAreEntities && TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey))
+                || (postGroupRowsAreEntities
+                    ? TryTranslateComputedSortKey(translator, postGroupKeySelector.Body, out postGroupKey)
+                    : TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey)))
             {
                 // A sort already orders a missing value as null.
                 if (postGroupKey is MongoElementRefExpression { NullSafe: true } nullSafeKey)

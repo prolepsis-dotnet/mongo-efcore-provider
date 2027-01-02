@@ -386,11 +386,11 @@ public class NativeServerClockTests(TemporaryDatabaseFixture database) : IClassF
     {
         var collection = Seed();
         Documents(collection).UpdateOne(
-            Builders<BsonDocument>.Filter.Eq("_id", 1), Builders<BsonDocument>.Update.Unset("Days"));
+            new BsonDocument("_id", 1), new BsonDocument("$unset", new BsonDocument("Days", 1)));
         using var db = CreateContext(collection);
 
         Assert.Equal(4, db.Entities.Where(x => x.Days < Math.Max(DateTime.UtcNow.Year, 2000)).ExecuteDelete());
-        Assert.Equal(1, Documents(collection).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, Documents(collection).CountDocuments(new BsonDocument()));
     }
 
     [Fact]
@@ -504,7 +504,8 @@ public class NativeServerClockTests(TemporaryDatabaseFixture database) : IClassF
     private TestCollection<Row> SeedWithoutDatesInRow1()
     {
         var collection = Seed();
-        Documents(collection).UpdateOne("{ _id: 1 }", "{ $unset: { At: 1, Offset: 1, One: 1, 'Items.0.At': 1, 'Items.1.At': 1 } }");
+        Documents(collection).UpdateOne(
+            BsonDocument.Parse("{ _id: 1 }"), BsonDocument.Parse("{ $unset: { At: 1, Offset: 1, One: 1, 'Items.0.At': 1, 'Items.1.At': 1 } }"));
         return collection;
     }
 

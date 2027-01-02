@@ -177,7 +177,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     public void Load_mutate_leaf_save_rewrites_only_that_entitys_subdocument()
     {
         var collection = SeedPeople();
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var before = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         using var capture = new CommandCapture(database);
         var captured = capture.Collection(collection);
 
@@ -194,7 +194,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         Assert.Equal(before["b"]["_id"], statement["q"]["_id"]);
         Assert.Equal(["_id", "job"], statement["u"]["$set"].AsBsonDocument.Names.ToArray());
 
-        var after = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var after = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal(before["a"], after["a"]);
         before["b"]["job"]["Zip"] = 99;
         Assert.Equal(before["b"], after["b"]);
@@ -219,7 +219,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             Assert.Equal(2, db.SaveChanges());
         }
 
-        var docs = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var docs = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal(6, docs["a"]["Home"]["Zip"].AsInt32);
         Assert.Equal(6, docs["b"]["Home"]["Zip"].AsInt32);
         Assert.Equal(6, docs["b"]["job"]["Zip"].AsInt32);
@@ -234,7 +234,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             db.SaveChanges();
         }
 
-        docs = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        docs = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal("Only-a", docs["a"]["Home"]["City"].AsString);
         Assert.Equal("Shared", docs["b"]["Home"]["City"].AsString);
         Assert.Equal("Shared", docs["b"]["job"]["City"].AsString);
@@ -356,11 +356,11 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             Assert.Equal(2, b.People.Where(p => p.Home.City == "Oslo").ExecuteUpdate(s => s.SetProperty(p => p.Name, p => p.Name + "?")));
         }
 
-        Assert.Equal(["a0!", "a1!"], Raw(collectionA).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
-        Assert.Equal(["b0?", "b1?"], Raw(collectionB).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+        Assert.Equal(["a0!", "a1!"], Raw(collectionA).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
+        Assert.Equal(["b0?", "b1?"], Raw(collectionB).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
 #endif
-        Assert.All(Raw(collectionA).Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal("Oslo", d["homeA"]["cityA"].AsString));
-        Assert.All(Raw(collectionB).Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal("Oslo", d["homeB"]["cityB"].AsString));
+        Assert.All(Raw(collectionA).Find(new BsonDocument()).ToList(), d => Assert.Equal("Oslo", d["homeA"]["cityA"].AsString));
+        Assert.All(Raw(collectionB).Find(new BsonDocument()).ToList(), d => Assert.Equal("Oslo", d["homeB"]["cityB"].AsString));
     }
 
     [Fact]
@@ -397,8 +397,8 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             }
         }
 
-        var docA = Raw(collectionA).Find(FilterDefinition<BsonDocument>.Empty).First();
-        var docB = Raw(collectionB).Find(FilterDefinition<BsonDocument>.Empty).First();
+        var docA = Raw(collectionA).Find(new BsonDocument()).First();
+        var docB = Raw(collectionB).Find(new BsonDocument()).First();
         Assert.Equal("A-city0", docA["homeA"]["cityA"].AsString);
         Assert.False(docA.Contains("homeB") || docA.Contains("Home"));
         Assert.Equal("B-city0", docB["homeB"]["cityB"].AsString);
@@ -497,7 +497,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
 
         Assert.True(errors.IsEmpty, string.Join(Environment.NewLine, errors.Take(20)));
 
-        var docs = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList();
+        var docs = Raw(collection).Find(new BsonDocument()).ToList();
         Assert.Equal(iterations, docs.Count);
         Assert.All(docs, d =>
         {
@@ -554,7 +554,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             Assert.Equal(1, db.SaveChanges());
         }
 
-        Assert.Equal(["b"], Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString));
+        Assert.Equal(["b"], Raw(collection).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString));
     }
 #endif
 
@@ -597,9 +597,9 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             Assert.Equal(1010, db.SaveChanges());
         }
 
-        Assert.Equal(1000, Raw(mixed).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-        Assert.Equal(10, Raw(plain).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-        Assert.All(Raw(plain).Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal(["_id", "Name"], d.Names.ToArray()));
+        Assert.Equal(1000, Raw(mixed).CountDocuments(new BsonDocument()));
+        Assert.Equal(10, Raw(plain).CountDocuments(new BsonDocument()));
+        Assert.All(Raw(plain).Find(new BsonDocument()).ToList(), d => Assert.Equal(["_id", "Name"], d.Names.ToArray()));
 
         using (var db = new MixedContext(options, mixed.CollectionNamespace.CollectionName, plain.CollectionNamespace.CollectionName))
         {
@@ -635,7 +635,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         stale.Home.City = "Bergen";
         first.SaveChanges();
 
-        var doc = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var doc = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal("Bergen", doc["Home"]["City"].AsString);
         Assert.Equal(1, doc["Home"]["Zip"].AsInt32); // the other context's Zip = 50 is overwritten (last writer wins)
 
@@ -647,7 +647,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             third.SaveChanges();
         }
 
-        doc = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        doc = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal(("Bergen", 77), (doc["Home"]["City"].AsString, doc["Home"]["Zip"].AsInt32));
     }
 
@@ -657,7 +657,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
     public void Failed_SaveChanges_leaves_no_partial_complex_data_inside_a_transaction(AutoTransactionBehavior behavior)
     {
         var collection = SeedPeople(nameof(Failed_SaveChanges_leaves_no_partial_complex_data_inside_a_transaction) + behavior);
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Name"].AsString).ToList();
+        var before = Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["Name"].AsString).ToList();
         var duplicateId = before[0]["_id"].AsObjectId;
 
         using (var db = Context(collection, ConfigurePerson))
@@ -670,7 +670,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             Assert.Throws<MongoBulkWriteException<BsonDocument>>(() => db.SaveChanges());
         }
 
-        var after = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Name"].AsString).ToList();
+        var after = Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["Name"].AsString).ToList();
         if (behavior == AutoTransactionBehavior.WhenNeeded)
         {
             // Rolled back: no new document, b's subdocument unchanged.

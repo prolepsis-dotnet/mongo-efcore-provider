@@ -16,7 +16,7 @@ Queries were translated by the LINQ provider of the MongoDB C# driver (`MongoQue
 
 #### New behavior
 
-The provider translates every query itself. A query that it can't translate throws `InvalidOperationException`, whose message names the part that can't be translated. Nothing is sent to the server, and no part of the query is evaluated on the client without your asking for it. Only a final `Select` computes on the client what the server can't, with [one exception](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws).
+The provider translates every query itself. A query that it can't translate throws `InvalidOperationException`, whose message names the part that can't be translated. (For a whole complex value, and for a whole entity from a `SelectMany`, it is still a `NotSupportedException`.) Most of these queries threw the driver's `ExpressionNotSupportedException` before, which derives from `NotSupportedException`: code that catches `NotSupportedException` has to catch `InvalidOperationException` now. Nothing is sent to the server, and no part of the query is evaluated on the client without your asking for it. Only a final `Select` computes on the client what the server can't, with [one exception](#a-final-select-that-uses-toupper-or-tolower-with-a-count-of-related-entities-throws).
 
 Most queries are not affected. The entries that follow list the kinds of query that worked in 8.5.0, 9.2.0, 10.1.0 and 11.0.0 and throw now, with what to write instead:
 
@@ -482,7 +482,6 @@ db.Orders.Select(o => new { P = o.Rank > 1 ? new PlaceRow(o.Name, o.Rank) : null
 db.Orders.Select(o => new { P = (Place?)new Place(o.Name, o.Rank) }).Distinct();
 db.Orders.Select(o => new { A = new { X = o.Id + 1 }, B = new { X = o.Rank + 2 } }).Distinct();   // two computed members named X
 db.Orders.Select(o => new { P = new { o.Name, o.Rank } }).Concat(..).Where(x => x.P != null);
-db.Orders.Where(o => new Tuple<Guid, int>(o.Code, o.Rank).Equals(pair));
 db.Orders.Select(o => new KeyValuePair<int, string>(o.Rank, o.Name)).Where(r => r.Key > 1);       // also Any, Count, Max and GroupBy
 db.Orders.Where(o => new PlaceRow(o.Country, o.Year).Year == 2024);                               // an object made in the filter, also a tuple
 db.Orders.Select(o => new { o.Title }).Distinct().Where(x => x.GetType() == typeof(Order));
@@ -491,6 +490,9 @@ db.Orders.Select(o => new { o.Title }).Distinct().Where(x => x.GetType() == type
 #### New behavior
 
 They throw. Filters and sorts on a member of a constructed object still work, if the constructor has a parameter with the member's name. Of a `KeyValuePair`, only sorts do. If the filter itself makes the object, a member of an anonymous type or of an object initializer still works.
+
+Two tuples or two anonymous objects are still compared by their members, with `==`, `!=` and `Equals`, in a filter, a sort and a `Select`. A `==` or `!=` that the server can't compute throws
+in a `Select`, for example after a `Distinct`, or with a member that has a converter: `Select(o => new { o.Name, o.Rank }).Distinct().Select(x => x == row)`. In C# it would compare the references. `Equals` works there.
 
 #### Why
 
@@ -841,7 +843,7 @@ The same was true of tuples and records, and after `Concat` and `Union`.
 #### New behavior
 
 The item is found, as in LINQ over the loaded rows: the rows are read from the server and compared on the client with their own
-`Equals`. Where this can't be done, the query now throws a `NotSupportedException` instead of returning `false`.
+`Equals`. Where this can't be done, the query now throws an `InvalidOperationException` instead of returning `false`.
 
 #### Why
 

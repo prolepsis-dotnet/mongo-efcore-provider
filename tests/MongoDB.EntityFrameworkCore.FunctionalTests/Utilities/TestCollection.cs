@@ -71,22 +71,22 @@ public class TestCollection
         => _collection.InsertManyAsync(session, documents);
 
     public Task<BsonDocument> SingleAsync()
-        => _collection.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+        => _collection.Find(new BsonDocument()).SingleAsync();
 
     public Task<long> CountAsync()
-        => _collection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty);
+        => _collection.CountDocumentsAsync(new BsonDocument());
 
     public List<BsonDocument> FindAll()
-        => _collection.Find(FilterDefinition<BsonDocument>.Empty).ToList();
+        => _collection.Find(new BsonDocument()).ToList();
 
     public BsonDocument Single()
-        => _collection.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => _collection.Find(new BsonDocument()).Single();
 
     public BsonDocument First()
-        => _collection.Find(FilterDefinition<BsonDocument>.Empty).First();
+        => _collection.Find(new BsonDocument()).First();
 
     public long Count()
-        => _collection.CountDocuments(FilterDefinition<BsonDocument>.Empty);
+        => _collection.CountDocuments(new BsonDocument());
 }
 
 /// <summary>

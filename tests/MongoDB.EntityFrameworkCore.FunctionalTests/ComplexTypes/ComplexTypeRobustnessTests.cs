@@ -170,7 +170,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Six_level_nesting_is_written_at_the_stored_path()
     {
         var collection = SeedDeep();
-        var a = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var a = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
 
         Assert.Equal(["_id", "Name", "o"], a.Names.ToArray());
         var six = a["o"]["Two"]["Three"]["Four"]["Five"]["Six"].AsBsonDocument;
@@ -254,7 +254,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Bulk_set_of_the_deepest_leaf_writes_the_dotted_stored_path()
     {
         var collection = SeedDeep();
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var before = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
 
         using (var db = Context(collection, ConfigureDeep))
         {
@@ -262,7 +262,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
                 .ExecuteUpdate(s => s.SetProperty(r => r.One.Two.Three.Four.Five.Six.Leaf, "bulk")));
         }
 
-        var after = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var after = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         foreach (var (name, document) in before)
         {
             if (name != "a")
@@ -320,7 +320,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal(["_id", "Name", "värde ✓"], stored.Names.ToArray());
         Assert.Equal(
             new[] { "_id", "_t", LongName, "with space-and:colon", UnicodeName }.OrderBy(n => n, StringComparer.Ordinal),
@@ -380,7 +380,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Name"].AsString).ToList();
+        var stored = Raw(collection).Find(new BsonDocument()).ToList().OrderBy(d => d["Name"].AsString).ToList();
         Assert.Equal("TphBase", stored[0]["_t"].AsString);
         Assert.Equal("TphDerived", stored[0]["Value"]["_t"].AsString);
         Assert.Equal("TphDerived", stored[1]["_t"].AsString);
@@ -748,7 +748,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Same_clr_type_at_several_paths_is_written_under_each_paths_own_names()
     {
         var collection = SeedShippers();
-        var a = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var a = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
 
         AssertSameDocument(new BsonDocument { { "Code", 1 }, { "bc", "B1" } }, a["bill"]);
         AssertSameDocument(new BsonDocument { { "City", "S1" }, { "sc", 10 } }, a["ship"]);
@@ -805,7 +805,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Same_clr_type_at_several_paths_updates_only_the_changed_path()
     {
         var collection = SeedShippers();
-        var before = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var before = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
 
         using (var db = Context(collection, ConfigureShipper))
         {
@@ -814,7 +814,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var after = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var after = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         before["ship"]["City"] = "changed";
         Assert.Equal(before, after);
     }
@@ -824,7 +824,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
     public void Same_clr_type_at_several_paths_bulk_filter_and_set_use_each_paths_names()
     {
         var collection = SeedShippers();
-        var before = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var before = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
 
         using (var db = Context(collection, ConfigureShipper))
         {
@@ -832,7 +832,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
                 .ExecuteUpdate(u => u.SetProperty(s => s.Billing.City, "bulk").SetProperty(s => s.Previous.Code, 5)));
         }
 
-        var after = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString);
+        var after = Raw(collection).Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString);
         Assert.Equal(before["a"], after["a"]);
         before["b"]["bill"]["bc"] = "bulk";
         before["b"]["Previous"]["Code"] = 5;
@@ -902,7 +902,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var a = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var a = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal(["Name", "_id", "av", "cv"], a.Names.OrderBy(n => n, StringComparer.Ordinal).ToArray());
         AssertSameDocument(new BsonDocument { { "Represented", "5" }, { "Required", "r1" }, { "col", "k1" }, { "e", "e1" } }, a["av"]);
         AssertSameDocument(new BsonDocument { { "City", "c1" }, { "Code", 1 } }, a["cv"]);
@@ -1155,7 +1155,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
         }
 
         var root = StoredSingleDocument(scalars);
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         var leaves = stored["Leaves"]["Scalars"].AsBsonDocument;
         foreach (var element in root.Where(e => e.Name != "_id"))
         {
@@ -1213,12 +1213,12 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             Assert.Throws<OverflowException>(() => db.SaveChanges());
         }
 
-        Assert.Equal(0, Raw(root).CountDocuments(FilterDefinition<BsonDocument>.Empty));
-        Assert.Equal(0, Raw(complex).CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(0, Raw(root).CountDocuments(new BsonDocument()));
+        Assert.Equal(0, Raw(complex).CountDocuments(new BsonDocument()));
     }
 
     private static BsonDocument StoredSingleDocument<T>(TestCollection<T> collection)
-        => Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => Raw(collection).Find(new BsonDocument()).Single();
 
     [Theory]
     [MemberData(nameof(TrackingBehaviors))]
@@ -1454,7 +1454,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "nan")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "nan")).Single();
         Assert.True(double.IsNaN(stored["Value"]["D"].AsDouble));
 
         NativeQueryAssert.NativeRowsEqual(() => Query(collection, Configure, q => q.OrderBy(h => h.Name).ToList()
@@ -1510,7 +1510,7 @@ public class ComplexTypeRobustnessTests(TemporaryDatabaseFixture database) : ICl
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "same")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "same")).Single();
         Assert.Equal(BsonType.String, stored["Left"]["B"].BsonType);
         Assert.Equal(BsonType.Int32, stored["Right"]["B"].BsonType);
 

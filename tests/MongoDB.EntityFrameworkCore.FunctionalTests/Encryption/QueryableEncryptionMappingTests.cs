@@ -199,7 +199,7 @@ public class QueryableEncryptionMappingTests(TemporaryDatabaseFixture database)
     {
         // The fixture's client has no encryption configured so this sees what the server holds.
         var raw = _database.MongoDatabase.GetCollection<BsonDocument>(collectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
         Assert.Equal(BsonBinarySubType.Encrypted, raw[element].AsBsonBinaryData.SubType);
     }
 

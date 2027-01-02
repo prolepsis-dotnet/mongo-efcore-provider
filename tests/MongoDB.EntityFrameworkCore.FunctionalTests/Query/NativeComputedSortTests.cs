@@ -258,7 +258,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         db.SaveChanges();
 
         var rawCollection = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        var rawDoc = rawCollection.Find(Builders<BsonDocument>.Filter.Eq("_id", mutatedId)).Single();
+        var rawDoc = rawCollection.Find(new BsonDocument("_id", mutatedId)).Single();
         Assert.DoesNotContain(rawDoc.Names, name => name.StartsWith("__sort", StringComparison.Ordinal));
         Assert.Equal(mutated.Label, rawDoc["Label"].AsString);
     }
@@ -572,7 +572,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         }
 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        var storedCodes = raw.Find(Builders<BsonDocument>.Filter.Empty).ToList()
+        var storedCodes = raw.Find(new BsonDocument()).ToList()
             .SelectMany(d => d["Posts"].AsBsonArray.Select(p => p["Code"])).ToList();
         Assert.All(storedCodes, c => Assert.Equal(BsonType.String, c.BsonType));
 

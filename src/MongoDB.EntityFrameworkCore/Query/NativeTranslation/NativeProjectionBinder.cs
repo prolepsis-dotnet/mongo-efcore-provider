@@ -2565,7 +2565,7 @@ internal static class NativeProjectionBinder
             MongoBinaryExpression or MongoIndexHintExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
                 or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
                 or MongoConcatExpression or MongoValueTextExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
-                or MongoStringCompareExpression or MongoInstantExpression
+                or MongoStringCompareExpression or MongoInstantExpression or MongoTupleExpression
                 or MongoStringFirstOrLastExpression or MongoStringLengthExpression or MongoStringIndexOfExpression or MongoRegexExpression
                 or MongoInExpression { Values: MongoConstantExpression }
                 => expression.Children.All(child => IsArrayFreeComputedSubtree(child, allowSizes, allowMovedDates)),

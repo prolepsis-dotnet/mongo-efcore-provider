@@ -1410,7 +1410,7 @@ public class NativeCastTests(TemporaryDatabaseFixture database) : IClassFixture<
         ]);
         raw.InsertOne(new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Label", "p4_missing" } });
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Label"].AsString);
+        var stored = raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Label"].AsString);
         Assert.Equal(4, stored.Count);
         Assert.Equal(50.0, stored["p1_50"]["Price"].AsDouble);
         Assert.Equal(150.0, stored["p2_150"]["Price"].AsDouble);

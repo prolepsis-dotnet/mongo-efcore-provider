@@ -904,7 +904,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             db.SaveChanges();
         }
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Leaves"].AsBsonDocument;
+        var stored = Raw(collection).Find(new BsonDocument()).Single()["Leaves"].AsBsonDocument;
         Assert.Equal("42", stored["Converted"].AsString);
         Assert.Equal("7", stored["Represented"].AsString);
 
@@ -1277,7 +1277,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         var set = capture.SingleSet();
         Assert.Equal(new[] { "_id", "Address" }, set.Names.ToArray());
 
-        var stored = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "Bob")).Single();
+        var stored = Raw(collection).Find(new BsonDocument("Name", "Bob")).Single();
         // The whole subdocument is rewritten by the writer (unmapped elements of the stored subdocument are dropped).
         Assert.Equal(
             new BsonDocument
@@ -1298,7 +1298,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
             Assert.Equal(1, db.SaveChanges());
         }
 
-        Assert.Equal(["Bob", "Cid"], Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+        Assert.Equal(["Bob", "Cid"], Raw(collection).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
     }
 
 #if !EF8 && !EF9
@@ -1641,7 +1641,7 @@ public class ComplexTypeMaterializationTests(TemporaryDatabaseFixture database) 
         Assert.Equal(1, db.SaveChanges());
         Assert.Contains("Lines", capture.SingleSet().Names);
 
-        var stored = Raw(collection).Find(FilterDefinition<BsonDocument>.Empty).Single()["Lines"].AsBsonArray;
+        var stored = Raw(collection).Find(new BsonDocument()).Single()["Lines"].AsBsonArray;
         Assert.Equal([1, 20], stored.Select(l => l["Qty"].AsInt32));
         Assert.Equal(["s1", "s2"], stored.Select(l => l["Sku"].AsString));
     }

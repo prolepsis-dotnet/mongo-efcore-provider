@@ -80,7 +80,7 @@ public class OwnedCompositeKeyTests(TemporaryDatabaseFixture database) : IClassF
             db.SaveChanges();
         }
 
-        stored = database.MongoDatabase.GetCollection<BsonDocument>(name).Find(FilterDefinition<BsonDocument>.Empty).Single();
+        stored = database.MongoDatabase.GetCollection<BsonDocument>(name).Find(new BsonDocument()).Single();
         return new PairDb(database, name);
     }
 
