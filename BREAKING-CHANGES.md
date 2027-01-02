@@ -73,6 +73,7 @@ There is one query provider, which translates every query itself, as `NativeOnly
 - `IRootQueryable<T>`, which only `WithQueryProvider` returned, and the two `VectorSearch` overloads that take it
 - `MongoQueryCompilationContext.QueryProvider`, and the constructor of `MongoQueryCompilationContext` that takes a `MongoQueryProvider`
 - the constructor of `MongoQueryCompilationContextFactory` that takes an `IDbContextOptions`
+- the parameters and properties `Query` and `Provider` of the record `MongoExecutableQuery`
 
 A library that was compiled against an earlier version and calls one of them fails with `MissingMethodException` or `TypeLoadException`.
 
