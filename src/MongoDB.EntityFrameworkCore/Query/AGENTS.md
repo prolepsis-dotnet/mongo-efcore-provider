@@ -250,6 +250,8 @@ Scope, joins, grouping:
     projected as `_cr<N>` (`TryStageClientMember`, `TryGetClientOperands`). The rows are not whole documents, so the mixed reader can't do it.
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
     (`Truncate`) is never evaluated by the client, and a change of case is null for a null, as in any other `Select`.
+    The server computes a `_cr<N>` for every row, so behind a `?:`, `&&`, `||` or `??` whatever can fail there (`MayFailOnServer`: a division, a root, a logarithm) is left to the
+    client, which gets its operands (#753).
   - As an operand of a set operation it needs a projection of values, or a `Distinct` or `GroupBy` of its own. `AppendUnwindStages` runs in the operand's
     pipeline, ahead of its `$group` and `$project`, on either side. After the combine the rows are no longer the unwound ones: ask `IsUnwindTerminalOnly`
     or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.
@@ -808,6 +810,7 @@ Rendering (null/missing/dialect semantics):
   the set operations (`HoldsClientValuesForSetOperation`): a change of case, a method of the application or an object made of the entity, a string as a new list or array, a whole
   complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat` takes a list of characters, and all set operations
   take `AsEnumerable()`, which is the string itself. `Distinct` refuses that too, because a `GroupBy` by it afterwards can't be read, and keeps a change of case (`ClientDistinct`).
+  The client then compares objects that the query makes by their members, as the server does (`MadeObjectComparer`, #752).
   `IsEntityOperand` and `TryBindContains` ask something else, whether the rows are the entities, and `VisitMethodCall` and `TryGetBareServerValueProjection` decide for the operators that
   read one value.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
@@ -912,6 +915,8 @@ Rendering (null/missing/dialect semantics):
   deserialization (it deserializes the whole batch before yielding row 1), as EF Core does when a column breaks
   its declared shape. The native serializers hold no per-row reader bookmark, `try`/`catch` or deferred row failure; don't add one back
   (it cost ~130 B/row on every streamed query). Tracking is still deferred to the enumerator (`BeginDeferral`).
+  The streaming reader makes every entity of a row, so a tracked query with an entity that is only read behind a condition (`e.Manager ?? e`) takes the document
+  reader, which makes what the selector reads (`GuardedEntityFinder`, #751).
 - **`StartTracking` never returns null.** EF Core 11.0.2+ generates `instance = entry.Entity` after it. While tracking is deferred or switched off there
   is no entry, so `DeferrableTrackingExpressionVisitor` rewrites every injected materializer to call `StartTrackingOrDefer` and to keep its instance
   when that returns null; `StartTracking` itself throws then. The entry variable must stay null: `MongoIncludeFixups` tests it (EF-522).
