@@ -101,6 +101,7 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         Assert.Contains(logs, l => l.Contains("{ \"$match\" : { \"Big\" : { \"$eq\" : 16777216.0 } } }"));
     }
 
+#if !EF8
     [Fact]
     public void ExecuteUpdate_stores_the_rounded_number()
     {
@@ -112,6 +113,7 @@ public class CastThatMergesValuesTests(CastThatMergesValuesTests.Fixture fixture
         Assert.Equal(Fixture.Rows.Select(x => (double)x.Big), rows.Select(x => x.Ratio));
         transaction.Rollback();
     }
+#endif
 
     public class Row
     {
