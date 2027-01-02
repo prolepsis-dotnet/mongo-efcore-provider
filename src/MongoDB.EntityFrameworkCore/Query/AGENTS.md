@@ -251,7 +251,8 @@ Scope, joins, grouping:
     What the server would write as other text than .NET (an enum, a bool, a date) is read as it is, not concatenated there. A method of the driver
     (`Truncate`) is never evaluated by the client, and a change of case is null for a null, as in any other `Select`.
     The server computes a `_cr<N>` for every row, so one that can fail there (`MayFailOnServer`) and is read behind a `?:`, `&&`, `||` or `??` is put in a `$cond` with the same
-    conditions (`Guard`, #753). Don't give the client its operands instead: a null of one of them throws there, and is null on the server.
+    conditions (`Guard`, #753). Don't give the client its operands instead: a null of one of them throws there, and is null on the server. A condition that the
+    client computes itself (`TryTranslateRead` refuses it) is left out: the server could answer it differently, and the client would read a null that isn't one.
   - As an operand of a set operation it needs a projection of values, or a `Distinct` or `GroupBy` of its own. `AppendUnwindStages` runs in the operand's
     pipeline, ahead of its `$group` and `$project`, on either side. After the combine the rows are no longer the unwound ones: ask `IsUnwindTerminalOnly`
     or `IsProjectedSetOpOutput`, not whether there are `UnwindSources`.

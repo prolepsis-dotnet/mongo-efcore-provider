@@ -626,6 +626,7 @@ internal static class NativeJoinScopeProjectionBinder
         var reads = new Dictionary<Expression, string>(ReferenceEqualityComparer.Instance);
         var projections = new List<MongoProjection>();
         var unguarded = new Dictionary<string, MongoExpression>();
+        var translatedTests = new Dictionary<Expression, MongoExpression?>(ReferenceEqualityComparer.Instance);
         if (!TryCollect(member))
         {
             return false;
@@ -662,32 +663,70 @@ internal static class NativeJoinScopeProjectionBinder
                           : new(binary.Left, binary.NodeType == ExpressionType.AndAlso, guards))
                 : TryGetClientOperands(node, out var operands) && operands.All(o => TryCollect(o, guards));
 
-        // The value where the guards let the client read it, and `otherwise` in the other rows. One `$cond` in the other, because `$and` may compute all its operands.
+        // The value where the guards let the client read it, and `otherwise` in the other rows.
         MongoExpression Guarded(MongoExpression value, Guard? guards, MongoExpression otherwise)
         {
+            var conditions = new List<(MongoExpression Test, bool Is)>();
             for (; guards is not null; guards = guards.Outer)
             {
-                value = Under(value, guards.Test, guards.Is, otherwise);
+                AddConditions(guards.Test, guards.Is, conditions);
+            }
+
+            // From the inside out. Comparisons go together, so that a long chain of `?:` doesn't nest too deeply. What can fail itself, or isn't a comparison, gets
+            // a `$cond` of its own, because `$and` may compute all its operands.
+            for (var i = 0; i < conditions.Count;)
+            {
+                var n = conditions.Skip(i).TakeWhile(c => c.Test is MongoBinaryExpression { IsArithmetic: false } && !MayFailOnServer(c.Test)).Count();
+                value = n > 1 ? new MongoConditionalExpression(All(i, n), value, otherwise)
+                    : conditions[i].Is ? new MongoConditionalExpression(conditions[i].Test, value, otherwise)
+                    : new MongoConditionalExpression(conditions[i].Test, otherwise, value);
+                i += Math.Max(n, 1);
             }
 
             return value;
+
+            MongoExpression All(int start, int count)
+                => count > 1 ? new MongoBinaryExpression(MongoBinaryOperator.AndAlso, All(start + count / 2, count - count / 2), All(start, count / 2))
+                    : conditions[start].Is ? conditions[start].Test
+                    : new MongoUnaryExpression(MongoUnaryOperator.Not, conditions[start].Test, typeof(bool));
         }
 
-        MongoExpression Under(MongoExpression value, Expression test, bool isTrue, MongoExpression otherwise)
-            => test is BinaryExpression { Conversion: null } binary && binary.NodeType == (isTrue ? ExpressionType.AndAlso : ExpressionType.OrElse)
-                ? Under(Under(value, binary.Right, isTrue, otherwise), binary.Left, isTrue, otherwise)
-                // A condition that only the client knows doesn't help the server.
-                : !TryTranslateJoinedValue(mongoQ, rootParam, test, out var condition) ? value
-                : isTrue ? new MongoConditionalExpression(condition, value, otherwise)
-                : new MongoConditionalExpression(condition, otherwise, value);
+        // The last condition first. One that the client computes itself is left out: the server could answer it differently, and the client would read a null that isn't one.
+        void AddConditions(Expression test, bool isTrue, List<(MongoExpression Test, bool Is)> conditions)
+        {
+            if (test is BinaryExpression { Conversion: null } binary && binary.NodeType == (isTrue ? ExpressionType.AndAlso : ExpressionType.OrElse))
+            {
+                AddConditions(binary.Right, isTrue, conditions);
+                AddConditions(binary.Left, isTrue, conditions);
+                return;
+            }
+
+            if (!translatedTests.TryGetValue(test, out var translated))
+            {
+                translatedTests.Add(test, translated = TryTranslateRead(test, out var value) ? value : null);
+            }
+
+            if (translated is not null)
+            {
+                conditions.Add((translated, isTrue));
+            }
+        }
 
         static bool MayFailOnServer(MongoExpression value)
             => value.AnyNode(n => n is not (MongoFieldExpression or MongoConstantExpression or MongoParameterExpression or MongoConditionalExpression or MongoCoalesceExpression
-                                      or MongoUnaryExpression or MongoBinaryExpression)
-                                  || n is MongoBinaryExpression
-                                  {
-                                      Operator: MongoBinaryOperator.Divide or MongoBinaryOperator.IntegerDivide or MongoBinaryOperator.LongDivide or MongoBinaryOperator.Modulo
-                                  });
+                                      or MongoUnaryExpression or MongoBinaryExpression or MongoElementNullCheckExpression or MongoLookupNullCheckExpression
+                                      or MongoFieldPresenceExpression or MongoDatePartExpression or MongoStringLengthExpression)
+                                  || n is MongoBinaryExpression { IsArithmetic: true });
+
+        // What the server would write as other text than .NET is left to the shaper, with what it reads.
+        bool TryTranslateRead(Expression node, [NotNullWhen(true)] out MongoExpression? value)
+        {
+            value = null;
+            return !(canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true))
+                   && !MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, node)
+                   && TryTranslateJoinedValue(mongoQ, rootParam, node, out value)
+                   && !(mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(value));
+        }
 
         bool TryRead(Expression node, Guard? guards)
         {
@@ -703,11 +742,7 @@ internal static class NativeJoinScopeProjectionBinder
                 return true;
             }
 
-            // What the server would write as other text than .NET is left to the shaper, with what it reads.
-            if (canEvaluate && MongoExpressionTranslator.BelongsOnClientInSelect(mongoQ, node, orConcatenatesOtherText: true)
-                || MongoExpressionTranslator.SplitsInFinalSelect(mongoQ, node)
-                || !TryTranslateJoinedValue(mongoQ, rootParam, node, out var value)
-                || mongoQ.AllowsComputedLeafBesideDocument && MongoExpressionTranslator.ConvertsStoredEnum(value))
+            if (!TryTranslateRead(node, out var value))
             {
                 return false;
             }

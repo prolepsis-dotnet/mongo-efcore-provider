@@ -12,8 +12,10 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -50,6 +52,12 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
         ["Cosine"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Dbl > 1000 ? null : new Dto { Id = 1, V = Math.Round(Math.Cos(o.Dbl), 6) } }),
         ["Two_guards_in_one_condition"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty != 0 && 10 / o.Qty > 2 ? new Dto { Id = 10 / o.Qty } : new Dto { Id = -1 } }),
         ["Count_with_a_division"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Id == 1 || o.Id == 4 ? null : new Dto { Id = o.Lines.Count(l => 10 / l.V > 1) } }),
+        // The server writes this number as other text than .NET, so its answer to the condition is another one than the client's.
+        ["SelectMany_condition_on_the_text_of_a_number"] = q => q.OrderBy(o => o.Id).SelectMany(o => o.Lines)
+            .Select(l => l.Small.ToString() == "1E-05" ? ("abc" + l.V).Substring(1) : "other"),
+        ["SelectMany_object_under_the_text_of_a_number"] = q => q.OrderBy(o => o.Id).SelectMany(o => o.Lines)
+            .Select(l => new { l.V, R = l.Small.ToString() == "1E-05" ? new Dto { Id = 1000 / (l.V + 100) } : new Dto { Id = 2000 / (l.V + 100) } }),
+        ["Product_that_is_too_large"] = q => q.OrderBy(o => o.Id).Select(o => new { o.Customer!.Name, R = o.Qty > 2 ? null : new Dto { Id = o.Qty * 500000000 } }),
         ["SelectMany_start_of_a_text"] = q => q.Where(o => o.Id < 4).OrderBy(o => o.Id)
             .SelectMany(o => o.Lines, (o, l) => new { o.Id, R = o.Text!.Length < 2 ? null : new Dto { Id = l.V, N = o.Text.Substring(0, o.Text.Length - 2) } }),
         ["Division_by_a_joined_member"] = q => q.OrderBy(o => o.Id)
@@ -77,6 +85,30 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
     {
         using var db = fixture.Create();
         Assert.Equal(Guarded[name](Fixture.Orders.AsQueryable()).Select(r => r?.ToString()).ToList(), Guarded[name](db.Orders.Where(o => o.Id < 5)).Select(r => r?.ToString()).ToList());
+    }
+
+    // `o.Id == 1 ? new Dto { .. } : o.Id == 2 ? new Dto { .. } : ..`
+    [Fact]
+    public void A_long_chain_of_conditions_is_translated_in_time_and_not_nested_too_deeply()
+    {
+        var order = Expression.Parameter(typeof(Order), "o");
+        Expression<Func<Order, Row>> last = o => new Row { Name = o.Customer!.Name, R = null };
+        Expression<Func<Order, Dto>> made = o => new Dto { Id = 1, N = ("abc" + o.Id).Substring(1) };
+        var id = Expression.Property(order, nameof(Order.Id));
+        Expression chain = Expression.Constant(null, typeof(Dto));
+        for (var i = 120; i > 0; i--)
+        {
+            chain = Expression.Condition(Expression.Equal(id, Expression.Constant(i)), ReplacingExpressionVisitor.Replace(made.Parameters[0], order, made.Body), chain);
+        }
+
+        var row = (MemberInitExpression)ReplacingExpressionVisitor.Replace(last.Parameters[0], order, last.Body);
+        var selector = Expression.Lambda<Func<Order, Row>>(
+            row.Update(row.NewExpression, [row.Bindings[0], Expression.Bind(typeof(Row).GetProperty(nameof(Row.R))!, chain)]), order);
+
+        using var db = fixture.Create();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Equal(["bc1", "bc2", "bc3", "bc4"], db.Orders.Where(o => o.Id < 5).OrderBy(o => o.Id).Select(selector).ToList().Select(r => r.R!.N));
+        Assert.InRange(watch.Elapsed, TimeSpan.Zero, TimeSpan.FromSeconds(30));
     }
 
     // Order 5 has no customer, no text and no given number. The server makes null of what is computed from them.
@@ -226,6 +258,12 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
             => FormattableString.Invariant($"{Id} {V:R} {N} {B} {NId}");
     }
 
+    public class Row
+    {
+        public string? Name { get; set; }
+        public Dto? R { get; set; }
+    }
+
     public class Outer
     {
         public Dto? D { get; set; }
@@ -305,6 +343,7 @@ public class RowsFinishedByTheClientTests(RowsFinishedByTheClientTests.Fixture f
 
     public class Line
     {
+        public double Small { get; set; } = 0.00001;
         public int V { get; set; }
     }
 
