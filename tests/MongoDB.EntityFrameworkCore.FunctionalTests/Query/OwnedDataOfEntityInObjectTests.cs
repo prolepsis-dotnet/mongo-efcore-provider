@@ -434,6 +434,23 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
             db.People.OrderBy(p => p.Id).Select(p => new Labeled(string.Join(",", p.Tags.Select(t => t.Name)), p)).ToList().Select(l => l.Label));
     }
 
+    // A member or method of a struct can't be called on an expression that contains a try block.
+    [Theory]
+    [InlineData(QueryTrackingBehavior.TrackAll)]
+    [InlineData(QueryTrackingBehavior.NoTracking)]
+    [InlineData(QueryTrackingBehavior.NoTrackingWithIdentityResolution)]
+    public void Member_of_a_value_beside_an_entity_is_read(QueryTrackingBehavior tracking)
+    {
+        using var db = CreateContext();
+        db.ChangeTracker.QueryTrackingBehavior = tracking;
+        var people = db.People.Where(p => p.ManagerId != null).OrderBy(p => p.Id);
+
+        Assert.Equal([2, 2], people.Select(p => new Tuple<Person, int?>(p, (int?)(p.ManagerId!.Value + 1))).ToList().Select(t => t.Item2));
+        Assert.Equal([1, 1], people.Select(p => new Tuple<Person, int>(p, p.ManagerId.GetValueOrDefault())).ToList().Select(t => t.Item2));
+        Assert.Equal(["True", "True"], people.Select(p => new Tuple<Person, string>(p, p.ManagerId.HasValue.ToString())).ToList().Select(t => t.Item2));
+        Assert.Equal([2, 3], people.Select(p => new Tuple<Person, int>(p, p.Id.GetHashCode())).ToList().Select(t => t.Item2));
+    }
+
     [Fact]
     public void Entity_that_only_a_value_is_read_from_is_not_tracked()
     {
@@ -445,6 +462,20 @@ public class OwnedDataOfEntityInObjectTests : IClassFixture<TemporaryDatabaseFix
         db.ChangeTracker.Clear();
         Assert.Equal(["annie", "", ""], db.People.OrderBy(p => p.Id).Select(p => p["Nick"]).ToList().Select(n => $"{n}"));
         Assert.Empty(db.ChangeTracker.Entries());
+    }
+
+    [Fact]
+    public void Entity_after_a_row_that_cannot_be_read_is_tracked()
+    {
+        var people = _database.MongoDatabase.GetCollection<BsonDocument>(Collections[0]);
+        people.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 1), Builders<BsonDocument>.Update.Set("ManagerId", "text"));
+
+        using var db = CreateContext();
+        using var rows = db.People.OrderBy(p => p.Id).Select(p => new Labeled(p.ManagerId, p)).AsEnumerable().GetEnumerator();
+
+        Assert.ThrowsAny<Exception>(() => rows.MoveNext());
+        Assert.True(rows.MoveNext());
+        Assert.Same(rows.Current.P, Assert.Single(db.ChangeTracker.Entries<Person>()).Entity);
     }
 
     // It returns no entity, but a tracking query keeps every row that it compares.
