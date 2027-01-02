@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 #if !EF11
@@ -2572,7 +2571,7 @@ Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "Ship
 
         AssertMql(
             """
-Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "OrderDate" : { "$dateAdd" : { "startDate" : { "$dateAdd" : { "startDate" : "$OrderDate", "unit" : "day", "amount" : { "$toDouble" : { "$toLong" : { "$divide" : [{ "$toDecimal" : { "$millisecond" : "$OrderDate" } }, 86400000] } } } } }, "unit" : "millisecond", "amount" : { "$mod" : [{ "$millisecond" : "$OrderDate" }, 86400000] } } }, "_id" : 0 } }
+Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "OrderDate" : { "$dateAdd" : { "startDate" : { "$dateAdd" : { "startDate" : "$OrderDate", "unit" : "day", "amount" : { "$toDouble" : { "$toLong" : { "$divide" : [{ "$toDecimal" : { "$millisecond" : "$OrderDate" } }, 86400000] } } } } }, "unit" : "millisecond", "amount" : { "$toDouble" : { "$mod" : [{ "$millisecond" : "$OrderDate" }, 86400000] } } } }, "_id" : 0 } }
 """);
     }
 
@@ -3329,9 +3328,12 @@ Customers.{ "$match" : { "_id" : { "$regularExpression" : { "pattern" : "^A", "o
 
     public override async Task Comparing_collection_navigation_to_null_complex(bool async)
     {
-        await SpecFails.ThrowsAsync<Exception>(() => base.Comparing_collection_navigation_to_null_complex(async));
+        await base.Comparing_collection_navigation_to_null_complex(async);
 
-        AssertMql();
+        AssertMql(
+            """
+OrderDetails.{ "$match" : { "_id.OrderID" : { "$lt" : 10250 } } }, { "$lookup" : { "from" : "Orders", "localField" : "_id.OrderID", "foreignField" : "_id", "as" : "_lookup_Order" } }, { "$match" : { "_lookup_Order.0" : { "$exists" : true } } }, { "$set" : { "_lookup_Order" : { "$arrayElemAt" : ["$_lookup_Order", 0] } } }, { "$lookup" : { "from" : "Customers", "localField" : "_lookup_Order.CustomerID", "foreignField" : "_id", "as" : "_lookup_Customer" } }, { "$set" : { "_lookup_Customer" : { "$arrayElemAt" : ["$_lookup_Customer", 0] } } }, { "$match" : { "_lookup_Customer" : { "$ne" : null } } }, { "$sort" : { "_id.OrderID" : 1, "_id.ProductID" : 1 } }, { "$project" : { "ProductID" : "$_id.ProductID", "OrderID" : "$_id.OrderID", "_id" : 0 } }
+""");
     }
 
     public override async Task Compare_collection_navigation_with_itself(bool async)

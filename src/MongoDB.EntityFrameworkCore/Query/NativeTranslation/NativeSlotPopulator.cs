@@ -446,7 +446,7 @@ internal static class NativeSlotPopulator
         }
 
         var ordering = new MongoOrdering(
-            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy);
+            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy, MongoOrdering.CastMergesValues(lambda.Body));
         if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
         {
             mongoQ.Select.StartOrReplaceSort(ordering);
@@ -497,7 +497,7 @@ internal static class NativeSlotPopulator
 
         mongoQ.Select.MarkJoinInnerAccessConfirmed();
         var ordering = new MongoOrdering(
-            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy);
+            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy, MongoOrdering.CastMergesValues(lambda.Body));
         if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
         {
             mongoQ.Select.StartOrReplaceSort(ordering);
@@ -733,7 +733,7 @@ internal static class NativeSlotPopulator
         // declines. A computed key is already default-serialized.
         if (translator.TryTranslateField(keySelector.Body, out var keyNode)
             && StoredOrdering.SortKeyPreservesClrOrdering(keyNode))
-            record(new MongoOrdering(keyNode, ascending));
+            record(new MongoOrdering(keyNode, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         else if (TryTranslateComputedSortKey(translator, keySelector.Body, out var computedKey))
             record(new MongoOrdering(computedKey, ascending));
         else if (mongoQ.Select.JoinScope is { Levels.Count: 1 } singleLevelScope
@@ -785,12 +785,12 @@ internal static class NativeSlotPopulator
         {
             mongoQ.Select.DeferTrailingSortPastConfirmedJoin();
             mongoQ.Select.MarkJoinInnerAccessConfirmed();
-            record(new MongoOrdering(joinedKey, ascending));
+            record(new MongoOrdering(joinedKey, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         }
         // The same over the root alone. The arm above took every key that reads a joined document.
         else if (TryTranslateJoinedSortKey(mongoQ, keySelector.Parameters[0], keySelector.Body, out var rootKey, needsJoined: false))
         {
-            record(new MongoOrdering(rootKey, ascending));
+            record(new MongoOrdering(rootKey, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         }
         // Sort key through a positional-ctor DTO Select: nav-expansion composes `x => new CustomerListItem(x.CustomerID, x.City).City` before the Select; EF folds
         // `new T(...).Prop` only when NewExpression.Members is set. Translate the matching ctor argument directly (the name, ignoring case, and the type of the property).

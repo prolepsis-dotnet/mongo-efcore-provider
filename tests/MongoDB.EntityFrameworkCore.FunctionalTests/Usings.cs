@@ -13,6 +13,15 @@
  * limitations under the License.
  */
 
+global using MongoDB.Driver;
+global using MongoDB.Driver.Core.Clusters;
+global using MongoDB.Driver.Core.Configuration;
+global using MongoDB.Driver.Core.Connections;
+global using MongoDB.Driver.Core.Events;
+global using MongoDB.Driver.Core.Misc;
+global using MongoDB.Driver.Core.Servers;
+global using MongoDB.Driver.Encryption;
+global using MongoDB.Driver.Search;
 global using Xunit;
 global using XUnitCollection = Xunit.CollectionAttribute;
 global using RuntimeNullableValueMessage = MongoDB.EntityFrameworkCore.Query.RuntimeNullableValueMessage;

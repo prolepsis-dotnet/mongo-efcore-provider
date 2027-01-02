@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 

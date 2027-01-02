@@ -172,6 +172,10 @@ internal static class NativeCardinalityBinder
             var source = bareSource.Expression is MongoOuterFieldExpression root && root.Type == root.Property.ClrType
                 ? new MongoFieldExpression(root.Property, root.ElementName)
                 : bareSource.Expression;
+            // `Select(o => (double)o.Big).Contains(value)`: as in a filter, the field is compared without the cast, so that an index can serve it.
+            if (source is MongoConvertExpression { Operand: MongoFieldExpression uncast } cast && MongoExpressionTranslator.IsLongToDouble(uncast.Type.UnwrapNullableType(), cast.Type))
+                source = uncast;
+
             MongoExpression? itemNode;
             // `Select(o => (long)o.Rank).Contains(value)`: the value may not fit the member's type, so it is compared as the wider one.
             if (source is MongoFieldExpression field

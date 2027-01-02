@@ -119,6 +119,11 @@ Scope, joins, grouping:
 - **The shaper of an included or projected collection's element includes its owned navigations** (`WrapWithElementIncludes`). Without them a tracked element
   overwrites its stored owned data on the next save. Its `RootReferenceExpression` has an identity (`CreateIncludedArrayProjection`),
   because the query root may be of the same type.
+- **No shaper may make an entity without its owned data** (`MissingOwnedDataFinder`, called in `CompileShapedQuery`, which compiles every shaper that returns rows).
+  EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
+  the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
+  An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
+  either: it is allowed, and made untracked (`UntrackValueReads`). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -1215,6 +1220,8 @@ Shapers and projections:
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is
   sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
+- **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It runs after
+  `EqualsNullRewriter`, and for query filters too (`NormalizeQueryableMethod`). A rewrite that protects a form from EF has to run in both places.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
   non-shadow property, not a sub-document match; `ElementParam` (not `SelfParam`, which enables
   root-entity arms wrong inside `$elemMatch`) marks the element operand. Parameter comparands over all-nullable
@@ -1275,7 +1282,8 @@ Shapers and projections:
   long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
   (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
   client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
-  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. So does any `long` or `ulong` cast to `double` (`IsLongToDouble`, #554), except in
+  a comparison with a value and as the last sort key, where the cast would cost the index. Other widening casts are dropped, so an alias read as a `double` may
   hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
@@ -1324,6 +1332,9 @@ Shapers and projections:
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
   - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
     never recognize a hint by its shape, because a comparison that is left out selects every document.
+  - **A count against a constant is `{ "Els.1": { $exists: true } }`**, which an index can serve. It is wrong if an element has a field named `1`, so `MongoSizeExpression.HasNumberedFields`
+    turns it off where the model has such a name (#744). A field that the model doesn't know would still be counted as a position.
+  - **What a row reads from a group key has to be looked through** (`InstantKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
   - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
     constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
   - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is

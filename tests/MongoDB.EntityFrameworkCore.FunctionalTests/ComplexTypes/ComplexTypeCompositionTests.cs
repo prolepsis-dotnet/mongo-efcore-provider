@@ -14,7 +14,6 @@
  */
 
 using Microsoft.EntityFrameworkCore;
-using MongoDB.Driver;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.Composition;
 using static MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes.CompositionAssert;
 

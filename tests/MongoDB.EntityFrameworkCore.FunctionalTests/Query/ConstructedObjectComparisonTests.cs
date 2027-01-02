@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
@@ -306,7 +305,7 @@ public class ConstructedObjectComparisonTests(TemporaryDatabaseFixture database)
             using var db = Create(_collection);
             db.Entities.AddRange(Rows());
             db.SaveChanges();
-            _collection.Raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 5), Builders<BsonDocument>.Update.Unset("Name"));
+            _collection.Raw.UpdateOne(new BsonDocument("_id", 5), new BsonDocument("$unset", new BsonDocument("Name", 1)));
         }
 
         return Create(_collection);
