@@ -48,7 +48,14 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
     /// <inheritdoc />
     /// <remarks>Called for the query, and for each query filter that navigation expansion adds, which isn't in the query before.</remarks>
     public override Expression NormalizeQueryableMethod(Expression expression)
-        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(_forms.ApplyBeforeExpansion(expression)));
+    {
+        RefuseMembersOfConvertedEntities(expression);
+        return _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(_forms.ApplyBeforeExpansion(expression)));
+    }
+
+    private void RefuseMembersOfConvertedEntities(Expression expression)
+        => ConvertedEntityMemberRefuser.Check(
+            expression, QueryCompilationContext.Model, ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression);
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
@@ -105,6 +112,8 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
         var withoutNullChecks = CapturedObjectNullCheck.Hide(query);
         var hidesNullChecks = !ReferenceEquals(withoutNullChecks, query);
         query = _leftJoinedRows.Resolve(Expand(withoutNullChecks));
+        // Again, for an object that one Select converts and the next reads: expansion has merged them.
+        RefuseMembersOfConvertedEntities(query);
         // Again, for a member of a captured object that a Select put in the row: only now is it read from the object itself.
         query = ParameterExpressionEvaluatingVisitor.Evaluate(
             query, QueryCompilationContext, Dependencies.EvaluatableExpressionFilter, onlyMembersOfValues: true);
