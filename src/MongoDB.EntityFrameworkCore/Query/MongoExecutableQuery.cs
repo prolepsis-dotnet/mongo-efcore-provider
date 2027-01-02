@@ -36,13 +36,6 @@ public record MongoExecutableQuery(
 {
     internal const string VectorQueryProperty = nameof(VectorQueryProperty);
     internal const string VectorQueryIndexName = nameof(VectorQueryIndexName);
-    internal const string MatchesNothingKey = nameof(MatchesNothing);
-
-    /// <summary>
-    /// Whether the pre-filter of the vector search is false in this execution, so that the pipeline has no rows and isn't sent: the server
-    /// takes no such filter.
-    /// </summary>
-    internal bool MatchesNothing => AdditionalState.ContainsKey(MatchesNothingKey);
 
     /// <summary>The aggregation pipeline that the query is executed as.</summary>
     internal IReadOnlyList<BsonDocument>? NativePipeline { get; init; }

@@ -260,10 +260,9 @@ public class NativeVectorSearchStageTests
     {
         var (filter, rendered) = PreFiltersWithConstants[name];
 
-        var (stage, state) = BuildWithPreFilter(filter);
+        var stage = BuildWithPreFilter(filter);
 
         Assert.Equal(rendered, stage.TryGetValue("filter", out var sent) ? sent.ToString() : null);
-        Assert.DoesNotContain("MatchesNothing", state.Keys);
     }
 
     private static readonly Dictionary<string, Expression<Func<Book, bool>>> FalsePreFilters = new()
@@ -279,12 +278,9 @@ public class NativeVectorSearchStageTests
 
     [Theory]
     [MemberData(nameof(FalsePreFilterNames))]
-    public void Pre_filter_that_is_always_false_marks_the_query(string name)
+    public void Pre_filter_that_is_always_false_is_sent_as_nor(string name)
     {
-        var (stage, state) = BuildWithPreFilter(FalsePreFilters[name]);
-
-        Assert.False(stage.Contains("filter"));
-        Assert.Contains("MatchesNothing", state.Keys);
+        Assert.Equal("""{ "$nor" : [{ }] }""", BuildWithPreFilter(FalsePreFilters[name])["filter"].ToString());
     }
 
     [Fact]
@@ -298,15 +294,13 @@ public class NativeVectorSearchStageTests
 
         foreach (var value in new[] { true, false, true })
         {
-            var state = new Dictionary<string, object>();
-            var pipeline = factory.Build(BuildContext(new Dictionary<string, object?> { ["p0"] = value }, state));
+            var stage = factory.Build(BuildContext(new Dictionary<string, object?> { ["p0"] = value }))[0]["$vectorSearch"].AsBsonDocument;
 
-            Assert.Equal(FloatsBaseline, pipeline[0].ToString());
-            Assert.Equal(!value, state.ContainsKey("MatchesNothing"));
+            Assert.Equal(value ? null : """{ "$nor" : [{ }] }""", stage.TryGetValue("filter", out var sent) ? sent.ToString() : null);
         }
     }
 
-    private static (BsonDocument Stage, Dictionary<string, object> State) BuildWithPreFilter(Expression<Func<Book, bool>> filter)
+    private static BsonDocument BuildWithPreFilter(Expression<Func<Book, bool>> filter)
     {
         using var db = CreateContext();
         var query = new MongoQueryExpression(db.Model.FindEntityType(typeof(Book))!);
@@ -315,11 +309,9 @@ public class NativeVectorSearchStageTests
             .VectorSearch(b => b.Floats, filter, InputVector, 4, new VectorQueryOptions("FloatsIndex")).Expression;
         Assert.True(NativeVectorSearchBinder.TryBind(query, call));
 
-        var state = new Dictionary<string, object>();
-        var pipeline = MongoPipelineFactory
+        return MongoPipelineFactory
             .Create(new MongoSelectLowerer().Lower(query), new MongoQueryLanguageRenderer())
-            .Build(BuildContext(additionalState: state));
-        return (pipeline[0]["$vectorSearch"].AsBsonDocument, state);
+            .Build(BuildContext())[0]["$vectorSearch"].AsBsonDocument;
     }
 
     private sealed class ConditionEvaluator : ExpressionVisitor

@@ -105,7 +105,7 @@ internal static class NativeVectorSearchBinder
             : new MongoBinaryExpression(binary.Operator, left, right);
     }
 
-    /// <summary>Whether the whole filter is one value, which <see cref="MongoPipelineFactory"/> reads per execution instead of sending it.</summary>
+    /// <summary>Whether the whole filter is one value, which <see cref="MongoPipelineFactory"/> reads per execution instead of rendering it.</summary>
     internal static bool IsConditionWithoutDocument(MongoExpression filter)
         => filter is MongoConstantExpression { Value: bool }
             or MongoParameterExpression { ForSerialization: null, RuntimeEvaluator: null };

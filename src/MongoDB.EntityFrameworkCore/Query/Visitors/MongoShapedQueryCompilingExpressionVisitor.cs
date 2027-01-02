@@ -1425,16 +1425,9 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
 
             if (methodCallExpression.IsVectorSearch())
             {
-                return (qc, eq) =>
-                {
-                    // The warning is about the index, which a query that isn't sent doesn't use.
-                    if (!eq.MatchesNothing)
-                    {
-                        qc.QueryLogger.VectorSearchReturnedZeroResults(
-                            (IProperty)eq.AdditionalState[MongoExecutableQuery.VectorQueryProperty],
-                            (string)eq.AdditionalState[MongoExecutableQuery.VectorQueryIndexName]);
-                    }
-                };
+                return (qc, eq) => qc.QueryLogger.VectorSearchReturnedZeroResults(
+                    (IProperty)eq.AdditionalState[MongoExecutableQuery.VectorQueryProperty],
+                    (string)eq.AdditionalState[MongoExecutableQuery.VectorQueryIndexName]);
             }
         }
 

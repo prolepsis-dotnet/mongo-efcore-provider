@@ -517,17 +517,19 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
         }
     }
 
-    // The server takes no filter that is always false, in the forms used elsewhere.
     [AtlasTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Pre_filter_that_is_false_gives_no_rows_without_a_query(bool async)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Pre_filter_that_is_false_gives_no_rows(bool async, bool exact)
     {
         var (on, label) = (false, "C");
         var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
-        using var db = CreateContext(loggerFactory, w => w.Throw(MongoEventId.VectorSearchReturnedZeroResults));
-        var beside = db.Docs.VectorSearch(e => e.Embedding, e => on && e.Label == label, QueryVector, limit: 4);
-        var alone = db.Docs.VectorSearch(e => e.Embedding, e => on, QueryVector, limit: 4);
+        var options = new VectorQueryOptions(Exact: exact);
+        using var db = CreateContext(loggerFactory);
+        var beside = db.Docs.VectorSearch(e => e.Embedding, e => on && e.Label == label, QueryVector, limit: 4, options);
+        var alone = db.Docs.VectorSearch(e => e.Embedding, e => on, QueryVector, limit: 4, options);
 
         foreach (var query in new[] { beside, alone })
         {
@@ -539,7 +541,9 @@ public class NativeVectorSearchTests(AtlasTemporaryDatabaseFixture database)
             Assert.True(async ? await query.AllAsync(e => e.Flag) : query.All(e => e.Flag));
         }
 
-        Assert.DoesNotContain(spyLogger.Loggers.Values.SelectMany(l => l.Records), r => r.EventId == MongoEventId.ExecutedMqlQuery);
+        var logged = spyLogger.GetLogMessagesByEventId(MongoEventId.ExecutedMqlQuery);
+        Assert.Equal(12, logged.Count);
+        Assert.All(logged, mql => Assert.Contains("\"filter\" : { \"$nor\" : [{ }] }", mql));
 
         // The same queries, from the cache for the condition that stands alone.
         on = true;

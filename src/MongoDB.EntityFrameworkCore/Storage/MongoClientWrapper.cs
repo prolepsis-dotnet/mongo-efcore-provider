@@ -99,11 +99,6 @@ public class MongoClientWrapper : IMongoClientWrapper
     {
         log = () => { };
 
-        if (executableQuery.MatchesNothing)
-        {
-            return [];
-        }
-
         if (executableQuery.NativePipeline is { } stages)
         {
             // Set the log action before executing so the MQL is logged even if the server throws. Log the
