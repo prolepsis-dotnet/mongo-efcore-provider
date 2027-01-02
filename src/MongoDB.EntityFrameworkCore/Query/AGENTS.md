@@ -119,6 +119,11 @@ Scope, joins, grouping:
 - **The shaper of an included or projected collection's element includes its owned navigations** (`WrapWithElementIncludes`). Without them a tracked element
   overwrites its stored owned data on the next save. Its `RootReferenceExpression` has an identity (`CreateIncludedArrayProjection`),
   because the query root may be of the same type.
+- **No shaper may make an entity without its owned data** (`MissingOwnedDataFinder`, called in `CompileShapedQuery`, which compiles every shaper that returns rows).
+  EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
+  the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
+  An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
+  either: it is allowed, and made untracked (`UntrackValueReads`). `p == p.Manager` stays refused: the client compares references, which only tracked entities share.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
