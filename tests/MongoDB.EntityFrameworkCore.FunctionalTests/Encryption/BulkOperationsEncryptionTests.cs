@@ -38,6 +38,7 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -84,7 +85,10 @@ public class BulkOperationsEncryptionTests(TemporaryDatabaseFixture database)
         var optionsBuilder = new DbContextOptionsBuilder<MedicalContext>()
             .UseMongoDB(mongoOptions)
             .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
-            .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));
+            .ConfigureWarnings(x => x.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning)
+                // MedicalContext doesn't load the owned navigations. These tests never save an entity that they loaded, which would
+                // erase the owned data: they save new ones only, and change stored ones with ExecuteUpdate and ExecuteDelete.
+                .Ignore(MongoEventId.OwnedNavigationNotAutoIncluded));
 
         return new MedicalContext(optionsBuilder.Options, modelBuilderAction);
     }

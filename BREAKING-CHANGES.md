@@ -1666,7 +1666,7 @@ Every query that would read an entity without its owned types throws `InvalidOpe
 - A tracking `Contains` over such objects.
 - A comparison of two entities in an argument of a constructor or a method. Without tracking it compared references, so that an entity wasn't equal to itself.
 
-A navigation that is configured with `AutoInclude(false)` isn't checked. An entity with one still loses that data when it is saved without loading it.
+A navigation that is configured with `AutoInclude(false)` isn't checked, but such a model throws by default now: see "`AutoInclude(false)` on an owned navigation throws".
 
 #### Why
 
@@ -3082,6 +3082,38 @@ also have returned 0.
 
 Code that relied on a return value of 0 to tell that nothing changed should compare the entity's values, or check for modified
 properties, before saving.
+
+### `AutoInclude(false)` on an owned navigation throws
+
+#### Old behavior
+
+An owned navigation, a reference or a collection, could be configured not to be loaded with its owner:
+
+```csharp
+modelBuilder.Entity<Customer>().OwnsOne(c => c.Address);
+modelBuilder.Entity<Customer>().Navigation(c => c.Address).AutoInclude(false);
+```
+
+If a customer was loaded without its address, changed and saved, the stored address was replaced by `null` (a collection by an empty array), without an error. Adding to a collection that was not loaded replaced the stored items.
+
+#### New behavior
+
+The first use of a context with such a model throws `InvalidOperationException`, which names the navigation. This is the event `MongoEventId.OwnedNavigationNotAutoIncluded`, which throws by default.
+
+#### Why
+
+Owned data is stored in the document of its owner and is written with it. When the owner is saved, the provider can't tell an owned navigation that was not loaded from one that the application has cleared.
+
+#### Mitigations
+
+- Remove `AutoInclude(false)`. In queries that should not read the owned data, select only the members that are needed: `db.Customers.Select(c => new { c.Id, c.Name })`. `IgnoreAutoIncludes()` doesn't help here, it still loads owned data.
+- If the model is only used to read, turn the event off. Name the event: `w.Default(...)` doesn't change it.
+
+```csharp
+optionsBuilder.ConfigureWarnings(w => w.Ignore(MongoEventId.OwnedNavigationNotAutoIncluded));
+```
+
+If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
 
 ## Differences between the native translator and the driver's LINQ provider
 

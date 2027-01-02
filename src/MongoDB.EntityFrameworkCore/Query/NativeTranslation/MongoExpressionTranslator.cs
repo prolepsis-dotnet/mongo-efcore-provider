@@ -804,9 +804,14 @@ internal sealed partial class MongoExpressionTranslator
         => (IsIntegerType(property.ClrType) || property.ClrType.UnwrapNullableType().IsEnum) && StoredOrdering.StoresClrValue(property);
 
     // The stored text of a number doesn't order like the number ("9" > "10"), so a relational comparison converts it, in $expr.
-    // Equality compares the text, which an index can serve.
-    private static bool ComparesStoredNumber(ExpressionType nodeType, IProperty property)
-        => IsRelationalComparison(nodeType) && StoredValueConversion.RequiresConversion(property);
+    // Equality compares the text, which an index can serve, unless it is the value of a row that an earlier stage gives.
+    private bool ComparesStoredNumber(ExpressionType nodeType, IProperty property, Expression value)
+        => IsRelationalComparison(nodeType) && StoredValueConversion.RequiresConversion(property)
+           || value is not ConstantExpression { Value: null } && MayStandForOtherText(property);
+
+    // After a Distinct or a Union a row has the first of the texts that are the same number (EqualityKeys): `10.0` for `10` as well. No index serves such rows.
+    private bool MayStandForOtherText(IProperty property)
+        => (DistinctAliasScope is not null || ProjectedAliasScope is not null) && StoredValueConversion.HasSeveralTexts(property);
 
     // A bare stored field whose conversion/non-default BsonRepresentation makes a truthiness test ($not, $and/$or
     // operand, bare boolean root) unsafe: only false/null/0/undefined are falsy in MQL, so a HasConversion<string>() bool
@@ -1345,7 +1350,7 @@ internal sealed partial class MongoExpressionTranslator
 
                 if (TryResolveMember(Unwrap(itemExpr), out var property, out var fieldPath, out var itemIsOuter))
                 {
-                    if (itemIsOuter)
+                    if (itemIsOuter || MayStandForOtherText(property))
                         return TranslateListContains(collectionExpr, itemExpr);
 
                     var valuesNode = TranslateInValues(collectionExpr, property);
@@ -1976,7 +1981,7 @@ internal sealed partial class MongoExpressionTranslator
 
         if (TryResolveMember(leftUnwrapped, out var leftProperty, out var leftPath, out var leftIsOuter)
             && IsSimpleValue(rightUnwrapped)
-            && !ComparesStoredNumber(nodeType, leftProperty!))
+            && !ComparesStoredNumber(nodeType, leftProperty!, rightUnwrapped))
         {
             // A relational operator runs on the stored form; decline unless it orders like the CLR value (EF-337).
             // Equality is exact whatever the storage.
@@ -2027,7 +2032,7 @@ internal sealed partial class MongoExpressionTranslator
         // The mirrored shape, same fall-through rule. The $expr path keeps original operand order (no mirroring).
         else if (TryResolveMember(rightUnwrapped, out var rightProperty, out var rightPath, out var rightIsOuter)
                  && IsSimpleValue(leftUnwrapped)
-                 && !ComparesStoredNumber(nodeType, rightProperty!))
+                 && !ComparesStoredNumber(nodeType, rightProperty!, leftUnwrapped))
         {
             if (!ComparisonPreservesClrOrdering(nodeType, rightProperty!))
                 return null;
