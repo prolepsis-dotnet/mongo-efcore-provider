@@ -490,7 +490,7 @@ internal static class ComplexElementNullGuardRefusal
         private static bool HasDefaultSerialization(IReadOnlyProperty property)
             => property.GetValueConverter() is null
                && (property as IProperty)?.FindTypeMapping()?.Converter is null
-               && property.GetBsonRepresentation() is null;
+               && StoredSerialization.HasDefaultRepresentation(property);
 
         // A mapped scalar (not a collection) read off a keyed complex element parameter, directly or through single complex
         // hops of the element (`s.City`, `s.Location.Lat`, EF.Property spellings), under converts. Resolved structurally
