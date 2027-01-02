@@ -19,6 +19,9 @@
     <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\ArmServer.cs" Link="Shared\ArmServer.cs" />
     <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\SameData.cs" Link="Shared\SameData.cs" />
     <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\Model.cs" Link="Shared\Model.cs" />
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\Model.Extended.cs" Link="Shared\Model.Extended.cs" />
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\Model.Includes.cs" Link="Shared\Model.Includes.cs" />
+    <Compile Include="..\MongoDB.EntityFrameworkCore.Benchmarks\MediumEntity.cs" Link="Shared\MediumEntity.cs" />
   </ItemGroup>
 
   <Target Name="RefuseSharedOutputFolder" BeforeTargets="CopyFilesToOutputDirectory">

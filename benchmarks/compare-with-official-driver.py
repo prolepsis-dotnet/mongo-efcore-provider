@@ -10,13 +10,16 @@ Build both programs first:
 Both drivers have an assembly named MongoDB.Bson, so each has a program of its own. MongoDB.EntityFrameworkCore.Benchmarks seeds the database, and both read
 it. Before a shape is measured, the hashes of the data of all its arms must be the same; if not, the shape is refused and the exit code is 1.
 
+The server's profiler is on while the data is hashed, and off while anything is measured. It shows the stages that each arm sends, and how many documents and
+index keys the server reads for them. Where these differ, a difference in time is not only the client's.
+
 Bytes are steady on a busy machine, and times are not. The load of the machine is recorded before and after every turn, and times are shown only
 from turns where it was at most --max-load percent.
 
 Results go to official-results/, which git ignores. They are figures: don't commit them, and don't put them in issues or pull requests.
 Starts one mongod container and removes it. Needs Docker and Python 3.9+.
 """
-import argparse, datetime, json, os, random, statistics as st, subprocess, sys, time, uuid
+import argparse, ctypes, datetime, json, os, random, statistics as st, subprocess, sys, time, uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -39,13 +42,20 @@ def sh(*a, check=True, timeout=120):
 
 def load():
     """Percent of CPU in use on the whole machine, or None if it can't be read."""
-    if os.name == "nt":
-        out = sh("powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter \"Name='_Total'\").PercentProcessorTime", check=False)
-        return int(out) if out.isdigit() else None
+    def windows():
+        # Idle, kernel (which includes idle) and user time.
+        t = [ctypes.c_ulonglong() for _ in range(3)]
+        if not ctypes.windll.kernel32.GetSystemTimes(*map(ctypes.byref, t)): raise OSError("GetSystemTimes")
+        return t[0].value, t[1].value + t[2].value
+
+    def linux():
+        t = [int(x) for x in Path("/proc/stat").read_text().split("\n")[0].split()[1:9]]
+        return t[3] + t[4], sum(t)
+
     try:
-        read = lambda: [int(x) for x in Path("/proc/stat").read_text().split("\n")[0].split()[1:9]]
-        a = read(); time.sleep(1); d = [y - x for x, y in zip(a, read())]
-        return round(100 * (1 - (d[3] + d[4]) / sum(d)))
+        read = windows if os.name == "nt" else linux
+        idle, total = read(); time.sleep(0.5); idle2, total2 = read()
+        return round(100 * (1 - (idle2 - idle) / (total2 - total)))
     except (OSError, ZeroDivisionError):
         return None
 
@@ -79,6 +89,23 @@ class Program:
                 self.process.kill()
 
 
+class Profiler:
+    """What the server was asked to do for each hash."""
+    def __init__(self, container, database):
+        self.js = lambda code: sh("docker", "exec", container, "mongosh", "--quiet", database, "--eval", code)
+        # Of its own size: the default one holds only 1 MB.
+        self.js("db.setProfilingLevel(0); db.system.profile.drop(); db.createCollection('system.profile', { capped: true, size: 64 * 1024 * 1024 }); db.setProfilingLevel(2)")
+
+    def stop(self, expected):
+        rows = json.loads(self.js("""db.setProfilingLevel(0); JSON.stringify(db.system.profile.find({ op: { $in: ['command', 'query'] } }).sort({ $natural: 1 }).toArray()
+            .filter(p => p.command.aggregate || p.command.find || p.command.count)
+            .map(p => ({ stages: p.command.pipeline ? p.command.pipeline.map(s => Object.keys(s)[0]) : [p.command.find ? 'find' : 'count'],
+                pipeline: EJSON.stringify(p.command.pipeline || p.command.filter || {}), plan: p.planSummary, docs: p.docsExamined, keys: p.keysExamined })))""").splitlines()[-1])
+        # One query for each hash, in the order in which they were asked for.
+        if len(rows) != expected: raise SystemExit(f"{expected} hashes made {len(rows)} queries, so the profile can't be assigned to the arms.")
+        return rows
+
+
 def output_folder(path):
     """Results must not get into the repository: a folder in it has to be ignored by git."""
     path = Path(path).resolve()
@@ -109,11 +136,15 @@ def measure(o):
             results[n].update(driver=p.about["driver"], runtime=p.about["runtime"])
 
         shapes = o.shapes.split(",") if o.shapes else [s for s, _ in programs["official"].about["arms"]]
+        results["official"]["notes"] = programs["official"].about["notes"]
+        profiler = Profiler(container, database)
         for s in shapes:
             for n, arm in ARMS:
                 if [s, arm] not in programs[n].about["arms"]:
                     raise SystemExit(f"The {n} program has no {arm} for the shape {s}.")
                 results[n]["shapes"].setdefault(s, {})[arm] = {"hash": programs[n].ask("hash", s, arm)["hash"], "turns": []}
+        for (s, n, arm), server in zip([(s, n, arm) for s in shapes for n, arm in ARMS], profiler.stop(len(shapes) * len(ARMS))):
+            results[n]["shapes"][s][arm]["server"] = server
         refused = refusals(results)
         for s, why in refused.items(): print(f"REFUSED {s}: {why}", flush=True)
         for round_ in range(o.rounds):
@@ -157,7 +188,9 @@ def join(folder, max_load):
     lines = ["# EF on Whippet and the official driver", "", f"Started {results['ef']['started']}; {results['ef']['image']}, {' '.join(results['ef']['limits'])}.",
              *(f"{n}: {r['driver']}, .NET {r['runtime']}." for n, r in results.items()), "",
              "Per operation: the median of each turn's batches, then of the turns. The percentages compare with Official.", "",
-             "| Shape | Arm | KB | | Time, us | | CPU, us | Quiet turns |", "|---|---|--:|--:|--:|--:|--:|--:|"]
+             "| Shape | Arm | KB | | Time, us | | CPU, us | Quiet turns | Documents and keys read by the server |", "|---|---|--:|--:|--:|--:|--:|--:|--:|"]
+    server = lambda s, arm: next(results[n]["shapes"][s][arm]["server"] for n, a in ARMS if a == arm)
+    read = lambda s, arm: f"{server(s, arm)['docs'] or 0:,} + {server(s, arm)['keys'] or 0:,}"
     percent = lambda value, base: f"{value / base - 1:+.1%}"
     noisy = False
     for s in results["official"]["shapes"]:
@@ -171,12 +204,19 @@ def join(folder, max_load):
         for arm in turns:
             kb, base = middle(turns[arm], "bytes") / 1024, middle(turns["Official"], "bytes") / 1024
             t = [f"{middle(calm[arm], 'us'):,.0f}", percent(middle(calm[arm], "us"), middle(calm["Official"], "us")), f"{middle(calm[arm], 'cpuUs'):,.0f}"] if timed else ["too few turns" if short else "load too high", "", ""]
-            lines.append(f"| {s} | {arm} | {kb:,.1f} | {percent(kb, base)} | {' | '.join(t)} | {len(calm[arm])} of {len(turns[arm])} |")
+            lines.append(f"| {s} | {arm} | {kb:,.1f} | {percent(kb, base)} | {' | '.join(t)} | {len(calm[arm])} of {len(turns[arm])} | {read(s, arm)} |")
     seen = [x for r in results.values() for shape in r["shapes"].values() for arm in shape.values() for t in arm["turns"] for x in loads(t)]
     known = [x for x in seen if x is not None]
     lines += ["", f"Machine load between the turns: median {st.median(known):.0f}%, highest {max(known)}%; quiet means at most {max_load}%." if known
               else "The machine load is not known, so no times are shown."]
     if noisy: lines += ["**The machine was too busy for times.** Only the bytes can be used."]
+    lines += ["", "## The server's work", "", "Shapes for which the server reads other documents or keys, or gets other stages. A difference in time there is not only the client's.", ""]
+    for s in results["official"]["shapes"]:
+        if s in refused: continue
+        work = {arm: (" ".join(server(s, arm)["stages"]), read(s, arm)) for _, arm in ARMS}
+        note = results["official"].get("notes", {}).get(s)
+        if len(set(work.values())) > 1 or note:
+            lines += [f"- **{s}**" + (f": {note}" if note else ""), *(f"  - {arm}: {stages or 'no stages'}; reads {amount}" for arm, (stages, amount) in work.items())]
     for s, why in refused.items(): lines += ["", f"**REFUSED {s}:** {why}."]
     text = "\n".join(lines) + "\n"
     (folder / "comparison.benchmark-results.md").write_text(text, encoding="utf-8")

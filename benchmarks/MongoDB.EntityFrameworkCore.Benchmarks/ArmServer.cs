@@ -12,13 +12,16 @@ internal sealed record Arm(Func<int> Run, Func<string?> Hash);
 //   measure <shape> <arm> <batches> <batch ms>  for each batch: microseconds, CPU microseconds and allocated bytes of an operation
 internal static class ArmServer
 {
-    public static int Run(Dictionary<(string Shape, string Arm), Arm> arms, Assembly driver)
+    private static readonly HashSet<Arm> WarmedUp = [];
+
+    public static int Run(Dictionary<(string Shape, string Arm), Arm> arms, Assembly driver, Dictionary<string, string>? notes = null)
     {
         Answer(new
         {
             driver = driver.GetName().Name + " " + driver.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
             runtime = Environment.Version.ToString(),
-            arms = arms.Keys.Select(k => new[] { k.Shape, k.Arm })
+            arms = arms.Keys.Select(k => new[] { k.Shape, k.Arm }),
+            notes = notes ?? []
         });
 
         while (Console.ReadLine() is { Length: > 0 } line)
@@ -30,7 +33,7 @@ internal static class ArmServer
                 Answer(words[0] switch
                 {
                     "hash" => new { hash = arm.Hash() },
-                    "measure" => Measure(arm.Run, int.Parse(words[3]), int.Parse(words[4])),
+                    "measure" => Measure(arm, int.Parse(words[3]), int.Parse(words[4])),
                     _ => throw new ArgumentException("unknown command")
                 });
             }
@@ -45,20 +48,22 @@ internal static class ArmServer
 
     private static void Answer(object answer) => Console.WriteLine(JsonSerializer.Serialize(answer));
 
-    private static object Measure(Func<int> run, int batches, int batchMs)
+    private static object Measure(Arm arm, int batches, int batchMs)
     {
+        var run = arm.Run;
         var expected = run();
 
-        // Warm up for two batches' time and at least 40 operations.
+        // The first time, warm up for two batches' time and at least 40 operations. After that the code is compiled, and only the caches are cold.
+        var (warmUpMs, warmUpOperations) = WarmedUp.Add(arm) ? (2 * batchMs, 40) : (batchMs / 4, 5);
         var warmUp = Stopwatch.StartNew();
         var done = 0;
-        while (warmUp.ElapsedMilliseconds < 2 * batchMs || done < 40)
+        while (warmUp.ElapsedMilliseconds < warmUpMs || done < warmUpOperations)
         {
             run();
             done++;
         }
 
-        var operations = Math.Clamp((int)(done * (double)batchMs / warmUp.ElapsedMilliseconds), 5, 5000);
+        var operations = Math.Clamp((int)(done * (double)batchMs / warmUp.Elapsed.TotalMilliseconds), 5, 5000);
         var (us, cpuUs, bytes) = (new double[batches], new double[batches], new double[batches]);
         var process = Process.GetCurrentProcess();
         for (var batch = 0; batch < batches; batch++)
