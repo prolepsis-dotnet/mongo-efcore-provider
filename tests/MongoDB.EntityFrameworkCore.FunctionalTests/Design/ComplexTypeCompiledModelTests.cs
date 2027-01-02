@@ -149,7 +149,7 @@ public class ComplexTypeCompiledModelTests(TemporaryDatabaseFixture database) : 
             writer.SaveChanges();
         }
 
-        var raw = database.MongoDatabase.GetCollection<BsonDocument>("sites").Find(Builders<BsonDocument>.Filter.Eq("Name", "s1")).Single();
+        var raw = database.MongoDatabase.GetCollection<BsonDocument>("sites").Find(new BsonDocument("Name", "s1")).Single();
         Assert.Equal("Oslo", raw["h"]["c"].AsString);
         Assert.Equal(2.0, raw["h"]["w"]["Y"].AsDouble);
 #if !EF8 && !EF9

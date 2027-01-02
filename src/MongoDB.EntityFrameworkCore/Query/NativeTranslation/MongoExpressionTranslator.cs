@@ -1054,11 +1054,22 @@ internal sealed partial class MongoExpressionTranslator
                 when TryTranslateEntityEquality(eq, out var entityEquality):
                 return entityEquality;
 
-            // Constructed-tuple comparison; must precede ordinary comparison for the same reason. See
+            // Comparison of an object or a tuple that the query makes; must precede ordinary comparison for the same reason. See
             // MongoExpressionTranslator.TupleEquality.cs.
-            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } tupleEq
-                when TryTranslateTupleEquality(tupleEq, out var tupleEquality):
-                return tupleEquality;
+            case BinaryExpression { NodeType: ExpressionType.Equal or ExpressionType.NotEqual } objectEq
+                when TryTranslateObjectEquality(
+                    objectEq.Left, objectEq.Right, objectEq.NodeType == ExpressionType.NotEqual, out var objectEquality, objectEq.Method):
+                return objectEquality;
+
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: { } objectReceiver, Arguments: [var objectArgument] }
+                when ComparesByMembers(objectReceiver.RemoveObjectConvert().Type)
+                     && TryTranslateObjectEquality(objectReceiver, objectArgument, isNotEqual: false, out var objectEquals):
+                return objectEquals;
+
+            case MethodCallExpression { Method.Name: nameof(object.Equals), Object: null, Arguments: [var firstObject, var secondObject] } objectEqualsCall
+                when objectEqualsCall.Method.DeclaringType == typeof(object) && ComparesByMembers(firstObject.RemoveObjectConvert().Type)
+                     && TryTranslateObjectEquality(firstObject, secondObject, isNotEqual: false, out var staticObjectEquals):
+                return staticObjectEquals;
 
             // `root.GetType() == typeof(T)` against a non-hierarchy root folds to a constant. See
             // MongoExpressionTranslator.EntityType.cs.
@@ -1354,7 +1365,7 @@ internal sealed partial class MongoExpressionTranslator
                 // MongoValueRenderer.RenderInValues); a constant haystack would go through BsonValue.Create,
                 // which cannot serialize a tuple.
                 if (IsTupleType(itemExpr.Type)
-                    && TryDecomposeTupleOperand(Unwrap(itemExpr), out var tupleElements)
+                    && TryTranslateTupleItems(Unwrap(itemExpr), out var tupleElements)
                     && new MongoTupleExpression(tupleElements) is var tupleNeedle
                     && AllFieldsDefaultSerialized(tupleNeedle)
                     && MongoAggregationExpressionRenderer.CanRender(tupleNeedle))
@@ -2053,12 +2064,6 @@ internal sealed partial class MongoExpressionTranslator
                 return new MongoBinaryExpression(mongoOp.Value, rightField, valueExpr);
             }
         }
-
-        // Constructed anonymous-type/DTO NotEqual declines: EF's own lowering of it is buggy (dotnet/efcore#36412;
-        // see Where_compare_constructed_multi_value_not_equal), so native would reproduce the wrong answer.
-        if (nodeType == ExpressionType.NotEqual
-            && leftUnwrapped.TryGetProjectionMembers(out _) && rightUnwrapped.TryGetProjectionMembers(out _))
-            return null;
 
         // Field-to-field / arithmetic-operand shape: always routes to $expr.
         var generalOp = MapComparisonOperator(nodeType);

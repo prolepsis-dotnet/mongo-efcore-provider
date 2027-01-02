@@ -635,7 +635,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
         stale.Home.City = "Bergen";
         first.SaveChanges();
 
-        var doc = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        var doc = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal("Bergen", doc["Home"]["City"].AsString);
         Assert.Equal(1, doc["Home"]["Zip"].AsInt32); // the other context's Zip = 50 is overwritten (last writer wins)
 
@@ -647,7 +647,7 @@ public class ComplexTypeRobustnessUpdateTests(TemporaryDatabaseFixture database)
             third.SaveChanges();
         }
 
-        doc = Raw(collection).Find(Builders<BsonDocument>.Filter.Eq("Name", "a")).Single();
+        doc = Raw(collection).Find(new BsonDocument("Name", "a")).Single();
         Assert.Equal(("Bergen", 77), (doc["Home"]["City"].AsString, doc["Home"]["Zip"].AsInt32));
     }
 

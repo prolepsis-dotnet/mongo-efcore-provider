@@ -253,7 +253,7 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
 
         if (failure == "conflict")
         {
-            collection.Raw.UpdateOne("{ _id: 1 }", "{ $set: { Version: 7 } }");
+            collection.Raw.UpdateOne(BsonDocument.Parse("{ _id: 1 }"), BsonDocument.Parse("{ $set: { Version: 7 } }"));
             await Assert.ThrowsAsync<DbUpdateConcurrencyException>(async () => _ = async ? await db.SaveChangesAsync() : db.SaveChanges());
             db.Entry(root).Property(r => r.Version).OriginalValue = 7;
         }
@@ -353,7 +353,7 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
         static Box NewBox(string name) => new() { Name = name, Items = [new Item { Code = name, Tag = new Tag { Name = name } }] };
 
         string Positions()
-            => string.Join("; ", collection.Raw.Find("{ _id: 1 }").Single()["Boxes"].AsBsonArray.Select(
+            => string.Join("; ", collection.Raw.Find(BsonDocument.Parse("{ _id: 1 }")).Single()["Boxes"].AsBsonArray.Select(
                 b => b["Name"] + " " + string.Join(",", b["Items"].AsBsonArray.Select(i => i["BoxNumber"]))));
     }
 
@@ -387,7 +387,7 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
         }));
         var root = db.Entities.Single();
         root.Lines.RemoveAt(0);
-        collection.Raw.UpdateOne("{ _id: 1 }", "{ $set: { Version: 7 } }");
+        collection.Raw.UpdateOne(BsonDocument.Parse("{ _id: 1 }"), BsonDocument.Parse("{ $set: { Version: 7 } }"));
 
         Assert.Throws<DbUpdateConcurrencyException>(() => db.SaveChanges());
 
@@ -483,7 +483,7 @@ public class OwnedListItemReplacementTests(TemporaryDatabaseFixture database) : 
 
         Assert.Throws<InvalidOperationException>(() => db.SaveChanges());
 
-        Assert.Equal(0, collection.Raw.CountDocuments("{}"));
+        Assert.Equal(0, collection.Raw.CountDocuments(new BsonDocument()));
     }
 
     private TestCollection<Root> Seed(params string[] lines)

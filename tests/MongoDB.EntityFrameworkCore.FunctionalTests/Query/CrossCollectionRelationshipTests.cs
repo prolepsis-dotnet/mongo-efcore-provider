@@ -50,7 +50,7 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
         }
 
         var rawOrder = database.MongoDatabase.GetCollection<BsonDocument>(ordersName)
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", orderId)).Single();
+            .Find(new BsonDocument("_id", orderId)).Single();
         Assert.Equal(customerId, rawOrder["cust_id"].AsObjectId);
         Assert.Equal("Order 1", rawOrder["desc"].AsString);
 
@@ -89,7 +89,7 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
         }
 
         var rawOrder = database.MongoDatabase.GetCollection<BsonDocument>(ordersName)
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", orderId)).Single();
+            .Find(new BsonDocument("_id", orderId)).Single();
         Assert.Equal(bobId, rawOrder["cust_id"].AsObjectId);
         Assert.NotEqual(aliceId, rawOrder["cust_id"].AsObjectId);
     }
@@ -149,7 +149,7 @@ public class CrossCollectionRelationshipTests(TemporaryDatabaseFixture database)
         }
 
         var rawOrder = database.MongoDatabase.GetCollection<BsonDocument>(ordersName)
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", orderId)).Single();
+            .Find(new BsonDocument("_id", orderId)).Single();
         Assert.True(!rawOrder.Contains("cust_id") || rawOrder["cust_id"].IsBsonNull);
         Assert.Equal(0, database.MongoDatabase.GetCollection<BsonDocument>(customersName).CountDocuments(new BsonDocument()));
     }

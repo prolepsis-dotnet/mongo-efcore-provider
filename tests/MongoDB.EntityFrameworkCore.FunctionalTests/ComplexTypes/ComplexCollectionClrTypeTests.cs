@@ -75,7 +75,7 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         SingleEntityDbContext<H<TC>> Ctx() => SingleEntityDbContext.Create(collection, mb => mb.Entity<H<TC>>().ComplexCollection(h => h.Items), null,
             b => { b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));  });
-        BsonValue StoredItems(string name) => raw.Find(Builders<BsonDocument>.Filter.Eq("Name", name)).Single()["Items"];
+        BsonValue StoredItems(string name) => raw.Find(new BsonDocument("Name", name)).Single()["Items"];
 
         using (var db = Ctx())
         {
