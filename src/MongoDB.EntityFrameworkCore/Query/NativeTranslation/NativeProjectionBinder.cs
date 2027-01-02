@@ -2510,8 +2510,8 @@ internal static class NativeProjectionBinder
         => expression switch
         {
             // A DateTimeOffset comparison, and the range over the stored document before it: false for a null side, as .NET answers.
-            MongoBinaryExpression instant when MongoExpressionTranslator.ComparesStoredInstant(instant)
-                                               || MongoExpressionTranslator.IsStoredInstantRange(instant) => true,
+            MongoIndexHintExpression => true,
+            MongoBinaryExpression instant when MongoExpressionTranslator.ComparesStoredInstant(instant) => true,
             MongoBinaryExpression
             {
                 Operator: MongoBinaryOperator.LessThan or MongoBinaryOperator.LessThanOrEqual
@@ -2562,7 +2562,7 @@ internal static class NativeProjectionBinder
     internal static bool IsArrayFreeComputedSubtree(MongoExpression expression, bool allowSizes = false, bool allowMovedDates = false)
         => expression switch
         {
-            MongoBinaryExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
+            MongoBinaryExpression or MongoIndexHintExpression or MongoUnaryExpression or MongoConvertExpression or MongoConditionalExpression or MongoCoalesceExpression
                 or MongoMathExpression or MongoDatePartExpression or MongoTimeZoneExpression or MongoDateTimeOffsetLocalExpression
                 or MongoConcatExpression or MongoValueTextExpression or MongoTrimExpression or MongoSubstringExpression or MongoReplaceExpression
                 or MongoStringCompareExpression

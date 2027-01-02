@@ -142,6 +142,7 @@ public class MongoExpressionNodeCoverageTests
             new MongoElementNullCheckExpression("Address", isNotNull: false),
             new MongoCurrentElementNullCheckExpression(isNotNull: false),
             new MongoNumericTypeBracketExpression(rankField),
+            new MongoIndexHintExpression(new MongoBinaryExpression(MongoBinaryOperator.GreaterThanOrEqual, rankField, rankConstant)),
             rankConstant,
             new MongoParameterExpression("p0", rank),
             new MongoBinaryExpression(MongoBinaryOperator.Equal, rankField, rankConstant),
@@ -395,6 +396,33 @@ public class MongoExpressionNodeCoverageTests
 
         public override Type Type
             => type;
+    }
+
+    /// <summary>
+    /// Only what is marked as a hint is left out of an aggregation expression: leaving out a comparison selects every document (#678).
+    /// </summary>
+    [Fact]
+    public void Only_an_index_hint_is_left_out_of_an_aggregation_expression()
+    {
+        var stamp = PostProperty(nameof(Post.Stamp), valueConverted: false);
+        foreach (var op in new[]
+                 {
+                     MongoBinaryOperator.Equal, MongoBinaryOperator.NotEqual, MongoBinaryOperator.LessThan, MongoBinaryOperator.LessThanOrEqual,
+                     MongoBinaryOperator.GreaterThan, MongoBinaryOperator.GreaterThanOrEqual
+                 })
+        {
+            var comparison = new MongoBinaryExpression(
+                op, new MongoFieldExpression(stamp, "Stamp"), new MongoParameterExpression("p", stamp, runtimeEvaluator: _ => null));
+
+            Assert.Contains("$Stamp", MongoAggregationExpressionRenderer.Render(comparison, new PlaceholderTable()).ToString());
+            Assert.Equal(true, MongoAggregationExpressionRenderer.Render(new MongoIndexHintExpression(comparison), new PlaceholderTable()));
+        }
+
+        var leftOut = BuildSamples()
+            .Where(s => s.Key != typeof(MongoIndexHintExpression) && MongoAggregationExpressionRenderer.CanRender(s.Value)
+                        && MongoAggregationExpressionRenderer.Render(s.Value, new PlaceholderTable()) == true)
+            .Select(s => s.Key.Name);
+        Assert.Empty(leftOut);
     }
 
     /// <summary>A new node type declines a query until someone has decided what it means, and hides nothing that is below it.</summary>
@@ -906,6 +934,14 @@ public class MongoExpressionNodeCoverageTests
         // conjunction via $expr. The negator declines it (a negated conjunction is $not-wrapped whole instead).
         // AllFieldsDefaultSerialized falls open to true, which is fine: it is only constructed after
         // CanFallThroughToExpr confirmed default serialization.
+        ["MongoIndexHintExpression|Agg.CanRender"] = "true",
+        ["MongoIndexHintExpression|Agg.Render"] = "rendered",
+        ["MongoIndexHintExpression|AllFieldsDefaultSerialized"] = "true",
+        ["MongoIndexHintExpression|AllFieldsDefaultSerialized(converted)"] = "true",
+        ["MongoIndexHintExpression|Negator.TryNegate"] = "true",
+        ["MongoIndexHintExpression|PrefixRewriter.Rewrite"] = "rendered",
+        ["MongoIndexHintExpression|QL.IsQueryDialectRenderable"] = "true",
+        ["MongoIndexHintExpression|QL.Render"] = "rendered",
         ["MongoNumericTypeBracketExpression|Agg.CanRender"] = "true",
         ["MongoNumericTypeBracketExpression|Agg.Render"] = "rendered",
         ["MongoNumericTypeBracketExpression|AllFieldsDefaultSerialized"] = "true",

@@ -606,11 +606,15 @@ internal sealed class MongoSelectDefinition
     /// <summary>
     /// Whether the member at <paramref name="path"/> of an object that is made under an output is one of its
     /// <see cref="MongoDocumentConstructionExpression.ValuesOfNullable"/>, here or, as for <see cref="FindThrowOnNullProjection"/>, in a projected set-op operand.
+    /// With <paramref name="inEveryOperand"/>, in all of them: as an <see cref="object"/>, the null of one that isn't is a value.
     /// </summary>
-    internal bool ConstructsValueOfNullable(string[] path)
+    internal bool ConstructsValueOfNullable(string[] path, bool inEveryOperand = false)
     {
-        return _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1))
-               || _setOperations.Any(link => link.OperandsProjected && link.OperandSelect.ConstructsValueOfNullable(path));
+        var isHere = _projections.Any(p => p.Alias == path[0] && IsValueOfNullable(p.Expression, 1));
+        var operands = _setOperations.Where(link => link.OperandsProjected).Select(link => link.OperandSelect);
+        return inEveryOperand
+            ? isHere && operands.All(o => o.ConstructsValueOfNullable(path, inEveryOperand: true))
+            : isHere || operands.Any(o => o.ConstructsValueOfNullable(path));
 
         bool IsValueOfNullable(MongoExpression value, int index)
             => value is MongoDocumentConstructionExpression made
