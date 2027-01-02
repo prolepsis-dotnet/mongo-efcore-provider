@@ -14,11 +14,11 @@
  */
 
 
-using System.Diagnostics;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.Visitors;
@@ -76,7 +76,7 @@ public class FormRewritesTests
     {
         var rewrites = Create();
 
-        var exception = Assert.Throws<UnreachableException>(() => rewrites.CheckNothingIsLeft(Conditions[name]));
+        var exception = Assert.Throws<QueryCheckFailedException>(() => rewrites.CheckNothingIsLeft(Conditions[name]));
 
         Assert.Contains(name, exception.Message);
     }

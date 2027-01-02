@@ -16,9 +16,9 @@
 
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
+using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 
@@ -93,7 +93,7 @@ internal sealed class FormRewrites(QueryCompilationContext context)
         foreach (var entry in All)
         {
             if (entry.Create(context, true).Visit(query) != query)
-                throw new UnreachableException($"A form that {entry.Name} replaces is left in the query after all rewrites: {query}");
+                throw new QueryCheckFailedException($"A form that {entry.Name} replaces is left in the query after all rewrites: {query}");
         }
     }
 }

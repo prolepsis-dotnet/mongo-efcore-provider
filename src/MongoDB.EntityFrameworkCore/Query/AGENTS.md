@@ -1233,7 +1233,7 @@ Shapers and projections:
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
 - **Another spelling of a condition or a value** (`Equals(x, null)`, a member read through an interface, `(bool)x.Flag`) is replaced by a rewrite in the list `FormRewrites.All`. The list runs
   for the query and, in `NormalizeQueryableMethod`, for each query filter. A new rewrite of this kind goes there, with the rewrites that must run before it; the query sees it twice, so the
-  second time has to change nothing. In test runs `CheckNothingIsLeft` throws an `UnreachableException` if a form is left at the end.
+  second time has to change nothing. In test runs `CheckNothingIsLeft` throws a `QueryCheckFailedException` if a form is left at the end.
 - **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It is in that list,
   after the rewrites that make a `==` of other spellings.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
