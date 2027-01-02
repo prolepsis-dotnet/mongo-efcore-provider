@@ -155,6 +155,17 @@ public class BulkOperationMessageRedactionTests(TemporaryDatabaseFixture databas
         Assert.Contains(nameof(DbContextOptionsBuilder.EnableSensitiveDataLogging), ex.FullMessage());
     }
 
+    [Fact]
+    public void A_message_of_the_provider_is_shown()
+    {
+        using var db = Context();
+        var count = -1;
+
+        var ex = Assert.Throws<InvalidOperationException>(() => db.Entities.OrderBy(a => a.Id).Take(count).ExecuteDelete());
+
+        Assert.Contains("Take must be positive; got -1", ex.FullMessage());
+    }
+
     [Theory]
     [MemberData(nameof(ValuesThatCantBeWrittenNames))]
     public void A_captured_value_is_shown_with_sensitive_data_logging(string name)

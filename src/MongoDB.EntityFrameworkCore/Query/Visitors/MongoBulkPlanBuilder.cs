@@ -162,11 +162,12 @@ internal static class MongoBulkPlanBuilder
     }
 
     // Serializers and value converters quote the value that they can't write, and an exception message is often logged or shown. So, as for the
-    // logged command, such a message is only kept with sensitive-data logging on. The provider's own refusals name types and members, never values.
+    // logged command, such a message is only kept with sensitive-data logging on. What the provider itself throws names types and members, never values.
     private static InvalidOperationException TranslationFailedFrom(MongoNonQueryExpression nonQuery, Exception exception, QueryContext queryContext)
     {
         var expression = ExpressionShapePrinter.PrintQuery(nonQuery.SourceQuery.CapturedExpression);
-        if (exception is NativeTranslationNotSupportedException or NotSupportedException
+        if (exception is NativeTranslationNotSupportedException
+            || exception.TargetSite?.Module == typeof(MongoBulkPlanBuilder).Module
             || queryContext is MongoQueryContext { UpdateLogger: var logger } && logger.ShouldLogSensitiveData())
         {
             return NonQueryTranslationFailed(expression, exception.Message, exception);
@@ -174,7 +175,7 @@ internal static class MongoBulkPlanBuilder
 
         return NonQueryTranslationFailed(
             expression,
-            $"building the command failed with a {exception.GetType().Name}, for example because a value can't be stored in the form of its property. "
+            $"building the command failed with {exception.GetType().Name}, for example because a value can't be stored in the form of its property. "
             + $"'{nameof(DbContextOptionsBuilder.EnableSensitiveDataLogging)}' shows the details, which can contain the value.");
     }
 
