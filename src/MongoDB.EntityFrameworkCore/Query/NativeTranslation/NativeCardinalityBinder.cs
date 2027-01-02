@@ -438,7 +438,7 @@ internal static class NativeCardinalityBinder
 
                 operand = new MongoElementRefExpression(
                     flattened.Alias, flattened.Expression.Type, valueProperty: flattenedProperty, throwsOnNull: flattened.ThrowsOnNull,
-                    computedTime: MongoDatePartExpression.ComputedTimeOf(flattened.Expression));
+                    computedTime: MongoDatePartExpression.ComputedTimeOf(flattened.Expression)) { CharForm = MongoExpressionTranslator.CharFormOf(flattened.Expression) };
                 if (convertsFlattened)
                     operand = new MongoConvertExpression(operand, flattened.Expression.Type);
             }
@@ -472,7 +472,7 @@ internal static class NativeCardinalityBinder
                 operand = new MongoElementRefExpression(
                     bareSource.Alias, bareSource.Expression.Type,
                     throwsOnNull: select.FindThrowOnNullProjection(bareSource.Alias, out _) is { ThrowsOnNull: true },
-                    computedTime: MongoDatePartExpression.ComputedTimeOf(bareSource.Expression));
+                    computedTime: MongoDatePartExpression.ComputedTimeOf(bareSource.Expression)) { CharForm = MongoExpressionTranslator.CharFormOf(bareSource.Expression) };
                 if (convertsStoredNumber)
                     operand = new MongoConvertExpression(operand, bareSource.Expression.Type);
             }

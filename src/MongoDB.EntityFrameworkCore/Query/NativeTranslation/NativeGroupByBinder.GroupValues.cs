@@ -310,7 +310,8 @@ internal static partial class NativeGroupByBinder
         var part = FindKeyPart(path, scope);
         return new MongoElementRefExpression(
             path, type, valueProperty: part is null ? null : ValuePropertyOf(part.FieldRef, type), throwsOnNull: throwsOnNull && part is { ThrowsOnNull: true },
-            computedTime: part is null ? MongoComputedTime.None : MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
+            computedTime: part is null ? MongoComputedTime.None : MongoDatePartExpression.ComputedTimeOf(part.FieldRef))
+            { CharForm = part is null ? MongoCharForm.Default : MongoExpressionTranslator.CharFormOf(part.FieldRef) };
     }
 
     // Not a Local date or one from the query, whose parts depend on the kind, which the server doesn't know.
@@ -1280,7 +1281,7 @@ internal static partial class NativeGroupByBinder
 
         accumulator = new MongoGroupAccumulator(outputField, "$first", value);
         flattenRead = new MongoElementRefExpression(
-            outputField, call.Type, valueProperty: element.Property, computedTime: MongoDatePartExpression.ComputedTimeOf(value));
+            outputField, call.Type, valueProperty: element.Property, computedTime: MongoDatePartExpression.ComputedTimeOf(value)) { CharForm = MongoExpressionTranslator.CharFormOf(value) };
         return true;
     }
 

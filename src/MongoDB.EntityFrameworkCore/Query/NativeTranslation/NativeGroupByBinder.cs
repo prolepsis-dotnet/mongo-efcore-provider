@@ -759,7 +759,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand)) { CharForm = MongoExpressionTranslator.CharFormOf(operand) };
         return true;
     }
 
@@ -1227,7 +1227,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: reduceOp is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand)) { CharForm = MongoExpressionTranslator.CharFormOf(operand) };
         return true;
     }
 
@@ -1299,7 +1299,7 @@ internal static partial class NativeGroupByBinder
         flattenRead = new MongoElementRefExpression(
             outputField, call.Method.ReturnType,
             valueProperty: op is "$min" or "$max" ? ValuePropertyOf(operand, call.Method.ReturnType) : null,
-            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand));
+            throwsOnNull: readsStrictly, computedTime: MongoDatePartExpression.ComputedTimeOf(operand)) { CharForm = MongoExpressionTranslator.CharFormOf(operand) };
         return true;
     }
 
@@ -1464,7 +1464,7 @@ internal static partial class NativeGroupByBinder
             // With the property of the text of a number: a set operation of the rows compares the numbers.
             var keyRef = new MongoElementRefExpression(
                 "_id." + projection.Alias, projection.Expression.Type, valueProperty: EqualityKeys.TextOfNumber(projection.Expression),
-                computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
+                computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression)) { CharForm = MongoExpressionTranslator.CharFormOf(projection.Expression) };
             flatten.Add(new MongoProjection(projection.Alias,
                 marksMissing
                     ? new MongoConditionalExpression(
@@ -1588,7 +1588,7 @@ internal static partial class NativeGroupByBinder
                   && !(value is MongoArrayItemExpression { IsReadThroughProperty: false } && Nullable.GetUnderlyingType(value.Type) is not null && !property.IsNullable)
                     ? new MongoFieldExpression(property, path)
                     : new MongoElementRefExpression(
-                        path, value.Type, throwsOnNull: throwsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(value));
+                        path, value.Type, throwsOnNull: throwsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(value)) { CharForm = MongoExpressionTranslator.CharFormOf(value) };
 
         // An object is made again from its members.
         static MongoExpression ReadInKey(MongoExpression value, string path)
@@ -1596,7 +1596,7 @@ internal static partial class NativeGroupByBinder
                 ? new MongoDocumentConstructionExpression(
                     made.OriginalExpression, made.Members.Select(m => (m.MemberName, ReadInKey(m.Value, path + "." + m.MemberName))).ToList(), made.ValuesOfNullable)
                 : new MongoElementRefExpression(
-                    path, value.Type, valueProperty: ValuePropertyOf(value, value.Type), computedTime: MongoDatePartExpression.ComputedTimeOf(value));
+                    path, value.Type, valueProperty: ValuePropertyOf(value, value.Type), computedTime: MongoDatePartExpression.ComputedTimeOf(value)) { CharForm = MongoExpressionTranslator.CharFormOf(value) };
     }
 
     /// <summary>
@@ -1653,7 +1653,7 @@ internal static partial class NativeGroupByBinder
             => part.StoredProperty is { } property
                 ? new MongoFieldExpression(property, part.Name!)
                 : new MongoElementRefExpression(
-                    part.Name!, part.FieldRef.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef));
+                    part.Name!, part.FieldRef.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(part.FieldRef)) { CharForm = MongoExpressionTranslator.CharFormOf(part.FieldRef) };
     }
 
     /// <summary>
@@ -1699,7 +1699,7 @@ internal static partial class NativeGroupByBinder
         // Min/Max answer one of the key's stored values, read back through its property's serializer (an enum is stored as a number).
         MongoExpression operand = new MongoElementRefExpression(
             keyPart.Name, keyPart.FieldRef.Type, valueProperty: keyPart.ConvertedProperty ?? ValuePropertyOf(keyPart.FieldRef, keyPart.FieldRef.Type),
-            throwsOnNull: keyPart.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(keyPart.FieldRef));
+            throwsOnNull: keyPart.ThrowsOnNull, computedTime: MongoDatePartExpression.ComputedTimeOf(keyPart.FieldRef)) { CharForm = MongoExpressionTranslator.CharFormOf(keyPart.FieldRef) };
         if (convertsStoredNumber)
             operand = new MongoConvertExpression(operand, keyPart.FieldRef.Type);
 
