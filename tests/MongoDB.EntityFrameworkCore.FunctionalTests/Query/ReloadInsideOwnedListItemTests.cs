@@ -297,7 +297,8 @@ public class ReloadInsideOwnedListItemTests(TemporaryDatabaseFixture database) :
         var collection = Seed(nameof(Reference_without_an_element_in_the_document_has_no_database_values));
         using var db = Create<int>(collection);
         var line = db.Entities.Single(o => o.Id == 1).Lines[1];
-        Assert.Equal(1, collection.Raw.UpdateOne("{ _id: 1 }", "{ $unset: { 'Lines.1.Product': 1 } }").ModifiedCount);
+        Assert.Equal(1, collection.Raw.UpdateOne(
+            BsonDocument.Parse("{ _id: 1 }"), BsonDocument.Parse("{ $unset: { 'Lines.1.Product': 1 } }")).ModifiedCount);
 
         Assert.Null(db.Entry(line.Product!).GetDatabaseValues());
         Assert.Null(db.Entry(line.Product!.Maker!).GetDatabaseValues());

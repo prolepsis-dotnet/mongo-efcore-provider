@@ -178,10 +178,10 @@ public class NativeDateTimeOffsetKeyTests(TemporaryDatabaseFixture database) : I
         Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
         using var db = CreateContext();
         var plans = database.MongoDatabase.GetCollection<BsonDocument>("plans");
-        plans.UpdateOne("{ _id: 2 }", "{ $unset: { Maybe: 1 } }");
+        plans.UpdateOne(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $unset: { Maybe: 1 } }"));
         Check((v, p) => v.Join(p, x => new { x.Maybe }, y => new { y.Maybe }, (x, y) => new { V = x.Id, P = y.Id }));
         Check((v, p) => v.Join(p, x => x.Maybe, y => y.Maybe, (x, y) => new { V = x.Id, P = y.Id }));
-        plans.UpdateOne("{ _id: 2 }", "{ $set: { Maybe: null } }");
+        plans.UpdateOne(BsonDocument.Parse("{ _id: 2 }"), BsonDocument.Parse("{ $set: { Maybe: null } }"));
     }
 
     [Fact]

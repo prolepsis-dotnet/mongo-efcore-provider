@@ -591,7 +591,7 @@ public class ComplexTypeOptionalAndCollectionWriteTests(TemporaryDatabaseFixture
         customer.Name = "Carla";
         Assert.Equal(1, db.SaveChanges());
         var stored = collection.Raw
-            .Find(Builders<BsonDocument>.Filter.Eq("_id", customer.Id)).Single();
+            .Find(new BsonDocument("_id", customer.Id)).Single();
         Assert.Equal("Carla", stored["Name"].AsString);
         Assert.Equal(
             StoredList(Address("A", "X", 1, 2), Address("B", "Y", 3, 4), Address("C", "Z", 5, 6), Address("D", "W")),
