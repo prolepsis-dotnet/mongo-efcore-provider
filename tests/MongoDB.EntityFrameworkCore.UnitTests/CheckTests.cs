@@ -17,7 +17,6 @@ using System;
 using System.Collections;
 using System.Linq;
 using System.Linq.Expressions;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests;
 
