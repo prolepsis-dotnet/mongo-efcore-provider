@@ -59,6 +59,16 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
         public Fabric? Outer { get; set; }
         public int? MakerId { get; set; }
         public Maker? Maker { get; set; }
+        public int? ParentId { get; set; }
+        public Garment? Parent { get; set; }
+    }
+
+    public class Box
+    {
+        public int Id { get; set; }
+        public int Inner { get; set; }
+        public int? MakerId { get; set; }
+        public Maker? Maker { get; set; }
     }
 
     // The same with complex values.
@@ -130,7 +140,7 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
         Assert.Equal([2], coats.Where(c => c.Inner.Name == "Acme" && c.Maker != null).Select(c => c.Id).ToList());
     }
 
-    // A row of the query's own making, with a member that is called like another one of the entity's.
+    // EF Core puts the selector into the filter, so only the second one reads a joined row.
     [Fact]
     public void A_projected_row_with_such_a_name()
     {
@@ -141,6 +151,41 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
         Assert.Equal([1], garments.Select(g => new { g.Id, Inner = g.Maker }).Where(r => r.Inner!.Name == "Acme").Select(r => r.Id).ToList());
     }
 
+    [Fact]
+    public void A_query_filter_reads_the_joined_entity()
+    {
+        using var db = fixture.CreateContext(onlyAcme: true);
+
+        Assert.Equal([1], db.Garments.Select(g => g.Id).ToList());
+        Assert.Equal([1], db.Garments.ToList().Select(g => g.Id));
+        Assert.Equal(1, db.Garments.Count());
+        Assert.Equal(3, db.Garments.IgnoreQueryFilters().Count());
+    }
+
+    // A number, which isn't an object with members.
+    [Fact]
+    public void A_reference_is_compared_if_a_number_has_such_a_name()
+    {
+        using var db = fixture.CreateContext();
+        var acme = db.Makers.Single(m => m.Id == 1);
+
+        Assert.Equal([2], db.Boxes.Where(b => b.Maker == null).Select(b => b.Id).ToList());
+        Assert.Equal([1], db.Boxes.Where(b => b.Maker != null).Select(b => b.Id).ToList());
+        Assert.Equal([1], db.Boxes.Where(b => b.Maker == acme).Select(b => b.Id).ToList());
+        Assert.Equal([1], db.Boxes.Where(b => b.Maker!.Name == "Acme").Select(b => b.Id).ToList());
+    }
+
+    // The same class on both sides.
+    [Fact]
+    public void A_reference_to_an_entity_of_the_same_type()
+    {
+        using var db = fixture.CreateContext();
+
+        Assert.Equal([2], db.Garments.Where(g => g.Parent!.Name == "shirt").Select(g => g.Id).ToList());
+        Assert.Equal([2], db.Garments.Where(g => g.Parent!.Inner!.Name == "silk").Select(g => g.Id).ToList());
+        Assert.Equal([1, 3], db.Garments.Where(g => g.Parent == null).OrderBy(g => g.Id).Select(g => g.Id).ToList());
+    }
+
     private void Check(int[] expected, Func<IQueryable<Garment>, IQueryable<Garment>> query)
     {
         using var db = fixture.CreateContext();
@@ -149,8 +194,18 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
         Assert.Equal(expected.Length, query(db.Garments).Count());
     }
 
+    private class FilteredContext(DbContextOptions options) : Context(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            base.OnModelCreating(modelBuilder);
+            modelBuilder.Entity<Garment>().HasQueryFilter(g => g.Maker!.Name == "Acme");
+        }
+    }
+
     public class Context(DbContextOptions options) : DbContext(options)
     {
+        public DbSet<Box> Boxes => Set<Box>();
         public DbSet<Garment> Garments => Set<Garment>();
         public DbSet<Coat> Coats => Set<Coat>();
         public DbSet<Maker> Makers => Set<Maker>();
@@ -158,8 +213,10 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Maker>().ToCollection("makers").OwnsOne(m => m.Care);
+            modelBuilder.Entity<Box>().ToCollection("boxes").HasOne(b => b.Maker).WithMany().HasForeignKey(b => b.MakerId);
             modelBuilder.Entity<Garment>(b =>
             {
+                b.HasOne(g => g.Parent).WithMany().HasForeignKey(g => g.ParentId);
                 b.ToCollection("garments");
                 b.OwnsOne(g => g.Inner, f => f.OwnsOne(i => i.Care));
                 b.OwnsOne(g => g.Outer, f => f.OwnsOne(o => o.Care));
@@ -185,19 +242,23 @@ public class JoinedMemberNamedLikeOwnedObjectTests(JoinedMemberNamedLikeOwnedObj
             string[] garments =
             [
                 "{ _id: 1, Name: 'shirt', MakerId: 1, Inner: { Name: 'silk', Weight: 9, Care: { Label: 'dry' } }, Outer: { Name: 'wool', Weight: 9, Care: { Label: 'dry' } } }",
-                "{ _id: 2, Name: 'skirt', MakerId: 2, Inner: { Name: 'Acme', Weight: 1, Care: { Label: 'cold' } }, Outer: { Name: 'Acme', Weight: 1, Care: { Label: 'cold' } } }",
+                "{ _id: 2, Name: 'skirt', MakerId: 2, ParentId: 1, Inner: { Name: 'Acme', Weight: 1, Care: { Label: 'cold' } }, Outer: { Name: 'Acme', Weight: 1, Care: { Label: 'cold' } } }",
                 "{ _id: 3, Name: 'scarf', MakerId: null, Inner: { Name: 'Acme', Weight: 1 }, Outer: { Name: 'shirt', Weight: 1 } }"
             ];
             Insert("garments", garments);
             Insert("coats", garments);
+            Insert("boxes", "{ _id: 1, Inner: 5, MakerId: 1 }", "{ _id: 2, Inner: 6, MakerId: null }");
         }
 
         private void Insert(string collection, params string[] documents)
             => MongoDatabase.GetCollection<BsonDocument>(collection).InsertMany(documents.Select(BsonDocument.Parse));
 
-        public Context CreateContext()
-            => new(new DbContextOptionsBuilder()
+        public Context CreateContext(bool onlyAcme = false)
+        {
+            var options = new DbContextOptionsBuilder()
                 .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
-                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName).Options);
+                .UseMongoDB(Client, MongoDatabase.DatabaseNamespace.DatabaseName).Options;
+            return onlyAcme ? new FilteredContext(options) : new Context(options);
+        }
     }
 }
