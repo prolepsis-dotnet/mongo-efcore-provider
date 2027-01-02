@@ -400,6 +400,93 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
                 });
     }
 
+    public class DatedItem
+    {
+        public int Id { get; set; }
+        public bool Flag { get; set; }
+        public DateTime When { get; set; }
+        public DateTime Local { get; set; }
+        public DateOnly Day { get; set; }
+        public TimeOnly Time { get; set; }
+        public float Single { get; set; }
+        public Part Main { get; set; } = null!;
+    }
+
+    // The server has texts of its own for these (#608), and refuses to mix dates of two kinds. With the representation .NET computes the value.
+    [Fact]
+    public void A_date_or_float_is_still_computed_by_the_client()
+    {
+        using var db = CreateDated(out var rows);
+
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.When));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.Day));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.Time));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Single + "a"));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => "a" + x.When.AddDays(1)));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, T = x.Flag ? "a" + x.Day : "none" }));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local));
+        AssertSame(q => q.OrderBy(x => x.Id).Select(x => new { x.Id, D = x.Flag ? x.Local : x.When }));
+        Assert.Equal(
+            rows.OrderBy(x => x.Id).Select(x => (x.Flag ? x.When : x.Local).Kind),
+            db.Entities.OrderBy(x => x.Id).Select(x => x.Flag ? x.When : x.Local).ToList().Select(d => d.Kind));
+
+        // Elsewhere the server computes with them.
+        AssertSame(q => q.Where(x => x.When.AddDays(1).Day == 3).Select(x => x.Id));
+        AssertSame(q => q.Where(x => (x.Flag ? x.When : x.Local) > rows[1].When).OrderBy(x => x.Id).Select(x => x.Id));
+
+        var text = "a" + rows[0].Day;
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.Where(x => "a" + x.Day == text).ToList());
+        Assert.Throws<NativeTranslationNotSupportedException>(() => db.Entities.GroupBy(x => "a" + x.When).Select(g => g.Key).ToList());
+
+        void AssertSame<T>(Func<IQueryable<DatedItem>, IQueryable<T>> query)
+            => Assert.Equal(query(rows.AsQueryable()).ToList(), query(db.Entities).ToList());
+    }
+
+    [Fact]
+    public void Average_of_a_member_of_a_complex_property_filters_groups()
+    {
+        using var db = CreateDated(out var rows);
+
+        Assert.Equal(
+            rows.GroupBy(x => x.Flag).Where(g => g.Average(x => x.Main.Count) > 3).Select(g => g.Key),
+            db.Entities.GroupBy(x => x.Flag).Where(g => g.Average(x => x.Main.Count) > 3).Select(g => g.Key).ToList());
+        Assert.Equal(
+            rows.GroupBy(x => x.Flag).OrderBy(g => g.Average(x => x.Main.Count)).Select(g => g.Key),
+            db.Entities.GroupBy(x => x.Flag).OrderBy(g => g.Average(x => x.Main.Count)).Select(g => g.Key).ToList());
+    }
+
+    private SingleEntityDbContext<DatedItem> CreateDated(out List<DatedItem> rows)
+    {
+        var name = TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(DatedItem)) + Guid.NewGuid().ToString("N")[..8];
+        var db = SingleEntityDbContext.Create(
+            database.OpenCollection<DatedItem>(name),
+            modelBuilderAction: mb =>
+            {
+                var item = mb.Entity<DatedItem>();
+                item.Property(x => x.When).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.Local).HasDateTimeKind(DateTimeKind.Local).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.Day).HasBsonRepresentation(BsonType.DateTime);
+                item.Property(x => x.Time).HasBsonRepresentation(BsonType.Int64);
+                item.Property(x => x.Single).HasBsonRepresentation(BsonType.Double);
+                item.ComplexProperty(x => x.Main, b => b.Property(p => p.Count).Metadata.SetBsonRepresentation(BsonType.Int32, null, null));
+            });
+        db.AddRange(Enumerable.Range(1, 4).Select(i => new DatedItem
+        {
+            Id = i,
+            Flag = i % 2 == 0,
+            When = new DateTime(2021, 6, i, 13, 30, 5, DateTimeKind.Utc),
+            Local = new DateTime(2021, 7, i, 13, 30, 5, DateTimeKind.Local),
+            Day = new DateOnly(2021, 6, i),
+            Time = new TimeOnly(13, i),
+            Single = i + 0.1f,
+            Main = new Part { Name = "m", Count = i * 2 - i % 2 }
+        }));
+        db.SaveChanges();
+        db.ChangeTracker.Clear();
+        rows = db.Entities.AsNoTracking().OrderBy(x => x.Id).ToList();
+        return db;
+    }
+
     [Fact]
     public void Another_form_is_still_refused()
     {

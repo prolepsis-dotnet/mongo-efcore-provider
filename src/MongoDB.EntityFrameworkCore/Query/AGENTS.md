@@ -897,6 +897,7 @@ Rendering (null/missing/dialect semantics):
   operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
 - **A `BsonRepresentation` that is the type's default changes nothing** (#740), so ask `StoredSerialization.HasDefaultRepresentation`, not whether there is one.
   It says no for a `Guid`, which the driver can't write with `Binary`, for a number that may be truncated or overflow, and for an enum of `uint` or `ulong`.
+  Two places still look at the annotation, so as not to spread what is wrong or refused without one: the text of a date, `float` or `byte[]` in a concatenation (#608), and a `?:` or `??` of dates of two kinds.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
