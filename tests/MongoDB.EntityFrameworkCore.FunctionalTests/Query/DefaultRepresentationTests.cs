@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization.Attributes;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -300,6 +299,105 @@ public class DefaultRepresentationTests(TemporaryDatabaseFixture database) : ICl
 
         Assert.Equal(4, db.Entities.AsNoTracking().Single(x => x.Id == 1).Count);
         Assert.Empty(db.Entities.Where(x => x.Id == 1 && x.Count * 2 > 8).Select(x => x.Id));
+    }
+
+    // The text of a TimeSpan doesn't sort as the values do, with the representation or without it (#300).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void The_text_of_a_TimeSpan_is_not_sorted_or_compared(bool represented)
+    {
+        var collection = Seed<Item>(nameof(The_text_of_a_TimeSpan_is_not_sorted_or_compared));
+        using var db = Create(collection, represented, []);
+        var bound = TimeSpan.FromHours(2);
+
+        AssertTimeSpanRefused(() => db.Entities.OrderBy(x => x.Span).Select(x => x.Id).ToList());
+        AssertTimeSpanRefused(() => db.Entities.OrderByDescending(x => x.Span).ToList());
+        AssertTimeSpanRefused(() => db.Entities.Select(x => x.Span).Distinct().OrderBy(s => s).ToList());
+        AssertTimeSpanRefused(() => db.Entities.GroupBy(x => x.Span).OrderBy(g => g.Key).Select(g => g.Key).ToList());
+        AssertTimeSpanRefused(() => db.Entities.Max(x => x.Span));
+        AssertTimeSpanRefused(() => db.Entities.Where(x => x.Span > bound).ToList());
+        AssertTimeSpanRefused(() => db.Entities.Where(x => x.Span <= x.OtherSpan).ToList());
+        Assert.Equal([2], db.Entities.Where(x => x.Span == bound).Select(x => x.Id));
+
+        static void AssertTimeSpanRefused(Action query)
+            => Assert.Throws<NativeTranslationNotSupportedException>(query);
+    }
+
+    public enum UIntLevel : uint
+    {
+        Low,
+        Mid,
+        Top = uint.MaxValue
+    }
+
+    public enum ULongLevel : ulong
+    {
+        Low,
+        Mid,
+        Top = ulong.MaxValue
+    }
+
+    public class UnsignedPart
+    {
+        public UIntLevel UInt { get; set; }
+        public ULongLevel ULong { get; set; }
+    }
+
+    public class UnsignedItem
+    {
+        public int Id { get; set; }
+        public UIntLevel UInt { get; set; }
+        public ULongLevel ULong { get; set; }
+        public List<UnsignedPart> Parts { get; set; } = [];
+    }
+
+    // Without the representation these are refused, because the larger values are stored as negative numbers. Equality is right all the same.
+    [Fact]
+    public void An_enum_of_an_unsigned_type_is_compared_for_equality()
+    {
+        List<UnsignedItem> rows =
+        [
+            new() { Id = 1, UInt = UIntLevel.Top, ULong = ULongLevel.Mid, Parts = [new() { UInt = UIntLevel.Top, ULong = ULongLevel.Low }] },
+            new() { Id = 2, UInt = UIntLevel.Mid, ULong = ULongLevel.Mid, Parts = [new() { UInt = UIntLevel.Low, ULong = ULongLevel.Mid }] },
+            new() { Id = 3, UInt = UIntLevel.Top, ULong = ULongLevel.Low, Parts = [] }
+        ];
+        var collection = database.OpenCollection<UnsignedItem>(
+            TemporaryDatabaseFixtureBase.CreateCollectionName(nameof(UnsignedItem)) + Guid.NewGuid().ToString("N")[..8]);
+        using (var seed = Create())
+        {
+            seed.AddRange(rows);
+            seed.SaveChanges();
+        }
+
+        using var db = Create();
+        var (uintTop, ulongMid) = (UIntLevel.Top, ULongLevel.Mid);
+        AssertRows(q => q.Where(x => x.Parts.Any(p => p.UInt == x.UInt)).Select(x => x.Id), 1);
+        AssertRows(q => q.Where(x => !x.Parts.Any(p => p.UInt == x.UInt)).Select(x => x.Id), 2, 3);
+        AssertRows(q => q.Where(x => x.Parts.Any(p => p.ULong == x.ULong)).Select(x => x.Id), 2);
+        AssertRows(q => q.GroupBy(x => x.UInt).Where(g => g.Key == uintTop).Select(g => g.Count()), 2);
+        AssertRows(q => q.GroupBy(x => x.ULong).Where(g => g.Key == ulongMid).Select(g => g.Count()), 2);
+
+        void AssertRows(Func<IQueryable<UnsignedItem>, IQueryable<int>> query, params int[] expected)
+        {
+            Assert.Equal(expected, query(rows.AsQueryable()).ToList().Order());
+            Assert.Equal(expected, query(db.Entities).ToList().Order());
+        }
+
+        SingleEntityDbContext<UnsignedItem> Create()
+            => SingleEntityDbContext.Create(
+                collection,
+                modelBuilderAction: mb =>
+                {
+                    var item = mb.Entity<UnsignedItem>();
+                    item.Property(x => x.UInt).HasBsonRepresentation(BsonType.Int32);
+                    item.Property(x => x.ULong).HasBsonRepresentation(BsonType.Int32);
+                    item.OwnsMany(x => x.Parts, b =>
+                    {
+                        b.Property(p => p.UInt).HasBsonRepresentation(BsonType.Int32);
+                        b.Property(p => p.ULong).HasBsonRepresentation(BsonType.Int32);
+                    });
+                });
     }
 
     [Fact]

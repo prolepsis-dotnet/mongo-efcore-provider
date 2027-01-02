@@ -55,7 +55,9 @@ internal static class StoredSerialization
     /// </summary>
     /// <remarks>
     /// Not if numbers can be truncated or overflow: then the client reads a stored <c>4.75</c> as <c>4</c>, which the server doesn't. Nor for a
-    /// <c>Guid</c>: with a representation, the driver no longer knows which binary form it has.
+    /// <c>Guid</c>: with a representation, the driver no longer knows which binary form it has. Nor for an enum of <c>uint</c> or <c>ulong</c>, whose
+    /// larger values are stored as negative numbers: without a representation, more is refused for it. What is stored for a <c>decimal</c> is the same,
+    /// but with <c>[BsonRepresentation]</c> reading a number with more digits than a <c>decimal</c> has throws, where it is rounded without it.
     /// </remarks>
     internal static bool HasDefaultRepresentation(IReadOnlyProperty property)
     {
@@ -67,6 +69,7 @@ internal static class StoredSerialization
         var converter = property.FindTypeMapping()?.Converter ?? property.GetValueConverter();
         var type = (converter?.ProviderClrType ?? property.ClrType).UnwrapNullableType();
         return type != typeof(Guid)
+               && !(type.IsEnum && Enum.GetUnderlyingType(type) is var underlying && (underlying == typeof(uint) || underlying == typeof(ulong)))
                && BsonSerializerFactory.CreateTypeSerializer(type) is IRepresentationConfigurable serializer
                && serializer.Representation == representation.BsonType
                && (serializer is not IRepresentationConverterConfigurable

@@ -77,9 +77,12 @@ public class DefaultRepresentationUnitTests
                 var property = CreateProperty(clrType, representation);
                 var isSame = Written(property, value) is { } written && written.BsonType == expected.BsonType && written.ToJson() == expected.ToJson();
 
+                // Without a representation more is refused for an enum of an unsigned type, so for it the representation does make a difference.
+                var isDefault = isSame && value is not (UIntEnum or ULongEnum);
+
                 Assert.True(
-                    isSame == StoredSerialization.HasDefaultKeySerialization(property), $"{type} as {representation}: written alike is {isSame}");
-                Assert.Equal(isSame, StoredSerialization.StoredAlike(property, CreateProperty(clrType, null)));
+                    isDefault == StoredSerialization.HasDefaultKeySerialization(property), $"{type} as {representation}: written alike is {isSame}");
+                Assert.Equal(isDefault, StoredSerialization.StoredAlike(property, CreateProperty(clrType, null)));
                 if (isSame)
                 {
                     defaults.Add(representation);
