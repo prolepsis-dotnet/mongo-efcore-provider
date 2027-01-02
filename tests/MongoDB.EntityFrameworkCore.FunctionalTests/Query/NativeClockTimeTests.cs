@@ -178,7 +178,7 @@ public class NativeClockTimeTests(TemporaryDatabaseFixture database) : IClassFix
         Assert.All(db.Set<Visit>().Select(x => x.MaybeBooked ?? x.At.DateTime).Distinct().ToList(), d => Assert.Equal(DateTimeKind.Utc, d.Kind));
     }
 
-    // Nothing is known of the selected value where it is compared, so the comparison stays as it is. It isn't refused: driver LINQ would answer the second with zeros.
+    // Nothing is known of the selected value where it is compared, so the comparison stays as it is.
     [Fact]
     public void Beside_dates_computed_earlier()
     {

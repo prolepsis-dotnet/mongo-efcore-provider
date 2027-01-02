@@ -25,7 +25,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// A reference <c>Include</c> from the principal side of a 1:1 (required FK on the dependent) is always a LeftJoin in
 /// EF's navigation expansion: a principal without a dependent must survive. The Include admission used to guess the
-/// <c>$unwind</c>'s <c>preserveNullAndEmptyArrays</c> from <c>ForeignKey.IsRequired</c> and dropped them in every mode.
+/// <c>$unwind</c>'s <c>preserveNullAndEmptyArrays</c> from <c>ForeignKey.IsRequired</c> and dropped them.
 /// Rows are raw <see cref="BsonDocument"/> seeds so a missing dependent is real data.
 /// </summary>
 public class PrincipalSideReferenceIncludeTests(TemporaryDatabaseFixture database)

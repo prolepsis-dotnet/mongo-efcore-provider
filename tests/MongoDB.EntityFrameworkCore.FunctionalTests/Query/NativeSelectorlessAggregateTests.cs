@@ -65,7 +65,7 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     private List<T> Run<T>(string name, (int, int?)[] rows, Func<IQueryable<Row>, T> query)
     {
         var collection = Seed(name, rows);
-        return NativeModeAssert.NativeRows<T>(() =>
+        return NativeQueryAssert.NativeRows<T>(() =>
         {
             using var db = CreateContext(collection);
             return [query(db.Entities)];
@@ -119,9 +119,9 @@ public class NativeSelectorlessAggregateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void Min_over_empty_non_nullable_select_throws_under_NativeOnly()
+    public void Min_over_empty_non_nullable_select_throws()
     {
-        var collection = Seed(nameof(Min_over_empty_non_nullable_select_throws_under_NativeOnly));
+        var collection = Seed(nameof(Min_over_empty_non_nullable_select_throws));
         using var db = CreateContext(collection);
         Assert.Throws<InvalidOperationException>(() => db.Entities.Select(e => e.Value).Min());
     }

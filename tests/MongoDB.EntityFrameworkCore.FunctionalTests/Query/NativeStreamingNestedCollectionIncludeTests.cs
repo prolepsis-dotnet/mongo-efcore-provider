@@ -178,7 +178,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).AsEnumerable()
@@ -201,7 +201,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking()
@@ -226,7 +226,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Customers.AsNoTracking().Include(c => c.Orders).Include(c => c.Tags)
@@ -252,7 +252,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var customers = db.Customers.Include(c => c.Orders).ThenInclude(o => o.Items).OrderBy(c => c.Id).ToList();
@@ -276,7 +276,7 @@ public class NativeStreamingNestedCollectionIncludeTests(TemporaryDatabaseFixtur
     {
         var suffix = Seed();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Customers.AsNoTracking().Include(c => c.Orders).ThenInclude(o => o.Items.OrderByDescending(i => i.Id).Take(1))

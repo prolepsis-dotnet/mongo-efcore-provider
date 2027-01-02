@@ -54,21 +54,21 @@ public class NativeStringJoinNullSeparatorTests(TemporaryDatabaseFixture databas
         var expectedOneJoined = string.Join(separator!, "foo", "bar");
         var expectedTwoJoined = string.Join(separator!, "baz", "qux");
 
-        using var nativeOnly = CreateContext(collection);
-        var oneMatches = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var oneMatches = db.Entities.AsNoTracking()
             .Where(x => string.Join(separator!, new[] { x.A, x.B }) == expectedOneJoined)
             .Select(x => x.Label)
             .ToList();
         Assert.Equal(["one"], oneMatches);
 
-        var twoMatches = nativeOnly.Entities.AsNoTracking()
+        var twoMatches = db.Entities.AsNoTracking()
             .Where(x => string.Join(separator!, new[] { x.A, x.B }) == expectedTwoJoined)
             .Select(x => x.Label)
             .ToList();
         Assert.Equal(["two"], twoMatches);
 
         // An un-coalesced null separator would make every row's join null.
-        var noneMatchNull = nativeOnly.Entities.AsNoTracking()
+        var noneMatchNull = db.Entities.AsNoTracking()
             .Where(x => string.Join(separator!, new[] { x.A, x.B }) == null)
             .Select(x => x.Label)
             .ToList();

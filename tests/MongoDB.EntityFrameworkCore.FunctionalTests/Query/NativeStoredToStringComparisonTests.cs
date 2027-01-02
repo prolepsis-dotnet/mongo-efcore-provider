@@ -54,7 +54,7 @@ public class NativeStoredToStringComparisonTests(TemporaryDatabaseFixture databa
     public void ToString_over_a_stored_string_goes_native(string shape, int[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

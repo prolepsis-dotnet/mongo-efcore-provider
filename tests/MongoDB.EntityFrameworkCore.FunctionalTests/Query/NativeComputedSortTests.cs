@@ -356,9 +356,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     {
         var collection = Seed(nameof(Unsupported_computed_key_declines));
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList());
+            () => db.Entities.AsNoTracking().OrderBy(x => x.Label.ToUpper()).ToList());
     }
 
     [Fact]
@@ -410,9 +410,9 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             Expression.Constant(new UnrenderableSortKey { X = 5 }), param);
 
         // A clean decline, never BsonValue.Create's raw ArgumentException at pipeline-build time.
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<NativeTranslationNotSupportedException>(
-            () => Queryable.OrderBy(nativeOnly.Entities.AsNoTracking(), keySelector).ToList());
+            () => Queryable.OrderBy(db.Entities.AsNoTracking(), keySelector).ToList());
     }
 
     // (cases 9/10's ThenBy(Label) would mask a parameter sentinel that was never substituted)
@@ -461,7 +461,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
     }
 
     // A projection is where an alias miss fails silently (see NativeBareProjectionTests), so the
-    // computed-sort-then-projection shape gets its own late-decline leg alongside case 13.
+    // computed-sort-then-projection shape gets its own test with a captured local.
 
     [Fact]
     public void Parameterized_where_leg_for_computed_sort_then_projection()
@@ -492,18 +492,18 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var uri = new Uri("http://example.com/");
 
         // A clean decline, never the raw ArgumentException.
-        using (var nativeOnly = CreateContext(collection))
+        using (var db = CreateContext(collection))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(
-                () => nativeOnly.Entities.AsNoTracking()
+                () => db.Entities.AsNoTracking()
                     .OrderBy(x => uri).ThenBy(x => x.Label)
                     .Select(x => x.Label).ToList());
         }
 
         var label = "zz";
-        using (var stringNativeOnly = CreateContext(collection))
+        using (var stringDb = CreateContext(collection))
         {
-            var labels = stringNativeOnly.Entities.AsNoTracking()
+            var labels = stringDb.Entities.AsNoTracking()
                 .OrderBy(x => label).ThenBy(x => x.Label)
                 .Select(x => x.Label).ToList();
             Assert.Equal(MainLabelOrderLabels, labels);
@@ -686,10 +686,10 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
         var collection = database.OpenCollection<ConvertedFlagItem>(name);
 
         // A clean decline, never silently-wrong data.
-        using (var nativeOnly = CreateContext(collection, ConvertedFlagModel))
+        using (var db = CreateContext(collection, ConvertedFlagModel))
         {
             Assert.Throws<NativeTranslationNotSupportedException>(() =>
-                nativeOnly.Entities.AsNoTracking()
+                db.Entities.AsNoTracking()
                     .OrderBy(x => !x.Flag).ThenBy(x => x.Label)
                     .ToList());
         }
@@ -731,7 +731,7 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
     //
     // $set silently overwrites a same-named field (and the trailing $unset removes it), so
-    // SyntheticSortFieldAllocator must avoid every reachable element name. Both tests run under NativeOnly;
+    // SyntheticSortFieldAllocator must avoid every reachable element name;
     // MongoSelectLowererTests has the allocator-level unit tests.
 
     public class ClashItem
@@ -770,7 +770,6 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
             database.OpenCollection<ClashItem>(name), out var spy,
             mb => mb.Entity<ClashItemDerived>().Property(x => x.Special).HasElementName("__sort0"));
 
-        // NativeOnly: a fallback would throw here.
         var rows = db.Entities.AsNoTracking().OrderBy(x => x.A + x.B).ToList();
 
         // Order, not just count (A+B: 3, 10, 25).
@@ -823,7 +822,6 @@ public class NativeComputedSortTests(TemporaryDatabaseFixture database) : IClass
 
         using var db = new SetOpElementNameContext(database, mains, others);
 
-        // NativeOnly: a fallback would throw rather than mask the collision.
         var rows = db.Mains.AsNoTracking().Select(m => new {N = m.Name})
             .Union(db.Others.AsNoTracking().OrderBy(o => o.X + o.Y).Select(o => new {N = o.Clash}))
             .AsEnumerable()

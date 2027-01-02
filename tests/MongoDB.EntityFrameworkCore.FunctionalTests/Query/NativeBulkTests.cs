@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// ExecuteUpdate/ExecuteDelete rendered by the provider's own translator: the
-/// filter, the self-referencing values and the phase-1 id query are BSON built from the native IR, with each execution's parameter values, and never from the driver's LINQ.
+/// filter, the self-referencing values and the phase-1 id query are BSON built from the native IR, with each execution's parameter values.
 /// </summary>
 public class NativeBulkTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {

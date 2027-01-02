@@ -29,7 +29,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// End-to-end tests of basic queries. Asserts results and/or the logged MQL (sensitive-data logging on, so bound parameter values appear).
 /// </summary>
-public class QueryProviderGateTests(TemporaryDatabaseFixture database)
+public class NativeBasicQueryTests(TemporaryDatabaseFixture database)
     : IClassFixture<TemporaryDatabaseFixture>
 {
     private class Customer
@@ -70,9 +70,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
         => Assert.Single(logs, l => l.Contains("Executed MQL query"));
 
     [Fact]
-    public void Native_mode_filter_uses_native_match_pipeline()
+    public void Native_filter_uses_match_pipeline()
     {
-        var (collection, logs) = SeedCustomers(nameof(Native_mode_filter_uses_native_match_pipeline));
+        var (collection, logs) = SeedCustomers(nameof(Native_filter_uses_match_pipeline));
         using var db = CreateContext(collection, logs);
 
         var value = 15;
@@ -120,12 +120,12 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_mode_allows_arithmetic_computed_projection()
+    public void Arithmetic_computed_projection_is_translated()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_mode_allows_arithmetic_computed_projection));
+        var (collection, logs) = SeedCustomers(nameof(Arithmetic_computed_projection_is_translated));
         using var db = CreateContext(collection, logs);
 
-        // An arithmetic computed projection leaf renders as a computed $project, so NativeOnly succeeds.
+        // An arithmetic computed projection leaf renders as a computed $project.
         var results = db.Entities.Where(c => c.Score > 15).OrderBy(c => c.Score)
             .Select(c => new { c.Name, Doubled = c.Score * 2 }).ToList();
 
@@ -136,21 +136,21 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_mode_throws_on_unrepresentable_query()
+    public void Untranslatable_query_is_refused()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_mode_throws_on_unrepresentable_query));
+        var (collection, logs) = SeedCustomers(nameof(Untranslatable_query_is_refused));
         using var db = CreateContext(collection, logs);
 
-        // A PadLeft in a filter has no native translation, so NativeOnly must throw at compile time.
+        // A PadLeft in a filter has no native translation.
         var query = db.Entities.Where(c => c.Name.PadLeft(10) == "       Bob");
 
         Assert.Throws<NativeTranslationNotSupportedException>(() => query.ToList());
     }
 
     [Fact]
-    public void NativeOnly_mode_allows_representable_query()
+    public void Filter_and_sort_are_translated()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_mode_allows_representable_query));
+        var (collection, logs) = SeedCustomers(nameof(Filter_and_sort_are_translated));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Score > 15).OrderBy(c => c.Score).ToList();
@@ -196,9 +196,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_take_before_skip_succeeds()
+    public void Take_before_skip_succeeds()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_take_before_skip_succeeds));
+        var (collection, logs) = SeedCustomers(nameof(Take_before_skip_succeeds));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.OrderBy(c => c.Score).Take(3).Skip(1).ToList();
@@ -207,9 +207,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_repeated_paging_succeeds()
+    public void Repeated_paging_succeeds()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_repeated_paging_succeeds));
+        var (collection, logs) = SeedCustomers(nameof(Repeated_paging_succeeds));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.OrderBy(c => c.Score).Skip(1).Take(2).Skip(1).ToList();
@@ -221,12 +221,12 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     // $skip/$limit, so it evaluates over only the paged rows.
 
     [Fact]
-    public void NativeOnly_take_then_all_with_predicate_succeeds()
+    public void Take_then_all_with_predicate_succeeds()
     {
         // A bare-bool predicate keeps this test about paging order, independent of how All negates a
         // comparison predicate.
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(
-            nameof(NativeOnly_take_then_all_with_predicate_succeeds)) + Guid.NewGuid().ToString("N")[..8];
+            nameof(Take_then_all_with_predicate_succeeds)) + Guid.NewGuid().ToString("N")[..8];
         var bson = database.MongoDatabase.GetCollection<BsonDocument>(collectionName);
         bson.InsertMany([
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Alice" }, { "Score", 10 }, { "IsPremium", true } },
@@ -244,9 +244,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_take_then_count_with_predicate_succeeds()
+    public void Take_then_count_with_predicate_succeeds()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_take_then_count_with_predicate_succeeds));
+        var (collection, logs) = SeedCustomers(nameof(Take_then_count_with_predicate_succeeds));
         using var db = CreateContext(collection, logs);
 
         var result = db.Entities.OrderBy(c => c.Score).Take(2).Count(c => c.Score > 15);
@@ -255,9 +255,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_nullable_equality_does_not_throw()
+    public void Nullable_equality_does_not_throw()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_nullable_equality_does_not_throw));
+        var (collection, logs) = SeedCustomers(nameof(Nullable_equality_does_not_throw));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.NullableScore == 5).ToList();
@@ -266,9 +266,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_is_null_predicate_does_not_throw()
+    public void Is_null_predicate_does_not_throw()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_is_null_predicate_does_not_throw));
+        var (collection, logs) = SeedCustomers(nameof(Is_null_predicate_does_not_throw));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.NullableScore == null).ToList();
@@ -281,10 +281,10 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     // against LINQ-to-objects over the same data.
 
     [Fact]
-    public void NativeOnly_nullable_inequality_does_not_throw()
+    public void Nullable_inequality_does_not_throw()
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(
-            nameof(NativeOnly_nullable_inequality_does_not_throw)) + Guid.NewGuid().ToString("N")[..8];
+            nameof(Nullable_inequality_does_not_throw)) + Guid.NewGuid().ToString("N")[..8];
         var bson = database.MongoDatabase.GetCollection<BsonDocument>(collectionName);
         bson.InsertMany([
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Alice" }, { "Score", 10 }, { "NullableScore", 5 }, { "IsPremium", false } },
@@ -310,10 +310,10 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_nullable_string_inequality_does_not_throw()
+    public void Nullable_string_inequality_does_not_throw()
     {
         var collectionName = TemporaryDatabaseFixtureBase.CreateCollectionName(
-            nameof(NativeOnly_nullable_string_inequality_does_not_throw)) + Guid.NewGuid().ToString("N")[..8];
+            nameof(Nullable_string_inequality_does_not_throw)) + Guid.NewGuid().ToString("N")[..8];
         var bson = database.MongoDatabase.GetCollection<BsonDocument>(collectionName);
         bson.InsertMany([
             new BsonDocument { { "_id", ObjectId.GenerateNewId() }, { "Name", "Alice" }, { "Score", 10 }, { "NullableName", "present" }, { "IsPremium", false } },
@@ -340,9 +340,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_inline_collection_contains_uses_in()
+    public void Inline_collection_contains_uses_in()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_inline_collection_contains_uses_in));
+        var (collection, logs) = SeedCustomers(nameof(Inline_collection_contains_uses_in));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => new[] { 10, 30 }.Contains(c.Score)).ToList();
@@ -352,9 +352,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_parameterized_collection_contains_uses_in()
+    public void Parameterized_collection_contains_uses_in()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_parameterized_collection_contains_uses_in));
+        var (collection, logs) = SeedCustomers(nameof(Parameterized_collection_contains_uses_in));
         using var db = CreateContext(collection, logs);
 
         var scores = new List<int> { 20, 40 };
@@ -365,9 +365,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_negated_collection_contains_uses_nin()
+    public void Negated_collection_contains_uses_nin()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_negated_collection_contains_uses_nin));
+        var (collection, logs) = SeedCustomers(nameof(Negated_collection_contains_uses_nin));
         using var db = CreateContext(collection, logs);
 
         var scores = new[] { 10, 30 };
@@ -377,12 +377,12 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
         Assert.Contains("$nin", Mql(logs));
     }
 
-    // The asserted shape (`options: "s"`, anchored per kind) matches what the driver-LINQ path emits.
+    // The regexes have `options: "s"` and are anchored per kind.
 
     [Fact]
-    public void NativeOnly_starts_with_uses_anchored_regex()
+    public void Starts_with_uses_anchored_regex()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_starts_with_uses_anchored_regex));
+        var (collection, logs) = SeedCustomers(nameof(Starts_with_uses_anchored_regex));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Name.StartsWith("A")).ToList();
@@ -395,9 +395,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_ends_with_uses_anchored_regex()
+    public void Ends_with_uses_anchored_regex()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_ends_with_uses_anchored_regex));
+        var (collection, logs) = SeedCustomers(nameof(Ends_with_uses_anchored_regex));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Name.EndsWith("e")).ToList();
@@ -409,9 +409,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_contains_uses_unanchored_regex()
+    public void Contains_uses_unanchored_regex()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_contains_uses_unanchored_regex));
+        var (collection, logs) = SeedCustomers(nameof(Contains_uses_unanchored_regex));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => c.Name.Contains("o")).ToList();
@@ -423,9 +423,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_negated_starts_with_uses_not_wrapped_regex()
+    public void Negated_starts_with_uses_not_wrapped_regex()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_negated_starts_with_uses_not_wrapped_regex));
+        var (collection, logs) = SeedCustomers(nameof(Negated_starts_with_uses_not_wrapped_regex));
         using var db = CreateContext(collection, logs);
 
         var results = db.Entities.Where(c => !c.Name.StartsWith("A")).ToList();
@@ -437,9 +437,9 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_regex_metacharacters_are_escaped()
+    public void Regex_metacharacters_are_escaped()
     {
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_regex_metacharacters_are_escaped));
+        var (collection, logs) = SeedCustomers(nameof(Regex_metacharacters_are_escaped));
         using var db = CreateContext(collection, logs);
 
         // "A.e" as a literal must not match "Alice" (which it would if '.' were an unescaped wildcard).
@@ -464,10 +464,10 @@ public class QueryProviderGateTests(TemporaryDatabaseFixture database)
     }
 
     [Fact]
-    public void NativeOnly_parameterized_starts_with_escapes_regex_metacharacters()
+    public void Parameterized_starts_with_escapes_regex_metacharacters()
     {
         // Parameterized terms must be escaped like constants: "A." must not match "Alice".
-        var (collection, logs) = SeedCustomers(nameof(NativeOnly_parameterized_starts_with_escapes_regex_metacharacters));
+        var (collection, logs) = SeedCustomers(nameof(Parameterized_starts_with_escapes_regex_metacharacters));
         using var db = CreateContext(collection, logs);
 
         var term = "A.";

@@ -226,7 +226,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["row in another, Concat, member"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Concat(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Select(x => x.R.Country).ToList(),
         ["row in another, Union, computed"] = q => q.Select(o => new { R = new PlaceRow(o.Country, o.Year) }).Union(q.Select(o => new { R = new PlaceRow(o.City, o.Id) })).Select(x => x.R.Year + 1).ToList(),
 
-        // The other way to write what only the driver translates, below.
+        // The other way to write what is refused, in RefusedWithMembers below.
         ["Concat, Max of a member"] = q => Places(q).Max(r => r.Year),
         ["Concat, Sum of a member"] = q => Places(q).Sum(r => r.Year),
         ["Concat, Any with a member"] = q => Places(q).Any(r => r.Country == "UK"),
@@ -426,7 +426,7 @@ public class ConstructedRowTests(ConstructedRowTests.Fixture fixture) : IClassFi
         ["one row or another"] = q => q.Select(o => o.Year > 2020 ? new NameRow(o.Country) : new NameRow(o.City)).Distinct().Where(r => r.Name == "UK").ToList()
     };
 
-    // The driver can translate these only if the rows have no members, so they are compiled again as they were written.
+    // What is refused after a set operation over constructed rows; most are an operator over a member that a Select takes from them.
     private static readonly Dictionary<string, Func<IQueryable<Order>, object?>> RefusedWithMembers = new()
     {
         ["Max"] = q => Places(q).Select(r => r.Year).Max(),

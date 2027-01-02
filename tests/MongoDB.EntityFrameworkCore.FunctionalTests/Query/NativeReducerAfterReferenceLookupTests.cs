@@ -100,7 +100,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void First_over_optional_reference_nav_projection_goes_native_and_keeps_null_fk_row()
     {
         var create = Seed(nameof(First_over_optional_reference_nav_projection_goes_native_and_keeps_null_fk_row));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Select(p => p.Customer!.City).First() };
@@ -112,7 +112,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void FirstOrDefault_after_skip_over_dangling_fk_row_goes_native()
     {
         var create = Seed(nameof(FirstOrDefault_after_skip_over_dangling_fk_row_goes_native));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Skip(1).Select(p => p.Customer!.City).FirstOrDefault() };
@@ -124,7 +124,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void Single_over_matched_row_goes_native()
     {
         var create = Seed(nameof(Single_over_matched_row_goes_native));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = create();
             return new List<string?> { db.Purchases.Where(p => p.Seq == 3).Select(p => p.Customer!.City).Single() };
@@ -136,7 +136,7 @@ public class NativeReducerAfterReferenceLookupTests(TemporaryDatabaseFixture dat
     public void Last_over_optional_reference_nav_projection_goes_native()
     {
         var create = Seed(nameof(Last_over_optional_reference_nav_projection_goes_native));
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = create();
             return new List<string?> { db.Purchases.OrderBy(p => p.Seq).Select(p => p.Customer!.City).Last() };

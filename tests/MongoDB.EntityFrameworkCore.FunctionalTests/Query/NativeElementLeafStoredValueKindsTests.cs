@@ -374,8 +374,7 @@ public class NativeElementLeafStoredValueKindsTests(TemporaryDatabaseFixture dat
     }
 
     /// <summary>
-    /// The owned-member selectors and the elements with their owned graph are answered by the element leaf's own lookup, which has no
-    /// fallback, so they give the same rows in every query mode.
+    /// The owned-member selectors and the elements with their owned graph are answered by the element leaf's own lookup.
     /// </summary>
     [Theory]
     [InlineData(true)]

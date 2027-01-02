@@ -117,7 +117,7 @@ public class MixedReaderClientLeafTests(TemporaryDatabaseFixture database) : ICl
             ["<null>:<null>", "<null>:<null>", "<null>:<null>", "ABC:Ac", "ABC:Abc"]);
 
     // Natively these are computed on the server, but string.Compare declines, so beside a case mapping they read from
-    // whole documents in every mode.
+    // whole documents.
     [Fact]
     public void StartsWith_another_field_read_from_whole_documents()
         => AssertRows(q => q.Select(x => new { U = x.S!.ToUpper(), F = string.Compare(x.S, x.T), V = x.S!.StartsWith(x.T!) })

@@ -3643,7 +3643,7 @@ Gears.{ "$project" : { "_v" : { "$literal" : false }, "_id" : 0 } }
 
         AssertMql(
             """
-Gears.{ "$match" : { "$expr" : false } }
+Gears.{ "$match" : { "_id" : { "$type" : -1 } } }
 """);
     }
 

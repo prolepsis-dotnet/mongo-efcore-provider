@@ -20,8 +20,8 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 
 /// <summary>
 /// Date-arithmetic units translated natively: the <see cref="DateTime"/>/<see cref="DateTimeOffset"/>
-/// <c>AddXxx</c> overloads that map 1:1 onto a <c>$dateAdd</c> <c>unit</c>. <c>AddTicks</c> and
-/// <c>Add(TimeSpan)</c> are absent — <c>$dateAdd</c> has no <c>tick</c> unit; they fall back to driver LINQ.
+/// <c>AddXxx</c> overloads that map 1:1 onto a <c>$dateAdd</c> <c>unit</c>, which has no <c>tick</c>, so
+/// <c>Add(TimeSpan)</c> is absent.
 /// </summary>
 internal enum MongoDateAddUnit
 {

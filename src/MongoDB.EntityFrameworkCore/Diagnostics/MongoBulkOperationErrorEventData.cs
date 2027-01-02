@@ -34,8 +34,7 @@ namespace MongoDB.EntityFrameworkCore.Diagnostics;
 /// <para>
 /// Each round trip is reported as it completes, so the <c>Executed</c> events of the batches that succeeded before a later round trip
 /// failed have already been raised when the failure event arrives, and their writes are rolled back with the transaction. Do not total
-/// the counts of an operation that ended in a failure event. A query shape the driver only rejects when the <c>ReadTargets</c> read is
-/// first enumerated is reported as a <c>ReadTargets</c> failure whose <see cref="Exception"/> is EF's "could not be translated" error.
+/// the counts of an operation that ended in a failure event.
 /// </para>
 /// <para>
 /// The log message carries the exception's message only when sensitive-data logging is on, and the log record has no exception object

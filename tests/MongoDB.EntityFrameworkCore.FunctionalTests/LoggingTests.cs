@@ -251,7 +251,7 @@ public class LoggingTests(SampleGuidesFixture fixture, ITestOutputHelper testOut
     }
 
     [Fact]
-    public void Single_writes_event_via_LoggerFactory_with_mql_even_when_linq_driver_throws()
+    public void Single_writes_event_via_LoggerFactory_with_mql_even_when_the_driver_throws()
     {
         var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
         var brokenDatabase = TestServer.BrokenClient.GetDatabase("na");
@@ -267,7 +267,7 @@ public class LoggingTests(SampleGuidesFixture fixture, ITestOutputHelper testOut
     }
 
     [Fact]
-    public void Where_writes_event_via_LoggerFactory_with_mql_even_when_linq_driver_throws()
+    public void Where_writes_event_via_LoggerFactory_with_mql_even_when_the_driver_throws()
     {
         var (loggerFactory, spyLogger) = SpyLoggerProvider.Create();
         var brokenDatabase = TestServer.BrokenClient.GetDatabase("na");

@@ -28,7 +28,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <summary>
 /// The native one-pass materializer constructs each row while the driver deserializes its whole cursor batch, so it must leave
 /// tracking to the moment the enumerator reaches the row: rows the caller never reads are not tracked. Stored data that does not match
-/// the model (a string in an <see cref="int"/> property) is not recovered from; it throws, as it does under driver-LINQ.
+/// the model (a string in an <see cref="int"/> property) is not recovered from; it throws.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class Ef479LazyBatchMaterializationTests(TemporaryDatabaseFixture database)

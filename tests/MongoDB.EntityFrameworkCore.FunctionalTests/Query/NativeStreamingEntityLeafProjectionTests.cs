@@ -133,7 +133,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -164,7 +164,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -208,7 +208,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var wrapped = db.Entities.AsNoTracking().OrderBy(o => o.Id).Select(o => new OrderDto(o)).ToList()
@@ -230,7 +230,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var tracked = db.Entities.Single(o => o.Id == 4);
@@ -267,7 +267,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var tracked = db.Entities.Single(o => o.Id == 3);
@@ -288,7 +288,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return db.Entities.AsNoTracking().OrderBy(o => o.Id)
@@ -315,7 +315,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders("Wrapped" + tracked);
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var first = tracked ? db.Entities.AsTracking().Single(o => o.Id == 2) : null;
@@ -344,7 +344,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders("Constructed" + tracked);
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var query = tracked ? db.Entities.AsTracking() : db.Entities.AsNoTracking();
@@ -373,7 +373,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             return new List<string>
@@ -397,7 +397,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var collection = SeedOrders();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection, OrderModel);
             var first = db.Entities.AsTracking().Single(o => o.Id == 1);
@@ -420,7 +420,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var suffix = SeedBlog();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = BlogDb(suffix);
             var rows = db.Articles.AsNoTrackingWithIdentityResolution().OrderBy(a => a.Id)
@@ -447,7 +447,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
             AssertStreams(db.Articles.Select(a => new { a.Title, a.Author }));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = BlogDb(suffix);
             var rows = db.Articles.OrderBy(a => a.Id).Select(a => new { a.Title, a.Author }).ToList();
@@ -535,7 +535,7 @@ public class NativeStreamingEntityLeafProjectionTests(TemporaryDatabaseFixture d
     {
         var suffix = SeedBlog();
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = BlogDb(suffix);
             return db.Articles.AsNoTracking().OrderBy(a => a.Id)

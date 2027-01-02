@@ -27,7 +27,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
 /// <summary>
 /// Leaf spellings over an owned-then-complex chain (owned <c>Home</c> holding a <c>[ComplexType]</c> struct
-/// <c>Spot</c>). Each runs NativeOnly + Native against a hand-written answer, or, where the projection
+/// <c>Spot</c>). Each runs against a hand-written answer, or, where the projection
 /// binder can't bind a leaf (<c>MongoProjectionBindingExpressionVisitor.TranslationFailed</c>), must be refused: a binder
 /// failure must never become a <c>default(T)</c> read, i.e. silent null rows.
 /// </summary>
@@ -110,10 +110,10 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
     public void Owned_then_complex_leaf_spelling_reads_the_leaf(string shape)
     {
         // Never null rows: if the binder can't bind a spelling, TranslationFailed declines it (pinned by mutation of the
-        // whole-leaf arm: these rows then decline under NativeOnly instead of reading default).
+        // whole-leaf arm: these queries are then refused instead of reading default).
         var collection = Seed(nameof(Owned_then_complex_leaf_spelling_reads_the_leaf) + shape);
         var (run, expected) = Shapes[shape];
-        NativeModeAssert.NativeAndExpected(() => Run(collection, run), [.. expected]);
+        NativeQueryAssert.NativeRowsEqual(() => Run(collection, run), [.. expected]);
     }
 
     [Fact]
@@ -132,9 +132,9 @@ public class NativeUntranslatableLeafDeclineTests(TemporaryDatabaseFixture datab
     {
         // Unbindable spellings (an unknown member as the leaf or as the hop): refused rather than reading default.
         var collection = Seed(nameof(EF_Property_of_an_unmapped_member_is_refused));
-        NativeModeAssert.Refused(() => Run(collection,
+        NativeQueryAssert.Refused(() => Run(collection,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(h.Home, "Nope") }).ToList().Select(x => x.V ?? "<null>")));
-        NativeModeAssert.Refused(() => Run(collection,
+        NativeQueryAssert.Refused(() => Run(collection,
             q => q.OrderBy(h => h.Title).Select(h => new { V = EF.Property<string>(EF.Property<Home>(h, "Nope"), "City") }).ToList()
                 .Select(x => x.V ?? "<null>")));
     }

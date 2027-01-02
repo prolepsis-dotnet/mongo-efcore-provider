@@ -242,9 +242,7 @@ internal static class MongoBulkOperationExecutor
 
     // The update document is built BEFORE the transaction opens: an unsupported setter is a translation error and must be reported as
     // one, not as a transaction problem (on a standalone deployment BeginTransaction fails first), and it should not cost a transaction
-    // round trip. The phase-1 query must NOT be: it binds the transaction's session when it is built (TranslateQuery reads
-    // CurrentTransaction), so built ahead of BeginTransaction it would read outside the transaction. The driver's lazy translation of it
-    // is mapped to the canonical translation failure where it is enumerated (MaterializeIds).
+    // round trip. The phase-1 pipeline is built inside the transaction.
     //
     // Each phase is its own round trip with its own Executing/Executed (or failure) events: ReadTargets, then, only if it found ids,
     // WriteTargets once per batch. Committing is not a bulk round trip; a failed commit is reported by the transaction's own TransactionError.
@@ -343,9 +341,8 @@ internal static class MongoBulkOperationExecutor
         public void Dispose() => MaxIdsPerBulkCommandOverrideValue.Value = _previous;
     }
 
-    // Phase 1: the round trip that reads the _id of every target. It has no command to report up front (the pipeline is only known once
-    // the query has run, and is part of the phase-2 command), so its Executing event carries none. By now the query has been built, so a
-    // failure here is the driver's lazy translation or the read itself.
+    // Phase 1: the round trip that reads the _id of every target. Its pipeline is part of the phase-2 command, so its Executing event
+    // carries none.
     private static List<BsonValue> ReadTargets(QueryContext queryContext, MongoBulkPlan plan, MongoBulkTargetQuery targetIdQuery)
     {
         var (collection, _) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);

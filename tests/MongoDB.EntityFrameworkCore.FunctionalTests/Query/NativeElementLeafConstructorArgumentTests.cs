@@ -32,7 +32,7 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// An element leaf over a cross-document collection passed as an argument of a construction that names no members
 /// (<c>new Holder(a.Name, a.Methods.Select(m =&gt; new Info(..)).ToList())</c>) used to be read back by argument position through the
 /// result type's serializer, which ignores the element selector: with a DTO that ignores extra elements that is silently the stored
-/// values. It is refused, naming the shape (<see cref="ElementLeafDeclineReasons.ConstructorArgument"/>), in every mode. The same leaf as a
+/// values. It is refused, naming the shape (<see cref="ElementLeafDeclineReasons.ConstructorArgument"/>). The same leaf as a
 /// member of an anonymous or named type runs the selector.
 /// </summary>
 public class NativeElementLeafConstructorArgumentTests(TemporaryDatabaseFixture database)

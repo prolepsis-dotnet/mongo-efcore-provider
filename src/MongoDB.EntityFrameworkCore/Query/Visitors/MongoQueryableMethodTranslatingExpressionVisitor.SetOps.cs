@@ -36,7 +36,7 @@ namespace MongoDB.EntityFrameworkCore.Query.Visitors;
 internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 {
     // Native Union/Concat/Intersect/Except, over whole entities a query of its own, over projected values appended to source1's select. When
-    // inadmissible, Union/Concat return source1, marked non-native for a graceful fallback, and Intersect/Except return null (see below).
+    // inadmissible, Union/Concat return source1, marked as not translated, and Intersect/Except return null (see below).
     private ShapedQueryExpression? TryTranslateSetOperation(
         ShapedQueryExpression source1, ShapedQueryExpression source2, MongoSetOperationKind kind)
     {
@@ -135,14 +135,13 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         foreach (var (select, stored) in storedNumbers)
             select.RestoreProjection(stored);
 
-        // Out of scope. Union/Concat fall back gracefully. Intersect/Except have no driver-LINQ fallback, so
-        // return null to hard-fail cleanly in every mode.
+        // Out of scope. Union/Concat are marked as not translated, with a reason; Intersect/Except return null, which refuses the query.
         if (kind is MongoSetOperationKind.Intersect or MongoSetOperationKind.Except)
         {
             return null;
         }
 
-        // The driver's rows would be the joined entities themselves, where the shaper looks for them under their joins.
+        // A refusal of the query names joined entities in an operand.
         mongo1.Select.HasUnreadableSetOperands |=
             mongo1.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasBareJoinInnerEntityLeaf || mongo2.Select.HasUnreadableSetOperands;
         mongo1.Select.InheritDeclineReasonFrom(mongo2.Select);
@@ -153,11 +152,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
 
     // Appends mongo2 as the next set-op link of mongo1's select, which projects values, and marks mongo1 a set op.
     private static void AppendSetOperationLink(
-        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom,
-        bool operandsProjected = true)
+        MongoQueryExpression mongo1, MongoQueryExpression mongo2, MongoSetOperationKind kind, (string, string)? renamedFrom)
     {
         mongo1.Select.HasUnreadableSetOperands |= mongo2.Select.HasUnreadableSetOperands;
-        mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected) { RenamedFrom = renamedFrom });
+        mongo1.Select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: true) { RenamedFrom = renamedFrom });
         mongo1.Select.IsSetOp = true;
     }
 
@@ -217,8 +215,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             HasUnreadableSetOperands = HasLookups(mongo1) || HasLookups(mongo2)
         };
         select.AppendSetOperation(new MongoSetOperation(kind, mongo2, operandsProjected: false));
-        select.PropagateFallbackWrongDataFrom(mongo1.Select);
-        select.PropagateFallbackWrongDataFrom(mongo2.Select);
+        select.InheritHardDeclineFrom(mongo1.Select);
+        select.InheritHardDeclineFrom(mongo2.Select);
 
         var combined = new MongoQueryExpression(mongo1.CollectionExpression.EntityType, select);
         return new ShapedQueryExpression(
@@ -235,8 +233,8 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // HasArrayProjectionLeaf: an owned-collection array leaf (Select(b => new { b.Title, b.Posts })) makes NativeProjectionBinder
     // emit the owner key into the projected document. Projected-operand dedup ($group{_id:"$$ROOT"}) and source-tagging compare
     // the whole document, so that key would turn value dedup into identity dedup (pinned by
-    // Projected_operand_union_dedups_over_projected_values_not_whole_entities). Declining lets Union/Concat fall back;
-    // Intersect/Except (no oracle) hard-fail. Bare projected operands are admitted (pinned by NativeBareProjectionTests).
+    // Projected_operand_union_dedups_over_projected_values_not_whole_entities), so it declines.
+    // Bare projected operands are admitted (pinned by NativeBareProjectionTests).
     private static bool IsPlainProjectedSelect(MongoQueryExpression mongo)
         => mongo.Select.Route == NativeRoute.Projection
            && mongo.Select.Projection.Count > 0
@@ -260,7 +258,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     // The lookups that the lowerer emits ahead of an operand's $group or $project, with what follows them (PostJoinOps, PostLookupPagingOps):
     // those of its joins and of its SelectMany (UnwindOps), and the ones that a collection's Count, Any or aggregate reads (InjectAfterRoot).
     // HasConfirmedJoinLookup is set on a projected or grouped select only behind NativeJoinScopeGate, so this reuses that decision rather than
-    // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route Fallback.
+    // re-running it (it may defer PipelineOps). It is defence in depth: an unconfirmed candidate already makes Route NotTranslated.
     private static bool HasOnlyPreCombineLookups(MongoQueryExpression mongo)
         => (!mongo.IsJoinQuery || mongo.Select is { HasConfirmedJoinLookup: true, JoinScope: { } scope } && scope.Levels.Count == mongo.Joins.Count)
            && mongo.Lookups.All(
@@ -302,8 +300,6 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
         => mongo.Select.Route == NativeRoute.GroupBy
            && mongo.Select.Grouping != null
            && mongo.Select.PriorStage == null
-           // Under DriverLinq the set operation of entities below the grouping isn't one that can be moved aside (CombinesEntities).
-           && (mongo.Select.SetOperation is not { OperandsProjected: false } || mongo.Select.CombinesEntities)
            && mongo.Select.Cardinality == null
            && HasOnlyPreCombineLookups(mongo)
            && !mongo.CapturedExpression.ContainsVectorSearch();
@@ -644,7 +640,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
             .TryGetProjectionMembers(out members, allowPositionalConstructorArguments: true, allowContainerElements: true);
 
     private static IReadOnlySet<Type> TypesOf(Expression value, MongoQueryExpression mongo)
-        => mongo.ObjectsOfManyTypes.GetValueOrDefault(value) ?? StoredSerialization.TypesOfObject(value);
+        => mongo.ObjectsOfManyTypes.GetValueOrDefault(value) ?? TypesOfObject(value, mongo.Select);
+
+    /// <summary>
+    /// The types that <paramref name="value"/> of <paramref name="select"/>, an <see cref="object"/>, can have. <c>g.Key</c> of <c>GroupBy(o => (object)o.Price)</c>
+    /// has the one that the key selector casts.
+    /// </summary>
+    internal static IReadOnlySet<Type> TypesOfObject(Expression value, MongoSelectDefinition select)
+        => StoredSerialization.TypesOfObject(ReplaceGroupKey(value, select, out _));
 
     /// <summary>
     /// Whether <paramref name="value"/>, which <paramref name="select"/> projects as an <see cref="object"/> under <paramref name="alias"/> (null for a bare one),
@@ -652,17 +655,27 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor
     /// </summary>
     internal static bool IsStoredAsItsType(Expression value, MongoSelectDefinition select, string? alias)
     {
-        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
-        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
-        return StoredSerialization.IsReadAsItsTypeWithoutSerializer(keys.Visit(value))
-               && !keys.HasUnknownKey
+        return StoredSerialization.IsReadAsItsTypeWithoutSerializer(ReplaceGroupKey(value, select, out var hasUnknownKey))
+               && !hasUnknownKey
                // All of them if the nested object is projected as one.
                && select.Projection.Where(p => p.Alias == alias || !select.Projection.Any(other => other.Alias == alias)).All(
                    p => (StoredField(select, p.Expression) is not { } field || StoredSerialization.HasDefaultKeySerialization(field.Property))
                         // A DateTime of another kind than UTC is stored like any other.
-                        && (!StoredSerialization.TypesOfObject(value).Contains(typeof(DateTime))
+                        && (!TypesOfObject(value, select).Contains(typeof(DateTime))
                             || NativeDateTimeKindReadBack.FindForProjectionAlias(select, p.Alias) is null
                             && !NativeDateTimeKindReadBack.IsKindSensitiveProjection(select, p.Expression)));
+    }
+
+    /// <summary>
+    /// <paramref name="value"/> with what the rows are grouped by in the place of <c>g.Key</c>, which doesn't tell what its key selector casts.
+    /// </summary>
+    private static Expression ReplaceGroupKey(Expression value, MongoSelectDefinition select, out bool hasUnknownKey)
+    {
+        // The key of a grouping of other rows than documents is made of what an earlier stage gives.
+        var keys = new GroupKeyReplacer(select.PriorStage is null && select.PriorRows.Count == 0 ? select.PendingGroupKeySelector : null);
+        var replaced = keys.Visit(value);
+        hasUnknownKey = keys.HasUnknownKey;
+        return replaced;
     }
 
     // Puts what a group is grouped by in the place of `g.Key`, which doesn't tell that the key is `(long)o.Count`, which is an int, or a quotient, a long.

@@ -298,9 +298,9 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
 
         var oracle = rows.AsQueryable().All(predicate);
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().All(predicate);
-        Assert.Equal(oracle, nativeOnlyResult);
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().All(predicate);
+        Assert.Equal(oracle, result);
     }
 
     // `predicate` must be an Expression, not a Func, or it binds to Enumerable.Where and never runs natively.
@@ -311,9 +311,9 @@ public class NativeFieldToFieldRegexTests(TemporaryDatabaseFixture database) : I
         using var oracleDb = CreateContext(collection);
         var oracle = oracleDb.Entities.AsNoTracking().ToList().AsQueryable().Where(predicate).Select(r => r.Id).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
-        Assert.Equal(oracle.OrderBy(x => x), nativeOnlyResult.OrderBy(x => x));
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Where(predicate).Select(r => r.Id).ToList();
+        Assert.Equal(oracle.OrderBy(x => x), result.OrderBy(x => x));
     }
 
     private TestCollection<Row> Seed(Row[] rows)
@@ -371,7 +371,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         => AssertWhere(x => (x.S ?? "z").StartsWith("a"));
 
     // `x.S + "q"` over a null S: C# gives "q", and so does native ($concat coalesces each operand to ""), so these
-    // compare NativeOnly with the CLR oracle.
+    // compare with the CLR oracle.
     [Fact]
     public void Negated_EndsWith_over_concat_receiver()
         => AssertWhereAgainstClrOracle(x => !(x.S + "q").EndsWith("q1"));
@@ -405,7 +405,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void FirstOrDefault_Contains_over_projected_conditional_concat()
     {
         var collection = Seed(Rows());
-        var result = NativeModeAssert.NativeRows<string?>(() =>
+        var result = NativeQueryAssert.NativeRows<string?>(() =>
         {
             using var db = CreateContext(collection);
             return
@@ -419,7 +419,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
 
     // Null receiver: `x.S + x.S2` with both null is "" in C# and in native ($concat coalesces each operand to ""),
     // so it never matches, like the existing field receiver over a null field (x.S.StartsWith("a"), below).
-    // NativeOnly is compared with the CLR oracle.
+    // Compared with the CLR oracle.
     [Fact]
     public void StartsWith_over_concat_of_null_fields()
     {
@@ -431,7 +431,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         Assert.Equal([rows[0].Id, rows[1].Id], computed); // "abc" and null + "ab"; both-null rows are excluded
 
         // The existing field-receiver behavior for a null field: no match, same as the computed receiver.
-        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
+        var field = NativeQueryAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id], field);
     }
 
@@ -444,14 +444,14 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         var rows = Rows();
         var collection = Seed(rows);
 
-        var computed = NativeModeAssert.NativeRows(() => Query(collection, x => (x.S ?? x.S2)!.StartsWith("a")));
-        var field = NativeModeAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
+        var computed = NativeQueryAssert.NativeRows(() => Query(collection, x => (x.S ?? x.S2)!.StartsWith("a")));
+        var field = NativeQueryAssert.NativeRows(() => Query(collection, x => x.S!.StartsWith("a")));
         Assert.Equal([rows[0].Id, rows[1].Id], computed);
         Assert.Equal([rows[0].Id], field);
 
-        var negatedComputed = NativeModeAssert.NativeRows(
+        var negatedComputed = NativeQueryAssert.NativeRows(
             () => Query(collection, x => !(x.S ?? x.S2)!.StartsWith("a")));
-        var negatedField = NativeModeAssert.NativeRows(() => Query(collection, x => !x.S!.StartsWith("a")));
+        var negatedField = NativeQueryAssert.NativeRows(() => Query(collection, x => !x.S!.StartsWith("a")));
         Assert.Equal([rows[2].Id, rows[3].Id], negatedComputed);
         Assert.Equal([rows[1].Id, rows[2].Id, rows[3].Id], negatedField);
     }
@@ -490,7 +490,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     public void Unsigned_ToString_at_the_storable_maximum()
     {
         var collection = Seed([new Row { U = int.MaxValue, UL = long.MaxValue }, new Row { U = 5, UL = 5 }]);
-        var result = NativeModeAssert.NativeRows(() =>
+        var result = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.AsNoTracking()
@@ -504,7 +504,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
     {
         var rows = Rows();
         var collection = Seed(rows);
-        var result = NativeModeAssert.NativeRows(() => Query(collection, predicate));
+        var result = NativeQueryAssert.NativeRows(() => Query(collection, predicate));
         Assert.Equal(Oracle(rows, predicate), result);
     }
 

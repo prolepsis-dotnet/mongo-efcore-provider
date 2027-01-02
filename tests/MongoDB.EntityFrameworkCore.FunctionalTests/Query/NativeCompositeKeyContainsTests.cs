@@ -64,7 +64,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
     public void Composite_key_Contains_goes_native_and_matches(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -98,7 +98,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
         List<string> Run() => db.Entities.AsNoTracking().Where(e => wanted.Contains(e)).OrderBy(e => e.Label)
             .Select(e => e.Label).ToList();
 
-        NativeModeAssert.TwiceWithDifferentValues(
+        NativeQueryAssert.TwiceWithDifferentValues(
             _ => Run(),
             null, ["one", "two2", "two3"],
             null, ["one", "two2", "two3"]);
@@ -126,7 +126,7 @@ public class NativeCompositeKeyContainsTests(TemporaryDatabaseFixture database) 
             seed.SaveChanges();
         }
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = CreateWide(typed);

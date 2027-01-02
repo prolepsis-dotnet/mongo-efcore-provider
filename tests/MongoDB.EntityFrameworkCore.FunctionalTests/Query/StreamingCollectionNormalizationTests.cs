@@ -108,8 +108,7 @@ public class StreamingCollectionNormalizationTests(TemporaryDatabaseFixture data
     public void Streamed_whole_entity_normalizes_a_missing_or_null_array_to_an_empty_collection()
     {
         // Pins the post-loop normalization in MongoStreamingEntityMaterializerRewriter.BuildFillLoop; without it
-        // the `missing` and `null` rows come back with Posts == null. NativeOnly so a non-streamable shape
-        // throws rather than silently using the DOM shaper.
+        // the `missing` and `null` rows come back with Posts == null.
         var collection = Seed(nameof(Streamed_whole_entity_normalizes_a_missing_or_null_array_to_an_empty_collection));
 
         using var db = CreateContext(collection);

@@ -110,7 +110,7 @@ public class NativeOwnedCollectionSelectStreamingTests(TemporaryDatabaseFixture 
     private List<string> Run(Func<SelectContext, IEnumerable<string>> query)
     {
         var suffix = Seed();
-        return NativeModeAssert.NativeRows(() =>
+        return NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return query(db).ToList();

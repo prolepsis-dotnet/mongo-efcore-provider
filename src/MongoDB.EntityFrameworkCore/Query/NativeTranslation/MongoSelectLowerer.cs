@@ -30,7 +30,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// </summary>
 /// <remarks>
 /// BSON-free; rendering belongs to the renderer/factory. Throws <see cref="NativeTranslationNotSupportedException"/>
-/// for an unsupported lookup shape, which the compile-time gate turns into a driver-LINQ fallback.
+/// for an unsupported lookup shape, which refuses the query.
 /// </remarks>
 internal sealed class MongoSelectLowerer
 {
@@ -135,7 +135,7 @@ internal sealed class MongoSelectLowerer
     }
 
     // $vectorSearch must be the first stage (server error Location40602 otherwise), so it has a dedicated
-    // slot rather than living in PipelineOps. The score $addFields follows it, matching the driver-LINQ MQL.
+    // slot rather than living in PipelineOps. The score $addFields follows it.
     private static void AppendVectorSearchStages(MongoSelectDefinition select, List<MongoPipelineStage> stages)
     {
         if (select.VectorSearch is { } vectorSearch)

@@ -55,7 +55,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
     public void Owned_equality_goes_native(string shape, string[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -105,7 +105,7 @@ public class NativeOwnedEntityEqualityTests(TemporaryDatabaseFixture database) :
         var collection = Seed();
 
         // Zip is non-nullable, so the parameter comparand is admitted: a null becomes per-property null checks.
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

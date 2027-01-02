@@ -54,7 +54,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
         }
 
         var collection = Seed();
-        var results = NativeModeAssert.NativeRows(
+        var results = NativeQueryAssert.NativeRows(
             () =>
             {
                 using var db = Create(collection);
@@ -82,7 +82,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
         }
 
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -100,7 +100,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
     public void CurrentCulture_string_matching_is_ordinal(StringComparison comparison, int[] expected)
     {
         var collection = Seed();
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);
@@ -135,7 +135,7 @@ public class NativeScalarFunctionTests(TemporaryDatabaseFixture database) : ICla
             ? [.. expectedTimes.Select(t => t.ToString())]
             : [.. expectedTimes.Select(t => t.ToString("yyyy-MM-dd HH:mm"))];
 
-        NativeModeAssert.NativeAndExpected(
+        NativeQueryAssert.NativeRowsEqual(
             () =>
             {
                 using var db = Create(collection);

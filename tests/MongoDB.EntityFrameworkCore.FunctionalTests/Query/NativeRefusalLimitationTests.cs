@@ -23,7 +23,7 @@ using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 
-/// <summary>A refusal for a limitation that is known says what it is and what to do, under <c>NativeOnly</c> too.</summary>
+/// <summary>A refusal for a limitation that is known says what it is and what to do.</summary>
 public class NativeRefusalLimitationTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
     private class Item

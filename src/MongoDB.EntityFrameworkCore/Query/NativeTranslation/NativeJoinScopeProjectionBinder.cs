@@ -52,8 +52,8 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 /// or pipeline construction fails with a duplicate element name.
 /// </para>
 /// <para>
-/// <b>A computed leaf beside a whole-entity leaf runs only natively</b> (<see cref="MongoSelectDefinition.HasComputedLeafBesideDocument"/>). The driver
-/// returns whole documents then; a field leaf is read from one by root-relative path, a computed leaf has no path.
+/// <b>A computed leaf beside a whole-entity leaf is recorded</b> (<see cref="MongoSelectDefinition.HasComputedLeafBesideDocument"/>), and is only admitted
+/// where <see cref="MongoQueryExpression.AllowsComputedLeafBesideDocument"/> says so.
 /// </para>
 /// </remarks>
 internal static class NativeJoinScopeProjectionBinder
@@ -194,7 +194,7 @@ internal static class NativeJoinScopeProjectionBinder
                 {
                     // Must be a MongoFieldExpression: ReadDocumentConstructionMemberTyped hard-casts to it. Unlike TryGetDocumentConstructionLeaf, dotted ElementNames are fine (the Inner side lives under
                     // "_lookup_<Nav>" and both read legs split the path) and no HasDefaultKeySerialization check is needed: the join-scope translator declines
-                    // value-converted members, or converts a number stored as a string, which isn't a MongoFieldExpression, and reads are property-aware (NativeJoinScopeNestedProjectionTests.Nested_projection_with_value_converted_member_falls_back).
+                    // value-converted members, or converts a number stored as a string, which isn't a MongoFieldExpression, and reads are property-aware.
                     if (!NativeJoinScopeTranslator.TryTranslateValue(scope, rootParam, nestedValue, out var nestedLeaf)
                         || nestedLeaf is not MongoFieldExpression
                         || !seenNestedMembers.Add(nestedMemberName))
@@ -313,8 +313,7 @@ internal static class NativeJoinScopeProjectionBinder
             return false;
         }
 
-        // Beside a whole document the driver returns whole rows, which a field can be read from by its path, but which have no computed value. Same rule
-        // as in NativeProjectionBinder.
+        // A value that the server computes beside a whole document. Same rule as in NativeProjectionBinder.
         var hasComputedLeafBesideDocument
             = staged.Exists(p => p.Expression is MongoElementRefExpression)
               && staged.Exists(p => p.Expression is not (MongoElementRefExpression or MongoFieldExpression or MongoOuterFieldExpression));
@@ -786,6 +785,12 @@ internal static class NativeJoinScopeProjectionBinder
                 var converted = NullWhenUnmatched(scope, convert.Operand, presentPrefix, underOperator: true);
                 return ReferenceEquals(converted, convert.Operand) ? value : new MongoConvertExpression(converted, convert.Type);
 
+            case MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } complement:
+                var complemented = NullWhenUnmatched(scope, complement.Operand, presentPrefix, underOperator: true);
+                return ReferenceEquals(complemented, complement.Operand)
+                    ? value
+                    : new MongoUnaryExpression(MongoUnaryOperator.BitNot, complemented, complement.Type);
+
             case MongoValueTextExpression text:
                 var named = NullWhenUnmatched(scope, text.Operand, presentPrefix, underOperator: true);
                 return ReferenceEquals(named, text.Operand) ? value : new MongoValueTextExpression(named, text.ValueType);
@@ -850,7 +855,8 @@ internal static class NativeJoinScopeProjectionBinder
 
     private static bool PassesMissingValueOn(MongoExpression value)
         => value is MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoValueTextExpression
-            or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression;
+            or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression
+            or MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot };
 
     // The optional levels a computed value always reads. Not those under a conditional or `??`, which may not read theirs.
     private static IEnumerable<MongoJoinScopeLevel> LevelsRead(MongoJoinScope scope, MongoExpression value)

@@ -26,7 +26,7 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.UnitTests.Query.Expressions;
 
 /// <summary>
-/// Truth-table tests for the predicates that gate native-versus-fallback decisions on <see cref="LookupExpression"/>,
+/// Truth-table tests for the predicates that decide if a query is translated, on <see cref="LookupExpression"/>,
 /// <see cref="JoinInfo"/> and <see cref="MongoQueryExpression"/>'s lookup ordering and registration.
 /// </summary>
 public class LookupExpressionGateTests
@@ -84,43 +84,6 @@ public class LookupExpressionGateTests
     private static MongoConstantExpression Const(object? value) => new(value, null);
 
     private static MongoParameterExpression Param(string name) => new(name, null);
-
-    // ---- IsNativeOnlyArray ----
-
-    [Fact]
-    public void IsNativeOnlyArray_is_false_for_a_plain_lookup()
-    {
-        using var db = new GateDbContext();
-        var lookup = KeyedLookup(EntityType<Order>(db), "_lookup_a", correlatedArray: true);
-
-        Assert.False(lookup.IsNativeOnlyArray);
-    }
-
-    [Fact]
-    public void IsNativeOnlyArray_is_true_for_each_native_only_feature()
-    {
-        using var db = new GateDbContext();
-        var type = EntityType<Order>(db);
-        var ordering = new List<(string, int)> { ("Id", 1) };
-
-        var lookups = new[]
-        {
-            new LookupExpression(type, "C", "k", "_id", "a", false) { InnerPredicate = Const(true) },
-            new LookupExpression(type, "C", "k", "_id", "b", false) { ElementSort = ordering },
-            new LookupExpression(type, "C", "k", "_id", "c", false) { ElementLimit = Const(1) },
-            new LookupExpression(type, "C", "k", "_id", "d", false) { ElementSkip = Const(1) },
-            new LookupExpression(type, "C", "k", "_id", "e", false) { OuterConditions = [new LookupOuterCondition("x", Const(1), false)] },
-        };
-
-        foreach (var lookup in lookups)
-        {
-            Assert.True(lookup.IsNativeOnlyArray, lookup.As);
-        }
-
-        var withLeaf = KeyedLookup(type, "f");
-        withLeaf.ElementLeafAliases.Add("Os");
-        Assert.True(withLeaf.IsNativeOnlyArray);
-    }
 
     // ---- SameElementCount / SameOuterConditions ----
 

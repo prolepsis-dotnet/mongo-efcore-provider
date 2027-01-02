@@ -19,7 +19,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests.Infrastructure;
 
-// Complex collection CLR types (EF10), measured end to end (read, save, replace, in-place mutation, query in every mode;
+// Complex collection CLR types (EF10), measured end to end (read, save, replace, in-place mutation, query;
 // ComplexCollectionClrTypeTests in the functional tests): EF accepts T[] and ReadOnlyCollection<T> in the model, but
 // cannot materialize or save them (EF's "Collection navigations cannot be arrays" / "Collection was of a fixed size" /
 // "not possible to create a concrete instance"), so MongoModelValidator refuses them up front. EF itself rejects the

@@ -25,8 +25,8 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 /// <summary>
 /// Two read-side rules for projected complex values: a REQUIRED complex collection stored missing or null reads empty
 /// wherever it is reached from (the root, a navigation, an inner join side), and a conditional that chooses between two
-/// whole complex values returns the chosen branch for every row. Answers are hand-written; NativeOnly may decline a shape
-/// (a clean refusal) but never returns different rows.
+/// whole complex values returns the chosen branch for every row. Answers are hand-written; a shape may be refused,
+/// but never returns different rows.
 /// </summary>
 [XUnitCollection("QueryTests")]
 public class ComplexTypeReadProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>

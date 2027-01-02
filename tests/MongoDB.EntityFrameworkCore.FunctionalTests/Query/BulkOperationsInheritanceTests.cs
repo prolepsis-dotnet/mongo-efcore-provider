@@ -167,8 +167,7 @@ public class BulkOperationsInheritanceTests(TemporaryDatabaseFixture database)
         Assert.Contains("Strategy=SingleCommand", spyLogger.GetLogMessageByEventId(MongoEventId.ExecutingBulkDelete));
     }
 
-    // Cast only reshapes the shaper; it is not a type filter, and the driver cannot translate it. It stays rejected, by the classifier
-    // (the message names the operator), not by a driver exception from deep inside phase 1.
+    // Cast only reshapes the shaper; it is not a type filter. It stays rejected, by the classifier (the message names the operator).
     [Fact]
     public void ExecuteDelete_with_Cast_is_rejected_by_the_classifier_and_deletes_nothing()
     {

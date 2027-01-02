@@ -31,12 +31,9 @@ namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
 /// <c>MongoProjectionBindingExpressionVisitor.Visit</c> and <c>MongoProjectionBindingRemovingExpressionVisitor</c>.
 /// </summary>
 /// <remarks>
-/// The native leaf erases the
-/// <see cref="System.Linq.Enumerable"/> call from the shaper, which is what
-/// <c>ProjectionAnalyzer.UntranslatableProjectionFinder</c> looks for to keep this shape away from the driver's
-/// LINQ push-down. If the leaf forgets to announce itself
-/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>), only the mixed-shaper
-/// legs regress.
+/// The leaf erases the <see cref="System.Linq.Enumerable"/> call from the shaper, so it announces itself
+/// (<c>MongoSelectDefinition.HasStringSequenceProjectionLeaf</c>) to the operators that would take the raw string for the
+/// projected value.
 /// </remarks>
 public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture database) : IClassFixture<TemporaryDatabaseFixture>
 {
@@ -107,11 +104,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
         Assert.Equal(new[] { "London", "Berlin" }, result.Select(r => new string(r.ToArray())));
     }
 
-    // An owned-array or owned-reference leaf alongside makes ProjectionAnalyzer.CanPushDown refuse the driver's
-    // LINQ provider, so MongoMixedProjectionBindingRemovingExpressionVisitor reads whole documents and sees the raw
-    // Enumerable.*-over-string call. It needs the same rebuild-around-a-raw-read as the native read side;
-    // without it the leaf fails with "Document element 'Property' is missing but required" (aliased arm) or gets
-    // a whole BsonDocument (bare/null-alias arm).
+    // Beside an owned-array or owned-reference leaf the string is read raw too, and the Enumerable.* call is applied to it.
 
     public class Blog
     {
@@ -167,8 +160,7 @@ public class NativeStringSequenceProjectionTests(TemporaryDatabaseFixture databa
     }
 
     // An owned-nested string (`b.Address.City`) translates to a dotted MongoFieldExpression, which TryTranslateLeaf
-    // admits because it is default-serialized. The native side reads the $project alias; the mixed side resolves
-    // the owned sub-document.
+    // admits because it is default-serialized. It is read by its $project alias.
     [Fact]
     public void Owned_nested_string_field_sequence_reads_correctly()
     {

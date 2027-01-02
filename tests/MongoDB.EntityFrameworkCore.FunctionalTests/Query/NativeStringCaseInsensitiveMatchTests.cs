@@ -113,9 +113,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
+            () => db.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList());
     }
 
     public enum RegexKindUnderTest
@@ -139,9 +139,9 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
 
         Assert.StartsWith(t, s, StringComparison.OrdinalIgnoreCase);
 
-        using var nativeOnly = CreateContext(collection);
+        using var db = CreateContext(collection);
         Assert.Throws<MongoDB.EntityFrameworkCore.Query.NativeTranslation.NativeTranslationNotSupportedException>(
-            () => nativeOnly.Entities.AsNoTracking()
+            () => db.Entities.AsNoTracking()
                 .Where(x => x.S.StartsWith(x.T, StringComparison.OrdinalIgnoreCase))
                 .Select(x => x.Label).ToList());
     }
@@ -157,8 +157,8 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
             ("match", "École", ""),
             ("no-match", "Portland", ""));
 
-        using var nativeOnly = CreateContext(collection);
-        var result = nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking()
             .Where(x => x.S.Equals("éCOLE", StringComparison.OrdinalIgnoreCase))
             .Select(x => x.Label).ToList();
 
@@ -181,16 +181,16 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
     [Fact]
     public void Exact_case_insensitive_match_does_not_match_before_a_trailing_newline()
     {
-        // A regex "$" also matches just before a trailing "\n"; the driver's $strcasecmp/$toLower forms don't.
+        // A regex "$" also matches just before a trailing "\n", but "seattle\n" isn't equal to "seattle".
         var collection = Seed(
             nameof(Exact_case_insensitive_match_does_not_match_before_a_trailing_newline),
             ("match", "Seattle", ""),
             ("trailing-newline", "seattle\n", ""));
 
-        using var nativeOnly = CreateContext(collection);
-        Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
+        using var db = CreateContext(collection);
+        Assert.Equal(["match"], db.Entities.AsNoTracking()
             .Where(x => x.S.Equals("seattle", StringComparison.OrdinalIgnoreCase)).Select(x => x.Label).ToList());
-        Assert.Equal(["match"], nativeOnly.Entities.AsNoTracking()
+        Assert.Equal(["match"], db.Entities.AsNoTracking()
             .Where(x => x.S.ToLower() == "seattle").Select(x => x.Label).ToList());
     }
 
@@ -234,10 +234,10 @@ public class NativeStringCaseInsensitiveMatchTests(TemporaryDatabaseFixture data
         var oracle = oracleDb.Entities.AsNoTracking().ToList().Where(predicate.Compile()).Select(x => x.Label)
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
 
-        using var nativeOnly = CreateContext(collection);
-        var nativeOnlyResult = nativeOnly.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
+        using var db = CreateContext(collection);
+        var result = db.Entities.AsNoTracking().Where(predicate).Select(x => x.Label).ToList()
             .OrderBy(x => x, StringComparer.Ordinal).ToList();
-        Assert.Equal(oracle, nativeOnlyResult);
+        Assert.Equal(oracle, result);
     }
 
     private TestCollection<Row> Seed(string name, params (string Label, string S, string T)[] rows)

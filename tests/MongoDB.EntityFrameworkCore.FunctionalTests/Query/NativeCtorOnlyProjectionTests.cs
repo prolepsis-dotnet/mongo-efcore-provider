@@ -73,7 +73,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         var collection = SeedCustomers(nameof(Select_with_whole_entity_ctor_only_dto_goes_native));
         using var db = CreateContext(collection);
 
-        // Succeeding under NativeOnly proves it went native (NativeRoute.WholeEntity, no $project).
+        // NativeRoute.WholeEntity, no $project.
         var results = db.Entities.Select(x => new CustomerDtoWithEntityInCtor(x)).ToList();
 
         Assert.Equal(2, results.Count);
@@ -177,7 +177,6 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
         var collection = SeedCustomers(nameof(Select_with_two_argument_ctor_only_dto_goes_native));
         using var db = CreateContext(collection);
 
-        // Succeeding under NativeOnly proves it went native.
         var results = db.Entities.Select(x => new TwoArgDto(x.CustomerID, x.CustomerID)).ToList();
 
         Assert.Equal(2, results.Count);
@@ -225,7 +224,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_into_object_array_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new object[] { p }).ToList()
@@ -241,7 +240,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_into_object_list_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new List<object> { p }).ToList()
@@ -257,7 +256,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Whole_entity_ctor_argument_with_member_assignment_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new PersonWrapper(p) { Town = p.City }).ToList()
@@ -317,7 +316,7 @@ public class NativeCtorOnlyProjectionTests(TemporaryDatabaseFixture database) : 
     {
         var collection = SeedPeople(nameof(Scalar_only_array_construction_is_not_fetched_as_whole_documents));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateContext(collection);
             return db.Entities.OrderBy(p => p.Name).Select(p => new[] { p.Name }).ToList()

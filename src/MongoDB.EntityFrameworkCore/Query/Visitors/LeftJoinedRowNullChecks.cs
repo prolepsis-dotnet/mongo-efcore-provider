@@ -397,7 +397,7 @@ internal sealed class LeftJoinedRowNullChecks(IModel model)
         private bool IsRow(Type type)
             => unmarked.Contains(type) || rows.Any(r => r.Type == type);
 
-        // Of the document and not of its key, as in a query over the entity: the driver takes a missing key for a value.
+        // Of the document and not of its key, as in a query over the entity.
         private static Expression IsMissing(Expression key)
         {
             var tested = key is MethodCallExpression { Method.Name: nameof(EF.Property), Arguments: [{ Type.IsValueType: false } document, _] } ? document : key;

@@ -252,7 +252,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Orders);
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Orders.AsNoTracking().OrderBy(o => o.Id).AsEnumerable().Select(Describe).ToList();
@@ -292,7 +292,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Articles.Include(a => a.Author));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Articles.AsNoTracking().Include(a => a.Author).OrderBy(a => a.Id).AsEnumerable()
@@ -322,7 +322,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Categories.AsNoTracking().Include(c => c.Articles));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             return db.Categories.AsNoTracking().Include(c => c.Articles).OrderBy(c => c.Id).AsEnumerable()
@@ -344,7 +344,7 @@ public class NativeStreamingNestedShapeTests(TemporaryDatabaseFixture database)
             AssertStreams(db.Categories.Include(c => c.Staff));
         }
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = Db(suffix);
             var untracked = db.Categories.AsNoTracking().Include(c => c.Staff).OrderBy(c => c.Id).AsEnumerable()

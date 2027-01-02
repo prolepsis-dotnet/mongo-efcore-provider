@@ -109,7 +109,6 @@ public class NativeDerivedMemberTests(NativeDerivedMemberTests.Fixture fixture) 
         public Puppy? Helper { get; set; }
     }
 
-    // Every mode answers these the same way.
     private static readonly Dictionary<string, (Func<Zoo, IEnumerable> Query, string Expected)> Shared = new()
     {
         ["filter: is and cast"] = (z => z.Animals.Where(a => a is Dog && ((Dog)a).Bark > 1), "Dog1"),

@@ -13,7 +13,7 @@
  * limitations under the License.
  */
 
-// A query or bulk operation rooted at a derived DbSet of a TPH hierarchy must be scoped by the discriminator, in every query provider mode.
+// A query or bulk operation rooted at a derived DbSet of a TPH hierarchy must be scoped by the discriminator.
 using System;
 using System.Collections.Generic;
 using System.Linq;

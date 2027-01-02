@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
 using MongoDB.Whippet;
-using MongoDB.Whippet.Linq;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 #if !EF11
@@ -2195,7 +2194,7 @@ Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }
         await base.Select_expression_other_to_string(async);
 
         // D-TOSTRING: only the receiver is projected (under the member alias); DateTime.ToString() is evaluated client-side (.NET formatting, not the
-        // driver's ISO $toString).
+        // ISO format of $toString).
         AssertMql(
             """
 Orders.{ "$match" : { "OrderDate" : { "$ne" : null } } }, { "$project" : { "ShipName" : "$OrderDate", "_id" : 0 } }

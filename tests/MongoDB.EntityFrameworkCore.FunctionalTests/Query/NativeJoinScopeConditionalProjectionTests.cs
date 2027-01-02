@@ -243,7 +243,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_a_reference_join_goes_native) + isNotNull);
 
-        var actual = NativeModeAssert.NativeRows(() =>
+        var actual = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var query = db.Set<Order>().OrderBy(o => o.OrderNo);
@@ -265,7 +265,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_over_a_reference_join_goes_native) + isNotNull);
 
-        var actual = NativeModeAssert.NativeRows(() =>
+        var actual = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var query = db.Set<Order>().OrderBy(o => o.OrderNo);
@@ -289,7 +289,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_a_two_level_chain_goes_native));
 
-        var actual = NativeModeAssert.NativeRows(() =>
+        var actual = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo).Select(o => o.Customer!.Region == null).ToList();
@@ -305,7 +305,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_over_a_two_level_chain_goes_native));
 
-        var actual = NativeModeAssert.NativeRows(() =>
+        var actual = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
@@ -322,7 +322,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Wrapped_entity_null_check_beside_a_whole_entity));
 
-        var actual = NativeModeAssert.NativeRows(() =>
+        var actual = NativeQueryAssert.NativeRows(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             return db.Set<Order>().OrderBy(o => o.OrderNo)
@@ -342,7 +342,7 @@ public class NativeJoinScopeConditionalProjectionTests(TemporaryDatabaseFixture 
         var (ordersName, customersName, regionsName) = SeedNullCheckRows(
             nameof(Bare_entity_null_check_over_an_inner_join_is_served_natively) + isNotNull);
 
-        NativeModeAssert.NativeAndExpected(() =>
+        NativeQueryAssert.NativeRowsEqual(() =>
         {
             using var db = new JoinScopeDbContext(database, ordersName, customersName, regionsName);
             var joined = db.Set<Order>()

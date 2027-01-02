@@ -22,8 +22,7 @@ namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
 /// <see cref="MongoExpressionTranslator"/> — <c>string.Trim()</c>/<c>TrimStart()</c>/<c>TrimEnd()</c> and their
-/// <c>char</c>/<c>char[]</c> overloads. Driver-LINQ only translates zero-arg <c>Trim</c> and <c>char[]</c>
-/// <c>TrimStart</c>/<c>TrimEnd</c>, so the other overloads have no fallback.
+/// <c>char</c>/<c>char[]</c> overloads.
 /// </summary>
 internal sealed partial class MongoExpressionTranslator
 {

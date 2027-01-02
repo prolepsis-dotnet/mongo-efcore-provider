@@ -83,7 +83,6 @@ internal sealed partial class OwnedDistinctRewriter(MongoQueryCompilationContext
 
         if (TryRewriteGroups(node.Arguments[0]) is var (groups, element))
         {
-            // The driver gives wrong rows for some of what can't be composed.
             return TryApplyToGroups(node, groups, element)
                    ?? throw Refuse($"'{node.Method.Name}' can't be applied to these groups of rows with whole owned objects.");
         }

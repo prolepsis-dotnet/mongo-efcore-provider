@@ -451,8 +451,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly.Entities.AsNoTracking());
+        using var db = CreateContext(collection, KeyedModel);
+        var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
         Assert.Equal(new[] {0, 1, 2}, actual.Select(r => r.Count));
@@ -471,22 +471,22 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, r.Posts.Count, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly.Entities.AsNoTracking());
+        using var db = CreateContext(collection, KeyedModel);
+        var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
         Assert.Equal(new[] {0, 1, 2}, actual.Select(r => r.Count));
         Assert.Equal(new[] {"", "h1", "h2|h3"}, actual.Select(r => r.Headings));
     }
 
-    // EF.Property with a renamed alias is declined like `Mine = b.Posts`: the admissibility rule checks the alias
-    // regardless of how the member access is spelled.
+    // EF.Property with a renamed alias goes native, as `P = b.Posts` does: how the member access is spelled makes no
+    // difference.
     [Fact]
     public void EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data()
     {
         var collection = SeedKeyed(nameof(EF_Property_spelling_with_a_renamed_alias_goes_native_and_returns_correct_data));
 
-        // Contents, not just counts, on both legs: a decline could return the right count with the wrong elements.
+        // Contents, not just counts: a wrong read could return the right count with the wrong elements.
         static List<(string Title, int Count, string Headings)> Run(SingleEntityDbContext<Blog> db)
             => db.Entities.AsNoTracking().OrderBy(b => b.Title)
                 .Select(b => new {b.Title, P = EF.Property<List<Post>>(b, "Posts")})
@@ -515,8 +515,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                     string.Join("|", r.Drafts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateTwoArrayContext(collection);
-        var actual = Run(nativeOnly.Entities.AsNoTracking());
+        using var db = CreateTwoArrayContext(collection);
+        var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"a_empty", "b_mixed"}, actual.Select(r => r.Title));
         Assert.Equal(new[] {"", "p1"}, actual.Select(r => r.PostHeadings));
@@ -588,8 +588,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedHashSet(nameof(HashSet_navigation_goes_native));
 
-        using var nativeOnly = CreateHashSetContext(collection);
-        var results = nativeOnly.Entities.AsNoTracking().OrderBy(b => b.Title)
+        using var db = CreateHashSetContext(collection);
+        var results = db.Entities.AsNoTracking().OrderBy(b => b.Title)
             .Select(b => new {b.Title, b.Posts})
             .ToList();
 
@@ -625,8 +625,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join(",", r.Tags), r.Posts.Count))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly.Entities.AsNoTracking());
+        using var db = CreateContext(collection, KeyedModel);
+        var actual = Run(db.Entities.AsNoTracking());
 
         Assert.Equal(new[] {"x", "y,z", ""}, actual.Select(r => r.Tags));
         Assert.Equal(new[] {"a_empty", "b_one", "c_two"}, actual.Select(r => r.Title));
@@ -712,7 +712,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
         Assert.Equal(expected, actual);
     }
 
-    // Element converters must survive the native alias read (NativeOnly), not just the whole-entity/Include/mixed
+    // Element converters must survive the native alias read, not just the whole-entity/Include/mixed
     // paths. Code's converter is transforming ("g:High" isn't a Grade name), so only the configured converter can
     // produce Grade.High — that is the discriminating assertion. Ref is a round-trip pin only; see SeedConverters.
     // Both elements carry distinct non-empty Guids, so each assertion requires a real read of its own element.
@@ -757,8 +757,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .OrderBy(r => r.Title)
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], Run(nativeOnly));
+        using var context = CreateContext(collection, KeyedModel);
+        Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], Run(context));
     }
 
     // Two documents with equal projected values, which differ only in the unprojected Rank, so the row count shows what the
@@ -778,8 +778,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        Assert.Equal([("same", "h1")], Run(nativeOnly));
+        using var context = CreateContext(collection, KeyedModel);
+        Assert.Equal([("same", "h1")], Run(context));
     }
 
     [Fact]
@@ -797,13 +797,13 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        Assert.Equal([("same", "h1"), ("same", "h1")], Run(nativeOnly));
+        using var context = CreateContext(collection, KeyedModel);
+        Assert.Equal([("same", "h1"), ("same", "h1")], Run(context));
     }
 
     // For Intersect/Except, TryTranslateSetOperation returns null for an out-of-scope
-    // shape rather than marking it non-native: EF Core's translation failure, the same InvalidOperationException
-    // in every mode. The exception type of an unsupported shape isn't contract; re-measure if it changes.
+    // shape rather than marking it non-native: EF Core's translation failure, an InvalidOperationException.
+    // The exception type of an unsupported shape isn't contract; re-measure if it changes.
     [Fact]
     public void Array_leaf_in_a_projected_intersect_or_except_operand_hard_fails()
     {
@@ -848,8 +848,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .OrderBy(r => r.Title)
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, ShadowKeyModel);
-        Assert.Equal([("b_one", "h1"), ("c_two", "h2,h3")], Run(nativeOnly));
+        using var context = CreateContext(collection, ShadowKeyModel);
+        Assert.Equal([("b_one", "h1"), ("c_two", "h2,h3")], Run(context));
     }
 
     [Fact]
@@ -868,8 +868,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
 
         foreach (var model in new[] {KeyedModel, ShadowKeyModel})
         {
-            using var nativeOnly = CreateContext(collection, model);
-            var actual = Run(nativeOnly);
+            using var context = CreateContext(collection, model);
+            var actual = Run(context);
             Assert.Equal([("b_one", "h1"), ("c_two", "h2|h3")], actual);
         }
     }
@@ -947,8 +947,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>")))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly);
+        using var context = CreateContext(collection, KeyedModel);
+        var actual = Run(context);
         Assert.Equal(["", "h1", "h2|h3"], actual);
     }
 
@@ -965,8 +965,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
             return (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>")));
         }
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly);
+        using var context = CreateContext(collection, KeyedModel);
+        var actual = Run(context);
         Assert.Equal(("a_empty", ""), actual);
     }
 
@@ -983,8 +983,8 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
                 .Select(r => (r.Title, string.Join("|", r.Posts.Select(p => p.Heading ?? "<null>"))))
                 .ToList();
 
-        using var nativeOnly = CreateContext(collection, KeyedModel);
-        var actual = Run(nativeOnly);
+        using var context = CreateContext(collection, KeyedModel);
+        var actual = Run(context);
         Assert.Equal([("b_one", "h1")], actual);
     }
 
@@ -1470,7 +1470,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Scalar_array_container_goes_native_with_exact_values));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new[] { x.I, x.NullableI }).ToList()
@@ -1486,7 +1486,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Boxed_object_array_container_keeps_each_elements_runtime_type));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x.I, x.S, x.L, x.D }).ToList()
@@ -1566,7 +1566,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Object_list_container_is_built_on_the_client));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new List<object?> { x.S }).ToList()
@@ -1677,7 +1677,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Container_with_a_client_call_on_the_whole_entity_goes_native));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { ClientDescribe(x), x.I }).ToList()
@@ -1696,7 +1696,7 @@ public class NativeArrayProjectionTests(TemporaryDatabaseFixture database) : ICl
     {
         var collection = SeedScalarRows(nameof(Whole_entity_container_element_is_not_read_as_a_scalar));
 
-        var results = NativeModeAssert.NativeRows(() =>
+        var results = NativeQueryAssert.NativeRows(() =>
         {
             using var db = CreateScalarContext(collection);
             return db.Entities.OrderBy(x => x.Label).Select(x => new object?[] { x, x.I, x.I + 10, x.S }).ToList()
