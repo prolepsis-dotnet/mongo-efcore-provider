@@ -895,13 +895,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             queryContext, entityType, bsonSerializerFactory, queryExpression, ResultCardinality.Single,
             nativeFactory, streaming: false);
 
-        using var rows = mongoQueryContext.MongoClient
-            .Execute<BsonDocument>(executableQuery, out var log)
-            .GetEnumerator();
-
+        // Execute sends the query, and sets this before it does.
+        Action? log = null;
         TResult value;
         try
         {
+            using var rows = mongoQueryContext.MongoClient
+                .Execute<BsonDocument>(executableQuery, out log)
+                .GetEnumerator();
+
             if (rows.MoveNext())
             {
                 var doc = rows.Current;
@@ -944,7 +946,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
         finally
         {
-            log();
+            log?.Invoke();
         }
 
         return value;
@@ -999,6 +1001,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     }
 
                     _done = true;
+
+#if !EF8
+#pragma warning disable EF9101
+                    EntityFrameworkMetricsData.ReportQueryExecuting();
+#pragma warning restore EF9101
+#else
+                    EntityFrameworkEventSource.Log.QueryExecuting();
+#endif
+
                     Current = owner.compute();
                     return true;
                 }
