@@ -47,7 +47,31 @@ internal static class StoredSerialization
     internal static bool HasDefaultKeySerialization(IProperty property)
         => property.GetValueConverter() == null
            && property.GetTypeMapping().Converter == null
-           && (property.GetBsonRepresentation() == null || IsRepresentationIgnored(property));
+           && (HasDefaultRepresentation(property) || IsRepresentationIgnored(property));
+
+    /// <summary>
+    /// Whether <paramref name="property"/> has no <c>BsonRepresentation</c>, or one that changes nothing because its type (or the type that its
+    /// converter gives) is stored like that without it, as with <c>[BsonRepresentation(BsonType.String)]</c> on a <c>string</c> (#740).
+    /// </summary>
+    /// <remarks>
+    /// Not if numbers can be truncated or overflow: then the client reads a stored <c>4.75</c> as <c>4</c>, which the server doesn't. Nor for a
+    /// <c>Guid</c>: with a representation, the driver no longer knows which binary form it has.
+    /// </remarks>
+    internal static bool HasDefaultRepresentation(IReadOnlyProperty property)
+    {
+        if (property.GetBsonRepresentation() is not { } representation)
+        {
+            return true;
+        }
+
+        var converter = property.FindTypeMapping()?.Converter ?? property.GetValueConverter();
+        var type = (converter?.ProviderClrType ?? property.ClrType).UnwrapNullableType();
+        return type != typeof(Guid)
+               && BsonSerializerFactory.CreateTypeSerializer(type) is IRepresentationConfigurable serializer
+               && serializer.Representation == representation.BsonType
+               && (serializer is not IRepresentationConverterConfigurable
+                   || representation is { AllowOverflow: not true, AllowTruncation: not true });
+    }
 
     // A representation is one of a scalar: the serializer of a collection doesn't take it, so its items are stored as if there were none.
     private static bool IsRepresentationIgnored(IProperty property)
@@ -56,11 +80,12 @@ internal static class StoredSerialization
            && BsonSerializerFactory.GetPropertySerializationInfo(property).Serializer is IBsonArraySerializer and not IRepresentationConfigurable;
 
     /// <summary>
-    /// Equal <see cref="MongoPropertyExtensions.GetBsonRepresentation"/> and equivalent effective converters. The configured
+    /// Equal <see cref="MongoPropertyExtensions.GetBsonRepresentation"/>, or none that changes anything, and equivalent effective converters. The configured
     /// provider-type annotation isn't compared: the serializer reads only the effective converter, representation and CLR type.
     /// </summary>
     internal static bool StoredAlike(IProperty property1, IProperty property2)
-        => property1.GetBsonRepresentation() == property2.GetBsonRepresentation()
+        => (property1.GetBsonRepresentation() == property2.GetBsonRepresentation()
+            || HasDefaultRepresentation(property1) && HasDefaultRepresentation(property2))
            && ConvertersEquivalent(EffectiveConverter(property1), EffectiveConverter(property2));
 
     /// <summary>Whether <paramref name="source"/>'s stored value is also <paramref name="target"/>'s stored form of it.</summary>

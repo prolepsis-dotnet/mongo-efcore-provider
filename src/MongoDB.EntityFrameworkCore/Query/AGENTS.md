@@ -887,6 +887,8 @@ Rendering (null/missing/dialect semantics):
   All rows of a set operation are read through the first operand's expression: where another operand boxes another type, the server must give the values of all operands as the types that they have in C#, and they are then read from
   that (`TryReadObjectsAlike`, `IsStoredAsItsType`). Otherwise a query that reads the value is refused (not one that counts the rows: `UnreadableObjects`), as is a `?:` or `??` whose branches have such types. What compares the rows (`Distinct`, `GroupBy` and all set
   operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
+- **A `BsonRepresentation` that is the type's default changes nothing** (#740), so ask `StoredSerialization.HasDefaultRepresentation`, not whether there is one.
+  It says no for a `Guid`, which the driver can't write with `Binary`, and for a number that may be truncated or overflow.
 - **Two converted properties can be compared if they are stored alike** (`AreFieldsStoredAlike`: the same CLR type, representation and converter); `<` and `>`
   also need a stored form that is ordered like the values. `AllFieldsDefaultSerialized` accepts such a comparison, because its result is a bool, so it can
   be projected, sorted and grouped by. C# compares enums as numbers; `TryUnwrapEnumRelabel` takes that conversion off again.
