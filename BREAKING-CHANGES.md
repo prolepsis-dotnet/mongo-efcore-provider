@@ -1557,7 +1557,7 @@ The previous results were wrong (#779).
 
 #### Mitigations
 
-None should be needed. Such a `$lookup` compares the key in its `pipeline` now.
+The `$lookup` compares the key in its `pipeline` now, and the server can't use an index on it. If that is too slow, store the key as a document, which is the default, or join by another property.
 
 ### A null test of an owned collection is no longer ignored
 

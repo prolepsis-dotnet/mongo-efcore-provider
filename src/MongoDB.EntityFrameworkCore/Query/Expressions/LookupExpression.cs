@@ -354,7 +354,7 @@ internal sealed class LookupExpression
     /// <summary>
     /// Pipeline stages to apply inside the $lookup for filtered Includes
     /// (e.g., Where, OrderBy, Skip, Take on the included collection).
-    /// When non-empty, the pipeline form of $lookup is used instead of localField/foreignField.
+    /// They go in the <c>pipeline</c> of the $lookup, beside its key.
     /// </summary>
     public List<LookupPipelineStage> PipelineStages { get; } = [];
 
@@ -746,7 +746,16 @@ internal sealed class LookupExpression
             (let ??= []).AddRange(keyLet);
             pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", match)));
         }
-        else if (KeyIsArray || comparesWholeKey)
+        else if (KeyIsArray)
+        {
+            // Null and a missing field are one value, as they are for localField and foreignField.
+            (let ??= []).Add("localField", MongoAggregationExpressionRenderer.IfNull($"${LocalField}", BsonNull.Value));
+            pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$eq", new BsonArray
+            {
+                MongoAggregationExpressionRenderer.IfNull($"${ForeignField}", BsonNull.Value), "$$localField"
+            }))));
+        }
+        else if (comparesWholeKey)
         {
             (let ??= []).Add("localField", $"${LocalField}");
             pipeline.Insert(0, new BsonDocument("$match", new BsonDocument("$expr", new BsonDocument("$eq", new BsonArray { $"${ForeignField}", "$$localField" }))));

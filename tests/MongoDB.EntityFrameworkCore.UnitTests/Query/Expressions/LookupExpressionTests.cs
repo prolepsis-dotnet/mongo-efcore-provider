@@ -157,8 +157,9 @@ public class LookupExpressionTests
         var document = lookup.ToLookupStageDocument()["$lookup"].AsBsonDocument;
 
         Assert.False(document.Contains("localField"));
-        Assert.Equal(BsonDocument.Parse("{ localField: '$_id' }"), document["let"]);
-        Assert.Equal(BsonDocument.Parse("{ $match: { $expr: { $eq: ['$CustomerId', '$$localField'] } } }"), document["pipeline"][0]);
+        Assert.Equal(BsonDocument.Parse("{ localField: { $ifNull: ['$_id', null] } }"), document["let"]);
+        Assert.Equal(
+            BsonDocument.Parse("{ $match: { $expr: { $eq: [{ $ifNull: ['$CustomerId', null] }, '$$localField'] } } }"), document["pipeline"][0]);
         Assert.Equal(hasPipeline ? 2 : 1, document["pipeline"].AsBsonArray.Count);
     }
 

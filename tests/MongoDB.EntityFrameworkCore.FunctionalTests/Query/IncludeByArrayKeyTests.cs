@@ -88,6 +88,25 @@ public class IncludeByArrayKeyTests(TemporaryDatabaseFixture database) : IClassF
                 .Select(r => r.First + ": " + r.Second.Id + " " + string.Join(",", r.Second.Cars.Select(c => c.Id))).Order());
     }
 
+    // Null equals null here, and a field that isn't there is null.
+    [Fact]
+    public void Null_and_missing_keys_are_equal()
+    {
+        using var db = Create();
+        var trains = database.MongoDatabase.GetCollection<BsonDocument>(db.Model.FindEntityType(typeof(Train))!.GetCollectionName());
+        trains.InsertMany(
+        [
+            BsonDocument.Parse("{ _id: 30, StationOpened: [NumberLong(0), 0], Repaired: null }"),
+            BsonDocument.Parse("{ _id: 40, StationOpened: [NumberLong(0), 0] }")
+        ]);
+
+        // Trains 10 and 20 were never repaired either.
+        Assert.Equal(
+            16,
+            db.Trains.Join(db.Trains, t => new { t.Repaired }, u => new { u.Repaired }, (t, u) => new { First = t.Id, Second = u.Id }).ToList().Distinct().Count());
+        Assert.Equal([4, 4, 4, 4], db.Trains.Select(t => new { t.Id, N = db.Trains.Where(u => u.Repaired == t.Repaired).Count() }).ToList().Select(r => r.N));
+    }
+
     [Fact]
     public void Count_by_the_key()
     {
@@ -138,6 +157,7 @@ public class IncludeByArrayKeyTests(TemporaryDatabaseFixture database) : IClassF
             {
                 b.ToCollection("Trains" + name);
                 b.Property(t => t.StationOpened).HasBsonRepresentation(BsonType.Array);
+                b.Property(t => t.Repaired).HasBsonRepresentation(BsonType.Array);
             });
             modelBuilder.Entity<Car>().ToCollection("Cars" + name);
         }
@@ -154,6 +174,7 @@ public class IncludeByArrayKeyTests(TemporaryDatabaseFixture database) : IClassF
     {
         public int Id { get; set; }
         public DateTimeOffset StationOpened { get; set; }
+        public DateTimeOffset? Repaired { get; set; }
         public List<Car> Cars { get; set; } = [];
     }
 
