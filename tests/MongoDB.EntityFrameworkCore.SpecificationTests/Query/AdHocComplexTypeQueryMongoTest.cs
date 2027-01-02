@@ -45,7 +45,7 @@ public class AdHocComplexTypeQueryMongoTest : AdHocComplexTypeQueryTestBase
 
         AssertMql(
             """
-EntityType.{ "$match" : { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Id" : { "$eq" : 1 } }, { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer.Containee1" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee1.Id" : { "$eq" : 2 } }] }] }, { "$or" : [{ "$and" : [{ "$expr" : false }, { "ComplexContainer.Containee2" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee2.Id" : { "$eq" : 3 } }] }] }] }] } }, { "$limit" : 2 }
+EntityType.{ "$match" : { "$or" : [{ "$and" : [{ "_id" : { "$type" : -1 } }, { "ComplexContainer" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Id" : { "$eq" : 1 } }, { "$or" : [{ "$and" : [{ "_id" : { "$type" : -1 } }, { "ComplexContainer.Containee1" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee1.Id" : { "$eq" : 2 } }] }] }, { "$or" : [{ "$and" : [{ "_id" : { "$type" : -1 } }, { "ComplexContainer.Containee2" : null }] }, { "$and" : [{ "$expr" : true }, { "ComplexContainer.Containee2.Id" : { "$eq" : 3 } }] }] }] }] } }, { "$limit" : 2 }
 """);
     }
 
