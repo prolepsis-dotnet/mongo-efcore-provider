@@ -2990,6 +2990,38 @@ also have returned 0.
 Code that relied on a return value of 0 to tell that nothing changed should compare the entity's values, or check for modified
 properties, before saving.
 
+### `AutoInclude(false)` on an owned navigation throws
+
+#### Old behavior
+
+An owned navigation, a reference or a collection, could be configured not to be loaded with its owner:
+
+```csharp
+modelBuilder.Entity<Customer>().OwnsOne(c => c.Address);
+modelBuilder.Entity<Customer>().Navigation(c => c.Address).AutoInclude(false);
+```
+
+If a customer was loaded without its address, changed and saved, the stored address was replaced by `null` (a collection by an empty array), without an error. Adding to a collection that was not loaded replaced the stored items.
+
+#### New behavior
+
+The first use of a context with such a model throws `InvalidOperationException`, which names the navigation. This is the event `MongoEventId.OwnedNavigationNotAutoIncluded`, which throws by default.
+
+#### Why
+
+Owned data is stored in the document of its owner and is written with it. When the owner is saved, the provider can't tell an owned navigation that was not loaded from one that the application has cleared.
+
+#### Mitigations
+
+- Remove `AutoInclude(false)`. In queries that should not read the owned data, select only the members that are needed: `db.Customers.Select(c => new { c.Id, c.Name })`. `IgnoreAutoIncludes()` doesn't help here, it still loads owned data.
+- If the model is only used to read, turn the event off. Name the event: `w.Default(...)` doesn't change it.
+
+```csharp
+optionsBuilder.ConfigureWarnings(w => w.Ignore(MongoEventId.OwnedNavigationNotAutoIncluded));
+```
+
+If your application saved entities loaded this way, check their documents for owned data that was replaced by `null` or an empty array. It can only be restored from a backup.
+
 ## Differences between the native translator and the driver's LINQ provider
 
 The provider translates queries itself. The following describe where it answers a query differently from the driver's LINQ provider, which 8.5.0, 9.2.0, 10.1.0 and earlier releases used by default. They are breaking changes if you upgrade from one of these.

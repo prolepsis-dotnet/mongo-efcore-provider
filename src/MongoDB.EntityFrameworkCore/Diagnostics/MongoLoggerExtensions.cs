@@ -259,6 +259,55 @@ internal static class MongoLoggerExtensions
         "The navigation '{entityType}.{navigation}' was configured as a relationship with 'HasOne' or 'HasMany', but '{targetType}' is embedded, because more than one navigation refers to it or because it is configured as owned. It stays embedded, and a foreign key or delete behavior set on the relationship applies to the embedding. If it should be embedded, use 'OwnsOne' or 'OwnsMany' instead of a relationship. If it should have a collection of its own, add a 'DbSet' for it to the context or call 'modelBuilder.Entity' for it before configuring the relationship, and don't configure it as owned. Data that is already stored embedded is not moved to that collection.";
 
 
+    public static void OwnedNavigationNotAutoIncluded(
+        this IDiagnosticsLogger<DbLoggerCategory.Model.Validation> diagnostics,
+        IReadOnlyNavigation navigation)
+    {
+        var definition = LogOwnedNavigationNotAutoIncluded(diagnostics);
+
+        if (diagnostics.ShouldLog(definition))
+        {
+            definition.Log(diagnostics, navigation.DeclaringEntityType.DisplayName(), navigation.Name);
+        }
+
+        if (diagnostics.NeedsEventData(definition, out var diagnosticSourceEnabled, out var simpleLogEnabled))
+        {
+            var eventData = new NavigationEventData(
+                definition,
+                (d, p) => ((EventDefinition<string, string>)d).GenerateMessage(
+                    ((NavigationEventData)p).Navigation.DeclaringEntityType.DisplayName(),
+                    ((NavigationEventData)p).Navigation.Name),
+                navigation);
+            diagnostics.DispatchEventData(definition, eventData, diagnosticSourceEnabled, simpleLogEnabled);
+        }
+    }
+
+    private static EventDefinition<string, string> LogOwnedNavigationNotAutoIncluded(IDiagnosticsLogger logger)
+    {
+        var definition = ((MongoLoggingDefinitions)logger.Definitions).LogOwnedNavigationNotAutoIncluded;
+        if (definition == null)
+        {
+            definition = NonCapturingLazyInitializer.EnsureInitialized(
+                ref ((MongoLoggingDefinitions)logger.Definitions).LogOwnedNavigationNotAutoIncluded,
+                logger,
+                static logger => new EventDefinition<string, string>(
+                    logger.Options,
+                    MongoEventId.OwnedNavigationNotAutoIncluded,
+                    LogLevel.Warning,
+                    "MongoEventId.OwnedNavigationNotAutoIncluded",
+                    level => LoggerMessage.Define<string, string>(
+                        level,
+                        MongoEventId.OwnedNavigationNotAutoIncluded,
+                        LogOwnedNavigationNotAutoIncludedString)));
+        }
+
+        return (EventDefinition<string, string>)definition;
+    }
+
+    private const string LogOwnedNavigationNotAutoIncludedString =
+        "The owned navigation '{entityType}.{navigation}' is configured with 'AutoInclude(false)', so entities are loaded without it. Saving an entity that was loaded without it and then changed erases the data that is stored for it, and adding to a collection that was not loaded replaces the stored items. Remove 'AutoInclude(false)', and in queries that should not read this data, select only the members that are needed. If the model is only used to read, this event can be turned off.";
+
+
     public static void ColumnAttributeWithTypeUsed(
         this IDiagnosticsLogger<DbLoggerCategory.Model> diagnostics,
         IReadOnlyProperty property)
