@@ -18,7 +18,6 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore.Metadata;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.Metadata;
 

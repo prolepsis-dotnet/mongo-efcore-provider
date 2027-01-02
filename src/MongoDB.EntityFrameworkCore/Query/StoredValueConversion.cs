@@ -35,6 +35,14 @@ internal static class StoredValueConversion
         => type == typeof(int) || type == typeof(long) || type == typeof(double) || type == typeof(decimal);
 
     /// <summary>
+    /// Whether <paramref name="property"/> is a number stored as text, and one number can have several texts: a <c>decimal</c> keeps its zeros (<c>10.0</c>
+    /// and <c>10</c>), and a <c>double</c> the sign of its zero. So the texts can't tell whether two values are equal.
+    /// </summary>
+    public static bool HasSeveralTexts(IReadOnlyProperty property)
+        => (property.ClrType.UnwrapNullableType() == typeof(decimal) || property.ClrType.UnwrapNullableType() == typeof(double))
+           && RequiresConversion(property);
+
+    /// <summary>
     /// <see langword="true"/> if the stored form of <paramref name="property"/> is a string holding a number that
     /// <c>$convert</c> can convert back. Mirrors how <c>BsonSerializerFactory</c> chooses the stored
     /// form: a built-in numeric converter to string, or a string representation (optionally over a built-in numeric

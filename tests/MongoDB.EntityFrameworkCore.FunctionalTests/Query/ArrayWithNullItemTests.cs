@@ -19,8 +19,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -365,8 +363,8 @@ public class ArrayWithNullItemTests(TemporaryDatabaseFixture database) : IClassF
             db.SaveChanges();
             db.ChangeTracker.Clear();
             database.MongoDatabase.GetCollection<BsonDocument>(collection).UpdateOne(
-                "{ _id: 5 }",
-                "{ $unset: { Tags: 1, Numbers: 1, Plain: 1, Bytes: 1, Lists: 1, Joined: 1, 'Part.Tags': 1, 'Parts.0.Tags': 1 } }");
+                BsonDocument.Parse("{ _id: 5 }"),
+                BsonDocument.Parse("{ $unset: { Tags: 1, Numbers: 1, Plain: 1, Bytes: 1, Lists: 1, Joined: 1, 'Part.Tags': 1, 'Parts.0.Tags': 1 } }"));
         }
 
         return db;

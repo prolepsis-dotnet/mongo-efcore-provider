@@ -366,9 +366,11 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     dateTimeToString.Arguments.Select(a => Visit(a)!));
 
             // A type test (`a is Dog`, `!(a is Dog)`, `(a as Dog) == null`) that native $project computes: only its value is
-            // read, so the entity it tests is never materialized.
-            case TypeBinaryExpression or BinaryExpression or UnaryExpression { NodeType: ExpressionType.Not }
-                when IsNativeComputedLeaf(expression) && ExpressionSearch.Contains(expression, IsTypeTest):
+            // read, so the entity it tests is never materialized. The same for a comparison of objects that the query makes: the client would
+            // compare the references.
+            case TypeBinaryExpression or BinaryExpression or UnaryExpression { NodeType: ExpressionType.Not } or MethodCallExpression
+                when IsNativeComputedLeaf(expression)
+                     && ExpressionSearch.Contains(expression, e => IsTypeTest(e) || ClientObjectComparisonRefuser.IsComparisonOfObjects(e)):
                 return BindWholeLeaf(expression);
 
             // A computed string/math/predicate leaf (`x.S.Substring(1, 2)`, `x.S == null`) that native $project computes
@@ -1045,7 +1047,13 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
                     }
 
                     _includedNavigations.Push(includableNavigation);
-                    var newIncludeExpression = base.VisitExtension(includeExpression);
+                    // No entity to include into: an owned object of a group's first entity, which has no shaper.
+                    var includingEntity = Visit(includeExpression.EntityExpression)
+                                          ?? throw (QueryExpression.DropsOwnedIncludes
+                                              ? new NativeTranslationNotSupportedException(
+                                                  QueryLimitations.OwnedObjectOfGroupFirst(includableNavigation.DeclaringEntityType))
+                                              : CreateTranslationFailedException(includeExpression));
+                    var newIncludeExpression = includeExpression.Update(includingEntity, Visit(includeExpression.NavigationExpression)!);
                     _includedNavigations.Pop();
                     return newIncludeExpression;
                 }
@@ -2305,7 +2313,7 @@ internal sealed partial class MongoProjectionBindingExpressionVisitor : Expressi
             return false;
         }
 
-        if (methodCallExpression.Method is { Name: "Field", DeclaringType.FullName: "MongoDB.Driver.Mql" })
+        if (methodCallExpression.Method.Name == nameof(Mql.Field) && methodCallExpression.Method.DeclaringType == typeof(Mql))
         {
             return true;
         }

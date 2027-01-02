@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Scaffolding;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Design;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -149,7 +148,7 @@ public class ComplexTypeCompiledModelTests(TemporaryDatabaseFixture database) : 
             writer.SaveChanges();
         }
 
-        var raw = database.MongoDatabase.GetCollection<BsonDocument>("sites").Find(Builders<BsonDocument>.Filter.Eq("Name", "s1")).Single();
+        var raw = database.MongoDatabase.GetCollection<BsonDocument>("sites").Find(new BsonDocument("Name", "s1")).Single();
         Assert.Equal("Oslo", raw["h"]["c"].AsString);
         Assert.Equal(2.0, raw["h"]["w"]["Y"].AsDouble);
 #if !EF8 && !EF9

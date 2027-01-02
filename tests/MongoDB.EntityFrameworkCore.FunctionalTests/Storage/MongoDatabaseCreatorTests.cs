@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Entities.Guides;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -686,8 +685,7 @@ public class MongoDatabaseCreatorTests
     [InlineData(false)]
     public async Task CreateDatabase_creates_index_with_filter(bool async)
     {
-        var filter = Builders<BsonDocument>.Filter.Eq(a => a["Country"], "UK");
-        var options = new CreateIndexOptions<BsonDocument> { PartialFilterExpression = filter };
+        var options = new CreateIndexOptions<BsonDocument> { PartialFilterExpression = new BsonDocument("Country", "UK") };
         var database = await TemporaryDatabaseFixture.CreateInitializedAsync();
 
         var context = MyContext.CreateCollectionOptions(database.MongoDatabase,

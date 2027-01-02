@@ -247,7 +247,7 @@ internal sealed class LookupExpression
     public IReadOnlyList<LookupKeyPair>? CompositeKey { get; private set; }
 
     /// <summary>
-    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="InstantKeys"/>).
+    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="EqualityKeys"/>).
     /// </summary>
     public bool ComparesInstants { get; init; }
 
@@ -539,8 +539,8 @@ internal sealed class LookupExpression
     internal bool CanBeFilteredOnClient
         => Navigation is { IsCollection: false } && IsStreamableReference && !PreserveNullAndEmptyArrays && MatchesAtMostOneDocument;
 
-    /// <summary>Whether $unwind should be applied after $lookup.</summary>
-    public bool ShouldUnwind => IsReference || ForceUnwind;
+    /// <summary>Whether $unwind is applied after $lookup, so that the field holds one document. Nothing that reads the collection can share it.</summary>
+    public bool ShouldUnwind => IsReference || ForceUnwind || PipelineKind is LookupPipelineKind.CorrelatedReducer;
 
     public bool ForceUnwind { get; }
 

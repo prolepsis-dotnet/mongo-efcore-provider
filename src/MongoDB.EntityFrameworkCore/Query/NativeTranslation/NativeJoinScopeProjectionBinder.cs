@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;  // IsEFPropertyMethod()
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.Visitors;
@@ -785,6 +784,12 @@ internal static class NativeJoinScopeProjectionBinder
                 var converted = NullWhenUnmatched(scope, convert.Operand, presentPrefix, underOperator: true);
                 return ReferenceEquals(converted, convert.Operand) ? value : new MongoConvertExpression(converted, convert.Type);
 
+            case MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot } complement:
+                var complemented = NullWhenUnmatched(scope, complement.Operand, presentPrefix, underOperator: true);
+                return ReferenceEquals(complemented, complement.Operand)
+                    ? value
+                    : new MongoUnaryExpression(MongoUnaryOperator.BitNot, complemented, complement.Type);
+
             case MongoValueTextExpression text:
                 var named = NullWhenUnmatched(scope, text.Operand, presentPrefix, underOperator: true);
                 return ReferenceEquals(named, text.Operand) ? value : new MongoValueTextExpression(named, text.ValueType);
@@ -849,7 +854,8 @@ internal static class NativeJoinScopeProjectionBinder
 
     private static bool PassesMissingValueOn(MongoExpression value)
         => value is MongoMathExpression or MongoBinaryExpression { IsArithmetic: true } or MongoConvertExpression or MongoValueTextExpression
-            or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression;
+            or MongoDatePartExpression or MongoDateAddExpression or MongoDateTimeOffsetLocalExpression
+            or MongoUnaryExpression { Operator: MongoUnaryOperator.BitNot };
 
     // The optional levels a computed value always reads. Not those under a conditional or `??`, which may not read theirs.
     private static IEnumerable<MongoJoinScopeLevel> LevelsRead(MongoJoinScope scope, MongoExpression value)

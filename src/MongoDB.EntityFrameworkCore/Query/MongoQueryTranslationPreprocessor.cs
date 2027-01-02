@@ -43,7 +43,12 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 
     /// <inheritdoc />
     public override Expression NormalizeQueryableMethod(Expression expression)
-        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(expression));
+        // Navigation expansion gives the query filters here, which aren't in the query before.
+        => _leftJoinedRows.MarkRows(base.NormalizeQueryableMethod(KeepNullTests(expression)));
+
+    // EF Core changes what these tests mean. The second one has to see what the first one makes of `Equals(o.Lines, null)`.
+    private Expression KeepNullTests(Expression expression)
+        => new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext.Model).Visit(new EqualsNullRewriter().Visit(expression));
 
     /// <inheritdoc />
     public override Expression Process(Expression query)
@@ -53,9 +58,8 @@ public class MongoQueryTranslationPreprocessor : QueryTranslationPreprocessor
 #endif
         query = RewriteElementAt(query);
         query = FinalPredicateHoistingVisitor.Hoist(query);
-        query = new EntityFrameworkDetourExpressionVisitor(QueryCompilationContext).Visit(query);
         query = new LocalCollectionFilterFoldingVisitor(QueryCompilationContext).Visit(query);
-        query = new EqualsNullRewriter().Visit(query);
+        query = KeepNullTests(query);
         query = new NullableConversionRewriter().Visit(query);
         query = new InterfaceMemberRewriter().Visit(query);
         query = new NamedPropertyTextRewriter(QueryCompilationContext.Model).Visit(query);

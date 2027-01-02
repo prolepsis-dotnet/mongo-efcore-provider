@@ -30,9 +30,10 @@ namespace MongoDB.EntityFrameworkCore.Query.Expressions;
 /// </remarks>
 internal sealed class MongoSizeExpression : MongoExpression
 {
-    public MongoSizeExpression(string fieldName, Type type, bool nullSafe = false, LookupExpression? countSource = null)
+    public MongoSizeExpression(string fieldName, Type type, bool nullSafe = false, LookupExpression? countSource = null, bool hasNumberedFields = false)
     {
         CountSource = countSource;
+        HasNumberedFields = hasNumberedFields;
         FieldName = fieldName;
         Type = type;
         NullSafe = nullSafe;
@@ -45,6 +46,9 @@ internal sealed class MongoSizeExpression : MongoExpression
     /// the count it holds rather than <c>$size</c> of an array of every related document.
     /// </summary>
     public LookupExpression? CountSource { get; }
+
+    /// <summary>Whether the elements are documents that can have a field whose name is a number, so that <c>Els.1</c> can be a field or a position.</summary>
+    public bool HasNumberedFields { get; }
 
     /// <summary>
     /// Whether the path is wrapped in <c>$ifNull</c> so a missing or null array counts as empty instead of

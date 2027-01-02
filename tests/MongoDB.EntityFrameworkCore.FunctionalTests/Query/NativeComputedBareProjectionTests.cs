@@ -19,7 +19,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
@@ -319,8 +318,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // otherwise every count test could pass while covering three states instead of four.
         var (_, raw) = Seed(nameof(Ragged_seed_really_carries_all_four_array_states));
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty)
-            .SortBy(d => d["Title"]).ToList();
+        var stored = raw.Find(new BsonDocument()).ToList().OrderBy(d => d["Title"]).ToList();
 
         Assert.Equal(["p1_two", "p2_empty", "p3_missing", "p4_null", "p5_one"],
             stored.Select(d => d["Title"].AsString).ToArray());
@@ -726,7 +724,7 @@ public class NativeComputedBareProjectionTests(TemporaryDatabaseFixture database
         // Hop-fixture self-check: absent and explicit-null Notes are only distinguishable in raw BSON.
         var (_, raw) = SeedHop(nameof(Ragged_HOP_seed_really_carries_all_four_array_states));
 
-        var stored = raw.Find(FilterDefinition<BsonDocument>.Empty).SortBy(d => d["Title"]).ToList();
+        var stored = raw.Find(new BsonDocument()).ToList().OrderBy(d => d["Title"]).ToList();
 
         Assert.Equal(["h1_two", "h2_empty", "h3_missing", "h4_null", "h5_one"],
             stored.Select(d => d["Title"].AsString).ToArray());

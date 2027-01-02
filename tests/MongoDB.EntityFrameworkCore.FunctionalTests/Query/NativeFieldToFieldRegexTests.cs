@@ -20,7 +20,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -468,7 +467,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
         Assert.Empty(database.MongoDatabase.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList());
+            .Find(new BsonDocument()).ToList());
     }
 
     // Likewise uint above int.MaxValue (UInt32Serializer: Int32 representation, no overflow allowed).
@@ -482,7 +481,7 @@ public class NativeComputedReceiverRegexTests(TemporaryDatabaseFixture database)
         var ex = Record.Exception(() => db.SaveChanges());
         Assert.IsType<OverflowException>(ex);
         Assert.Empty(database.MongoDatabase.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList());
+            .Find(new BsonDocument()).ToList());
     }
 
     // The largest storable unsigned values: $toString renders them exactly.

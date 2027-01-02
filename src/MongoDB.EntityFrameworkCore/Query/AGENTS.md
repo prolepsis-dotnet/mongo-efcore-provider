@@ -62,7 +62,9 @@ Gate and refusals:
   that form: constants, captured values and copies of properties stored alike, under conditionals and `??`
   (`TryTranslateInStoredForm`); only an integer or enum stored as another type of number takes a computed value
   (`StoredOrdering.StoresClrValue`). A computed number must fit the property (`TryKeepInRange`, #357): the server's arithmetic widens, so an
-  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A computed value that
+  `int` or `long` is converted back on the server (overflow fails the update) and a computed `float`, unsigned or small integer is declined. A whole number
+  for a `double` or `decimal` property is converted in each branch (`ToStoredNumber`, #689), because its widening cast was dropped. A copy between a binary vector
+  and a plain array is declined (`IsSameVectorForm`, #690). A computed value that
   `CanBeNull` for a required property is wrapped in `$ifNull` with an expression that fails the command. A copied field must be in every document (required hops only), or be the left of `??`. All or nothing:
   any declined part fails the translation. `MongoBulkUpdate`/`MongoBulkTargetQuery` are plain data, so the plan holds no
   driver update or LINQ type. The refusals below still run before a native render (`ThrowIfBulkRefused`, a deliberately conservative net).
@@ -117,6 +119,12 @@ Scope, joins, grouping:
 - **The shaper of an included or projected collection's element includes its owned navigations** (`WrapWithElementIncludes`). Without them a tracked element
   overwrites its stored owned data on the next save. Its `RootReferenceExpression` has an identity (`CreateIncludedArrayProjection`),
   because the query root may be of the same type.
+- **No shaper may make an entity without its owned data** (`MissingOwnedDataFinder`, called in `CompileShapedQuery`, which compiles every shaper that returns rows).
+  EF Core adds no Include for an entity in an object (`new Box { P = p }`) when a `Distinct` or a set operation follows, and saving such an entity removes
+  the data. The check compares the shaper's Includes with the model, whatever the operators are. To answer such a query, add the Includes to the shaper; don't weaken the check.
+  An entity that is made only to read a property, or for a null or type test (`new Dto(p.Name, p.Manager)`, a constructor the client calls), has no Includes
+  either: it is allowed, and made untracked (`UntrackValueReads`). So are the entities of `p == p.Manager`, which is compared by
+  key: `ClientObjectComparisonRewriter` has to run before the check. An entity in a `Contains` or another method call has its Includes.
 - **A shaper binding lives as long as its variable** (`_projectionBindings`, scoped by `VisitBlock` and the `IncludeExpression` case). `bsonDocN`/`bsonArrayN`
   is declared by the block that assigns it, so a sibling member (`new { p, Kids = p.Kids.ToList() }`) reads from the row's document, not from the entity's
   variable. Don't lift the variables to the lambda to share them: a sibling evaluated before the entity would read null.
@@ -590,6 +598,11 @@ Scope, joins, grouping:
   A `Distinct` of groups is such a second grouping, unless the rows have the whole key in them: they are distinct already, so it adds nothing
   (`TryBindDistinctOfGroups`) and the rows can also be an operand of a set op, which a second grouping can't. It is declined if the reader casts a value
   in a way that can make two of them one (`(float)g.Key`, `MongoProjection.CastByReader`).
+- **The rows of `GroupBy(k).Select(g => g.First())` are documents** (`GroupsToWholeDocument`), and the `$project` of a `Select` after it is written just before the
+  terminal stage. So a `Distinct` and a `Contains` compute the value from the documents, the `Distinct` with the earlier group as `PriorStage`; only an aggregate
+  without a selector reads the alias (#669). Without a `Select` in between, a selector, a predicate and a sort key read the entity.
+  If it has owned data, EF Core adds a `Select` with its Includes ahead of the `First`. `WithoutOwnedIncludes` drops it, but not an Include that the user wrote (`AutoInclude(false)`): values can be read, and
+  `MissingOwnedDataFinder` refuses the entity itself and a whole owned object of it (`DropsOwnedIncludes`), which would be read without its mapping. Refused: a `GroupBy` after the `Select` or that `Distinct`, and the `Distinct` if there is a `PriorStage` already.
 - **A column of a `Distinct` keeps what its alias doesn't say** (`MongoGroupingKeyPart`): that its null is one C# throws for (`ReadsNullStrictly`: a joined document that
   isn't there, `o.Score.Value`), so that a `GroupBy` of the rows doesn't make a group of 0 from it, the property it is stored as (`StoredProperty`), and that the reader casts it (`CastByReader`).
   An operator that would hide such a null (a comparison, `$max` over whole rows, `Math.Max`) is declined; one that passes it on is read strictly.
@@ -736,6 +749,9 @@ Rendering (null/missing/dialect semantics):
     - An enum stored as another number is converted where the server needs the number: a cast to its underlying type, and a branch of `??` or `?:` (`AsNumberOfEnum`).
       A final `Select` leaves both to the client (`ConvertsStoredEnum`), which reads a null of a required enum as its default.
   - Equality with a value still compares the stored string, which an index can serve. The other comparisons go to `$expr`.
+  - A `decimal` or `double` can have several texts (`10.0` and `10`, `StoredValueConversion.HasSeveralTexts`, #738). A `Distinct`, a set operation or a distinct count
+    compares the numbers and keeps the first text (`EqualityKeys`, as for a `DateTimeOffset`), also inside an owned object that is compared whole. That text stands for the
+    others, so equality over the rows of an earlier stage compares the number too (`MayStandForOtherText`). Text that is no number is a server error, as it is in a `GroupBy`.
   - `$elemMatch` can't convert, so such a predicate over an owned collection is a `MongoQuantifierExpression`, like a correlated one.
   - The conversion of a missing element is null, so `MayBeNull` is true for it and `<` gets its null guard.
   - Don't store such a value: `ExecuteUpdate` declines a computed value for a property that isn't stored as its CLR value (`NativeBulkTranslation`).
@@ -794,6 +810,12 @@ Rendering (null/missing/dialect semantics):
 - **`$toLower`/`$toUpper` are never emitted** (ASCII-only): `Where` becomes an anchored case-insensitive regex;
   `Select` projects the raw string and re-applies the mapping client-side. After such a leaf
   (`HasClientCaseMappingProjectionLeaf`) value-reading operators decline.
+- **Whether the client makes a value of the rows is decided in `MongoSelectDefinition`**, for `Distinct` (`HoldsClientValuesForDistinct`, also in `TranslateDistinctBy`) and for
+  the set operations (`HoldsClientValuesForSetOperation`): a change of case, a method of the application or an object made of the entity, a string as a new list or array, a whole
+  complex value. Add a new kind there, not to the checks of an operand's shape (`IsProjectedOperandSelect`). `Concat` takes a list of characters, and all set operations
+  take `AsEnumerable()`, which is the string itself. `Distinct` refuses that too, because a `GroupBy` by it afterwards can't be read, and keeps a change of case (`ClientDistinct`).
+  `IsEntityOperand` and `TryBindContains` ask something else, whether the rows are the entities, and `VisitMethodCall` and `TryGetBareServerValueProjection` decide for the operators that
+  read one value.
 - **DateTime read-back must honour the property's `DateTimeKind`** (`NativeDateTimeKindReadBack`): untraceable values,
   whole-document class-map reads with kind-sensitive members, and set ops whose operands differ in kind decline. Don't fold
   this into `HasDefaultKeySerialization`.
@@ -870,6 +892,9 @@ Rendering (null/missing/dialect semantics):
   type is lenient, and right by chance for a number or an enum that is stored as text.
 - **A value selected as `object` is read by the type that the query boxes** (`(object)o.Price`, `(object)g.Key`; `CreateAliasRead`, `FindBoxedType`), or the reader returns what is stored, without
   an error: a `Decimal128`, or an `int` for an enum (#624). The type comes from the C# expression, not from the staged field, which has lost a cast such as `(object)(int)o.Level`.
+  `g.Key` doesn't tell what its key selector casts, so ask `TypesOfObject(value, select)`, which looks there, and not `StoredSerialization.TypesOfObject` (#643).
+  A property's serializer only makes the property's own type: read by `PropertyReadType` and then cast, also in an element of a list (#647).
+  A cast under the boxing counts too: read `(object)(int)g.Key` as `(int)g.Key` is read, and box that.
   All rows of a set operation are read through the first operand's expression: where another operand boxes another type, the server must give the values of all operands as the types that they have in C#, and they are then read from
   that (`TryReadObjectsAlike`, `IsStoredAsItsType`). Otherwise a query that reads the value is refused (not one that counts the rows: `UnreadableObjects`), as is a `?:` or `??` whose branches have such types. What compares the rows (`Distinct`, `GroupBy` and all set
   operations but `Concat`) is also refused if two of the types can be stored equal (`StoredSerialization.CanBeStoredEqual`): as objects `16`, `16L` and `16m` are three values.
@@ -1201,6 +1226,8 @@ Shapers and projections:
   operand of a string operator is text (`CharAsString`). Beside a character of a string, a constant or captured one is
   sent as text (`StoreCharsAlike`, `TryStoreCharsAlike` for a set operation). Beside a stored `char` the value is text in some rows and a number in others
   (`MixesCharForms`): it can be projected, but not sorted, grouped, deduplicated or compared.
+- **EF Core changes `o.Lines == null` over a collection navigation to `o == null`** (never true) unless `EntityFrameworkDetourExpressionVisitor` puts a cast around it (#764). It runs after
+  `EqualsNullRewriter`, and for query filters too (`NormalizeQueryableMethod`). A rewrite that protects a form from EF has to run in both places.
 - **Owned-entity equality** (`p.Home == x`, `Visits.Contains(x)`) is a per-property conjunction over every CLR-mapped
   non-shadow property, not a sub-document match; `ElementParam` (not `SelfParam`, which enables
   root-entity arms wrong inside `$elemMatch`) marks the element operand. Parameter comparands over all-nullable
@@ -1271,7 +1298,8 @@ Shapers and projections:
   long arithmetic it is part of into that of doubles (and `$bitAnd` refuses it). So `IntegerDivide` ends in `$toLong`, which truncates, and `LongDivide`
   (a `long` or `ulong` result) also divides as Decimal128, of operands made long first: `$toDecimal` keeps 15 digits of a double, which is how another
   client can have stored a long. A quotient cast to `double` keeps its `$toDouble` (`HoldsIntegerQuotient`): longs that differ can be the same double,
-  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. Other widening casts are dropped, so an alias read as a `double` may
+  which `Distinct` and `GroupBy` must see, and `ExecuteUpdate` must store a double. So does any `long` or `ulong` cast to `double` (`IsLongToDouble`, #554), except in
+  a comparison with a value and as the last sort key, where the cast would cost the index. Other widening casts are dropped, so an alias read as a `double` may
   hold a long and is rounded (`BsonBinding.CreateRoundingSerializer`). An intermediate that overflows a long fails the query.
 - **Primitive collections, dictionaries and composite-key `Contains` are query-dialect only**, except `arrayField.Contains(item)`
   (`MongoArrayContainsExpression`), which also has an aggregation form `{$in: [item, {$ifNull: [<array>, []]}]}` (negation wraps `$not`).
@@ -1318,9 +1346,19 @@ Shapers and projections:
     that is stored (`StoredTypeOf`), which a converter can make an array.
   - **Values are serialized by the array's ITEM serializer** (`TranslateElementValue`), and relational operators, `Max` and `Min` need
     `IsServerOrdered`: a `Guid`, `TimeSpan` or `DateTimeOffset` does not sort as in .NET.
+  - **The range beside an exact comparison of an instant is a `MongoIndexHintExpression`** (#678). Only that node is left out of an aggregation expression;
+    never recognize a hint by its shape, because a comparison that is left out selects every document.
+  - **A count against a constant is `{ "Els.1": { $exists: true } }`**, which an index can serve. It is wrong if an element has a field named `1`, so `MongoSizeExpression.HasNumberedFields`
+    turns it off where the model has such a name (#744). A field that the model doesn't know would still be counted as a position.
+  - **What a row reads from a group key has to be looked through** (`EqualityKeys.RowsOf`, #746): `g.Key` is only `_id` in the projection, and doesn't tell that it has a date in it.
+  - **In a whole that is compared, each `DateTimeOffset` is compared by its instant too** (#675): member by member in an owned or a complex object. Two tuples or two
+    constructed objects, and the items of a list of them, are compared as arrays (`TryCompareByInstant`, `TryTranslateRowInList`), where a date is its instant and a missing field is null.
+  - **An object that the query makes is compared by its members wherever the comparison is written** (`TryTranslateObjectEquality`, #730), also with a captured one, which is
+    read for each execution (`MembersOf`, #731). The client compares references, so `ClientObjectComparisonRefuser` refuses a `==` or `!=` that is left in the shaper after `ClientObjectComparisonRewriter`. A new node in such a
+    comparison has to be admitted by `NativeProjectionBinder.IsArrayFreeComputedSubtree`, or a `Select` is refused where a filter works.
   - **A `DateTimeOffset` in an array is compared by its instant** (`MongoInstantExpression`, #324), like a property. The range over the elements goes in an `$elemMatch`
     of its own (`NarrowByInstantRange`), because only that can use an index; it always matches at least what the exact test does, so both can be negated.
-    As a key (`InstantKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
+    As a key (`EqualityKeys`) the server compares the instant, and the first stored value goes on: `MongoGroupKeyValuesStage` puts it back into the `_id` of a `$group`, so
     nothing that reads a key has to know; the set operations keep the first row, and a `$lookup` tests the range of the millisecond, which can use an index, before the exact instant (`ComparesInstants`; not for an `Include`, because
     EF Core compares the offsets of keys when it connects entities). A value that isn't stored as the document counts as it is stored (`RenderInstantKeyAt`): old data, or a converted property whose
     converter isn't known after an earlier stage.
@@ -1376,7 +1414,8 @@ Shapers and projections:
   - **The projection side binds such a leaf whole** (`NativeProjectionBinder.ReadsArrayValue` and the matching arm of
     `MongoProjectionBindingExpressionVisitor.Visit`): the element lambda has no client form over the projected value.
   - The vectorSearch pre-filter language has neither `$elemMatch` nor `$expr`, so `NativeVectorSearchBinder` declines a filter that reads an array value,
-    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`.
+    and `IsVectorSearchFilter` keeps `Contains` of a value that can be null as `{ field: value }`. It has no constant condition either: the binder leaves
+    those out, and a pre-filter that is false as a whole is sent as `{ $nor: [{}] }`.
 - **A member read through an interface** (`((ISoftDelete)e).IsDeleted`, #283) becomes a read of the member that implements it (`InterfaceMemberRewriter`), before
   nav-expansion and again after it, which adds the query filters. An explicit implementation is left as it is, and declines.
 - **Spec scalar functions.**

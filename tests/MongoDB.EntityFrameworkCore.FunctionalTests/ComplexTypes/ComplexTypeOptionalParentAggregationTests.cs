@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
@@ -66,7 +65,7 @@ public class ComplexTypeOptionalParentAggregationTests(TemporaryDatabaseFixture 
         }
 
         collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .UpdateOne(Builders<BsonDocument>.Filter.Eq("Name", "d"), Builders<BsonDocument>.Update.Unset("Opt"));
+            .UpdateOne(new BsonDocument("Name", "d"), new BsonDocument("$unset", new BsonDocument("Opt", 1)));
         return collection;
     }
 

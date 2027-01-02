@@ -79,6 +79,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         public decimal Cents { get; set; } = 7.5m;
         public Level Named { get; set; } = Level.High;
         public Code Code { get; set; } = new() { Value = "code" };
+        public int TextQty { get; set; } = 12;
         public byte[] Bytes { get; set; } = [1, 2];
         public int One { get; set; } = 1;
         public int Sixteen { get; set; } = 16;
@@ -601,6 +602,125 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         }
     }
 
+    // `g.Key` is what the key selector casts to object (#643).
+    [Fact]
+    public void A_key_that_is_an_object()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([12.5m], orders.GroupBy(o => (object)(o.Decimal + 1)).Select(g => g.Key));
+        Assert.Equal([16L], orders.GroupBy(o => (object)(long)o.Int).Select(g => g.Key));
+        Assert.Equal([(short)3], orders.GroupBy(o => (object?)(o.MaybeShort ?? o.Short)).Select(g => g.Key));
+        Assert.Equal([11.5m], orders.GroupBy(o => (object)o.Decimal, (key, g) => new { key, N = g.Count() }).ToList().Select(r => r.key));
+        Assert.Equal([11.5m], orders.GroupBy(o => (object)o.Decimal).Select(g => new { g.Key, N = g.Count() }).Where(r => r.N == 1).ToList().Select(r => r.Key));
+        Assert.Equal([11.5m], orders.GroupBy(o => (object)o.Decimal).Select(g => new { g.Key }).Distinct().ToList().Select(r => r.Key));
+        Assert.Equal([11.5m], orders.GroupBy(o => new { A = (object)o.Decimal, o.Id }).Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key.A));
+        Assert.Equal([11.5m], orders.GroupBy(o => new { A = (object)o.Decimal, o.Id }).Select(g => g.Key).ToList().Select(k => k.A));
+        var decimals = orders.GroupBy(o => (object)o.Decimal).Select(g => new { g.Key });
+        Assert.Equal([11.5m, 11.5m], decimals.Concat(orders.GroupBy(o => (object)o.Decimal).Select(g => new { g.Key })).ToList().Select(r => r.Key));
+        Assert.Equal([16, "text"], orders.GroupBy(o => (object)o.Int).Select(g => new { g.Key })
+            .Concat(orders.GroupBy(o => (object)o.Text).Select(g => new { g.Key })).ToList().Select(r => r.Key));
+        AssertRefused(decimals.Concat(orders.GroupBy(o => (object)o.Level).Select(g => new { g.Key })));
+        AssertRefused(orders.GroupBy(o => (object)o.Sixteen).Select(g => new { g.Key }).Union(orders.GroupBy(o => (object)o.LongSixteen).Select(g => new { g.Key })));
+        Assert.Equal([16L], orders.GroupBy(o => o.Int).Select(g => new { X = new { V = (object)(long)g.Key } }).ToList().Select(r => r.X.V));
+        Assert.Equal([1], orders.GroupBy(o => o.Level).Select(g => new { X = new { V = (object)(int)g.Key } }).ToList().Select(r => r.X.V));
+        Assert.Equal(["text", 16], db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Int : o.Text).Select(g => g.Key).ToList().OrderBy(v => v is int));
+        AssertRefused(db.Orders.GroupBy(o => (object)o.Cents).Select(g => g.Key));
+        AssertRefused(db.Orders.GroupBy(o => (object)o.Named).Select(g => g.Key));
+        AssertRefused(db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Level : o.Text).Select(g => g.Key));
+        AssertRefused(db.Orders.GroupBy(o => o.Id == 1 ? (object)o.Level : o.Text).Select(g => new { g.Key, N = g.Count() }));
+
+        static void AssertRefused<T>(IQueryable<T> query)
+        {
+            var exception = Record.Exception(() => query.ToList());
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
+    }
+
+    // The rows of the Distinct don't tell what was cast to object (#679).
+    [Fact]
+    public void A_key_that_is_an_object_of_distinct_rows()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([Level.High], orders.Select(o => new { V = (object)o.Level }).Distinct().GroupBy(r => r.V).Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key));
+        Assert.Equal([11.5m], orders.Select(o => new { V = (object)o.Decimal }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        Assert.Equal([16L], orders.Select(o => new { V = (object)(long)o.Int }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        Assert.Equal([Level.High], orders.Select(o => new { o.Level }).Distinct().GroupBy(r => (object)r.Level).Select(g => g.Key));
+        Assert.Equal(["text"], orders.Select(o => new { V = (object)o.Text }).Distinct().GroupBy(r => r.V).Select(g => g.Key));
+        var rows = orders.Select(o => new { V = (object)o.Level, o.Id }).Distinct().GroupBy(r => new { r.V, r.Id });
+        Assert.Equal([Level.High], rows.Select(g => new { g.Key.V, N = g.Count() }).ToList().Select(r => r.V));
+        Assert.Equal([Level.High], rows.Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key.V));
+        Assert.Equal([Level.High], rows.Select(g => g.Key).ToList().Select(k => k.V));
+    }
+
+    // To unbox a null throws, and gave 0 (#680).
+    [Fact]
+    public void A_key_that_is_an_object_is_cast_back()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        Assert.Equal([16], orders.GroupBy(o => (object)o.Int).Select(g => new { V = (int)g.Key }).ToList().Select(r => r.V));
+        Assert.Equal([Level.High], orders.GroupBy(o => (object)o.Level).Select(g => (Level)g.Key));
+        Assert.Equal([11.5m], orders.GroupBy(o => (object)o.Decimal).Select(g => new { V = (decimal)g.Key }).ToList().Select(r => r.V));
+
+        var nulls = orders.GroupBy(o => o.Id == 1 ? null : (object?)o.Int);
+        Assert.Equal([null], nulls.Select(g => new { V = (int?)g.Key }).ToList().Select(r => r.V));
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => new { V = (int)g.Key! }).ToList());
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => (int)g.Key!).ToList());
+        Assert.Throws<InvalidOperationException>(() => nulls.Select(g => new { P = new { V = (int)g.Key! } }).ToList());
+    }
+
+    // Never what is stored: 750 cents, the name of the enum, or "12".
+    [Fact]
+    public void A_key_that_is_an_object_and_stored_in_another_form_is_cast_back_or_refused()
+    {
+        using var db = fixture.CreateContext();
+        var orders = db.Orders.Where(o => o.Id == 1);
+
+        var texts = orders.GroupBy(o => (object)o.TextQty);
+        Assert.Equal([12], texts.Select(g => new { V = (int)g.Key }).ToList().Select(r => r.V));
+        Assert.Equal([12], texts.Select(g => (int)g.Key));
+        Assert.Equal([12], texts.Select(g => new { P = new { V = (int)g.Key } }).ToList().Select(r => r.P.V));
+
+        var cents = orders.GroupBy(o => (object)o.Cents);
+        AssertRefused(() => cents.Select(g => new { V = (decimal)g.Key }).ToList());
+        AssertRefused(() => cents.Select(g => (decimal)g.Key).ToList());
+        AssertRefused(() => cents.Select(g => new { P = new { V = (decimal)g.Key } }).ToList());
+        AssertRefused(() => cents.Select(g => new { V = (int)g.Key }).ToList());
+        AssertRefused(() => cents.Select(g => new { P = new { V = (int)g.Key } }).ToList());
+        AssertRefused(() => cents.Select(g => new { V = (long)g.Key }).ToList());
+
+        var names = orders.GroupBy(o => (object)o.Named);
+        AssertRefused(() => names.Select(g => new { V = (Level)g.Key }).ToList());
+        AssertRefused(() => names.Select(g => (Level)g.Key).ToList());
+        AssertRefused(() => names.Select(g => new { P = new { V = (Level)g.Key } }).ToList());
+
+        AssertRefused(() => orders.Select(o => new { A = (object)o.Cents }).Distinct().GroupBy(r => r.A).Select(g => new { V = (long)g.Key }).ToList());
+        AssertRefused(() => orders.GroupBy(o => new { A = (object)o.Cents, o.Id }).Select(g => new { V = (long)g.Key.A }).ToList());
+
+        static void AssertRefused(Action query)
+        {
+            var exception = Record.Exception(query);
+            Assert.True(exception is not null && IsRefusal(exception), exception?.ToString() ?? "no exception");
+        }
+    }
+
+    [Fact]
+    public void A_cast_member_of_a_joined_document_in_a_nested_object()
+    {
+        using var db = fixture.CreateContext();
+
+        var row = db.Orders.Where(o => o.Id == 1)
+            .Select(o => new { P = new { A = (long)o.Customer!.Int, B = (object)(long)o.Customer.Int, C = (object)(int)o.Customer.Level, D = (object)o.Customer.Level } })
+            .Single();
+
+        Assert.Equal([16L, 16L, 1, Level.High], new[] { row.P.A, row.P.B, row.P.C, row.P.D });
+    }
+
     // What to write instead of the set operations that are refused.
     [Fact]
     public void A_nullable_member_for_each_type_in_a_set_operation()
@@ -724,6 +844,20 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
         var groups = db.Orders.GroupBy(Expression.Lambda<Func<Order, T>>(key, order));
         check("g.Key", () => groups.Select(g => (object?)g.Key).ToList());
         check("g.Key member", () => groups.Select(g => new { V = (object?)g.Key, N = g.Count() }).ToList().Select(r => r.V));
+
+        // The cast is in the key, which `g.Key` doesn't tell (#643).
+        var boxed = Expression.Convert(key, typeof(object));
+        var boxedGroups = db.Orders.GroupBy(Expression.Lambda<Func<Order, object?>>(boxed, order));
+        check("object as key", () => boxedGroups.Select(g => g.Key).ToList());
+        check("object as key, member", () => boxedGroups.Select(g => new { V = g.Key, N = g.Count() }).ToList().Select(r => r.V));
+        check("object as key, nested", () => boxedGroups.Select(g => new { X = new { V = g.Key } }).ToList().Select(r => r.X.V));
+        var cells = db.Orders.GroupBy(Expression.Lambda<Func<Order, Cell>>(
+            Expression.MemberInit(
+                Expression.New(typeof(Cell)), Expression.Bind(typeof(Cell).GetProperty(nameof(Cell.Id))!, Expression.Property(order, nameof(Order.Id))),
+                Expression.Bind(typeof(Cell).GetProperty(nameof(Cell.Value))!, boxed)), order));
+        check("object in the key", () => cells.Select(g => new { V = g.Key.Value, N = g.Count() }).ToList().Select(r => r.V));
+        check("object in the key, bare", () => cells.Select(g => g.Key.Value).ToList());
+        check("whole key with an object", () => cells.Select(g => new { g.Key, N = g.Count() }).ToList().Select(r => r.Key.Value));
         check("cast after Distinct", () => db.Orders.Select(Expression.Lambda<Func<Order, T>>(key, order)).Distinct().Select(v => (object?)v).ToList());
     }
 
@@ -750,6 +884,7 @@ public class ValueAsObjectTests(ValueAsObjectTests.Fixture fixture) : IClassFixt
                 b.Property(o => o.Local).HasDateTimeKind(DateTimeKind.Local);
                 b.Property(o => o.Cents).HasConversion(v => (long)(v * 100), v => v / 100m);
                 b.Property(o => o.Named).HasConversion<string>();
+                b.Property(o => o.TextQty).HasConversion<string>();
                 b.Property(o => o.Code).HasConversion(c => c.Value, v => new Code { Value = v });
                 b.HasOne(o => o.Customer).WithMany(c => c.Orders).HasForeignKey(o => o.CustomerId);
                 b.OwnsOne(o => o.Box, x => x.Property(v => v.Local).HasDateTimeKind(DateTimeKind.Local));

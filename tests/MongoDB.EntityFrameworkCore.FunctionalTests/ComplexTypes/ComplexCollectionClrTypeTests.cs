@@ -18,7 +18,6 @@ using System.Collections.ObjectModel;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
@@ -75,7 +74,7 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
         SingleEntityDbContext<H<TC>> Ctx() => SingleEntityDbContext.Create(collection, mb => mb.Entity<H<TC>>().ComplexCollection(h => h.Items), null,
             b => { b.ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning));  });
-        BsonValue StoredItems(string name) => raw.Find(Builders<BsonDocument>.Filter.Eq("Name", name)).Single()["Items"];
+        BsonValue StoredItems(string name) => raw.Find(new BsonDocument("Name", name)).Single()["Items"];
 
         using (var db = Ctx())
         {
@@ -118,14 +117,14 @@ public class ComplexCollectionClrTypeTests(TemporaryDatabaseFixture database) : 
             if (bulkServed)
             {
                 Assert.Equal(1, db.Entities.Where(h => h.Items.Any(i => i.Label == "y")).ExecuteUpdate(s => s.SetProperty(h => h.Name, h => h.Name + "!")));
-                Assert.Equal(["a", "b!"], raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+                Assert.Equal(["a", "b!"], raw.Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
             }
             else
             {
                 var ex = Assert.Throws<InvalidOperationException>(() =>
                     db.Entities.Where(h => h.Items.Any(i => i.Label == "y")).ExecuteUpdate(s => s.SetProperty(h => h.Name, h => h.Name + "!")));
                 Assert.Contains(BulkRefused, ex.FullMessage());
-                Assert.Equal(["a", "b"], raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order());
+                Assert.Equal(["a", "b"], raw.Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order());
             }
         }
     }

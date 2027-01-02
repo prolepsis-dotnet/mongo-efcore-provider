@@ -124,7 +124,7 @@ Only Storage may call the driver client/collection/session types directly.
   `IDbContextOptions` and `ICurrentDbContext` for this, so it has a second public constructor taking them; the original one
   stays (a creator built with it runs no delegates) so the public constructor is not a break.
 - **Query → Storage seam is `MongoClientWrapper.Execute(MongoExecutableQuery)`**; the wrapper doesn't translate. It runs the pipeline
-  (`NativePipeline`) through `Aggregate`, and no LINQ object of the driver is created (`QueriesCarryNoDriverProviderTests`).
+  (`NativePipeline`) through `Aggregate`; every query arrives with one (`QueriesCarryNoDriverProviderTests`).
   Bulk `ExecuteUpdate`/`ExecuteDelete` crosses as behavior: `MongoBulkOperationExecutor` runs a `MongoBulkPlan` whose
   translation delegates are invoked per execution (translation is parameter-value-dependent). The filter is a `BsonDocument`, the update a
   `MongoBulkUpdate` (a `$set` document or an update pipeline; only `ToDefinition()` makes the driver's `UpdateDefinition`, at the call) and the

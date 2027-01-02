@@ -20,7 +20,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -123,14 +122,14 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
     {
         var (filter, expected) = Filters[name];
         var collection = Seed();
-        Assert.Equal(All.Length, collection.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(All.Length, collection.CountDocuments(new BsonDocument()));
 
         using var db = CreateContext();
         Assert.Equal(expected, db.Set<Row>().Where(filter).OrderBy(x => x.Id).Select(x => x.Id).ToList());
 
 #if !EF8 // No bulk operations on EF8.
         Assert.Equal(expected.Length, db.Set<Row>().Where(filter).ExecuteDelete());
-        Assert.Equal(All.Except(expected), collection.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["_id"].AsInt32).Order());
+        Assert.Equal(All.Except(expected), collection.Find(new BsonDocument()).ToList().Select(d => d["_id"].AsInt32).Order());
 #endif
     }
 
@@ -148,7 +147,7 @@ public class MissingArrayCountTests(TemporaryDatabaseFixture database) : IClassF
     private IMongoCollection<BsonDocument> Seed()
     {
         var collection = database.MongoDatabase.GetCollection<BsonDocument>(CollectionName);
-        collection.DeleteMany(FilterDefinition<BsonDocument>.Empty);
+        collection.DeleteMany(new BsonDocument());
         collection.InsertMany(Documents.Select(BsonDocument.Parse));
         return collection;
     }

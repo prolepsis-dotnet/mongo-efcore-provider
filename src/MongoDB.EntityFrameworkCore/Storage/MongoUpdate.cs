@@ -24,13 +24,22 @@ using Microsoft.EntityFrameworkCore.Update;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Serializers;
 
 namespace MongoDB.EntityFrameworkCore.Storage;
 
-internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, IUpdateEntry? replaced = null)
+/// <param name="entry">The <see cref="IUpdateEntry"/> that is the source of this update.</param>
+/// <param name="model">The write sent to the server.</param>
+/// <param name="filter">The filter of an update or a replacement; <see langword="null"/> for an insert or a delete.</param>
+/// <param name="written">The elements an update sets, or the document a replacement stores; <see langword="null"/> for an insert or a delete.</param>
+/// <param name="replaced">See <see cref="Replaced"/>.</param>
+internal class MongoUpdate(
+    IUpdateEntry entry,
+    WriteModel<BsonDocument> model,
+    BsonDocument? filter = null,
+    BsonDocument? written = null,
+    IUpdateEntry? replaced = null)
 {
     /// <summary>
     /// The <see cref="WriteModel{BsonDocument}"/> that contains both the document
@@ -72,22 +81,14 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
     /// The <c>_id</c> of the document an update or a replacement (see <see cref="IsUpdate"/>) is for.
     /// </summary>
     public BsonValue DocumentId
-        => Filter["_id"];
+        => filter!["_id"];
 
     /// <summary>
     /// Whether <paramref name="stored"/>, the document with this <see cref="DocumentId"/>, has every value that this update or replacement
     /// (see <see cref="IsUpdate"/>) writes.
     /// </summary>
     public bool IsStoredIn(BsonDocument stored)
-        => (model is ReplaceOneModel<BsonDocument> replace
-                ? replace.Replacement
-                : ((BsonDocumentUpdateDefinition<BsonDocument>)((UpdateOneModel<BsonDocument>)model).Update).Document["$set"].AsBsonDocument)
-            .All(written => stored.TryGetValue(written.Name, out var value) && value.Equals(written.Value)); // NaN == NaN is false
-
-    private BsonDocument Filter
-        => ((BsonDocumentFilterDefinition<BsonDocument>)(model is ReplaceOneModel<BsonDocument> replace
-            ? replace.Filter
-            : ((UpdateOneModel<BsonDocument>)model).Filter)).Document;
+        => written!.All(element => stored.TryGetValue(element.Name, out var value) && value.Equals(element.Value)); // NaN == NaN is false
 
     /// <summary>
     /// The row version properties of the entity.
@@ -150,7 +151,8 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         SetStoreGeneratedValues(entry);
         WriteEntity(writer, entry, renumbering);
 
-        return new MongoUpdate(entry, new UpdateOneModel<BsonDocument>(whereFilter, new BsonDocument("$set", document)));
+        return new MongoUpdate(
+            entry, new UpdateOneModel<BsonDocument>(whereFilter, new BsonDocument("$set", document)), whereFilter, document);
     }
 
     /// <summary>
@@ -169,7 +171,7 @@ internal class MongoUpdate(IUpdateEntry entry, WriteModel<BsonDocument> model, I
         SetStoreGeneratedValues(entry);
         WriteEntity(writer, entry, renumbering);
 
-        return new MongoUpdate(entry, new ReplaceOneModel<BsonDocument>(whereFilter, document), removed);
+        return new MongoUpdate(entry, new ReplaceOneModel<BsonDocument>(whereFilter, document), whereFilter, document, removed);
     }
 
     // The new entity has not been stored, so its row version would start again and could equal the one other contexts loaded

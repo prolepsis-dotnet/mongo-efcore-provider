@@ -20,10 +20,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Core.Clusters;
-using MongoDB.Driver.Core.Servers;
-using MongoDB.Driver.Core.Connections;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Storage;
@@ -77,7 +73,7 @@ public class RetryOnFailureTests(TemporaryDatabaseFixture database)
     private static void CreateUniqueNameIndex(TestCollection<SimpleEntity> collection)
         => collection.Indexes.CreateOne(
             new CreateIndexModel<BsonDocument>(
-                Builders<BsonDocument>.IndexKeys.Ascending("name"),
+                new BsonDocument("name", 1),
                 new CreateIndexOptions { Unique = true }));
 
     [Fact]

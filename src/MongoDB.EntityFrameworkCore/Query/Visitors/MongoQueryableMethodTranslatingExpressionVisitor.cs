@@ -76,7 +76,14 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
     }
 
     private static readonly Type[] AllowedQueryableExtensions =
-        [typeof(Queryable), typeof(MongoQueryableExtensions), typeof(Driver.Linq.MongoQueryable)];
+        [typeof(Queryable), typeof(MongoQueryableExtensions)];
+
+    /// <summary>Whether <paramref name="method"/> is a query operator of the driver, such as <c>Sample</c>. None is translated: it is admitted so that the
+    /// refusal names it.</summary>
+    private static bool IsDriverQueryOperator(MethodInfo method)
+        => method.DeclaringType?.Assembly == typeof(Driver.IMongoClient).Assembly
+           && method.GetParameters() is [var source, ..]
+           && typeof(IQueryable).IsAssignableFrom(source.ParameterType);
 
 #if EF8 || EF9
     // EF8/EF9 nav-expansion lowers both a user GroupJoin+SelectMany(DefaultIfEmpty) and EF's optional-reference-navigation
@@ -130,7 +137,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         if (method.DeclaringType == typeof(EntityFrameworkQueryableExtensions))
             return base.VisitMethodCall(methodCallExpression);
 #endif
-        if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsEf8Ef9LeftJoinShim(method))
+        if (!AllowedQueryableExtensions.Contains(method.DeclaringType) && !IsDriverQueryOperator(method) && !IsEf8Ef9LeftJoinShim(method))
             return QueryCompilationContext.NotTranslatedExpression;
 
         if (OwnedDistinctRewriter.IsDistinctBy(methodCallExpression))
@@ -1830,6 +1837,11 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var mongoQ = (MongoQueryExpression)source.QueryExpression;
         // OwnedDistinctRewriter left it: a refusal of the query names it.
         mongoQ.Select.HasDistinctOfOwnedValues |= mongoQ.Select.Projection.Any(p => p.Expression is MongoElementRefExpression { OwnedValue: not null });
+        if (mongoQ.Select.HoldsClientValuesForDistinct)
+        {
+            mongoQ.Select.MarkNotNativelyRepresentable(QueryLimitations.ValuesOfClient(nameof(Queryable.Distinct)));
+            return source;
+        }
         if (HasObjectsStoredEqual(source.ShaperExpression, mongoQ)
             || !NativeGroupByBinder.TryBindDistinctFromProjection(mongoQ, source.ShaperExpression) && !TryBindWholeEntityDistinct(mongoQ))
             mongoQ.Select.MarkNotNativelyRepresentable(
@@ -1900,12 +1912,10 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
             var projected = new MongoQueryExpression(mongoQ.CollectionExpression.EntityType);
             if (!NativeProjectionBinder.TryPopulateNativeProjection(projected, selector)
                 || projected.Lookups.Count > 0
-                // The client would make other values of what the server compares.
-                || projected.Select.HasStringSequenceProjectionLeaf
+                || projected.Select.HoldsClientValuesForDistinct
+                // The client doesn't finish this Distinct.
                 || projected.Select.HasClientCaseMappingProjectionLeaf
-                || projected.Select.HasClientEvaluatedProjectionLeaf
-                || projected.Select.HasClientWrappedWholeEntityShaper
-                || projected.Select.HasComplexValueProjectionLeaf)
+                || projected.Select.HasClientEvaluatedProjectionLeaf)
                 return null;
 
             values = [];
@@ -1983,7 +1993,7 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         var select = mongoQ.Select;
 
         // The rows a set operation over projected operands combines are whole projected documents: deduplicated as its own Union would.
-        if (select is { IsProjectedSetOpOutput: true, HasStringSequenceProjectionLeaf: false })
+        if (select.IsProjectedSetOpOutput)
         {
             if (MongoProjectedAliasScope.HoldsValueCastByReader(select))
                 return false;
@@ -2249,7 +2259,9 @@ internal sealed partial class MongoQueryableMethodTranslatingExpressionVisitor :
         {
             if (hasPriorRows)
             {
+                var keyOverRows = Expression.Lambda(WriteOutKeyOfRows(source, keySelector), keySelector.Parameters);
                 select.MoveRowsToPriorStage();
+                select.GroupKeyOverEarlierRows = keyOverRows;
 
                 // The prior stage's read-side projection entries (e.g. "Key"/"Count") would collide with this
                 // stage's aliases.

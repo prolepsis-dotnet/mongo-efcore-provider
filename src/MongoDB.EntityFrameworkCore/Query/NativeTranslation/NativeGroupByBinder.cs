@@ -359,6 +359,9 @@ internal static partial class NativeGroupByBinder
         // The Select's one value is the group's whole first document (`g.First()`, `$first: "$$ROOT"`): the lowerer replaces the root with it, so the
         // rows are plain entities and there is nothing to flatten.
         select.GroupsToWholeDocument = groupsToWholeDocument;
+        mongoQ.DropsOwnedIncludes |= groupsToWholeDocument
+            && MongoExpressionTranslator.Unwrap(resultSelector.Body) is MethodCallExpression { Arguments: [var firstSource, ..] }
+            && !ReferenceEquals(WithoutOwnedIncludes(firstSource), firstSource);
         if (!groupsToWholeDocument)
         {
             foreach (var projection in flatten)
@@ -377,15 +380,16 @@ internal static partial class NativeGroupByBinder
     }
 
     // The flattening read of a key or a member of it. A whole constructed key is normally lifted as one sub-document and read through the key type's class map. That
-    // ignores what is configured for the properties (a converter, a DateTimeKind) and names elements by its own rules (`Id` is `_id`), so where it would make a
-    // difference, and for a constructor or a construction inside the key, it is rebuilt as a construction whose members are read one by one.
+    // ignores what is configured for the properties (a converter, a DateTimeKind), knows no type for an `object`, and names elements by its own rules (`Id` is `_id`),
+    // so where it would make a difference, and for a constructor or a construction inside the key, it is rebuilt as a construction whose members are read one by one.
     private static MongoExpression ReadKeyMember(MongoSelectDefinition select, string path, Expression source, GroupBindingScope scope)
     {
         if (!IsKeyConstruction(source, out var members))
             return ReadKeyPart(path, source.Type, scope);
 
         if (source is not NewExpression { Members: null }
-            && members.All(m => FindKeyPart(path + "." + m.MemberName, scope) is { } part
+            && members.All(m => m.Value.Type != typeof(object)
+                                && FindKeyPart(path + "." + m.MemberName, scope) is { } part
                                 && !NativeDateTimeKindReadBack.IsKindSensitiveKeyPart(select, part.FieldRef)
                                 && (ValuePropertyOf(part.FieldRef, part.FieldRef.Type) is not { } property
                                     || StoredSerialization.HasDefaultKeySerialization(property)))
@@ -689,7 +693,7 @@ internal static partial class NativeGroupByBinder
             && call.Method.Name is nameof(Queryable.First) or nameof(Queryable.FirstOrDefault)
             && !scope.Translator.IsJoinScoped
             && call.Method.ReturnType == scope.Translator.RootClrType
-            && TryBindOrderedGroupSource(call.Arguments[0], scope, out var sortBy))
+            && TryBindOrderedGroupSource(WithoutOwnedIncludes(call.Arguments[0]), scope, out var sortBy))
         {
             accumulator = new MongoGroupAccumulator(
                 outputField, "$first",
@@ -699,7 +703,7 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (call.Arguments.Count == 0 || !IsGroupingSource(call.Arguments[0], scope.GroupingParameter))
+        if (call.Arguments.Count == 0 || !IsGroupingSource(WithoutOwnedIncludes(call.Arguments[0]), scope.GroupingParameter))
             return false;
 
         // g.Count()/g.LongCount() -> $sum: 1 (EF lowers to the Queryable form over g.AsQueryable(); the Enumerable form is accepted too).
@@ -869,6 +873,11 @@ internal static partial class NativeGroupByBinder
         // A non-nullable element keeps the bare operand, so a missing value (malformed document) is skipped.
         if (!IsNonNullableValueType(elementType))
             operand = ReadNullSafe(operand);
+        // `(double)x.Big`: the cast would make a null of it.
+        else if (operand is MongoConvertExpression { Operand: MongoFieldExpression uncast } && MongoExpressionTranslator.IsLongToDouble(uncast.Type.UnwrapNullableType(), operand.Type))
+            operand = new MongoConditionalExpression(
+                new MongoFieldPresenceExpression(uncast.ElementName, MongoFieldPresence.Exists, pathMayBeArray: false), operand,
+                new MongoElementRefExpression(MongoElementRefExpression.RemoveSentinelPath, operand.Type));
 
         accumulator = new MongoGroupAccumulator(outputField, "$push", operand);
         flattenRead = new MongoElementRefExpression(outputField, call.Method.ReturnType);
@@ -1122,7 +1131,7 @@ internal static partial class NativeGroupByBinder
             return false;
 
         // Plain member access only; a computed selector declines. A reducer runs on the stored form, so its operand must be default-serialized (EF-337); a distinct
-        // count needs only injective serialization, which every serializer is.
+        // count needs only values that are equal where the stored ones are, or a key for them (EqualityKeys).
         if (selectCall.Arguments[1].UnwrapLambdaFromQuote() is not { Body: MemberExpression } selector
             || !scope.Translator.TryTranslateField(selector.Body, out var selectorField)
             || (!isSize && !StoredSerialization.HasDefaultKeySerialization(selectorField.Property)
@@ -1140,6 +1149,8 @@ internal static partial class NativeGroupByBinder
         // C# counts a null value once, but $addToSet skips a missing one.
         if (isSize && MongoExpressionTranslator.IsStoredDateTimeOffset(selectorField.Property))
             operand = new MongoInstantExpression(selectorField, isKey: true);
+        else if (isSize && EqualityKeys.TextOfNumber(selectorField) is not null)
+            operand = new MongoConvertExpression(selectorField, selectorField.Type);
         else if (isSize && (selectorField.Property.IsNullable || MongoAggregationExpressionRenderer.MayBeNull(selectorField)))
             operand = ReadNullSafe(operand);
 
@@ -1390,12 +1401,10 @@ internal static partial class NativeGroupByBinder
     internal static bool TryBindDistinctFromProjection(MongoQueryExpression mongoQ, Expression shaper)
     {
         var select = mongoQ.Select;
-        if (select is { IsKeyedGroupOutput: true, Cardinality: null })
+        // The rows of a group of whole documents are entities: what is projected from them is grouped like a projection of the collection.
+        var projectsGroupedDocuments = select is { GroupsToWholeDocument: true, PriorStage: null };
+        if (select is { IsFlattenedKeyedGroupOutput: true, Cardinality: null })
             return TryBindDistinctOfGroups(select);
-
-        // A string-sequence leaf pushes down the raw string and applies the .NET call in the shaper, so a $group would dedupe the underlying strings, not the projected values.
-        if (select.HasStringSequenceProjectionLeaf)
-            return false;
 
         // An owned-array or owned-reference entity leaf forces the owner _id into the projected document (NativeProjectionBinder), so a $group would dedup by owner identity;
         // same reason IsPlainProjectedSelect declines it as a set-op operand.
@@ -1406,7 +1415,7 @@ internal static partial class NativeGroupByBinder
         // - A projected-operand set op (OperandsProjected): Projection is operand-1's own, emitted before the set-op stage, so converting it would corrupt that operand. Keep
         //   narrow: a whole-entity set op's trailing projection (Union(A,B).Select(p).Distinct()) converts safely.
         // A bare projection is admitted (ApplyProjection's alias override also fires when IsDistinct is set). Source-side paging/ordering in PipelineOps is emitted before the $group.
-        if (select.Projection.Count == 0 || select.Grouping != null || select.Cardinality != null
+        if (select.Projection.Count == 0 || select.Grouping != null && !projectsGroupedDocuments || select.Cardinality != null
             || select.SetOperation is { OperandsProjected: true })
             return false;
 
@@ -1452,7 +1461,10 @@ internal static partial class NativeGroupByBinder
             if (isTimeOfDay && marksMissing)
                 return false;
 
-            var keyRef = new MongoElementRefExpression("_id." + projection.Alias, projection.Expression.Type, computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
+            // With the property of the text of a number: a set operation of the rows compares the numbers.
+            var keyRef = new MongoElementRefExpression(
+                "_id." + projection.Alias, projection.Expression.Type, valueProperty: EqualityKeys.TextOfNumber(projection.Expression),
+                computedTime: MongoDatePartExpression.ComputedTimeOf(projection.Expression));
             flatten.Add(new MongoProjection(projection.Alias,
                 marksMissing
                     ? new MongoConditionalExpression(
@@ -1471,6 +1483,9 @@ internal static partial class NativeGroupByBinder
         }
 
         select.ClearProjections();
+        // After the projections are cleared: the key reads the documents, so the earlier stage has nothing to project.
+        if (projectsGroupedDocuments)
+            select.MoveRowsToPriorStage();
         select.Grouping = new MongoGrouping(keyParts, [])
         {
             HasConstructedRows = shaper.RemoveConvert() is NewExpression { Members: null, Arguments.Count: > 0 } construction
@@ -1497,8 +1512,6 @@ internal static partial class NativeGroupByBinder
     {
         if (select is { SetOperation: not null, GroupsSetOperation: false }
             || select.HasClientCaseMappingProjectionLeaf
-            // The shaper makes the values that would be compared.
-            || select.HasClientConditionalProjectionLeaf
             || select.Projection.Count == 0)
             return false;
 

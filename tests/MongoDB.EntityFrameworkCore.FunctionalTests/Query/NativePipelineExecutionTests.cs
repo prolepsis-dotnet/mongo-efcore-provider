@@ -15,13 +15,10 @@
 
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
-using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Storage;
 
@@ -52,19 +49,10 @@ public class NativePipelineExecutionTests(TemporaryDatabaseFixture database)
         var clientWrapper = db.GetService<IMongoClientWrapper>();
         var collectionNamespace = collection.CollectionNamespace;
 
-        // Build a placeholder Provider/Query from collection.AsQueryable() — the native path does
-        // not use them, but MongoExecutableQuery's constructor requires non-null values.
-        var bsonCollection = database.MongoDatabase.GetCollection<BsonDocument>(collectionNamespace.CollectionName);
-        var queryable = bsonCollection.AsQueryable();
-        var provider = (IMongoQueryProvider)queryable.Provider;
-        Expression placeholderQuery = queryable.Expression;
-
         var nativePipeline = new[] { BsonDocument.Parse("{ $match: { Score: { $gt: 15 } } }") };
 
         var executableQuery = new MongoExecutableQuery(
-            placeholderQuery,
             ResultCardinality.Enumerable,
-            provider,
             collectionNamespace,
             new ReadOnlyDictionary<string, object>(new Dictionary<string, object>()))
         {

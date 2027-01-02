@@ -20,7 +20,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using Xunit;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -71,7 +70,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(e => e.Name, userText));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal(new BsonString(userText), doc.GetValue("Name", BsonNull.Value));
     }
 
@@ -89,7 +88,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
             .SetProperty(e => e.Name, userText)
             .SetProperty(e => e.Count, e => e.Count + 1));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal(1, doc["Count"].AsInt32); // the self-referencing setter ran
         Assert.Equal(new BsonString(userText), doc.GetValue("Name", BsonNull.Value));
     }
@@ -105,7 +104,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
             .SetProperty(e => e.Tags, userTags)
             .SetProperty(e => e.Count, e => e.Count + 1));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal(new BsonArray { "$Email", "safe" }, doc["Tags"]);
     }
 
@@ -133,7 +132,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
         var userText = "$Email";
         db.Entities.ExecuteUpdate(s => s.SetProperty(e => e.Name, e => e.Name + userText));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal("original$Email", doc["Name"].AsString);
     }
 
@@ -146,7 +145,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
         var userText = "$Email";
         db.Entities.ExecuteUpdate(s => s.SetProperty(e => e.Name, e => e.Count >= 0 ? userText : e.Name));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal("$Email", doc["Name"].AsString);
     }
 
@@ -159,7 +158,7 @@ public class ExecuteUpdateExpressionInjectionTests(TemporaryDatabaseFixture data
         var userTags = new List<string> { "$Email", "safe" };
         db.Entities.ExecuteUpdate(s => s.SetProperty(e => e.Tags, e => e.Count >= 0 ? userTags : e.Tags));
 
-        var doc = raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        var doc = raw.Find(new BsonDocument()).Single();
         Assert.Equal(new BsonArray { "$Email", "safe" }, doc["Tags"]);
     }
 

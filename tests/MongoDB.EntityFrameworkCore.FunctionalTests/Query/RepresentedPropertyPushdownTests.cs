@@ -23,7 +23,6 @@ using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -764,7 +763,6 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
         // B: a converted bool used for its truth in a key.
         ["OrderBy_not_Flag"] = q => q.OrderBy(x => !x.Flag).ThenBy(x => x.Seq).Select(x => x.Seq).ToList(),
-        ["OrderBy_Flag_conditional"] = q => q.OrderBy(x => x.Flag ? 1 : 0).ThenBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["OrderBy_Flag_and_Plain"] = q => q.OrderBy(x => x.Flag && x.Plain).ThenBy(x => x.Seq).Select(x => x.Seq).ToList(),
 
         // C: a primitive collection whose elements are stored as strings is still refused.
@@ -774,6 +772,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
 
     private static readonly Dictionary<string, Func<IQueryable<Rich>, object>> RichWorkingQueries = new()
     {
+        ["OrderBy_Flag_conditional"] = q => q.OrderBy(x => x.Flag ? 1 : 0).ThenBy(x => x.Seq).Select(x => x.Seq).ToList(),
         // C: a default-serialized primitive collection next to an equality-only or projection-only converted property.
         ["Status_eq_and_Scores_any_gt"] = q => q.Where(x => x.Status == St.Closed && x.Scores.Any(s => s > 5)).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
         ["Status_eq_and_Scores_max_gt"] = q => q.Where(x => x.Status == St.Closed && x.Scores.Max() > 5).OrderBy(x => x.Seq).Select(x => x.Seq).ToList(),
@@ -860,7 +859,7 @@ public abstract class RepresentedPropertyPushdownTestsBase(TemporaryDatabaseFixt
         }
 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(Builders<BsonDocument>.Filter.Eq("Seq", 1)).Single();
+            .Find(new BsonDocument("Seq", 1)).Single();
         Assert.Equal("pfx-abcdef", raw["Name"].AsString);
         Assert.Equal(BsonType.String, raw["When"].BsonType);
         Assert.Equal(BsonType.String, raw["Dur"].BsonType);

@@ -18,7 +18,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -197,7 +196,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedAnimals();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 5), Builders<BsonDocument>.Update.Unset("Breed"));
+        raw.UpdateOne(new BsonDocument("_id", 5), new BsonDocument("$unset", new BsonDocument("Breed", 1)));
 
         using var db = CreateContext(collection, AnimalModel);
 
@@ -400,7 +399,7 @@ public class NativeStreamingHierarchyTests(TemporaryDatabaseFixture database)
     {
         var collection = SeedVehicles();
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
-        raw.UpdateOne(Builders<BsonDocument>.Filter.Eq("_id", 2), Builders<BsonDocument>.Update.Unset("Bed"));
+        raw.UpdateOne(new BsonDocument("_id", 2), new BsonDocument("$unset", new BsonDocument("Bed", 1)));
 
         using var db = CreateContext(collection, mb =>
         {

@@ -16,7 +16,6 @@
 using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Driver;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.ComplexTypes;
 
@@ -73,7 +72,7 @@ public class ComplexTypeRequiredNullTests(TemporaryDatabaseFixture database)
 
             await AssertRefused(db, property, async);
 
-            Assert.Equal(0, collection.Raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+            Assert.Equal(0, collection.Raw.CountDocuments(new BsonDocument()));
         }
     }
 

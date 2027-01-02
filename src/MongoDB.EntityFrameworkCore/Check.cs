@@ -18,7 +18,6 @@ using System.Linq;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query.Internal;
-using MongoDB.Driver.Linq;
 
 namespace MongoDB.EntityFrameworkCore;
 
@@ -45,7 +44,7 @@ internal static class Check
             return;
         }
 
-        if (source.Provider is IMongoQueryProvider)
+        if (source.Provider?.GetType().Assembly == typeof(IMongoClient).Assembly)
         {
             throw new ArgumentException($"The method '{memberName}' can only be called on an IQueryable that starts as a DbSet in EF Core. The IQueryable used came directly from the MongoDB driver and so cannot be used with EF Core-specific extensions.");
         }

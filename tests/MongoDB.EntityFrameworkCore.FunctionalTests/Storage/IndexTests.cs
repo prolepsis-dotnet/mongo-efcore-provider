@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Metadata;
 
@@ -862,7 +861,7 @@ public class IndexTests(AtlasTemporaryDatabaseFixture database)
     public async Task Indexes_sharing_one_options_instance_are_all_created(bool async)
     {
         var collection = database.NewCollection<SimpleEntity>(values: async);
-        var options = new CreateIndexOptions<BsonDocument> { Sparse = true };
+        var options = new CreateIndexOptions { Sparse = true };
         using var db = SingleEntityDbContext.Create(collection,
             mb => mb.Entity<SimpleEntity>(b =>
             {

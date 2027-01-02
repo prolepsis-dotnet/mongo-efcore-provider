@@ -18,7 +18,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Query;
@@ -62,7 +61,7 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
     }
 
     private static BsonDocument Stored(IMongoCollection<BsonDocument> raw)
-        => raw.Find(FilterDefinition<BsonDocument>.Empty).Single();
+        => raw.Find(new BsonDocument()).Single();
 
     [Fact]
     public void A_missing_value_for_a_required_property_fails_the_update()
@@ -83,6 +82,72 @@ public class BulkRequiredValueTests(TemporaryDatabaseFixture database) : IClassF
         Assert.Equal(before, Stored(raw));
 
         void AssertFails(Func<IQueryable<Row>, int> update)
+        {
+            var exception = Assert.ThrowsAny<MongoException>(() => update(db.Entities));
+            Assert.Contains("required property", exception.Message);
+        }
+    }
+
+    private enum Mood { Calm, Wild }
+
+    private abstract class Animal
+    {
+        public int _id { get; set; }
+        public int Rank { get; set; }
+        public string Name { get; set; } = "name";
+        public Mood Mood { get; set; }
+        public Mood Named { get; set; }
+        public bool Tame { get; set; }
+        public DateTime Born { get; set; }
+    }
+
+    private class Cat : Animal;
+
+    private class Dog : Animal
+    {
+        public int Lives { get; set; } = 7;
+        public string Breed { get; set; } = "breed";
+        public Mood DogMood { get; set; } = Mood.Wild;
+        public Mood DogNamed { get; set; } = Mood.Wild;
+        public bool Barks { get; set; } = true;
+        public DateTime Bought { get; set; }
+    }
+
+    // A document of another type has no element for it, and a $set of a missing value removes the target (#672).
+    [Fact]
+    public void A_value_of_a_derived_type_fails_the_update_of_another_type()
+    {
+        var collection = database.NewCollection<Animal>();
+        using var db = SingleEntityDbContext.Create(collection, mb =>
+        {
+            mb.Entity<Cat>();
+            mb.Entity<Dog>().Property(d => d.DogNamed).HasConversion<string>();
+            mb.Entity<Animal>().Property(a => a.Named).HasConversion<string>();
+        });
+        db.AddRange(new Cat { _id = 1, Rank = 3 }, new Dog { _id = 2, Rank = 4 });
+        db.SaveChanges();
+        var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName);
+        var cat = Cat();
+
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => ((Dog)a).Lives)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => (a as Dog)!.Lives)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => ((Dog)a).Lives + 1)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => a.Rank > 0 ? ((Dog)a).Lives : 0)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Name, a => ((Dog)a).Breed)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Mood, a => ((Dog)a).DogMood)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Tame, a => ((Dog)a).Barks)));
+        AssertFails(rows => rows.ExecuteUpdate(s => s.SetProperty(a => a.Born, a => ((Dog)a).Bought)));
+        Assert.ThrowsAny<Exception>(() => db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Named, a => ((Dog)a).DogNamed)));
+        Assert.Equal(cat, Cat());
+
+        Assert.Equal(1, db.Entities.Where(a => a is Dog).ExecuteUpdate(s => s.SetProperty(a => a.Rank, a => ((Dog)a).Lives)));
+        Assert.Equal(2, db.Entities.ExecuteUpdate(s => s.SetProperty(a => a.Name, a => a is Dog ? ((Dog)a).Breed : a.Name)));
+        Assert.Equal([(3, "name"), (7, "breed")], db.Entities.AsNoTracking().OrderBy(a => a._id).AsEnumerable().Select(a => (a.Rank, a.Name)));
+
+        BsonDocument Cat()
+            => raw.Find(new BsonDocument("_id", 1)).Single();
+
+        void AssertFails(Func<IQueryable<Animal>, int> update)
         {
             var exception = Assert.ThrowsAny<MongoException>(() => update(db.Entities));
             Assert.Contains("required property", exception.Message);

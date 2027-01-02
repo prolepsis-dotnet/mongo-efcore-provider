@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.TestModels.Northwind;
 using Microsoft.EntityFrameworkCore.TestUtilities;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 #if !EF11
 using Xunit.Abstractions;
@@ -597,11 +596,11 @@ Employees.{ "$match" : { "_id" : { "$eq" : 1 } } }
 
         AssertMql(
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }, { "ReportsTo" : { "$eq" : null } }] } }
             """,
             //
             """
-            Employees.{ "$match" : { "_id" : { "$type" : -1 } } }
+            Employees.{ "$match" : { "$and" : [{ "ReportsTo" : { "$eq" : null } }, { "$expr" : { "$eq" : [{ "$literal" : 2 }, null] } }] } }
             """);
     }
 
@@ -1161,7 +1160,7 @@ Products.{ "$match" : { "$expr" : { "$not" : [{ "$cond" : { "if" : { "$gte" : ["
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$eq" : [{ "x" : "$City" }, { "x" : { "$literal" : "London" } }] } } }
+Customers.{ "$match" : { "$expr" : { "$eq" : [["$City"], [{ "$literal" : "London" }]] } } }
 """);
     }
 
@@ -1171,17 +1170,20 @@ Customers.{ "$match" : { "$expr" : { "$eq" : [{ "x" : "$City" }, { "x" : { "$lit
 
         AssertMql(
             """
-Customers.{ "$match" : { "$expr" : { "$eq" : [{ "x" : "$City", "y" : "$Country" }, { "x" : { "$literal" : "London" }, "y" : { "$literal" : "UK" } }] } } }
+Customers.{ "$match" : { "$expr" : { "$eq" : [["$City", "$Country"], [{ "$literal" : "London" }, { "$literal" : "UK" }]] } } }
 """);
     }
 
     public override async Task Where_compare_constructed_multi_value_not_equal(bool async)
     {
-        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412. The shape is refused.
-        await MongoSpecTestHelpers.AssertNativeTranslationFailedAsync(
-            () => base.Where_compare_constructed_multi_value_not_equal(async));
+        // Fails: EF upstream issue--see https://github.com/dotnet/efcore/issues/36412. The test expects every row, as C# compares the references. The
+        // server compares the members, and leaves London, UK out.
+        await SpecFails.ThrowsAsync(() => base.Where_compare_constructed_multi_value_not_equal(async), "Assert");
 
-        AssertMql();
+        AssertMql(
+            """
+Customers.{ "$match" : { "$expr" : { "$ne" : [["$City", "$Country"], [{ "$literal" : "London" }, { "$literal" : "UK" }]] } } }
+""");
     }
 
     public override async Task Where_compare_tuple_constructed_equal(bool async)

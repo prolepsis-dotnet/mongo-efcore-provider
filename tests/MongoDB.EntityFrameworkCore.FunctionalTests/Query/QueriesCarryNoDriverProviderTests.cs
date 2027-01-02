@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Query;
 using MongoDB.EntityFrameworkCore.Storage;
@@ -128,7 +127,6 @@ public class QueriesCarryNoDriverProviderTests(TemporaryDatabaseFixture database
             foreach (var executable in executed)
             {
                 Assert.True(executable.NativePipeline is not null, $"{name}: ran without a native pipeline");
-                Assert.True(executable.Provider is null, $"{name}: carried a driver LINQ provider");
             }
         }
     }

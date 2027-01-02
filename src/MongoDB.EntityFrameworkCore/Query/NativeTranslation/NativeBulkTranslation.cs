@@ -23,6 +23,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
+using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Query.Expressions;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation.Stages;
@@ -123,6 +124,11 @@ internal sealed class NativeBulkTranslation
                         return null;
                     }
                 }
+                else if (property?.GetBinaryVectorDataType() != null)
+                {
+                    // A captured array is written as the vector that the property is.
+                    translator.TryTranslateInStoredForm(body, property, out value);
+                }
                 else if (property != null)
                 {
                     translator.TryTranslateStoredEnumName(body, property, out value);
@@ -138,6 +144,15 @@ internal sealed class NativeBulkTranslation
                     return null;
                 }
 
+                if (property != null && !IsSameVectorForm(property, value))
+                {
+                    declined = $"the property '{property.DeclaringType.DisplayName()}.{property.Name}' is stored as "
+                               + (property.GetBinaryVectorDataType() != null
+                                   ? "a binary vector, and the value is an array that is not one of the same type"
+                                   : "a plain array, and the value is a binary vector");
+                    return null;
+                }
+
                 if (property != null && !TryKeepInRange(property, ref value))
                 {
                     declined = $"the value of the setter for '{setter.Property.Name}' is computed, and the server can't check that it fits "
@@ -145,7 +160,12 @@ internal sealed class NativeBulkTranslation
                     return null;
                 }
 
-                if (property is { IsNullable: false } && CanBeNull(value))
+                if (property != null && NumberType(property.ClrType) is var number && (number == typeof(double) || number == typeof(decimal)))
+                {
+                    value = ToStoredNumber(value, number);
+                }
+
+                if (property is { IsNullable: false } && CanBeNull(value, entityType))
                 {
                     required[setter.StoredPath] =
                         $"ExecuteUpdate would write null to the required property {property.DeclaringType.DisplayName()}.{property.Name}";
@@ -220,6 +240,63 @@ internal sealed class NativeBulkTranslation
         _ => false
     };
 
+    // A widening cast isn't sent to the server, so a value for a double or decimal property can still be a whole number there. Stored as one,
+    // it may not fit the double, or is averaged as a double instead of a decimal. Each branch is converted by itself, so that a copy stays a copy.
+    // The server converts null and a missing value to null.
+    private static MongoExpression ToStoredNumber(MongoExpression value, Type type)
+        => value switch
+        {
+            MongoConditionalExpression conditional => new MongoConditionalExpression(
+                conditional.Test,
+                ToStoredNumber(conditional.IfTrue, type),
+                ToStoredNumber(conditional.IfFalse, type)),
+            MongoCoalesceExpression coalesce => new MongoCoalesceExpression(
+                ToStoredNumber(coalesce.Left, type), ToStoredNumber(coalesce.Right, type)),
+            _ when IsComputedAs(value, type) => value,
+            _ => new MongoConvertExpression(value, type)
+        };
+
+    // Whether the server has the value as a double, or as a decimal, if the fields are stored as their properties are. A wrong no only adds a
+    // conversion that does nothing.
+    private static bool IsComputedAs(MongoExpression value, Type type) => value switch
+    {
+        MongoConstantExpression { Value: null } => true,
+        MongoParameterExpression parameter => IsNumber(parameter.ForSerialization?.ClrType ?? parameter.ValueType, type),
+        MongoFieldExpression or MongoConstantExpression or MongoConvertExpression => IsNumber(value.Type, type),
+        MongoBinaryExpression { IsArithmetic: true, Operator: not MongoBinaryOperator.Modulo } arithmetic
+            => IsComputedAs(arithmetic.Left, type) || IsComputedAs(arithmetic.Right, type),
+        // These give the type of their operand.
+        MongoMathExpression
+        {
+            Function: MongoMathFunction.Round or MongoMathFunction.RoundDigits or MongoMathFunction.Truncate or MongoMathFunction.Floor
+                or MongoMathFunction.Ceiling or MongoMathFunction.Abs
+        } math => IsComputedAs(math.Operands[0], type),
+        _ => false
+    };
+
+    // A float is a double on the server.
+    private static bool IsNumber(Type? clrType, Type type)
+        => clrType?.UnwrapNullableType() is var number && (number == type || number == typeof(float) && type == typeof(double));
+
+    // Whether each array that the value can be is a binary vector of the property's type, or a plain array as the property is.
+    private static bool IsSameVectorForm(IProperty property, MongoExpression value)
+    {
+        return value switch
+        {
+            MongoConditionalExpression conditional => IsSameVectorForm(property, conditional.IfTrue) && IsSameVectorForm(property, conditional.IfFalse),
+            MongoCoalesceExpression coalesce => IsSameVectorForm(property, coalesce.Left) && IsSameVectorForm(property, coalesce.Right),
+            MongoConstantExpression { Value: null } => true,
+            MongoConstantExpression constant => IsSame(constant.ForSerialization),
+            MongoParameterExpression parameter => IsSame(parameter.ForSerialization),
+            MongoFieldExpression field => IsSame(field.Property),
+            MongoElementRefExpression element => IsSame(element.ValueProperty),
+            MongoArrayItemExpression item => IsSame(item.Value.Property),
+            _ => IsSame(null)
+        };
+
+        bool IsSame(IProperty? stored) => stored?.GetBinaryVectorDataType() == property.GetBinaryVectorDataType();
+    }
+
     private static Type NumberType(Type type)
     {
         type = type.UnwrapNullableType();
@@ -227,20 +304,21 @@ internal sealed class NativeBulkTranslation
     }
 
     // Whether a value may be null or missing. A wrong yes only adds a check to the command, so a node not listed here may be.
-    private static bool CanBeNull(MongoExpression value) => value switch
+    private static bool CanBeNull(MongoExpression value, IEntityType entityType) => value switch
     {
         MongoConstantExpression constant => constant.Value is null,
         MongoParameterExpression => MongoAggregationExpressionRenderer.MayBeNullOperand(value),
-        // A nested field is missing where its parent is.
-        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.'),
+        // A nested field is missing where its parent is, and one of a derived type in the documents of the other types.
+        MongoFieldExpression field => field.NullSafe || field.Property.IsNullable || field.ElementName.Contains('.')
+                                      || !field.Property.DeclaringType.ContainingEntityType.IsAssignableFrom(entityType),
         MongoArrayItemExpression or MongoArrayReduceExpression or MongoMappedArrayReduceExpression or MongoArrayAggregateExpression
             => true,
         // Comparisons and logical operators answer true or false, and a null in a concatenation adds nothing.
         MongoBinaryExpression { IsArithmetic: false } or MongoUnaryExpression { Operator: MongoUnaryOperator.Not }
             or MongoConcatExpression or MongoClockExpression => false,
-        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left) && CanBeNull(coalesce.Right),
-        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue) || CanBeNull(conditional.IfFalse),
-        _ => !value.Children.Any() || value.Children.Any(CanBeNull)
+        MongoCoalesceExpression coalesce => CanBeNull(coalesce.Left, entityType) && CanBeNull(coalesce.Right, entityType),
+        MongoConditionalExpression conditional => CanBeNull(conditional.IfTrue, entityType) || CanBeNull(conditional.IfFalse, entityType),
+        _ => !value.Children.Any() || value.Children.Any(child => CanBeNull(child, entityType))
     };
 
     // Fails the update where it is evaluated. It reads a field, so the server can't evaluate it ahead of the documents.

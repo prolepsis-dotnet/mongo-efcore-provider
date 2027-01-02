@@ -18,7 +18,6 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -382,7 +381,7 @@ public class SetOperationSmallIntegerTests(SetOperationSmallIntegerTests.Fixture
                 db.Entities.AddRange(Items());
                 db.SaveChanges();
 
-                var first = Raw(collection).Find(d => d["_id"] == 1).Single();
+                var first = Raw(collection).Find(new BsonDocument("_id", 1)).Single();
                 Assert.Equal(
                     [BsonType.Int32, BsonType.Int64, BsonType.Double, BsonType.Int32, BsonType.Int64, BsonType.Double, BsonType.Int64, BsonType.Int32],
                     new[] { "Short", "ShortAsLong", "ByteAsDouble", "Level", "LevelAsLong", "LevelAsDouble", "LongLevel", "LongLevelAsInt" }

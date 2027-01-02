@@ -25,7 +25,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
 #endif
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using Xunit;
 
@@ -517,7 +516,7 @@ public class ExecuteUpdateTests(TemporaryDatabaseFixture database)
         // as a BSON string ("99"), not a raw int — matching how SaveChanges writes the property.
         var raw = collection.Database
             .GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).ToList();
+            .Find(new BsonDocument()).ToList();
         Assert.Equal(2, raw.Count);
         Assert.All(raw, d => Assert.Equal(BsonType.String, d["Quantity"].BsonType));
         Assert.All(raw, d => Assert.Equal("99", d["Quantity"].AsString));
@@ -779,7 +778,7 @@ public class ExecuteUpdateTests(TemporaryDatabaseFixture database)
         }
 
         var raw = collection.Database.GetCollection<BsonDocument>(collection.CollectionNamespace.CollectionName)
-            .Find(FilterDefinition<BsonDocument>.Empty).Single();
+            .Find(new BsonDocument()).Single();
         Assert.Equal(newVersion, raw["_version"].AsBsonBinaryData.Bytes); // a row version is stored as _version
     }
 

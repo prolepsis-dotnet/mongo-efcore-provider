@@ -145,7 +145,9 @@ internal static class NativeSlotPopulator
                 && (postGroupRowsAreEntities ? postGroupKey is MongoFieldExpression
                     : postGroupKey is MongoElementRefExpression || isPostSetOpSlot && postGroupKey is MongoFieldExpression)
                     && !StoredOrdering.IsTimeSpanText(postGroupKey)
-                || !postGroupRowsAreEntities && TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey))
+                || (postGroupRowsAreEntities
+                    ? TryTranslateComputedSortKey(translator, postGroupKeySelector.Body, out postGroupKey)
+                    : TryTranslateAliasSortKey(translator, postGroupKeySelector.Body, out postGroupKey)))
             {
                 // A sort already orders a missing value as null.
                 if (postGroupKey is MongoElementRefExpression { NullSafe: true } nullSafeKey)
@@ -444,7 +446,7 @@ internal static class NativeSlotPopulator
         }
 
         var ordering = new MongoOrdering(
-            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy);
+            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy, MongoOrdering.CastMergesValues(lambda.Body));
         if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
         {
             mongoQ.Select.StartOrReplaceSort(ordering);
@@ -495,7 +497,7 @@ internal static class NativeSlotPopulator
 
         mongoQ.Select.MarkJoinInnerAccessConfirmed();
         var ordering = new MongoOrdering(
-            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy);
+            key, methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.ThenBy, MongoOrdering.CastMergesValues(lambda.Body));
         if (methodDefinition == QueryableMethods.OrderBy || methodDefinition == QueryableMethods.OrderByDescending)
         {
             mongoQ.Select.StartOrReplaceSort(ordering);
@@ -731,7 +733,7 @@ internal static class NativeSlotPopulator
         // declines. A computed key is already default-serialized.
         if (translator.TryTranslateField(keySelector.Body, out var keyNode)
             && StoredOrdering.SortKeyPreservesClrOrdering(keyNode))
-            record(new MongoOrdering(keyNode, ascending));
+            record(new MongoOrdering(keyNode, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         else if (TryTranslateComputedSortKey(translator, keySelector.Body, out var computedKey))
             record(new MongoOrdering(computedKey, ascending));
         else if (mongoQ.Select.JoinScope is { Levels.Count: 1 } singleLevelScope
@@ -783,12 +785,12 @@ internal static class NativeSlotPopulator
         {
             mongoQ.Select.DeferTrailingSortPastConfirmedJoin();
             mongoQ.Select.MarkJoinInnerAccessConfirmed();
-            record(new MongoOrdering(joinedKey, ascending));
+            record(new MongoOrdering(joinedKey, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         }
         // The same over the root alone. The arm above took every key that reads a joined document.
         else if (TryTranslateJoinedSortKey(mongoQ, keySelector.Parameters[0], keySelector.Body, out var rootKey, needsJoined: false))
         {
-            record(new MongoOrdering(rootKey, ascending));
+            record(new MongoOrdering(rootKey, ascending, MongoOrdering.CastMergesValues(keySelector.Body)));
         }
         // Sort key through a positional-ctor DTO Select: nav-expansion composes `x => new CustomerListItem(x.CustomerID, x.City).City` before the Select; EF folds
         // `new T(...).Prop` only when NewExpression.Members is set. Translate the matching ctor argument directly (the name, ignoring case, and the type of the property).
@@ -1024,7 +1026,9 @@ internal static class NativeSlotPopulator
             return true;
         }
 
-        if (!translator.TryTranslateValue(keySelectorBody, out var translated))
+        // `x.Rank.Equals(3)` is a condition, as `x.Rank == 3` is.
+        if (!translator.TryTranslateValue(keySelectorBody, out var translated)
+            && !(keySelectorBody is MethodCallExpression call && MongoExpressionTranslator.IsEqualsOfValues(call) && translator.TryTranslate(keySelectorBody, out translated)))
             return false;
 
         if (!MongoAggregationExpressionRenderer.CanRender(translated) || MongoExpressionTranslator.MixesCharForms(translated))

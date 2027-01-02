@@ -18,7 +18,6 @@ using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.Metadata;
@@ -48,6 +47,6 @@ internal static class InternalKeyExtensions
             doc.Add(string.Join('.', path.Append(property.GetElementName())), 1);
         }
 
-        return new CreateIndexModel<BsonDocument>(doc, new CreateIndexOptions<BsonDocument> { Name = indexName, Unique = true });
+        return new CreateIndexModel<BsonDocument>(doc, new CreateIndexOptions { Name = indexName, Unique = true });
     }
 }

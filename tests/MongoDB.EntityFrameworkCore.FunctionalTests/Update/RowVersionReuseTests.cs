@@ -13,11 +13,12 @@
  * limitations under the License.
  */
 
+using System.Collections.Concurrent;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
-using MongoDB.Driver;
+using MongoDB.Bson;
 using MongoDB.EntityFrameworkCore.Extensions;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Update;
@@ -239,6 +240,94 @@ public class RowVersionReuseTests(TemporaryDatabaseFixture database) : IClassFix
         }
 
         Assert.Equal(["first/second", "title/other", "replaced/second", "title/second"], Enumerable.Range(1, 4).Select(posts.Stored));
+    }
+
+    private class KeyedPost
+    {
+        public int Id { get; set; }
+        public string Area { get; set; } = "";
+        public string Title { get; set; } = "";
+        public int Version { get; set; }
+    }
+
+    private sealed class KeyedPostContext(DbContextOptions options, string collection) : DbContext(options)
+    {
+        public DbSet<KeyedPost> Posts { get; init; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+            => modelBuilder.Entity<KeyedPost>(b =>
+            {
+                b.ToCollection(collection).HasKey(p => new { p.Id, p.Area });
+                b.Property(p => p.Version).IsRowVersion();
+            });
+    }
+
+    // Which updates were stored is worked out from the documents. Read anywhere else than where the save wrote them, they would be old ones.
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Documents_of_a_suppressed_conflict_are_read_by_key_where_the_save_wrote_them(bool inTransaction, bool async)
+    {
+        var collection = "KeyedPosts" + Guid.NewGuid().ToString("N");
+        var commands = new ConcurrentQueue<BsonDocument>();
+        var settings = database.Client.Settings.Clone();
+        settings.ClusterConfigurator += builder => builder.Subscribe<CommandStartedEvent>(e =>
+        {
+            if (e.CommandName is "update" or "find")
+            {
+                commands.Enqueue(e.Command.DeepClone().AsBsonDocument);
+            }
+        });
+        if (!inTransaction)
+        {
+            settings.ReadPreference = ReadPreference.SecondaryPreferred; // A transaction can only read from the primary.
+        }
+
+        using var client = new MongoClient(settings);
+
+        using (var seed = CreateContext(database.Client))
+        {
+            seed.AddRange(new KeyedPost { Id = 1, Area = "a" }, new KeyedPost { Id = 2, Area = "b" });
+            seed.SaveChanges();
+        }
+
+        using var db = CreateContext(client, new SuppressConflicts());
+        db.Database.AutoTransactionBehavior = AutoTransactionBehavior.Never;
+        var tracked = db.Posts.OrderBy(p => p.Id).ToList();
+        using (var other = CreateContext(database.Client))
+        {
+            other.Posts.Single(p => p.Id == 2).Title = "other";
+            other.SaveChanges();
+        }
+
+        using var transaction = inTransaction ? db.Database.BeginTransaction() : null;
+        tracked.ForEach(p => p.Title = "mine");
+        await SaveAsync(db, async);
+
+        Assert.Equal(["update", "find"], commands.Select(c => c.GetElement(0).Name));
+        var (update, find) = (commands.First(), commands.Last());
+        var ids = database.MongoDatabase.GetCollection<BsonDocument>(collection).Find(new BsonDocument()).ToList()
+            .Select(d => d["_id"]).Order();
+        Assert.Equal(new BsonDocument("_id", new BsonDocument("$in", new BsonArray(ids))), find["filter"]);
+        Assert.Equal(update["lsid"], find["lsid"]);
+        Assert.Equal(inTransaction, find.Contains("txnNumber"));
+        Assert.False(find.Contains("$readPreference")); // Not sent for the primary.
+        if (inTransaction)
+        {
+            Assert.Equal(update["txnNumber"], find["txnNumber"]);
+        }
+
+        KeyedPostContext CreateContext(IMongoClient mongoClient, params IInterceptor[] interceptors)
+            => new(
+                new DbContextOptionsBuilder()
+                    .UseMongoDB(mongoClient, database.MongoDatabase.DatabaseNamespace.DatabaseName)
+                    .ReplaceService<IModelCacheKeyFactory, IgnoreCacheKeyFactory>()
+                    .ConfigureWarnings(w => w.Ignore(CoreEventId.ManyServiceProvidersCreatedWarning))
+                    .AddInterceptors(interceptors)
+                    .Options,
+                collection);
     }
 
     // It can't be told which of the two was stored, so neither may be saved again without a conflict.

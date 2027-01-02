@@ -28,7 +28,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Storage;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Query;
 
@@ -521,8 +520,9 @@ internal static class MongoBulkOperationExecutor
     private static List<BsonValue> MaterializeIds(QueryContext queryContext, MongoBulkPlan plan, MongoBulkTargetQuery target)
     {
         var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
-        PipelineDefinition<BsonDocument, BsonDocument> definition = target.Pipeline;
-        using var cursor = session == null ? collection.Aggregate(definition) : collection.Aggregate(session, definition);
+        using var cursor = session == null
+            ? collection.Aggregate<BsonDocument>(target.Pipeline)
+            : collection.Aggregate<BsonDocument>(session, target.Pipeline);
         var ids = new List<BsonValue>();
         foreach (var document in cursor.ToEnumerable())
         {
@@ -538,10 +538,9 @@ internal static class MongoBulkOperationExecutor
         QueryContext queryContext, MongoBulkPlan plan, MongoBulkTargetQuery target, CancellationToken cancellationToken)
     {
         var (collection, session) = GetBulkCollectionAndSession(queryContext, plan.CollectionName);
-        PipelineDefinition<BsonDocument, BsonDocument> definition = target.Pipeline;
         using var cursor = session == null
-            ? await collection.AggregateAsync(definition, options: null, cancellationToken).ConfigureAwait(false)
-            : await collection.AggregateAsync(session, definition, options: null, cancellationToken).ConfigureAwait(false);
+            ? await collection.AggregateAsync<BsonDocument>(target.Pipeline, options: null, cancellationToken).ConfigureAwait(false)
+            : await collection.AggregateAsync<BsonDocument>(session, target.Pipeline, options: null, cancellationToken).ConfigureAwait(false);
         var ids = new List<BsonValue>();
         while (await cursor.MoveNextAsync(cancellationToken).ConfigureAwait(false))
         {

@@ -17,7 +17,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -654,5 +653,5 @@ public class EntityBesideCollectionTests(TemporaryDatabaseFixture database) : IC
 
     private BsonDocument[] Stored(string suffix)
         => new[] { "parents", "kids" }.SelectMany(c => database.MongoDatabase.GetCollection<BsonDocument>(c + suffix)
-            .Find(FilterDefinition<BsonDocument>.Empty).Sort("{ _id: 1 }").ToList()).ToArray();
+            .Find(new BsonDocument()).ToList().OrderBy(d => d["_id"])).ToArray();
 }

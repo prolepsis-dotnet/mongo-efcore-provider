@@ -18,7 +18,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.EntityFrameworkCore;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
@@ -201,6 +200,6 @@ public class SiblingElementNameTests(TemporaryDatabaseFixture database) : IClass
     }
 
     private List<BsonDocument> Stored(string name)
-        => database.MongoDatabase.GetCollection<BsonDocument>("Animals" + name).Find(FilterDefinition<BsonDocument>.Empty)
-            .SortBy(d => d["_id"]).ToList();
+        => database.MongoDatabase.GetCollection<BsonDocument>("Animals" + name).Find(new BsonDocument())
+            .ToList().OrderBy(d => d["_id"]).ToList();
 }

@@ -28,8 +28,6 @@ using Microsoft.EntityFrameworkCore.Query;
 using MongoDB.Bson;
 using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
-using MongoDB.Driver;
-using MongoDB.Driver.Linq;
 using MongoDB.EntityFrameworkCore.Diagnostics;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
@@ -331,8 +329,10 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 ? BsonSerializerFactory.CreateTypeSerializer(readProperty)
                 : dateTimeKind != null
                     ? BsonSerializerFactory.CreateDateTimeSerializer(cardinality.ResultType, dateTimeKind.Value)
-                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads.
-                    : minMaxOperand != null && MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                    // A TimeOfDay is a number of ticks, which the default TimeSpan serializer reads. The driver maps the others to another type (#736).
+                    : minMaxOperand != null
+                      && (MongoDatePartExpression.IsTimeOfDay(minMaxOperand)
+                          || cardinality.ResultType.UnwrapNullableType() is var resultType && (resultType == typeof(DateOnly) || resultType == typeof(TimeOnly)))
                         ? BsonSerializerFactory.CreateTypeSerializer(cardinality.ResultType)
                         : null;
             return Expression.Call(null,
@@ -487,6 +487,28 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         // The gate is decided once at compile time; per execution the factory is only re-bound (factory.Build), so exactly one shaper is compiled.
         var nativeFactory = BuildNativeFactory(mongoQueryExpression);
 
+        // The query makes new objects, so the client's part can't compare the instances. Entities are compared by key, which reads no owned data, so this comes
+        // before the check for that data. What is left of other objects that the query makes is refused.
+        var originalExpression = ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression;
+        var shaperBody = new ClientObjectComparisonRewriter(QueryCompilationContext.Model, originalExpression).Visit(shapedQueryExpression.ShaperExpression);
+        shaperBody = new ClientObjectComparisonRefuser(originalExpression).Visit(shaperBody);
+
+        // EF Core adds no Include for an entity that is in an object when a Distinct or a set operation follows. Every shaper is compiled here, so no
+        // operator can return such an entity without its owned data. A Contains that the client finishes returns no entity, but a tracking query keeps them.
+        if ((mongoQueryExpression.Select.ClientContains is null || trackingBehavior == QueryTrackingBehavior.TrackAll)
+            && MissingOwnedDataFinder.Find(shaperBody) is { } missing)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.EntityWithoutOwnedData(missing));
+        }
+
+        if (mongoQueryExpression.DropsOwnedIncludes
+            && MissingOwnedDataFinder.FindOwnedValue(shaperBody, QueryCompilationContext.Model) is { } ownedValue)
+        {
+            throw QueryRefusal.Create(
+                ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression, QueryLimitations.OwnedObjectOfGroupFirst(ownedValue));
+        }
+
         // The rows of `Posts.SelectMany(p => p.Notes)` carry the key of their owner and their position, which only the DOM shaper reads. The one-pass
         // shaper gives every row the same key, so with identity resolution they would all be the first one (#410).
         var resolvesOwnedRows = rootEntityType.IsOwned() && trackingBehavior != QueryTrackingBehavior.NoTracking;
@@ -499,9 +521,11 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             && !mongoQueryExpression.Select.HasBareJoinInnerEntityLeaf
             && AllPendingLookupsAreStreamable(mongoQueryExpression);
 
-        // The query makes new objects, so the client's part can't compare the instances.
-        var shaperBody = new ClientObjectComparisonRewriter(
-            QueryCompilationContext.Model, ((MongoQueryCompilationContext)QueryCompilationContext).OriginalExpression).Visit(shapedQueryExpression.ShaperExpression);
+        if (trackingBehavior != QueryTrackingBehavior.NoTracking)
+        {
+            shaperBody = MissingOwnedDataFinder.UntrackValueReads(shaperBody);
+        }
+
         var bsonInjector = new BsonDocumentInjectingExpressionVisitor();
         shaperBody = bsonInjector.Visit(shaperBody);
 #if EF8 || EF9
@@ -897,13 +921,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
             queryContext, entityType, bsonSerializerFactory, queryExpression, ResultCardinality.Single,
             nativeFactory, streaming: false);
 
-        using var rows = mongoQueryContext.MongoClient
-            .Execute<BsonDocument>(executableQuery, out var log)
-            .GetEnumerator();
-
+        // Execute sends the query, and sets this before it does.
+        Action? log = null;
         TResult value;
         try
         {
+            using var rows = mongoQueryContext.MongoClient
+                .Execute<BsonDocument>(executableQuery, out log)
+                .GetEnumerator();
+
             if (rows.MoveNext())
             {
                 var doc = rows.Current;
@@ -946,7 +972,7 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
         }
         finally
         {
-            log();
+            log?.Invoke();
         }
 
         return value;
@@ -1001,6 +1027,15 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                     }
 
                     _done = true;
+
+#if !EF8
+#pragma warning disable EF9101
+                    EntityFrameworkMetricsData.ReportQueryExecuting();
+#pragma warning restore EF9101
+#else
+                    EntityFrameworkEventSource.Log.QueryExecuting();
+#endif
+
                     Current = owner.compute();
                     return true;
                 }
@@ -1391,11 +1426,8 @@ internal sealed class MongoShapedQueryCompilingExpressionVisitor : ShapedQueryCo
                 mongoQueryContext.QueryLogger,
                 additionalState));
 
-            // A native pipeline runs through Aggregate, so there is no query expression or LINQ provider.
             var nativeExecutable = new MongoExecutableQuery(
-                Expression.Empty(),
                 resultCardinality,
-                null,
                 collection.CollectionNamespace,
                 new(additionalState))
             {

@@ -16,7 +16,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 
 namespace MongoDB.EntityFrameworkCore.FunctionalTests.Update;
@@ -144,10 +143,10 @@ public class OwnedCollectionRenumberingTests(TemporaryDatabaseFixture database)
             var root = db.Entities.Single(r => r.Id == id);
             Edit(root, edit);
 
-            collection.Raw.UpdateOne(versionFilter, Builders<BsonDocument>.Update.Set("Version", 1));
+            collection.Raw.UpdateOne(versionFilter, new BsonDocument("$set", new BsonDocument("Version", 1)));
             await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => Save(db, async));
 
-            collection.Raw.UpdateOne(versionFilter, Builders<BsonDocument>.Update.Set("Version", 0));
+            collection.Raw.UpdateOne(versionFilter, new BsonDocument("$set", new BsonDocument("Version", 0)));
             await Save(db, async);
             Assert.False(db.ChangeTracker.HasChanges());
 

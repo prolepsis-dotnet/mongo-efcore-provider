@@ -113,12 +113,17 @@ internal static class NativeCardinalityBinder
     {
         var select = mongoQ.Select;
         if ((select.Grouping != null || select.HasTerminalOperator) && !select.IsProjectedSetOpOutput && !select.IsProjectionOfSetOpOutput
-            && !select.IsUnwindTerminalOnly
+            && !select.IsUnwindTerminalOnly && !select.GroupsToWholeDocument
             || select.HasStringSequenceProjectionLeaf
             || select.Projection is not [var projection])
         {
             return null;
         }
+
+        // `GroupBy(..).Select(g => g.First()).Select(o => 3)`: the shaper holds the value itself, and the $project gives the same one.
+        if (select.GroupsToWholeDocument
+            && !projection.Expression.AnyNode(n => n is not (MongoConstantExpression or MongoParameterExpression or MongoConvertExpression)))
+            return projection;
 
         while (sourceShaper is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } convert)
             sourceShaper = convert.Operand;
@@ -148,7 +153,8 @@ internal static class NativeCardinalityBinder
             return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
         // `GroupBy(o => o.Country).Select(g => g.Count()).Contains(item)`
-        if (select is { IsFinalizedKeyedGroupOutput: true, Projection: [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }] })
+        if (select is { IsFinalizedKeyedGroupOutput: true, IsFlattenedKeyedGroupOutput: true }
+            && select.Projection is [{ Alias: NativeProjectionBinder.SyntheticBareProjectionAlias }])
             return TryBindContainsAsAny(mongoQ, sourceShaper, item);
 
         if (TryGetBareServerValueProjection(mongoQ, sourceShaper) is { } bareSource)
@@ -166,6 +172,10 @@ internal static class NativeCardinalityBinder
             var source = bareSource.Expression is MongoOuterFieldExpression root && root.Type == root.Property.ClrType
                 ? new MongoFieldExpression(root.Property, root.ElementName)
                 : bareSource.Expression;
+            // `Select(o => (double)o.Big).Contains(value)`: as in a filter, the field is compared without the cast, so that an index can serve it.
+            if (source is MongoConvertExpression { Operand: MongoFieldExpression uncast } cast && MongoExpressionTranslator.IsLongToDouble(uncast.Type.UnwrapNullableType(), cast.Type))
+                source = uncast;
+
             MongoExpression? itemNode;
             // `Select(o => (long)o.Rank).Contains(value)`: the value may not fit the member's type, so it is compared as the wider one.
             if (source is MongoFieldExpression field
@@ -177,8 +187,7 @@ internal static class NativeCardinalityBinder
                     return false;
             }
             // `Select(r => r.Name + "!").Contains("b!")`: the value is computed again in the $match, ahead of the $project.
-            else if (select.Grouping != null || select.HasTerminalOperator && !select.IsProjectionOfSetOpOutput && !select.IsUnwindTerminalOnly
-                     || !MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
+            else if (!MongoExpressionTranslator.IsComputedElement(source, sourceShaper.Type)
                      || ReadsDateTimeOffset(source)
                      || MongoExpressionTranslator.TranslateComputedItem(item, sourceShaper.Type) is not { } computedItem)
             {
@@ -335,9 +344,12 @@ internal static class NativeCardinalityBinder
         var isPostGroupBySelectAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false } && select.Cardinality == null
             && IsPostGroupAggregateShape(op, selector);
 
+        // `GroupBy(..).Select(g => g.First()).Sum(o => o.Rank)`: the rows are the group's documents, so a selector or predicate reads the entity.
+        var isOverGroupedDocuments = isPostGroupBySelectAggregate && select is { GroupsToWholeDocument: true, Projection.Count: 0 };
+
         // A selector-less aggregate over the single scalar a preceding GroupBy(key).Select(aggregate) projected. The Distinct variant is
         // TryBindDistinctTerminalAggregate.
-        var isPostGroupBySelectlessAggregate = select is { IsKeyedGroupOutput: true, IsProjectedSetOpOutput: false }
+        var isPostGroupBySelectlessAggregate = select is { IsFlattenedKeyedGroupOutput: true, IsProjectedSetOpOutput: false }
             && select.Cardinality == null && selector == null
             && op is MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max or MongoAggregateOperator.Average
             && select.Projection.Count == 1;
@@ -355,21 +367,26 @@ internal static class NativeCardinalityBinder
         // `a.Concat(b).Select(o => o.Rank).Sum()`: the terminal stage reduces what the final $project gives, as it does without a set operation.
         var isPostSetOpProjectionAggregate = select.IsProjectionOfSetOpOutput && predicate == null && selector == null;
 
+        // `GroupBy(..).Select(g => g.First()).Select(o => o.Rank).Sum()`: the same, over the group's documents.
+        var isGroupedDocumentProjectionAggregate = select is { GroupsToWholeDocument: true, Cardinality: null } && selector == null
+            && op is MongoAggregateOperator.Sum or MongoAggregateOperator.Min or MongoAggregateOperator.Max or MongoAggregateOperator.Average;
+
         if (select.HasTerminalOperator && !select.IsSetOpTerminalOnly && !isPostGroupTerminalAggregate && !isPostSetOpAggregate
-            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate)
+            && !isUnwoundRowsAggregate && !isPostSetOpProjectionAggregate && !isGroupedDocumentProjectionAggregate)
             return false;
 
         // A predicate after a keyed GroupBy.Select records into ActiveOps, which lower after this grouping's flatten only when
         // IsFinalizedKeyedGroupOutput holds; over a set op it would run on other rows. Predicate-free and selector-only forms are unaffected: the
         // terminal stage follows every op.
         if (isPostGroupBySelectAggregate && (op is MongoAggregateOperator.All || predicate != null)
-            && !select.IsFinalizedKeyedGroupOutput)
+            && !select.IsFinalizedKeyedGroupOutput && !isOverGroupedDocuments)
             return false;
 
         // A lambda inside a selector may read the row too: Sum(x => ints.Count(i => i > x.Rank)). After a grouping or set operation the parameter is
         // not the entity.
         var rowParameter = predicate?.Parameters[0]
-                           ?? (isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
+                           ?? (isOverGroupedDocuments
+                               || isPostDistinctAggregate && select.Grouping is { Key: [{ IsValueOfRow: true }] }
                                || !isPostGroupTerminalAggregate && !isPostSetOpAggregate
                                    ? selector?.Parameters[0]
                                    : null);
@@ -380,7 +397,7 @@ internal static class NativeCardinalityBinder
         // a different value, so only the projection is consulted (ProjectedAliasScope). With neither predicate nor selector the translator is unused.
         if (isPostDistinctAggregate)
             translator.DistinctAliasScope = select.Grouping;
-        else if ((isPostGroupBySelectAggregate || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
+        else if ((isPostGroupBySelectAggregate && !isOverGroupedDocuments || isPostSetOpAggregate) && (predicate ?? selector)?.Parameters[0] is { } aliasParameter)
             translator.ProjectedAliasScope = MongoProjectedAliasScope.For(aliasParameter, select);
 
         // The rows of a Distinct over the inner entity of a join: the translator above would take their members for the root's.

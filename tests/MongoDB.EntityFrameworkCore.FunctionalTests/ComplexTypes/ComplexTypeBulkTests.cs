@@ -21,7 +21,6 @@ using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -149,7 +148,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
                 expected.Add(copy);
             }
 
-            var actual = Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["_id"]).ToList();
+            var actual = Raw.Find(new BsonDocument()).ToList().OrderBy(d => d["_id"]).ToList();
             Assert.Equal(expected.OrderBy(d => d["_id"]).Select(Canonical), actual.Select(Canonical));
         }
 
@@ -329,7 +328,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             Assert.Contains("'RepRoot.Rep'", exception.FullMessage());
         }
 
-        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } }.ToJson(), raw.Find(FilterDefinition<BsonDocument>.Empty).Single().ToJson());
+        Assert.Equal(new BsonDocument { { "_id", id }, { "Rank", 3 }, { "Rep", "1" } }.ToJson(), raw.Find(new BsonDocument()).Single().ToJson());
     }
 
     [Fact]
@@ -414,7 +413,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             Assert.Equal(store.Seed.Length - 1, affected);
         }
 
-        var streets = store.Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString, d => d["bill"]["Street"].AsString);
+        var streets = store.Raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString, d => d["bill"]["Street"].AsString);
         Assert.NotEqual("upd", streets[ordered[0]]);
         Assert.All(ordered.Skip(1), name => Assert.Equal("upd", streets[name]));
     }
@@ -465,7 +464,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             Assert.All(db.Entities.AsNoTracking().ToList(), c => Assert.Null(c.Billing.Street));
         }
 
-        Assert.All(store.Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.True(d["bill"]["Street"].IsBsonNull));
+        Assert.All(store.Raw.Find(new BsonDocument()).ToList(), d => Assert.True(d["bill"]["Street"].IsBsonNull));
     }
 
     [Fact]
@@ -744,7 +743,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
             });
 
         public List<string> Stored()
-            => Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().OrderBy(d => d["Name"].AsString)
+            => Raw.Find(new BsonDocument()).ToList().OrderBy(d => d["Name"].AsString)
                 .Select(d => d.Contains("Opt") ? $"{d["Name"]}:{d["Opt"].ToJson()}" : $"{d["Name"]}:<missing>").ToList();
     }
 
@@ -790,7 +789,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
         }
 
         Assert.Equal(OptionalSeedState, store.Stored());
-        Assert.All(store.Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList(), d => Assert.Equal(0, d["Rank"].AsInt32));
+        Assert.All(store.Raw.Find(new BsonDocument()).ToList(), d => Assert.Equal(0, d["Rank"].AsInt32));
 
         // A null-coalesced read supplies a value for a null, missing or empty parent, so it is served.
         using (var db = store.Context())
@@ -800,7 +799,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
 
         Assert.Equal(
             new Dictionary<string, int> { ["o-empty"] = 1, ["o-missing"] = 1, ["o-null"] = 1, ["o-value"] = 6 },
-            store.Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().ToDictionary(d => d["Name"].AsString, d => d["Rank"].AsInt32));
+            store.Raw.Find(new BsonDocument()).ToList().ToDictionary(d => d["Name"].AsString, d => d["Rank"].AsInt32));
         Assert.Equal(OptionalSeedState, store.Stored());
     }
 
@@ -885,7 +884,7 @@ public class ComplexTypeBulkTests(TemporaryDatabaseFixture database) : IClassFix
 
         Assert.Equal(
             delete.Seed.Select(d => d["Name"].AsString).Except(expected).Order(StringComparer.Ordinal),
-            delete.Raw.Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
+            delete.Raw.Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order(StringComparer.Ordinal));
     }
 #endif
 }

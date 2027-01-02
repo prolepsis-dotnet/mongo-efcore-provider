@@ -13,7 +13,6 @@
  * limitations under the License.
  */
 
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Metadata;
 
 namespace MongoDB.EntityFrameworkCore.UnitTests.Metadata;

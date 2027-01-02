@@ -18,7 +18,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.FunctionalTests.Utilities;
 using MongoDB.EntityFrameworkCore.Query.NativeTranslation;
@@ -197,7 +196,7 @@ public class StoredValueConversionJoinTests(TemporaryDatabaseFixture database)
 
         var customers = database.MongoDatabase.GetCollection<BsonDocument>(db.Model.FindEntityType(typeof(Customer))!.GetCollectionName());
 
-        Assert.Equal(["100", "7", "9"], customers.AsQueryable().ToList().Select(c => c["Score"].AsString).Order(StringComparer.Ordinal));
+        Assert.Equal(["100", "7", "9"], customers.Find(new BsonDocument()).ToList().Select(c => c["Score"].AsString).Order(StringComparer.Ordinal));
     }
 
     private static void Check<T>(

@@ -24,7 +24,6 @@ using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Query;
 #endif
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using Xunit;
@@ -215,7 +214,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         // inner exception.
         Assert.True(
             exception.ToString().Contains("different text") || exception.ToString().Contains("only ASCII") || exception.ToString().Contains("use SaveChanges instead"), exception.ToString());
-        Assert.Equal("", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("", raw.Find(new BsonDocument()).Single()["Out"].AsString);
     }
 
     [Fact]
@@ -229,7 +228,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Entities.Where(i => i.Name + i.Letter != "na").OrderBy(i => i.Number).Take(1).ExecuteDelete());
 
-        Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, raw.CountDocuments(new BsonDocument()));
     }
 
     // #535: in .NET none of these matches the row. On the server the text of the date is another, so each would delete it.
@@ -246,7 +245,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.ThrowsAny<InvalidOperationException>(
             () => db.Entities.Where(i => i.Name + EF.Property<object>(i, "When") != text).ExecuteDelete());
 
-        Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, raw.CountDocuments(new BsonDocument()));
     }
 
     // #535: .NET writes the text of a captured value before the query runs.
@@ -265,14 +264,14 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         {
             var expected = "n" + value;
             Assert.Equal(1, SetOut(db.Entities, i => i.Name + value));
-            Assert.Equal(expected, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+            Assert.Equal(expected, raw.Find(new BsonDocument()).Single()["Out"].AsString);
             Assert.Equal(expected, db.Entities.Select(i => i.Name + value).Single());
             Assert.Equal(0, db.Entities.Where(i => i.Name + value != expected).ExecuteDelete());
         }
 
         IFormattable formattable = when;
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + formattable));
-        Assert.Equal("n" + formattable, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("n" + formattable, raw.Find(new BsonDocument()).Single()["Out"].AsString);
         Assert.Equal(0, db.Entities.Where(i => i.Name + formattable != "n" + formattable).ExecuteDelete());
         IComparable comparable = 'x';
         Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? comparable : i.Name) != "nx").ExecuteDelete());
@@ -285,7 +284,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
 
         object? none = null;
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + none));
-        Assert.Equal("n", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("n", raw.Find(new BsonDocument()).Single()["Out"].AsString);
     }
 
     // #535: the type of the property counts, not the one that EF.Property is asked for.
@@ -295,7 +294,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         using var db = Seed(out var raw);
 
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + EF.Property<object>(i, "Kind")));
-        Assert.Equal("nB", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("nB", raw.Find(new BsonDocument()).Single()["Out"].AsString);
         Assert.Equal("nTrue", db.Entities.Select(i => i.Name + EF.Property<object>(i, "Flag")).Single());
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Flag") != "nTrue").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + EF.Property<object>(i, "Number") != "n7").ExecuteDelete());
@@ -327,7 +326,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + (object)(object)(i.Number == 7) != "nTrue").ExecuteDelete());
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + (object)(object)(int)i.Kind));
-        Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("n1", raw.Find(new BsonDocument()).Single()["Out"].AsString);
         // The client computes it.
         Assert.Equal("n" + when, db.Entities.Select(i => i.Name + (IComparable)i.When).Single());
     }
@@ -354,7 +353,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
             Assert.Equal(0, db.Entities.Where(i => i.Name + boxed != "n" + number).ExecuteDelete());
             Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? boxed : i.Name) != "n" + number).ExecuteDelete());
             Assert.Equal(1, SetOut(db.Entities, i => i.Name + number));
-            Assert.Equal("n" + number, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+            Assert.Equal("n" + number, raw.Find(new BsonDocument()).Single()["Out"].AsString);
             Assert.Equal("n" + number, db.Entities.Select(i => i.Name + number).Single());
         }
 
@@ -388,9 +387,9 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.Equal(0, db.Entities.Where(i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name) != "n1").ExecuteDelete());
         Assert.Equal(0, db.Entities.Where(i => i.Name + ((object?)(int?)i.MaybeKind ?? "none") != "n1").ExecuteDelete());
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)(int)i.Kind : i.Name)));
-        Assert.Equal("n1", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("n1", raw.Find(new BsonDocument()).Single()["Out"].AsString);
         Assert.Equal(1, SetOut(db.Entities, i => i.Name + (i.Flag ? (object)number : "-")));
-        Assert.Equal("n5", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("n5", raw.Find(new BsonDocument()).Single()["Out"].AsString);
     }
 
     [Fact]
@@ -413,7 +412,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         void Check(Expression<Func<Item, string>> value, string expected)
         {
             Assert.Equal(1, SetOut(db.Entities, value));
-            Assert.Equal(expected, raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+            Assert.Equal(expected, raw.Find(new BsonDocument()).Single()["Out"].AsString);
         }
 
         var flag = true;
@@ -448,7 +447,7 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name.ToUpper() != i.Out).ExecuteDelete());
         Assert.ThrowsAny<InvalidOperationException>(() => db.Entities.Where(i => i.Name.ToUpper() == i.Out.ToUpper()).ExecuteDelete());
 
-        Assert.Equal(1, raw.CountDocuments(FilterDefinition<BsonDocument>.Empty));
+        Assert.Equal(1, raw.CountDocuments(new BsonDocument()));
     }
 
     [Fact]
@@ -469,13 +468,13 @@ public class BulkTextFormRefusalTests(TemporaryDatabaseFixture database) : IClas
         using var db = Seed(out var raw);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.NamedKind.ToString()));
-        Assert.Equal("B", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("B", raw.Find(new BsonDocument()).Single()["Out"].AsString);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.RepresentedKind.ToString()));
-        Assert.Equal("A", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("A", raw.Find(new BsonDocument()).Single()["Out"].AsString);
 
         db.Entities.ExecuteUpdate(s => s.SetProperty(i => i.Out, i => i.Key.ToString()));
-        Assert.Equal("11111111-2222-3333-4444-555555555555", raw.Find(FilterDefinition<BsonDocument>.Empty).Single()["Out"].AsString);
+        Assert.Equal("11111111-2222-3333-4444-555555555555", raw.Find(new BsonDocument()).Single()["Out"].AsString);
     }
 }
 

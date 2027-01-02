@@ -19,7 +19,6 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using MongoDB.Bson;
-using MongoDB.Driver;
 using MongoDB.EntityFrameworkCore.Extensions;
 using MongoDB.EntityFrameworkCore.Infrastructure;
 using MongoDB.EntityFrameworkCore.Metadata;
@@ -1251,7 +1250,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
         }
 
         Assert.Equal(["u-match!", "u-missing?", "u-null?", "u-nullelem"],
-            Raw(update).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).Order().ToArray());
+            Raw(update).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).Order().ToArray());
 
         var delete = database.NewCollection<Traveller>(Unique(nameof(ExecuteUpdate_and_ExecuteDelete_filter_on_a_complex_collection_quantifier) + "d"));
         Raw(delete).InsertMany(Seed());
@@ -1260,7 +1259,7 @@ public class ComplexCollectionNativeQueryTests(TemporaryDatabaseFixture database
             Assert.Equal(3, db.Entities.Where(t => t.Spots.Count == 0 || t.Spots.Any(s => s.City == "Rome")).ExecuteDelete());
         }
 
-        Assert.Equal(["u-nullelem"], Raw(delete).Find(FilterDefinition<BsonDocument>.Empty).ToList().Select(d => d["Name"].AsString).ToArray());
+        Assert.Equal(["u-nullelem"], Raw(delete).Find(new BsonDocument()).ToList().Select(d => d["Name"].AsString).ToArray());
     }
 
     // ── Model limits ───────────────────────────────────────────────────────────────────────────────────────────
