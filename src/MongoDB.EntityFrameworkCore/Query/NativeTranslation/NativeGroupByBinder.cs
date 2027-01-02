@@ -690,7 +690,7 @@ internal static partial class NativeGroupByBinder
             && call.Method.Name is nameof(Queryable.First) or nameof(Queryable.FirstOrDefault)
             && !scope.Translator.IsJoinScoped
             && call.Method.ReturnType == scope.Translator.RootClrType
-            && TryBindOrderedGroupSource(call.Arguments[0], scope, out var sortBy))
+            && TryBindOrderedGroupSource(WithoutOwnedIncludes(call.Arguments[0]), scope, out var sortBy))
         {
             accumulator = new MongoGroupAccumulator(
                 outputField, "$first",
@@ -700,7 +700,7 @@ internal static partial class NativeGroupByBinder
             return true;
         }
 
-        if (call.Arguments.Count == 0 || !IsGroupingSource(call.Arguments[0], scope.GroupingParameter))
+        if (call.Arguments.Count == 0 || !IsGroupingSource(WithoutOwnedIncludes(call.Arguments[0]), scope.GroupingParameter))
             return false;
 
         // g.Count()/g.LongCount() -> $sum: 1 (EF lowers to the Queryable form over g.AsQueryable(); the Enumerable form is accepted too).

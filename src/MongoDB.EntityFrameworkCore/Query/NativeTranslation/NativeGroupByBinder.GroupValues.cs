@@ -1360,33 +1360,44 @@ internal static partial class NativeGroupByBinder
 
             return true;
         }
-
-        static bool IncludesOwnedOnly(LambdaExpression selector)
-        {
-            var body = selector.Body;
-            while (body is IncludeExpression { Navigation: INavigation navigation } include && navigation.IsEmbedded()
-                   && !OtherReadFinder.Finds(include.NavigationExpression))
-                body = include.EntityExpression;
-
-            return body != selector.Body && body == selector.Parameters[0];
-        }
     }
 
+    // Whether a selector is only what EF adds to an entity that has owned objects: an Include of each.
+    private static bool IncludesOwnedOnly(LambdaExpression selector, bool allowCollections = false)
+    {
+        var body = selector.Body;
+        while (body is IncludeExpression { Navigation: INavigation navigation } include && navigation.IsEmbedded()
+               && !OtherReadFinder.Finds(include.NavigationExpression, allowCollections))
+            body = include.EntityExpression;
+
+        return body != selector.Body && body == selector.Parameters[0];
+    }
+
+    // `g.Select(e => Include(e, owned)).First()`: the group's documents have the owned objects in them.
+    private static Expression WithoutOwnedIncludes(Expression source)
+        => source is MethodCallExpression { Method.Name: nameof(Queryable.Select), Arguments: [var inner, var selector] } call
+           && (call.Method.DeclaringType == typeof(Queryable) || call.Method.DeclaringType == typeof(Enumerable))
+           && selector.UnwrapLambdaFromQuote() is { Parameters.Count: 1 } include && IncludesOwnedOnly(include, allowCollections: true)
+            ? inner
+            : source;
+
     // Whether an included owned navigation is filtered or sorted, or includes something of another collection.
-    private sealed class OtherReadFinder : ExpressionVisitor
+    private sealed class OtherReadFinder(bool allowCollections) : ExpressionVisitor
     {
         private bool _found;
 
-        internal static bool Finds(Expression navigationExpression)
+        internal static bool Finds(Expression navigationExpression, bool allowCollections)
         {
-            var finder = new OtherReadFinder();
+            var finder = new OtherReadFinder(allowCollections);
             finder.Visit(navigationExpression);
             return finder._found;
         }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            _found |= node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable);
+            // EF reads an owned collection as `EF.Property<List<Line>>(e, "Lines").AsQueryable()`, which is no operator.
+            _found |= (node.Method.DeclaringType == typeof(Queryable) || node.Method.DeclaringType == typeof(Enumerable))
+                      && !(allowCollections && node.Method.Name == nameof(Queryable.AsQueryable));
             return base.VisitMethodCall(node);
         }
 
