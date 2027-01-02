@@ -25,48 +25,68 @@ using MongoDB.EntityFrameworkCore.Query.Expressions;
 namespace MongoDB.EntityFrameworkCore.Query.NativeTranslation;
 
 /// <summary>
-/// Two <see cref="DateTimeOffset"/> values are equal if they are the same instant, but the stored documents have the offset in them (#324). So where
-/// the server decides which values are equal, in a <c>$group</c>, it compares the instants, and the first stored value goes on.
+/// Values that are equal in .NET, but not in the form that they are stored in. Two <see cref="DateTimeOffset"/> values are equal if they are the same
+/// instant, but the stored documents have the offset in them (#324). A <c>decimal</c> that is stored as text can have the text <c>10.0</c> or <c>10</c>
+/// (#738). So where the server decides which values are equal, in a <c>$group</c>, it compares the instants or the numbers, and the first stored value
+/// goes on.
 /// </summary>
-internal static class InstantKeys
+internal static class EqualityKeys
 {
     /// <summary>
-    /// Whether <paramref name="value"/> is a stored <see cref="DateTimeOffset"/>, or an object with one in it. Not for a constant, whatever its type:
-    /// <c>x.Flag ? "high" : "low"</c> is only constants.
+    /// Whether <paramref name="value"/> is a stored <see cref="DateTimeOffset"/> or the text of a number, or an object with one in it. Not for a constant,
+    /// whatever its type: <c>x.Flag ? "high" : "low"</c> is only constants.
     /// </summary>
-    internal static bool HasInstant(MongoExpression value)
+    internal static bool IsComparedByKey(MongoExpression value)
         => value switch
         {
             MongoConstantExpression or MongoParameterExpression => false,
-            MongoElementRefExpression { OwnedValue: { } owned } => HasInstant(owned.EntityType),
-            MongoDocumentConstructionExpression construction => construction.Members.Any(m => HasInstant(m.Value)),
-            MongoCoalesceExpression coalesce => (HasInstant(coalesce.Left) || HasInstant(coalesce.Right))
+            MongoElementRefExpression { OwnedValue: { } owned } => IsComparedByKey(owned.EntityType),
+            MongoDocumentConstructionExpression construction => construction.Members.Any(m => IsComparedByKey(m.Value)),
+            _ when TextOfNumber(value) is not null => true,
+            MongoCoalesceExpression coalesce => (IsComparedByKey(coalesce.Left) || IsComparedByKey(coalesce.Right))
                                                 && MongoExpressionTranslator.IsStoredDateTimeOffsetValue(value),
-            MongoConditionalExpression conditional => (HasInstant(conditional.IfTrue) || HasInstant(conditional.IfFalse))
+            MongoConditionalExpression conditional => (IsComparedByKey(conditional.IfTrue) || IsComparedByKey(conditional.IfFalse))
                                                       && MongoExpressionTranslator.IsStoredDateTimeOffsetValue(value),
             _ => MongoExpressionTranslator.IsStoredDateTimeOffsetValue(value)
         };
 
-    /// <summary>Whether an object of <paramref name="type"/>, or one inside it, has a stored <see cref="DateTimeOffset"/>.</summary>
-    internal static bool HasInstant(ITypeBase type)
-        => type.GetProperties().Any(MongoExpressionTranslator.IsStoredDateTimeOffset)
-           || type.GetComplexProperties().Any(p => HasInstant(p.ComplexType))
+    /// <summary>As <see cref="IsComparedByKey(MongoExpression)"/>, for a part of a key, which knows the property of a value that isn't the field itself.</summary>
+    internal static bool IsComparedByKey(MongoGroupingKeyPart part)
+        => IsComparedByKey(part.FieldRef) || part.StoredProperty is { } property && StoredValueConversion.HasSeveralTexts(property);
+
+    /// <summary>
+    /// The property whose text <paramref name="value"/> is, if that is a number that can have several (<see cref="StoredValueConversion.HasSeveralTexts"/>).
+    /// </summary>
+    internal static IProperty? TextOfNumber(MongoExpression value)
+        => value switch
+        {
+            // The flattened key of a Distinct, left out where it was missing (MongoGroupingKeyPart.MarksMissing).
+            MongoConditionalExpression { IfTrue: MongoElementRefExpression { Path: MongoElementRefExpression.RemoveSentinelPath }, IfFalse: var key }
+                => TextOfNumber(key),
+            MongoFieldExpression { Property: null } => null,
+            _ => NativeGroupByBinder.ValuePropertyOf(value, value.Type) is { } property && StoredValueConversion.HasSeveralTexts(property) ? property : null
+        };
+
+    /// <summary>Whether an object of <paramref name="type"/>, or one inside it, has a stored <see cref="DateTimeOffset"/> or the text of a number.</summary>
+    internal static bool IsComparedByKey(ITypeBase type)
+        => type.GetProperties().Any(p => MongoExpressionTranslator.IsStoredDateTimeOffset(p) || StoredValueConversion.HasSeveralTexts(p))
+           || type.GetComplexProperties().Any(p => IsComparedByKey(p.ComplexType))
            || type is IEntityType entityType
-           && (entityType.GetNavigations().Any(n => n.IsEmbedded() && HasInstant(n.TargetEntityType))
-               || entityType.GetDirectlyDerivedTypes().Any(HasInstant));
+           && (entityType.GetNavigations().Any(n => n.IsEmbedded() && IsComparedByKey(n.TargetEntityType))
+               || entityType.GetDirectlyDerivedTypes().Any(IsComparedByKey));
 
     /// <summary>
     /// The values that make two rows equal, read from the rows that <paramref name="projections"/> give, or <see langword="null"/> if the
     /// whole rows can be compared.
     /// </summary>
     internal static IReadOnlyList<MongoProjection>? RowValues(IReadOnlyList<MongoProjection> projections)
-        => projections.Any(p => HasInstant(p.Expression))
+        => projections.Any(p => IsComparedByKey(p.Expression))
             ? [.. projections.Where(p => !p.InsideProjectedDocument).Select(p => new MongoProjection(p.Alias, ValueAt(p.Expression, p.Alias)))]
             : null;
 
     /// <summary>
     /// The projection that gives the rows of <paramref name="select"/>, to ask for <see cref="RowValues"/>. What it reads from the <c>_id</c> of a
-    /// <c>$group</c> is the value that is the key there: an object read as a whole (<c>g.Key</c>) doesn't tell that it has a date in it.
+    /// <c>$group</c> is the value that is the key there: an object read as a whole (<c>g.Key</c>) doesn't tell that it has a date or the text of a number in it.
     /// </summary>
     internal static IReadOnlyList<MongoProjection> RowsOf(MongoSelectDefinition select)
         => select.Grouping is { } grouping
@@ -108,11 +128,12 @@ internal static class InstantKeys
     private static MongoExpression ValueAt(MongoExpression value, string path)
         => value switch
         {
-            _ when !HasInstant(value) => new MongoElementRefExpression(path, typeof(object)),
+            _ when !IsComparedByKey(value) => new MongoElementRefExpression(path, typeof(object)),
             MongoElementRefExpression { OwnedValue: { } owned } => new MongoElementRefExpression(path, value.Type, ownedValue: owned),
             MongoDocumentConstructionExpression construction => new MongoDocumentConstructionExpression(
                 construction.OriginalExpression,
                 [.. construction.Members.Select(m => (m.MemberName, ValueAt(m.Value, path + "." + m.MemberName)))]),
+            _ when TextOfNumber(value) is { } property => new MongoElementRefExpression(path, value.Type, valueProperty: property),
             _ => new MongoElementRefExpression(path, typeof(DateTimeOffset?))
         };
 }

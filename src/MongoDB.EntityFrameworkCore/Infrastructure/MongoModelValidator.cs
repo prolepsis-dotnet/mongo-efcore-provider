@@ -91,6 +91,7 @@ public class MongoModelValidator : ModelValidator
         ValidateQueryableEncryption(model, logger);
         ValidateIndexes(model, logger);
         ValidateSearchIndexes(model);
+        ReportOwnedNavigationsNotAutoIncluded(model, logger);
     }
 
     /// <summary>
@@ -145,6 +146,26 @@ public class MongoModelValidator : ModelValidator
                 && !ownership.GetReferencingSkipNavigations().Any())
             {
                 logger.RelationshipToEmbeddedTypeIgnored(navigation);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Raise an event, which throws by default, for each owned navigation that is configured with <c>AutoInclude(false)</c>. Owned data is
+    /// written with its owner, and when saving, a navigation that was not loaded can't be told from one that was loaded and then cleared
+    /// (EF Core resets <c>IsLoaded</c> for a reference set to <see langword="null"/>, and never sets it for entities added or attached).
+    /// </summary>
+    /// <param name="model">The <see cref="IModel"/> to check.</param>
+    /// <param name="logger">The logger to raise the events on.</param>
+    private static void ReportOwnedNavigationsNotAutoIncluded(
+        IModel model,
+        IDiagnosticsLogger<DbLoggerCategory.Model.Validation> logger)
+    {
+        foreach (var navigation in model.GetEntityTypes().SelectMany(e => e.GetDeclaredNavigations()))
+        {
+            if (navigation.ForeignKey.IsOwnership && navigation.IsEmbedded() && !navigation.IsEagerLoaded)
+            {
+                logger.OwnedNavigationNotAutoIncluded(navigation);
             }
         }
     }

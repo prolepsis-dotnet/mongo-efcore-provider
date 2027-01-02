@@ -247,7 +247,7 @@ internal sealed class LookupExpression
     public IReadOnlyList<LookupKeyPair>? CompositeKey { get; private set; }
 
     /// <summary>
-    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="InstantKeys"/>).
+    /// Whether the single key is a <see cref="System.DateTimeOffset"/>, which equals another by its instant (<see cref="EqualityKeys"/>).
     /// </summary>
     public bool ComparesInstants { get; init; }
 
